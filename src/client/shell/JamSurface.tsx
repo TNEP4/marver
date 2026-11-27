@@ -214,7 +214,7 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
     const c = cap.caps[cap.current!]
     const counts = captureCounts(c)
     return { time: counts.time, laser: counts.laser, target: counts.target, clicks: counts.clicks, comments: counts.comments, pictures: counts.pictures,
-      picturesMax: counts.pictures >= 12, stage: playing,
+      picturesMax: counts.picturesMax, stage: playing,
       notes: counts.notes, noteOn: cap.noteOpen, onNote: () => cap.setNoteOpen(!cap.noteOpen), onStop: () => cap.end(), onStopReview: () => cap.end(true),
       // the microphone: on while it hears this capture; off once you were asked (a click asks again)
       ...(voice.hearing === cap.current ? { mic: 'on' as const } : voice.choice !== null || voice.denied ? { mic: 'off' as const, onMic: (h: CmdHandle) => { useJamVoice.setState({ asking: true, choice: null }); endAfterFrames(h) } } : {}) }
