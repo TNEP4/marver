@@ -2,6 +2,88 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
+## Unreleased
+
+### Highlights
+
+- **The laser, everywhere.** Press **L** and drag: a red trail that looks and fades exactly like Excalidraw's laser -
+  gone about a second after you stop - over any frame (a screen, a drawing, a slide, a doc) and the empty canvas. A
+  stroke never clicks a button, selects a frame or advances a slide, and the wheel still pans. A tap of `L` toggles it;
+  hold `L` while you drag to draw without toggling. It works in play, in a deck's presentation, in a drawing opened in
+  play and on a published canvas, for anyone viewing - it is the one pointer a published deck has. Inside a drawing
+  being edited, `L` is Excalidraw's line, so **K** turns it on. See [docs/jam-session.md](docs/jam-session.md#the-laser-l).
+- **Circle it and say it: the laser in Live Jam.** During a capture each stroke reaches your agent as a step: the
+  element it circled or crossed with its source line (on a drawing, the element's id), the words you said around it,
+  how you marked it, the element's size, padding and colours - and a picture of the frame with your stroke drawn in
+  red, where it began and ended, and numbered marks on what it went over. Nothing extra shows on screen. "Bigger" now
+  says which button, where it is in the code, and from what size. See
+  [docs/jam-session.md](docs/jam-session.md#the-laser-in-a-capture).
+- **Target (T): the old laser, renamed, and it knows more.** The "laser" of 0.39 - light an element, copy its address - is
+  now the **Target**, on **T**. On the empty canvas it shows the coordinates (`x 2800 · y 120`) and a click copies them
+  with the frames around them, so `npx marver boards place <board> <frame> --at 2800,120` puts a new frame right
+  there. Inside a frame it adds the point in the frame. On a drawing it outlines and names the shape, arrow or text
+  under it and copies its element id, straight into `npx marver draw set|move|rm`. See
+  [docs/drawings.md](docs/drawings.md#target).
+- **Captures understand drawings.** A pick, a click or a pause over a drawing records the element, as a pick on a
+  screen records its source line, and a stroke over one is pictured by the drawing's own export. See
+  [docs/drawings.md](docs/drawings.md#in-a-jam-capture).
+
+### Added
+
+- A **Laser** button with Excalidraw's wand beside the Target, in the canvas toolbar and the play toolbar; the drawing
+  bar's laser pointer turns on the same laser. The Mac app's View menu has **Target**, **Inspect** and **Laser**.
+- `npx marver boards place <board> <frame> --at x,y` and `boards pin <board> <frames...> --at x,y`: a frame at a point
+  of the canvas (several go left to right with the board's gap). The frame stays where you put it through tidy and
+  layout. See [docs/boards-and-folders.md](docs/boards-and-folders.md).
+- In a capture: a **place** step for a Target click on the empty canvas (where you pointed, and the frames around it),
+  and a **comment** step for a comment you write on the canvas while recording - context for the agent; one that tags
+  @marver is its own job and is never done twice. Picks and clicks keep where they were in the frame and the
+  element's box.
+- Stroke pictures: six a capture, on top of the twelve pictures. A frame's end picture carries every stroke drawn on
+  it, numbered, even when the frame was pictured before. The agent's brief names at most eight pictures to open
+  first, stroke pictures newest first.
+- **Paste in the Mac app** (with Marver for Mac 1.3.0): the drawing menu's right-click Paste pastes where you
+  right-clicked, as in a browser. Only a canvas served from this Mac reads the clipboard, never a shared one. An
+  older app still says to press ⌘V. See [docs/app.md](docs/app.md#what-it-asks-and-when).
+
+### Changed
+
+- **Keys moved - check your fingers:**
+  - **T** is the Target (was **L**), **⌥T** inspects (was ⌥L), **⇧T** shows comment outlines (was ⇧L).
+  - **L** is the new laser.
+  - **U** tidies the layout (was **T**).
+  - **G** goes to the next frame that needs you (was **U**).
+
+  The same in play, from inside a frame and in the Mac app's View menu. The Target keeps its crosshair icon; its
+  cursor and card are now black; ⇧T is called **Comment outlines**.
+- The capture tile is one round line: the dot and the time, the counts of what you did - laser strokes, Target picks,
+  clicks, comments, pictures, each only once it happened - then Note, **Review** (`⇧E`) and **Send** (`E`, the
+  turquoise button). Keys are in the tooltips, not on the tile. "Capturing", Stop and Stop to review are gone; the
+  session's between-captures tile (Jam on, Capture `S`) is the same round line.
+- Pictures in a capture: once nine are taken, `I` and picks take no more, so three are always left for the frames you
+  touched at the end. The tile says `9 · max`, then `12 · max`.
+- Copy messages say what happened: a failed copy says "couldn't copy - click once more" instead of blaming the canvas
+  (the clipboard needs the page focused, and the second click has it); a Target copy says "Address copied", a
+  coordinates copy "Coordinates copied".
+
+### Fixed
+
+- With Jam on, Excalidraw's **V** (select), **Q** (lock) and **S** (stroke) did nothing inside a drawing being edited:
+  Jam's letters took them. A drawing being edited now keeps its letters, except a capture's own while it records - so
+  **E** sends a capture from inside a drawing.
+- **⇧T** (comment outlines, ⇧L before) now works in play.
+- Holding the Target's key no longer toggles it on and off with the key's repeat.
+- After a reload, the bar for a comment the canvas refused offered Retry and Discard for a moment before Show; a click
+  then retried instead of opening the thread. It now offers nothing until the comments are read.
+- After an `.env` edit restarted `marver dev`, frames answered "behind its frame" for 10 s and then recompiled
+  everything; the restarted server now serves at once.
+
+### Upgrading
+
+- `npx marver init` - the managed instructions (jam, boards, slides, AGENTS and the rest) say Target (T) where they
+  said laser (L), and teach laser, place and comment steps, stroke pictures and `boards place|pin --at`.
+- Update the Mac app to 1.3.0 for Paste.
+
 ## 0.39.0 - 2026-11-27
 
 ### Highlights
