@@ -31,9 +31,27 @@ dot. While it records, everything you do is part of it:
   take it, the picture is a fresh render of the frame. A live picture is not filtered: it shows
   whatever was on the stage, comment pins and anyone's words in them included.
 
-Two ways to end it (0.28): `E` **stops and queues it** - the agent starts on it, nothing to confirm - and `⇧E`
-**stops to review**: its read-back opens so you can check it and add to it first. Both are on the capture bar. `Esc`
+Two ways to end it: **Send** (`E`) stops it and sends it to the agent - it starts on it, nothing to confirm - and
+**Review** (`⇧E`) stops it so you look it over first: its read-back opens so you can check it and add to it. `Esc`
 throws it away. One capture records at a time.
+
+### The capture tile
+
+While a capture records, its tile is the last on the lane: one round line (0.40).
+
+- **The dot and the time** (`1:24`). A crossed microphone follows only when the microphone is off - click it to be
+  asked again. While it hears you there is no mic icon: the words over the tile show it.
+- **What you did,** each count only once it happened, always in this order: laser strokes, Target picks, clicks,
+  comments, pictures (`12 · max` at the cap). Hover a count for what it counts. UI steps (a frame selected, a device,
+  a theme) are still recorded, never counted here. The tile grows as counts appear - it never shrinks or jumps - and
+  a count that moves ticks; with reduced motion the counts just appear. In a narrow window the first three counts
+  show, then `+2` (hover it for the rest).
+- **Note** and the notes so far (`N`): the one place to add a note while recording.
+- **Review** (the stop square, `⇧E`) and **Send** (the turquoise button, `E`), at the tile's end.
+
+There are no keys on the tile: hover a button and its tooltip says what it does and its key - `Add a note N`,
+`Stop and look it over first ⇧E`, `Stop and send it - the agent starts on it E`. In play the same tile sits on the
+stage's dark glass.
 
 After `E` the tile reads **Sending** while its last words and pictures come in, then Queued or the agent's state;
 nothing opens and the canvas stays where it is. If the queue cannot take it (rare: another comment already sits
@@ -204,7 +222,7 @@ A bad value says so at boot and takes the default; nothing here turns Jam off.
 | Where | Keys |
 |---|---|
 | Anywhere on the canvas | `S` capture · `J` session · `Q` the lane · `V` next to review |
-| A capture recording | `E` stop and queue · `⇧E` stop to review · `N` note · `I` picture · `T` Target · `⌥T` inspect · `Esc` drop |
+| A capture recording | `E` send (stop, the agent starts) · `⇧E` review (stop, look it over first) · `N` note · `I` picture · `T` Target · `⌥T` inspect · `Esc` drop |
 | A read-back | `⏎` add to queue · `K` keep · `R` resume · `Esc` drop |
 | A review | `⏎` looks good · `⇧⏎` more work · `→` later · `←` back · `B` both/before/after · `⌥←` `⌥→` frames · `Esc` leave |
 | The lane (`Q`) | `←` `→` move · `⏎` open (or open/fold the Done tile) · `⌘⏎` do next · `K` keep · `⌫` drop · `Esc` leave |
