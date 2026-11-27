@@ -1696,15 +1696,6 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
 .jm-chip .stat svg { color: var(--glass-ink-3) }
 .jm-chip .stat.warn { color: var(--glass-warn) }
 .jm-chip .stat.warn svg { color: var(--glass-warn) }
-.jm-chip .tag { display: inline-flex; align-items: center; gap: 4px; color: var(--glass-ink-2) }
-.jm-chip .tag svg { color: var(--glass-ink-3) }
-.jm-chip .stop { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 30px; padding: 0 9px; flex: none; border: 0;
-  border-radius: 7px; background: none; color: var(--glass-ink-2); cursor: pointer; font: 500 11px -apple-system, system-ui, sans-serif }
-.jm-chip .stop svg { color: var(--jm-rec) }
-.jm-chip .stop kbd { font: 500 10.5px -apple-system, system-ui, sans-serif; color: var(--glass-ink-3); background: none; border: 0; padding: 0 }
-.jm-chip .stop:hover { background: var(--glass-hover); color: var(--glass-ink) }
-.jm-chip .stop:disabled svg { color: var(--glass-ink-3) }
-.jm-chip.finishing .time { color: var(--glass-ink-2) }
 /* a session between captures (trial 2): still on - the same dot - and Capture (S) starts the next */
 .jm-chip.between .stats { gap: 5px }
 .jm-chip .go { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 9px; flex: none; border: 0;
@@ -1853,21 +1844,55 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
 .jm-btn:disabled { opacity: .45 }
 
 
-/* ---- round 2 refinements of the capture tile (folded in from 06-capture / 08-capture-in-play) ----
-   Stop is a small filled red square; the count that just moved gets a brief wash (wrap the lane in
-   .jm-tick); the live words wear the tile material; in play the tile matches the navigator. */
-.jm-chip .stop { gap: 6px; padding: 0 9px }
-.jm-chip .stop svg { display: none }
-.jm-chip .stop::before { content: ''; width: 8px; height: 8px; border-radius: 2px; background: var(--jm-rec); flex: none }
-.jm-chip .stop:disabled::before { background: var(--glass-ink-3) }
-.jm-chip .stop.review::before { display: none }
-.jm-chip .stop.review svg { display: block; color: var(--jm-rec) }
-.jm-chip .stop.review:disabled svg { color: var(--glass-ink-3) }
-.jm-stage .jm-chip { height: 40px; padding: 0 5px 0 14px; border-radius: 999px; background: rgba(18, 18, 24, .82);
-  border: 1px solid rgba(255, 255, 255, .12); box-shadow: none; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px) }
-.jm-stage .jm-chip .note, .jm-stage .jm-chip .stop { height: 30px; border-radius: 999px }
-.jm-stage .jm-chip .note { padding: 0 11px }
-.jm-stage .jm-chip .stop { padding: 0 11px }
+/* ---- the capture tile, cleaned up (spec 40 5c, frames 05b, 05c "Picked", 05d): one line, 44 px, fully round, four
+   groups split by short dividers - live (the dot, the time; a crossed mic only when off) | the counts that are not
+   zero | Note | Review (the stop square) and Send, the primary: round, filled in the Jam turquoise. No keys on it. ---- */
+.jm-chip.rec { gap: 10px; padding: 0 7px 0 18px; border-radius: 22px }
+.jm-chip.rec .live { display: inline-flex; align-items: center; gap: 8px; color: var(--glass-ink-3); flex: none }
+.jm-chip.rec .clock { font: 600 12.5px/16px -apple-system, system-ui, sans-serif; color: var(--glass-ink); font-variant-numeric: tabular-nums }
+.jm-chip.rec .sep { margin: 0 }
+/* the counts give way while the tile eases open (.growing), so Note, Review and Send slide right with its edge */
+.jm-chip.rec .counts { display: inline-flex; align-items: center; gap: 9px; min-width: 0; flex: 0 1 auto;
+  font: 500 11px/14px -apple-system, system-ui, sans-serif; color: var(--glass-ink-3) }
+.jm-chip.rec.growing, .jm-chip.rec.growing .counts { overflow: hidden }
+.jm-chip.rec .stat { position: relative; isolation: isolate; flex: none; height: 24px; animation: jm-count-in .16s .06s cubic-bezier(.2, .8, .2, 1) both }
+.jm-chip.rec .sep[data-sep="counts"] { animation: jm-count-in .16s .06s cubic-bezier(.2, .8, .2, 1) both }
+@keyframes jm-count-in { from { opacity: 0; transform: translateY(3px) } }
+.jm-chip.rec .stat .num { position: relative; display: inline-flex; overflow: hidden; height: 14px }
+.jm-chip.rec .stat .num .was { position: absolute; left: 0; top: 0; animation: jm-roll-out .14s ease-in both }
+.jm-chip.rec .stat .num .roll { animation: jm-roll-in .14s cubic-bezier(.2, .8, .2, 1) both }
+@keyframes jm-roll-out { to { transform: translateY(-100%); opacity: 0 } }
+@keyframes jm-roll-in { from { transform: translateY(100%); opacity: 0 } }
+/* a count that moved wears the tick wash (jam-v3's .jm-tick: a 24 px pill in --glass-hover) for 600 ms - on a layer of
+   its own, so nothing moves */
+.jm-chip.rec .stat::before { content: ''; position: absolute; inset: 0 -7px; border-radius: 999px; background: var(--glass-hover); opacity: 0; z-index: -1; pointer-events: none }
+.jm-chip.rec .stat.tick { color: var(--glass-ink) }
+.jm-chip.rec .stat.tick svg { color: var(--glass-ink-2) }
+.jm-chip.rec .stat.tick::before { animation: jm-wash .6s ease-out both }
+@keyframes jm-wash { 0%, 55% { opacity: 1 } 100% { opacity: 0 } }
+.jm-chip.rec .stat.more { color: var(--glass-ink-2); font-weight: 600 }
+.jm-chip.rec .ends { display: inline-flex; align-items: center; gap: 4px; flex: none }
+.jm-chip.rec .stop { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 9px; flex: none; border: 0;
+  border-radius: 7px; background: none; color: var(--glass-ink-2); cursor: pointer; font: 500 12px -apple-system, system-ui, sans-serif }
+.jm-chip.rec .stop:hover { background: var(--glass-hover); color: var(--glass-ink) }
+.jm-chip.rec .sq { width: 8px; height: 8px; border-radius: 2px; background: var(--jm-rec); flex: none }
+.jm-chip.rec .send { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 13px 0 10px; flex: none; border: 0; border-radius: 999px;
+  background: var(--jm-rec); color: #fff; cursor: pointer; font: 600 12px -apple-system, system-ui, sans-serif;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25), 0 1px 2px rgba(0, 120, 130, .25) }
+.jm-chip.rec .send svg { color: #fff }
+.jm-chip.rec .send:hover { background: color-mix(in srgb, var(--jm-rec) 86%, #000) }
+.jm-chip.rec .stop:disabled, .jm-chip.rec .send:disabled, .jm-chip.rec .notebtn:disabled { opacity: .45; cursor: default; background: none }
+.jm-chip.rec .send:disabled { background: var(--jm-rec) }
+.jm-chip.rec.finishing .clock { color: var(--glass-ink-2) }
+@media (prefers-reduced-motion: reduce) {
+  .jm-chip.rec .stat, .jm-chip.rec .sep[data-sep="counts"], .jm-chip.rec .stat .num .roll { animation: none }
+  .jm-chip.rec .stat .num .was { display: none }
+}
+/* in play: the navigator's dark glass, 40 px, round buttons; Send keeps the turquoise */
+.jm-chip.rec.jm-stage { height: 40px; padding: 0 5px 0 16px; border-radius: 999px; background: rgba(18, 18, 24, .82); color: rgba(245, 245, 247, .82);
+  border: 1px solid rgba(255, 255, 255, .12); box-shadow: none; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  --glass-ink: #f5f5f7; --glass-ink-2: rgba(245, 245, 247, .72); --glass-ink-3: rgba(245, 245, 247, .48); --glass-hover: rgba(255, 255, 255, .1) }
+.jm-chip.rec.jm-stage .notebtn, .jm-chip.rec.jm-stage .stop { border-radius: 999px; padding: 0 11px }
 
 /* ---- a capture in a thread (round 3): the comment a confirmed capture leaves, labelled as one ---- */
 .jm-capcm { display: flex; flex-direction: column; gap: 6px }
@@ -1888,14 +1913,11 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
 .jm-chip .notebtn svg { color: var(--glass-ink-3) }
 .jm-chip .notebtn b { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center;
   background: var(--glass-hover); color: var(--glass-ink); font: 700 10.5px -apple-system, system-ui, sans-serif }
-.jm-chip .notebtn kbd { font: 500 10.5px -apple-system, system-ui, sans-serif; color: var(--glass-ink-3); background: none; border: 0; padding: 0 }
 .jm-chip .notebtn:hover { background: var(--glass-hover); color: var(--glass-ink) }
 .jm-chip .notebtn.on { background: var(--glass-accent-bg); color: var(--glass-accent) }
 .jm-chip .notebtn.on svg { color: var(--glass-accent) }
-/* trial 2: open, the count and the key sit on white - blue on white, never grey on blue */
+/* trial 2: open, the count sits on white - blue on white, never grey on blue */
 .jm-chip .notebtn.on b { background: #fff; color: var(--glass-accent); box-shadow: 0 0 0 .5px color-mix(in srgb, var(--glass-accent) 25%, transparent) }
-.jm-chip .notebtn.on kbd { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center;
-  background: #fff; color: var(--glass-accent); box-shadow: 0 0 0 .5px color-mix(in srgb, var(--glass-accent) 25%, transparent) }
 /* the notes card */
 .jm-notes { width: 340px; gap: 10px; padding: 14px }
 .jm-notes .top h3 { flex: none }
@@ -1936,8 +1958,6 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
 .jm-focus .jm-big.pair .jm-shot .cap { color: rgba(255, 255, 255, .86) }
 .jm-focus .jm-big .jm-shot .pic img { box-shadow: 0 0 0 1px rgba(255, 255, 255, .1), 0 6px 20px -8px rgba(0, 0, 0, .6) }
 .jm-focus .jm-big .jm-shot .pic.none { border-color: rgba(255, 255, 255, .28); color: rgba(255, 255, 255, .6) }
-/* in play the Note button is a pill like Stop beside it (the navigator material) */
-.jm-stage .jm-chip .notebtn { height: 30px; border-radius: 999px; padding: 0 11px }
 
 /* ---- the shell's own additions to the kit (real controls where the hi-fi drew pictures of them) ---- */
 .jm-focus { flex-direction: column }
@@ -2042,10 +2062,10 @@ button.jm-link { padding: 0; border: 0; background: none; text-align: left; widt
 .jm-progress.busy i { width: 30%; animation: jm-sweep 1.1s ease-in-out infinite alternate }
 @keyframes jm-sweep { from { transform: translateX(0) } to { transform: translateX(233%) } }
 @media (prefers-reduced-motion: reduce) { .jm-progress.busy i { animation: none; width: 100%; opacity: .5 } }
-/* the capture tile's microphone: teal while it hears you, crossed out when it cannot */
-.jm-chip .mic { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--jm-rec); flex: none; cursor: pointer }
-.jm-chip .mic:hover { background: var(--glass-hover) }
-.jm-chip .mic.off { color: var(--glass-ink-3) }
+/* the capture tile's microphone: shown only when it cannot hear you, crossed out - a click asks again */
+.jm-chip .mic { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; margin: 0 -4px 0 -2px; border: 0;
+  border-radius: 999px; background: none; color: var(--glass-ink-3); flex: none; cursor: pointer }
+.jm-chip .mic:hover { background: var(--glass-hover); color: var(--glass-ink-2) }
 
 /* ---- sessions (spec 27 Part 5), ported from the hi-fi kit (_jam.css): the shortcuts row and its tooltip, the
    switch, the wrap-up list and field, the record, the play counter ---- */

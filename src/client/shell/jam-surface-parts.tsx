@@ -20,19 +20,25 @@ export function CaptureLaneRow({ tiles, recording, between, selected, keyboard, 
   /** the words heard so far: the earlier ones and the newest phrase */
   caption?: { old: string; live: string }
 }) {
-  // the notes card floats one lane up over the capture tile, left edges aligned, clamped on screen
+  // the notes card floats one lane up over the capture tile, left edges aligned, clamped on screen - and moves with
+  // the tile (spec 40 10.15): as it grows, or as the lane scrolls to keep its end in view
   const [at, setAt] = useState<{ left: number } | null>(null)
   useEffect(() => {
     if (!notes && !ask && !caption) return
+    const tile = document.querySelector('.jm-lane .jm-chip, .jm-lane [data-jam-recording]') as HTMLElement | null
     const place = () => {
-      const tile = document.querySelector('.jm-lane .jm-chip, .jm-lane [data-jam-recording]') as HTMLElement | null
-      const r = tile?.getBoundingClientRect()
-      setAt(r ? { left: Math.max(10, Math.min(r.left, window.innerWidth - 340)) } : { left: 10 })
+      const r = tile?.isConnected ? tile.getBoundingClientRect() : (document.querySelector('.jm-lane .jm-chip') as HTMLElement | null)?.getBoundingClientRect()
+      const left = r ? Math.max(10, Math.min(r.left, window.innerWidth - 340)) : 10
+      setAt((p) => (p && Math.abs(p.left - left) < 0.5 ? p : { left }))
     }
     place()
     window.addEventListener('resize', place)
-    return () => window.removeEventListener('resize', place)
-  }, [!!notes, !!ask, !!caption, tiles.length])
+    const lane = tile?.closest('.jm-lane-in')
+    lane?.addEventListener('scroll', place, { passive: true })
+    const ro = tile ? new ResizeObserver(place) : null
+    if (tile) ro!.observe(tile)
+    return () => { window.removeEventListener('resize', place); lane?.removeEventListener('scroll', place); ro?.disconnect() }
+  }, [!!notes, !!ask, !!caption, tiles.length, !!recording, !!between])
   const words = !!caption && !!(caption.old || caption.live)
   const roomLeft = (at?.left ?? 10) - 8 >= 300
   return (
