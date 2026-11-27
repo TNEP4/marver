@@ -51,7 +51,9 @@ const stageRecord = (stage: Element): StageRecord | null => {
   } catch { return null }
 }
 
-/** Only the stage under a 3 x 3 grid over it: its frame, its own pins and cards. */
+/** Only the stage under a 3 x 3 grid over it: its frame, its own pins and cards - and the laser's layer, a child of the
+ *  stage (spec 40 10.14): while the laser is on it takes the pointer, so the grid finds it, and the stage stays eligible.
+ *  Every other exclusion holds. */
 function clear(stage: Element, r: DOMRect): boolean {
   for (const fy of [1 / 6, 1 / 2, 5 / 6]) for (const fx of [1 / 6, 1 / 2, 5 / 6]) {
     const el = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy)

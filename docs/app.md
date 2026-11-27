@@ -194,11 +194,12 @@ go with Marver's own controls, and the stage grows into the room they leave. A t
 invisible, still drags the window. Everything comes back with:
 
 - `h` again;
-- Escape, which leaves play (it first cancels a comment you are writing or the Target);
+- Escape, which leaves play (it first cancels a comment you are writing, the Target or the laser);
 - leaving play any other way: the strip comes back, and the canvas keeps its controls hidden until you press `h`;
 - switching tabs (⌘1 to ⌘9, say): coming back, everything shows.
 
-On a board locked to play, Escape shows everything again. On the canvas, Hide UI hides Marver's controls and keeps the
+The View menu's **Laser (L)** turns the laser on or off at once (in the window, a tap of `l` does the same, and a held
+`l` draws while you drag). On a board locked to play, Escape shows everything again. On the canvas, Hide UI hides Marver's controls and keeps the
 strip, which is how you move between canvases; a shared canvas's tab keeps the strip too. This needs app 1.2 and a
 canvas on Marver 0.32 or later. In a browser, or with an older app or canvas, Hide UI works as before: the strip stays.
 

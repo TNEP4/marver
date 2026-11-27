@@ -20,12 +20,15 @@ design/scenes/<scene>/<name>.excalidraw
   **F** to fit it first) to draw in place: the frame, the sidebar, the Marver mark and the tab's icon turn the
   drawing's purple, as interact mode turns them magenta.
 - The bar above the frame holds the tools - lock, hand, select, rectangle, diamond, ellipse, arrow, line, draw,
-  text - and **⋯** for the rest (eraser, image, frame, web embed, laser pointer), export (PNG, PDF) and **Dark
+  text - and **⋯** for the rest (eraser, image, frame, web embed, laser pointer - Excalidraw's wand, which turns on
+  the canvas's own laser), export (PNG, PDF) and **Dark
   mode / Light mode**, then **Copy path** and **Copy as image** at its right end. Excalidraw's own letters work
   (V, H, R, D, O, A, L, P, T, E…): inside a drawing **D** is the diamond, so the theme is **⌥⇧D** - Excalidraw's
   own key for it. On the canvas, `d` still turns the theme. The shell keeps **C**, **⇧C** and **⇧T** (comments,
   pins, comment outlines) inside a drawing; Jam's letters and **T** (the Target) wait until you leave it, except
-  **T** turning a Target that is on off.
+  **T** turning a Target that is on off. **K** (Excalidraw's own laser key) turns on the canvas's laser - one laser,
+  the same red trail as `L` everywhere else (inside a drawing **L** is the line tool); `L` or `Esc` turns it off. In a
+  drawing opened in play, **K** does the same; in a view-only one, **L** too.
 - The panel on the frame's left shows what the selection - or the tool in hand - can change: stroke, background,
   fill, width, style, sloppiness, edges, arrow type and heads, font, size, alignment, opacity, layers, actions. It
   stays up while you type in a shape or a text, and acts on the words you are typing. With several shapes

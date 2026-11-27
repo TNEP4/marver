@@ -56,6 +56,7 @@ import { endOpen, openLiveItem } from './open-item.ts'
 import { showTarget } from './show.ts'
 import { navigatedByHand } from './goto.ts'
 import { appStateEnds, startImmersive } from './immersive.ts'
+import { laserOn, useLaser } from './laser.ts'
 
 /** The ground under the strip (A2.14 #26): the shell's own - never a frame's pinned theme. */
 export const shellDark = (): boolean => { const s = useStore.getState(); return !!s.play || s.viewTheme === 'dark' }
@@ -131,6 +132,8 @@ const ITEMS: readonly Item[] = [
   { id: 'laser', group: 'view', label: 'Target', hint: 'T', key: { key: 't', code: 'KeyT' }, checked: laser(false), when: () => SOURCE_REVEALED },
   // with Option a Mac types a symbol (⌥T is "†"): the shell names an Alt shortcut by the key pressed
   { id: 'inspect', group: 'view', label: 'Inspect', hint: '⌥T', key: { key: '†', code: 'KeyT', altKey: true }, checked: laser(true), when: () => SOURCE_REVEALED },
+  // the laser (spec 40 section 4): no source needed, so on every canvas; its replayed L toggles (never a hold - menu: true)
+  { id: 'laser-pen', group: 'view', label: 'Laser', hint: 'L', key: { key: 'l', code: 'KeyL' }, checked: () => laserOn() },
   // D cycles the themes: a plain item, no mark (A2.14 #19)
   { id: 'theme', group: 'view', label: 'Theme', hint: 'D', key: { key: 'd', code: 'KeyD' }, when: () => CONFIG.themes.length > 1 },
   { id: 'session', group: 'jam', label: 'Session', hint: 'J', key: { key: 'j', code: 'KeyJ' }, checked: () => !!useJamQueue.getState().session, when: jamOn },
@@ -182,7 +185,9 @@ export function runMenuItem(id: string, from?: unknown): void {
   // the person chose it in the app's menu: a show or link still loading gives way (spec 31 D3; its key is untrusted)
   navigatedByHand()
   // recorded by the key handler that runs it, once, as the relay it is (`cmd()` reads `relayed`)
-  relayed(where, () => window.dispatchEvent(new KeyboardEvent('keydown', { ...it.key, bubbles: true, cancelable: true })))
+  // the replay says it is the menu's (`menu: true`): the laser toggles directly then, with no keyup to wait for (spec 40 10.1)
+  const ev = Object.assign(new KeyboardEvent('keydown', { ...it.key, bubbles: true, cancelable: true }), { menu: true })
+  relayed(where, () => window.dispatchEvent(ev))
 }
 
 // ---- coming back into view ----------------------------------------------------------------------------------
@@ -290,6 +295,7 @@ export function startAppBridge(): void {
   sendMenu()
   useStore.subscribe((s, p) => { if (s.laser !== p.laser || s.laserInspect !== p.laserInspect || (s.board === UNPLACED) !== (p.board === UNPLACED)) menuChanged() })
   useComments.subscribe((s, p) => { if (s.commentMode !== p.commentMode || s.show !== p.show) menuChanged() })
+  useLaser.subscribe((s, p) => { if (s.on !== p.on) menuChanged() })
   useNotes.subscribe((s, p) => { if (s.all !== p.all) menuChanged() })
   useJamQueue.subscribe((s, p) => { if (!!s.session !== !!p.session) menuChanged() })
   useJamCapture.subscribe((s, p) => { if (!!s.current !== !!p.current) menuChanged() })

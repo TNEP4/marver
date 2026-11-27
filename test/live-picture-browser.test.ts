@@ -257,6 +257,21 @@ describe('live pictures in play (A4.6 #33-#36)', () => {
     await drop(id); await leave()
   })
 
+  skippable('the laser on (spec 40 10.14): its layer is a child of the stage, so the stage stays eligible and I still takes a live picture', async () => {
+    const id = await inPlay('spec/alpha')
+    await ev(`window.__mvLaser.store.setState({ on: true }), 1`)
+    await until(`document.body.classList.contains('sh-laser-pen') && !!document.querySelector('.sh-play-stage > .sh-laser-layer')`, 5000)
+    // the grid now finds the layer, which takes the pointer - inside the stage
+    expect(await ev(`(() => { const r = document.querySelector('.sh-play-stage .dev').getBoundingClientRect(); return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.sh-laser-layer') })()`)).toBe(true)
+    expect(await why()).toBe('eligible')
+    await shot()
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}]?.pictures.length === 1`, 10_000)
+    const rec = await sealed(id)
+    expect(pics(rec)[0]).toMatchObject({ frame: 'spec/alpha', source: 'live' })
+    await ev(`window.__mvLaser.store.setState({ on: false }), 1`)
+    await drop(id); await leave()
+  })
+
   skippable('fill and doc presets run edge to edge, a stage under the Jam ring, and an overlay on it: each takes the render, the app never asked', async () => {
     // fill
     let id = await inPlay('spec/alpha', { device: 'fill' })

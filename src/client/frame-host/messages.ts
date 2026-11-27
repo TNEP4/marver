@@ -39,7 +39,9 @@ export const SH = {
  *  (FrameNode)" is this message. */
 export interface SetThemeMsg { type: 'sh:set-theme'; theme: string; t?: string }
 /** #26: a mode change carries its transition `t` (FrameNode.tsx:180, :187; Play.tsx:356-357). */
-export interface LaserMsg { type: 'sh:laser'; on: boolean; inspect: boolean; t?: string }
+/** The Target (`on`, `inspect`: its plumbing names - spec 40 section 1) and the laser (`pointer`, spec 40 10.4: trail.js
+ *  records no hover or click while it is on; absent from a shell before 0.40.0, which has no laser). */
+export interface LaserMsg { type: 'sh:laser'; on: boolean; inspect: boolean; pointer?: boolean; t?: string }
 export interface PickMsg { type: 'sh:pick'; on: boolean; quiet: boolean; t?: string }
 /** #36: a gesture's start and end, to the on-screen frames - their Profiler counts `inGesture` between them. */
 export interface GestureMsg { type: 'sh:gesture'; on: boolean }

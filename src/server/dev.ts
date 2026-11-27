@@ -576,6 +576,8 @@ async function boot(root: string, opts: DevOptions, instance: string, t: Startup
         // the drawing frame's engine (spec 38): bundled up front, so a canvas's first drawing never makes Vite
         // re-optimise and reload every open page
         `${PKG} > @excalidraw/excalidraw`,
+        // the shell's laser (spec 40): Excalidraw's own trail, bundled up front for the same reason
+        `${PKG} > @excalidraw/laser-pointer`,
         ...iconModules(root),   // the per-icon modules the design imports (icons.ts), bundled up front
       ],
       entries: [join(clientDir, 'frame-host', 'index.html'), join(clientDir, 'draw-host', 'index.html'), 'design/**/*.{tsx,jsx}'],

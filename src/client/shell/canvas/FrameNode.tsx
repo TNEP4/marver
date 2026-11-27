@@ -23,6 +23,7 @@ import { FrameSlot, toneOf, useFrameMark } from '../marks-ui.tsx'
 import { stranded } from '../api.ts'
 import { WATCHDOG_MS } from '../../../shared/perf-records.ts'
 import { cmd, endOnReady, endOnSave, type CmdHandle } from '../commands.ts'
+import { laserOn } from '../laser.ts'
 
 export const HEADER = 28
 const SNAP = 12
@@ -216,7 +217,8 @@ export const FrameNode = memo(function FrameNode({ node }: { node: Node }) {
       t.id === s.active && !t.resolved && threadHostKey(t, useStore.getState().nodes) === node.key)) || s.draft?.nodeKey === node.key)
   useEffect(() => {
     if (node.status === 'ready' || !laser)
-      iframeRef.current?.contentWindow?.postMessage({ type: 'sh:laser', on: laser, inspect: laserInspect, t: perfSeams.transition('mode') }, location.origin)
+      // `pointer`: the laser (spec 40 10.4) - read, not subscribed: laser.ts posts its own changes to every frame
+      iframeRef.current?.contentWindow?.postMessage({ type: 'sh:laser', on: laser, inspect: laserInspect, pointer: laserOn(), t: perfSeams.transition('mode') }, location.origin)
   }, [laser, laserInspect, node.status])
   // comment mode = pick mode in the frame (late loaders join like laser does); quiet when
   // laser comment (⇧L) is off - clicks still anchor, no lighting in the artwork

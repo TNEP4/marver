@@ -528,6 +528,12 @@ export function canvasPointer(key: string | null, clientX = 0, clientY = 0) {
 }
 /** the node under the pointer lately - where `I` shoots */
 let pointerAt: { key: string; at: number } | null = null
+/** The laser's layer has the pointer (spec 40 10.4): the node under it is where `I` shoots - and it is never a hover
+ *  (a pending one goes). */
+export function pointerOver(key: string | null) {
+  cancelDwell()
+  if (key) pointerAt = { key, at: performance.now() }
+}
 
 // ---- pictures ------------------------------------------------------------------------------------------
 

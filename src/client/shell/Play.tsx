@@ -37,7 +37,10 @@ import { cmd, endAfterFrames, endOnStage, keysOf, type CmdHandle, type CmdOpts, 
 import { navigatedByHand, revealFrame, switchFor } from './goto.ts'
 import { Tip } from './Tip.tsx'
 import { keyAllowed } from '../frame-host/keys.js'
-import { CommentButton, DevicePicker, HideUIButton, isHideUI, LaserButton, Popover, ThemePicker, toggleHideUI, usePopover } from './Toolbar.tsx'
+import { CommentButton, DevicePicker, HideUIButton, isHideUI, LaserButton, LaserPenButton, Popover, ThemePicker, toggleHideUI, usePopover } from './Toolbar.tsx'
+import { laserKeyDown, laserOffBy, laserOn } from './laser.ts'
+import { mountLaserLayer } from './laser-layer.ts'
+import { frameHost } from './laser-hosts.ts'
 import { cardSelectAll, DraftComposer, Pins, placePins, ThreadCard } from './Comments.tsx'
 import { ArrowLeftIcon, ArrowRightIcon, BrowsersIcon, CaretIcon, CheckIcon, ExportIcon, GridIcon, PanelFilledIcon, MarverMark, PanelHollowIcon, ReloadIcon, SpecDocIcon } from './icons.tsx'
 import { deviceLabel } from './devices.tsx'
@@ -360,10 +363,19 @@ function PlayInner() {
   }, [playNav])
   const applyUpdate = () => { cmd('play-update', { via: 'click', in: 'pill' }); useStore.getState().applyPlayUpdate() }
 
+  // the laser's layer (spec 40 10.3): the stage's last child, over the frame and under play's comments - the stage
+  // itself never sees the pointer while the laser is on, so a stroke never clicks it or advances a slide
+  const playing = !!play
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el) return
+    return mountLaserLayer(el, frameHost('play', () => iframeRef.current, () => useStore.getState().play?.at))
+  }, [playing])
+
   // laser / comment ride the same rail as canvas frames, broadcast to the stage iframe.
   // Re-sent on stage-ready (below) so a stage reload restores the mode.
   const laserInspect = useStore((s) => s.laserInspect)
-  useEffect(() => { postStage({ type: 'sh:laser', on: laser, inspect: laserInspect, t: perfSeams.transition('mode') }) }, [laser, laserInspect])
+  useEffect(() => { postStage({ type: 'sh:laser', on: laser, inspect: laserInspect, pointer: laserOn(), t: perfSeams.transition('mode') }) }, [laser, laserInspect])
   useEffect(() => { postStage({ type: 'sh:pick', on: commentMode, quiet: !useComments.getState().showAnchor, t: perfSeams.transition('mode') }) }, [commentMode, playShowAnchor])
 
   /** Play torn down, nothing more: false where there is no way out */
@@ -499,7 +511,7 @@ function PlayInner() {
       // Jam (spec 27): the stage records like a frame; a key the shell owns comes back as sh:key
       if (onFrameMessage('stage', data)) return
       // a key the stage forwards: the person's, so a show or link still loading gives way (spec 31 D3)
-      if (data.type === 'sh:key') { if (typeof data.key === 'string') { navigatedByHand(); jamKey({ key: data.key, shift: !!data.shift, alt: !!data.alt, meta: !!data.meta, ctrl: !!data.ctrl }, 'stage') } return }
+      if (data.type === 'sh:key') { if (typeof data.key === 'string') { navigatedByHand(); jamKey({ key: data.key, shift: !!data.shift, alt: !!data.alt, meta: !!data.meta, ctrl: !!data.ctrl, repeat: !!data.repeat }, 'stage') } return }
       if (data.type === 'sh:stage-ready') {
         frameReady('stage')
         // an iframe reload (registry HMR invalidation) boots at the frozen initial src -
@@ -509,7 +521,7 @@ function PlayInner() {
           if (typeof data.at === 'string' && data.at !== p.at) postStage({ type: 'sh:stage-set', at: p.at })
           postStage({ type: 'sh:set-theme', theme: p.theme })
         }
-        postStage({ type: 'sh:laser', on: s.laser, inspect: s.laserInspect })
+        postStage({ type: 'sh:laser', on: s.laser, inspect: s.laserInspect, pointer: laserOn() })
         postStage({ type: 'sh:pick', on: commentsStore().commentMode, quiet: !commentsStore().showAnchor })
         setStageReady((n) => n + 1)            // a reload wiped the frame's lock; let PlayComments re-drive it
       } else if (data.type === 'sh:stage-shown') {
@@ -537,7 +549,7 @@ function PlayInner() {
         navigatedByHand()   // the person's key or click on the stage (spec 31 D3)
         if (data.meta && data.key === '/') { cmd('toolbar', { via: 'key', in: 'stage', keys: 'Meta+/' }); toggleCollapse() }
         // the stage's background click, posted as Space, says so (#50)
-        else handleKey(String(data.key), String(data.code), !!data.alt, data.origin === 'click' ? { via: 'click', in: 'stage' } : { via: 'key', in: 'stage', keys: keysOf({ key: String(data.key), alt: !!data.alt }) })
+        else handleKey(String(data.key), String(data.code), !!data.alt, data.origin === 'click' ? { via: 'click', in: 'stage' } : { via: 'key', in: 'stage', keys: keysOf({ key: String(data.key), alt: !!data.alt }) }, { repeat: !!data.repeat })
       } else if (data.type === 'sh:picked') {
         // comment pick from the stage: stage the draft on the walked frame (its canvas
         // node when one is on this board, so the thread also lands on the canvas). Stamp
@@ -575,12 +587,14 @@ function PlayInner() {
   }, [])
 
   // shared handler: keys arrive directly (focus in shell) or forwarded by the stage
-  const handleKey = (key: string, code: string, alt: boolean, how: CmdOpts) => {
+  const handleKey = (key: string, code: string, alt: boolean, how: CmdOpts, k: { repeat?: boolean; menu?: boolean } = {}) => {
     if (key === 'Escape') {
       // a live review mode swallows Escape first (cancel), so it never ejects you from
       // the prototype mid-comment; a second Escape (nothing live) exits
       const c = commentsStore()
       const s = useStore.getState()
+      // the laser (spec 40 10.3): an open comment card or draft closes first (below), then the laser turns off
+      if (laserOn() && !(c.commentMode || c.active || c.draft)) { const h = cmd('escape', how); laserOffBy(h); endAfterFrames(h); return }
       if (c.commentMode || s.laser || c.active || c.draft) {
         const h = cmd('escape', how)
         if (c.commentMode || c.active || c.draft) h.step('comments-off')
@@ -601,7 +615,9 @@ function PlayInner() {
     if (key === 'r') { restart(how); return }
     if (key === 'h') { cmd('hide-ui', how); toggleHideUI(); return }
     // T: the Target (spec 40: today's "laser" renamed - `laser` is its plumbing name); ⌥T: inspect. L is the laser's
-    if (key === 't') {
+    // L: the laser (spec 40 section 6) - in play, slides and presentations, published too: a tap toggles, a hold draws
+    if (key === 'l' && !alt) { laserKeyDown(k, how); return }
+    if (key === 't' && !k.repeat) {
       const h = cmd(alt ? 'inspect' : 'laser', how)
       if (!SOURCE_REVEALED) h.noop('stripped')
       else { commentsStore().setMode(false); useStore.getState().toggleLaser(alt); return }
@@ -633,12 +649,13 @@ function PlayInner() {
       // Jam's keys first - a review open takes the arrows before they step screens
       // with Option a Mac types a symbol (⌥T is "†"): an Alt shortcut is named by the key pressed
       const key = e.altKey && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key
-      if (!e.repeat && jamKey({ key, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey, ctrl: e.ctrlKey })) { e.preventDefault(); return }
+      const menu = !!(e as KeyboardEvent & { menu?: boolean }).menu   // a Mac app menu item's replay (spec 40 10.1)
+      if (!e.repeat && jamKey({ key, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey, ctrl: e.ctrlKey, menu })) { e.preventDefault(); return }
       if ((e.metaKey || e.ctrlKey) && e.key === '/') { e.preventDefault(); cmd('toolbar', { via: 'key', in: 'shell', keys: keysOf(e) }); toggleCollapse(); return }
       // ⌘A in the open thread's card selects its words, never the whole page (spec 31 C.1)
       if ((e.metaKey || e.ctrlKey) && e.key === 'a' && cardSelectAll()) { e.preventDefault(); cmd('thread-select-all', { via: 'key', in: 'shell', keys: keysOf(e) }); return }
       if (e.metaKey || e.ctrlKey) return
-      handleKey(key, e.code, e.altKey, { via: 'key', in: 'shell', keys: keysOf(e, key) })
+      handleKey(key, e.code, e.altKey, { via: 'key', in: 'shell', keys: keysOf(e, key) }, { repeat: e.repeat, menu })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -769,6 +786,8 @@ function PlayInner() {
           {away && <div className="sh-stranded"><span>Waiting for this canvas</span></div>}
         </div>
         <PlayComments iframe={iframeRef} frameId={play.at} vp={vp} dw={dw} dh={dh} ready={stageReady} />
+        {/* the laser's layer is the stage's last child (laser-layer.ts, mounted below): inside .sh-play-stage, so a
+            live picture of the stage stays eligible (spec 40 10.14) */}
       </div>
 
       {/* the slim progress strip: the MINIMAL trim's one affordance - full
@@ -821,6 +840,7 @@ function PlayInner() {
         <CommentButton />
         {!trimmed && <>
           <LaserButton />
+          <LaserPenButton />
           {!PUBLISHED && CONFIG.jam && <JamButton inPlay />}
           <i className="sep" />
           {!docPreset && <DevicePicker value={fill ? 'fill' : play.device} onSelect={(n) => { if (!n) return; cmd('device', { via: 'click', in: 'pill', arg: n }); setDevice(n) }} includeFill includeSlide={slides} stageOnly={slides} hint={deviceHint} dark />}

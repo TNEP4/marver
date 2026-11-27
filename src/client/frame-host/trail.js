@@ -2,7 +2,7 @@
 // frames (bridge.js) and the play stage (stage/main.tsx). It does nothing while no capture is open.
 //
 //   shell -> frame : sh:capture { id, on } · sh:capture-hello { nonce } · sh:probe { id, req, x, y }
-//                    sh:focus-at { x, y }
+//                    sh:focus-at { x, y } · sh:laser { pointer } (the laser is on: no hover, no click - spec 40 10.4)
 //   frame -> shell : sh:capture-hello { nonce, captureDoc } · sh:probe { id, req, captureDoc, bundle, field }
 //                    sh:trail { id, captureDoc, frame, seq, at, event, mode, ...payload }
 //                    sh:capture-flushed { id, captureDoc, seq }
@@ -90,12 +90,16 @@ export function createRecorder({ post, getFrame, mode, trusted }) {
   onArmed(document, 'change', onField, true)
   onArmed(document, 'focusout', (e) => { if (e.target instanceof Element) sendField(e.target) }, true)
 
+  // the laser on (spec 40 10.4): the shell's layer has the pointer and records its strokes - a hover pending from before
+  // goes, and nothing here records a hover or a click until it is off
+  let pointerLaser = false
+
   // ---- clicks: passive - the click still happens; never while a pick mode is on -----------------
   let lastClickAt = 0
   onArmed(window, 'click', (e) => {
     lastClickAt = Date.now()
     cancelHover()
-    if (!captureId || window.__mvPick) return
+    if (!captureId || window.__mvPick || pointerLaser) return
     const el = e.target instanceof Element ? e.target : null
     if (!el) return
     record('click', { bundle: safeBundle(el, { x: e.clientX, y: e.clientY }), point: { x: e.clientX, y: e.clientY } })
@@ -107,7 +111,7 @@ export function createRecorder({ post, getFrame, mode, trusted }) {
   let lastHoverAt = 0
   const cancelHover = () => { clearTimeout(hoverTimer); hoverTimer = 0; hoverFrom = null }
   onArmed(document, 'mousemove', (e) => {
-    if (!captureId || window.__mvPick) { cancelHover(); return }
+    if (!captureId || window.__mvPick || pointerLaser) { cancelHover(); return }
     if (hoverFrom && Math.hypot(e.clientX - hoverFrom.x, e.clientY - hoverFrom.y) <= HOVER_SLOP) return
     cancelHover()
     hoverFrom = { x: e.clientX, y: e.clientY }
@@ -115,7 +119,7 @@ export function createRecorder({ post, getFrame, mode, trusted }) {
     hoverTimer = setTimeout(() => {
       const from = hoverFrom
       hoverTimer = 0
-      if (!captureId || !from || Date.now() - lastHoverAt < HOVER_EVERY_MS || Date.now() - lastClickAt < HOVER_MS) return
+      if (!captureId || !from || pointerLaser || Date.now() - lastHoverAt < HOVER_EVERY_MS || Date.now() - lastClickAt < HOVER_MS) return
       const el = document.elementFromPoint(from.x, from.y)
       if (!el || el === document.documentElement || el === document.body) return
       lastHoverAt = Date.now()
@@ -149,7 +153,8 @@ export function createRecorder({ post, getFrame, mode, trusted }) {
     if (!trusted(e)) return
     const m = e.data
     if (!m || typeof m !== 'object') return
-    if (m.type === 'sh:capture-hello' && typeof m.nonce === 'string') post({ type: 'sh:capture-hello', nonce: m.nonce, captureDoc })
+    if (m.type === 'sh:laser') { pointerLaser = !!m.pointer; if (pointerLaser) cancelHover() }
+    else if (m.type === 'sh:capture-hello' && typeof m.nonce === 'string') post({ type: 'sh:capture-hello', nonce: m.nonce, captureDoc })
     else if (m.type === 'sh:capture' && typeof m.id === 'string') {
       if (m.on) {
         arm()

@@ -168,10 +168,10 @@ const MENU = [
   ['fit-all', 'view', 'Fit All', '⇧1'], ['fit-selection', 'view', 'Fit Selection', '⇧2'], ['actual-size', 'view', 'Actual Size', '⇧0'],
   ['play', 'view', 'Play', 'P'], ['hide-ui', 'view', 'Hide UI', 'H'], ['tidy', 'view', 'Tidy', 'U'], ['comments', 'view', 'Comments', 'C'],
   ['pins', 'view', 'Pins', '⇧C'], ['notes', 'view', 'Notes', 'N'], ['laser', 'view', 'Target', 'T'], ['inspect', 'view', 'Inspect', '⌥T'],
-  ['theme', 'view', 'Theme', 'D'], ['session', 'jam', 'Session', 'J'], ['capture', 'jam', 'Capture', 'S'], ['lane', 'jam', 'The Lane', 'Q'],
+  ['laser-pen', 'view', 'Laser', 'L'], ['theme', 'view', 'Theme', 'D'], ['session', 'jam', 'Session', 'J'], ['capture', 'jam', 'Capture', 'S'], ['lane', 'jam', 'The Lane', 'Q'],
   ['next-review', 'jam', 'Next to Review', 'V'],
 ] as const
-const CHECKBOXES = ['hide-ui', 'comments', 'pins', 'notes', 'laser', 'inspect', 'session', 'capture', 'lane']
+const CHECKBOXES = ['hide-ui', 'comments', 'pins', 'notes', 'laser', 'inspect', 'laser-pen', 'session', 'capture', 'lane']
 
 describe('the slot file and the logo, for the app (A2.14 #15, #23; A2.4)', () => {
   const slotFile = () => {
@@ -232,7 +232,7 @@ describe('with the app\'s bridge (A2.9)', () => {
     }
     expect(menu.length).toBeLessThanOrEqual(40)
     expect(Object.fromEntries(menu.filter((m: any) => 'checked' in m).map((m: any) => [m.id, m.checked]))).toEqual({
-      'hide-ui': false, comments: false, pins: true, notes: true, laser: false, inspect: false, session: false, capture: false, lane: false,
+      'hide-ui': false, comments: false, pins: true, notes: true, laser: false, inspect: false, 'laser-pen': false, session: false, capture: false, lane: false,
     })
   })
 
@@ -348,6 +348,14 @@ describe('with the app\'s bridge (A2.9)', () => {
     await until(s, `__mvStore.getState().laser && !__mvStore.getState().laserInspect && ${checked('laser')} === true && ${checked('inspect')} === false`)
     await ev(s, `__fake.click('laser')`)
     await until(s, `!__mvStore.getState().laser`)
+    // Laser (L, spec 40): a direct toggle - its replayed L carries menu, so no hold waits for a keyup that never comes;
+    // the Target and the laser are exclusive, each item's mark follows
+    await ev(s, `__fake.click('laser')`)
+    await until(s, `__mvStore.getState().laser && ${checked('laser')} === true`)
+    await ev(s, `__fake.click('laser-pen')`)
+    await until(s, `__mvLaser.store.getState().on && !__mvLaser.held() && !__mvStore.getState().laser && ${checked('laser-pen')} === true && ${checked('laser')} === false`)
+    await ev(s, `__fake.click('laser-pen')`)
+    await until(s, `!__mvLaser.store.getState().on && ${checked('laser-pen')} === false`)
     // ⇧1 with a field holding the focus: the person chose the item
     await ev(s, `__mvJamCanvas.zoomTo(1.37), 1`)
     await wait(600)

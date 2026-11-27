@@ -29,6 +29,9 @@ import { HoverTip, MAIN_TOOLS, MI, Ph } from './kit.tsx'
 import { drawMessage, exportDrawing, sendQuiet, useDraw, type DrawLink } from './link.ts'
 import { cmd } from '../commands.ts'
 import { frameAddress } from '../../../shared/where.ts'
+import { toggleLaser } from '../laser.ts'
+import { mountLaserLayer } from '../laser-layer.ts'
+import { frameHost } from '../laser-hosts.ts'
 
 /** Play follows the canvas's theme: the switch turns it (⋯, the name menu, ⌥⇧D - D alone stays the diamond in a drawing). */
 function switchTheme(via: 'click' | 'key'): void {
@@ -126,13 +129,14 @@ export function DrawPlay() {
       }
       // a press in the drawing closes an open card (the shell's own listeners never see it)
       if (d?.type === 'sh:frame-down') { const c = useComments.getState(); if (c.active) { cmd('thread-close', { via: 'click', in: 'stage' }); c.setActive(null) } return }
-      if (d?.type === 'sh:key') { if (typeof d.key === 'string') jamKey({ key: d.key, shift: !!d.shift, alt: !!d.alt, meta: !!d.meta, ctrl: !!d.ctrl }, 'stage'); return }
+      if (d?.type === 'sh:key') { if (typeof d.key === 'string') jamKey({ key: d.key, shift: !!d.shift, alt: !!d.alt, meta: !!d.meta, ctrl: !!d.ctrl, repeat: !!d.repeat }, 'stage'); return }
       if (d?.type === 'sh:draw-key') {
         if (d.key === 'reveal') setHidden(false)
         else if (d.key === 'hide') { cmd('hide-ui', { via: 'key', in: 'stage' }); setHidden(true) }
         else if (d.key === 'comments') toggleCommentMode({ via: 'key', in: 'stage', keys: 'c' })
         else if (d.key === 'pins') togglePins({ via: 'key', in: 'stage', keys: '⇧c' })
         else if (d.key === 'laser-comment') toggleLaserComment({ via: 'key', in: 'stage', keys: '⇧t' })
+        else if (d.key === 'laser') toggleLaser({ via: 'key', in: 'stage', keys: d.code === 'KeyL' ? 'l' : 'k' })   // spec 40: K (L view-only)
         else if (d.key === 'theme') switchTheme('key')
         else if (d.key === 'panel') setPanelOpen((o) => !o)
         else if (d.key === 'toolbar') setBarOpen((o) => !o)
@@ -154,6 +158,14 @@ export function DrawPlay() {
   const targetNow = () => { const s = useStore.getState(); try { iframe.current?.contentWindow?.postMessage({ type: 'sh:laser', on: s.laser, inspect: s.laserInspect }, location.origin) } catch { /* not yet */ } }
   useEffect(() => { if (at) targetNow() }, [at, laser, laserInspect])
   useEffect(() => () => frameGone('draw-play'), [at])
+  // the laser's layer (spec 40 section 6): over the drawing, under its bars and comments - K (L where the drawing is not
+  // being edited) and the bar's Laser pointer row turn it on
+  const host = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = host.current
+    if (!at || !el) return
+    return mountLaserLayer(el, frameHost('draw-play', () => iframe.current, () => useDrawPlay.getState().at))
+  }, [at, !!link])
   // theme follows the canvas's
   useEffect(() => { try { iframe.current?.contentWindow?.postMessage({ type: 'sh:set-theme', theme }, location.origin) } catch { /* not yet */ } }, [theme])
   // play tells the host the UI's state: H toggles Hide all UI here (Excalidraw's hand keeps H on the canvas)
@@ -201,7 +213,7 @@ export function DrawPlay() {
     <div className={`sh-play dk-playhost${hidden ? ' hidden-ui' : ''}`} onMouseDown={keepFocus} aria-hidden={closing || undefined}
       // the drawing's own paper fills the tab, the strip behind the app's tabs included (the play frames' note)
       style={{ position: 'fixed', inset: 0, zIndex: 60, paddingTop: 'var(--mv-top, 0px)', boxSizing: 'border-box', background: state?.paper ?? (dark ? '#121212' : '#ffffff'), ...(closing ? { visibility: 'hidden', pointerEvents: 'none' } : {}) }}>
-      <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, top: 'var(--mv-top, 0px)' }}>
+      <div ref={host} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, top: 'var(--mv-top, 0px)' }}>
         <iframe ref={iframe} src={src.current} title={link.title} onLoad={() => frameLoaded('draw-play', iframe.current)} />
         <DrawPlayComments iframe={iframe} frameId={at} ready={readyTick} />
         <DrawWorkLayer frameId={at} iframe={iframe} ready={readyTick > 0} />
