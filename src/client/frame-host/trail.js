@@ -9,7 +9,8 @@
 //                    sh:trail { id, captureDoc, frame, seq, at, event, mode, ...payload }
 //                    sh:capture-flushed { id, captureDoc, seq }
 //                    sh:probe-path-reply { id, requestId, key, captureDoc, doc, showing, seq, frame, hits, scrollX, scrollY, style?,
-//                    scene?, closed } (the request's identity echoed - the shell drops a reply that no longer matches)
+//                    scene?, closed } (the request's identity echoed - the shell drops a reply that no longer matches; a
+//                    crossed hit's `along` is where the stroke first met it, a fractional index into the points asked)
 //
 // On a drawing (spec 40 section 7) a click, a hover, a probe and a Target pick ask the drawing first
 // (`window.__mvAnchorProvider`): the bundle names the element (`draw: { id, type, label, rev }`, the paper's scene point
@@ -232,7 +233,7 @@ export function createRecorder({ post, getFrame, mode, trusted, showing }) {
       try {
         if (P && typeof P.probePath === 'function') {
           const r = m.space === 'scene' ? P.probePath(points, { scene: true, lens }) : P.probePath(view, { lens })
-          if (r) out = { hits: (r.hits ?? []).slice(0, 4).map((h) => ({ rel: h.rel, cover: h.cover, ms: h.ms, draw: h.draw })), closed: !!r.closed, scene: r.scene }
+          if (r) out = { hits: (r.hits ?? []).slice(0, 4).map((h) => ({ rel: h.rel, cover: h.cover, ms: h.ms, draw: h.draw, ...(Number.isFinite(h.along) ? { along: h.along } : {}) })), closed: !!r.closed, scene: r.scene }
         } else if (m.space !== 'scene') out = probeDom(view, document, window, lens)
       } catch { /* answered with nothing: the shell records the stroke without what it went over */ }
       post({ type: 'sh:probe-path-reply', id: m.id, requestId: m.requestId, key: m.key, doc: m.doc, seq: m.seq, captureDoc, frame: getFrame(),

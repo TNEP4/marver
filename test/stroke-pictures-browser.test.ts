@@ -21,7 +21,11 @@ const el = (id: string, x: number, y: number, extra: Record<string, unknown> = {
 })
 const DRAWING = {
   type: 'excalidraw', version: 2, source: 'marver', marver: { rev: 0, epoch: 'e1', title: 'Flow', size: { w: 960, h: 640 }, view: { x: 0, y: 0, zoom: 1 } },
-  elements: [el('cart', 80, 200, { index: 'a0' }), el('pay', 420, 200, { index: 'a1', seed: 2, versionNonce: 2 })],
+  elements: [el('cart', 80, 200, { index: 'a0' }), el('pay', 420, 200, { index: 'a1', seed: 2, versionNonce: 2 }),
+    // a diagonal arrow (640, 60) -> (920, 340) and a filled 280 x 20 bar centred on (780, 500), turned 45 degrees (Codex r6)
+    el('diag', 640, 60, { index: 'a2', seed: 3, versionNonce: 3, type: 'arrow', width: 280, height: 280, points: [[0, 0], [280, 280]], lastCommittedPoint: null,
+      startBinding: null, endBinding: null, startArrowhead: null, endArrowhead: 'arrow', elbowed: false, roundness: null }),
+    el('bar', 640, 490, { index: 'a3', seed: 4, versionNonce: 4, width: 280, height: 20, angle: Math.PI / 4, backgroundColor: '#ffc9c9' })],
   appState: { viewBackgroundColor: '#ffffff', gridSize: null }, files: {},
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -185,5 +189,51 @@ describe('stroke pictures in a capture (spec 40 10.14), in a real browser', () =
     expect(Math.abs(crossed.x - 157)).toBeLessThan(8); expect(Math.abs(crossed.y - 85)).toBeLessThan(8)
     // enclosed: on the box's top-left corner (80, 200)
     expect(Math.abs(enclosed.x - 80)).toBeLessThan(8); expect(Math.abs(enclosed.y - 100)).toBeLessThan(8)
+  }, 60_000)
+
+  it('a diagonal arrow and a rotated bar crossed: the number where the stroke met each, as the drawing\'s own path probe found it - never on their unrotated boxes (Codex r6)', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    // the drawing's provider answers what the stroke went over (scene units, as the shell asks); the shell's pos is the
+    // point `along` names; the stroke-picture command (as the shell sends it) draws the number there
+    const placed = (id: string, pts: number[][]) => ev(`(async () => {
+      const w = document.querySelector('iframe[data-kind="draw"]').contentWindow
+      const pts = ${JSON.stringify(pts)}
+      const r = w.__mvAnchorProvider.probePath(pts.map((p, i) => [p[0], p[1], i * 300]), { scene: true })
+      const h = r.hits.find((x) => x.draw.id === ${JSON.stringify(id)})
+      if (!h || h.rel !== 'crossed' || !Number.isFinite(h.along)) return { hit: h ?? null }
+      const i = Math.min(pts.length - 1, Math.floor(h.along)), k = h.along - i, a = pts[i], b = pts[i + 1] ?? a
+      const pos = { x: a[0] + (b[0] - a[0]) * k, y: a[1] + (b[1] - a[1]) * k }
+      const runs = [pts], crop = { x: 520, y: pts[0][1] < 300 ? 0 : 160, w: 480, h: 480 }
+      const shot = (marks) => new Promise((done) => {
+        const rid = 'r6-' + Math.random().toString(36).slice(2)
+        const on = (e) => { if (e.data?.type !== 'sh:draw-stroke-picture' || e.data.rid !== rid) return; removeEventListener('message', on); done(e.data) }
+        addEventListener('message', on)
+        w.postMessage({ type: 'sh:draw-cmd', op: 'stroke-picture', rid, runs, marks, crop, dark: false }, location.origin)
+      })
+      const read = async (marks) => { const d = await shot(marks); const bmp = await createImageBitmap(d.blob); const c = new OffscreenCanvas(bmp.width, bmp.height); const g = c.getContext('2d'); g.drawImage(bmp, 0, 0); return { w: bmp.width, scale: d.scale, d: g.getImageData(0, 0, bmp.width, bmp.height).data } }
+      const bare = await read([]), marked = await read([{ n: 1, id: ${JSON.stringify(id)}, crossed: true, pos }])
+      const red = (d, i) => d[i] > 200 && d[i + 1] < 60 && d[i + 2] < 60
+      const dots = []
+      for (let i = 0; i < marked.d.length; i += 4) if (red(marked.d, i) && !red(bare.d, i)) { const p = i / 4; dots.push([p % marked.w, Math.floor(p / marked.w)]) }
+      const cells = new Map()
+      for (const [x, y] of dots) { const k = Math.floor(x / 8) + ',' + Math.floor(y / 8); cells.set(k, (cells.get(k) ?? 0) + 1) }
+      const top = [...cells.entries()].sort((a, b) => b[1] - a[1])[0]
+      if (!top) return { pos, n: 0 }
+      const [cx, cy] = top[0].split(',').map((v) => Number(v) * 8 + 4)
+      const near = dots.filter(([x, y]) => Math.hypot(x - cx, y - cy) <= 14 * marked.scale)
+      // back in drawing units: the picture's crop is the asked one grown to 480 output px either way, centred
+      const side = Math.max(480 / marked.scale, 480), x0 = crop.x + 240 - side / 2, y0 = crop.y + 240 - side / 2
+      return { pos, n: near.length, x: x0 + near.reduce((a, p) => a + p[0], 0) / near.length / marked.scale, y: y0 + near.reduce((a, p) => a + p[1], 0) / near.length / marked.scale }
+    })()`)
+    // down x 850: it meets the arrow at (850, 270) - its box it enters at (850, 60)
+    const arrow = await placed('diag', [[850, 0], [850, 420]])
+    expect(arrow.n, JSON.stringify(arrow)).toBeGreaterThan(50)
+    expect(Math.abs(arrow.pos.x - 850)).toBeLessThan(1); expect(Math.abs(arrow.pos.y - 270)).toBeLessThan(16)
+    expect(Math.abs(arrow.x - (arrow.pos.x - 13))).toBeLessThan(8); expect(Math.abs(arrow.y - (arrow.pos.y - 13))).toBeLessThan(8)
+    // right to left along y 560 (it points at nothing): it meets the bar near (840, 560) - its box (y 490..510) never
+    const bar = await placed('bar', [[950, 560], [500, 560]])
+    expect(bar.n, JSON.stringify(bar)).toBeGreaterThan(50)
+    expect(Math.abs(bar.pos.x - 840)).toBeLessThan(20); expect(Math.abs(bar.pos.y - 560)).toBeLessThan(1)
+    expect(Math.abs(bar.x - (bar.pos.x - 13))).toBeLessThan(8); expect(Math.abs(bar.y - (bar.pos.y - 13))).toBeLessThan(8)
   }, 60_000)
 })

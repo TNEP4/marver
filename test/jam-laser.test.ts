@@ -84,6 +84,10 @@ describe('a laser step as the server keeps it (spec 40 10.8)', () => {
     expect(r.over).toEqual([{ mark: 2, rel: 'under', cover: 0.5, ms: 3, draw: { id: 'rect-a', type: 'rectangle', label: 'A', labelId: 'txt-a', rev: 4 } }])
     expect(r.frames[0].runs).toEqual([[[1, 2, 3]]])
     expect(r.picture).toBeUndefined()
+    // a crossed one keeps where the stroke met it (finite, to a tenth, clamped) - no other rel has one (Codex r6)
+    const c = checked([laser({ over: [{ mark: 1, rel: 'crossed', cover: 0.1, ms: 9, draw: { id: 'arrow-1', type: 'arrow' }, pos: { x: 300.04, y: 9e9 } },
+      { mark: 2, rel: 'enclosed', cover: 1, ms: 9, draw: { id: 'cart', type: 'rectangle' }, pos: { x: 1, y: 2 } }, { mark: 3, rel: 'crossed', cover: 0.1, ms: 9, draw: { id: 'pay', type: 'rectangle' }, pos: { x: 'a', y: 2 } }] })]).timeline[0] as Extract<Step, { event: 'laser' }>
+    expect(c.over.map((o) => o.pos)).toEqual([{ x: 300, y: 1e6 }, undefined, undefined])
     // a drawing's frame keeps its scene runs, a code frame's its document px
     const d = checked([laser({ frames: [{ frame: 'sk/flow', scene: [[[400, 300, 0], [500, 320, 200]]], box: { x: 400, y: 300, w: 100, h: 20 } }] })]).timeline[0] as Extract<Step, { event: 'laser' }>
     expect(d.frames[0]).toEqual({ frame: 'sk/flow', scene: [[[400, 300, 0], [500, 320, 200]]], box: { x: 400, y: 300, w: 100, h: 20 } })

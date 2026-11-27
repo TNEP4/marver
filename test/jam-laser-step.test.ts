@@ -151,6 +151,34 @@ describe('a stroke\'s step (spec 40 5b, 10.18)', () => {
     expect(admitReply({ scrollY: 0, hits: [] }).scrollX).toBe(0)
   })
 
+  it('a crossed element keeps where the stroke met it (`pos`, from its probe\'s `along`) in the runs\' space, and its picture ask carries it (Codex r6)', () => {
+    // two runs on a code frame scrolled (800, 50): straight segments, so the points stay as given
+    const r1: [number, number, number][] = [[0, 0, 0], [100, 0, 100]], r2: [number, number, number][] = [[300, 0, 200], [300, 500, 700]]
+    const w = strokeWork(stroke({ screen: [...r1, ...r2], frames: [{ key: 'n_pay', frame: 'app/pay', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [r1, r2] }] }))
+    expect(w.frames[0].points).toHaveLength(4)
+    // met 0.6 of the way down the second run (index 2 + 0.6); an enclosed one's along is not taken; one past the points is refused
+    w.frames[0].reply = admitReply({ scrollX: 800, scrollY: 50, hits: [{ rel: 'crossed', cover: 0.1, ms: 50, along: 2.6, bundle: { el: { semantics: { tag: 'svg' } }, rect: { x: 100, y: 100, w: 300, h: 300 } } },
+      { rel: 'enclosed', cover: 1, ms: 9, along: 1, bundle: { el: { semantics: { tag: 'p' } } } }, { rel: 'crossed', cover: 0.1, ms: 1, along: 999, bundle: { el: { semantics: { tag: 'i' } } } }] })
+    const st = laserStepOf(w, 1, clean)
+    const svg = st.over.find((o) => o.bundle?.tag === 'svg')!
+    expect(svg.pos).toEqual({ x: 1100, y: 350 })
+    expect(st.over.find((o) => o.bundle?.tag === 'p')!.pos).toBeUndefined()
+    expect(st.over.find((o) => o.bundle?.tag === 'i')!.pos).toBeUndefined()
+    expect(strokeAskOf(w.frames[0], st, false)!.marks.find((m) => m.n === svg.mark)).toEqual({ n: svg.mark, rect: { x: 900, y: 150, w: 300, h: 300 }, crossed: true, pos: { x: 1100, y: 350 } })
+    // the path dropped (the overflow rule): the point stays
+    dropPath(w)
+    expect(laserStepOf(w, 1, clean).over.find((o) => o.bundle?.tag === 'svg')!.pos).toEqual({ x: 1100, y: 350 })
+    // a drawing: in its scene units (its probe's scene points, here half the viewport's)
+    const d = strokeWork(stroke({ frames: [{ key: 'n_flow', frame: 'sketches/flow', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [r2] }] }))
+    d.frames[0].reply = admitReply({ scrollY: 0, scene: d.frames[0].points.map(([x, y, t]) => [x / 2, y / 2, t]), hits: [{ rel: 'crossed', cover: 0.1, ms: 50, along: 0.6, draw: { id: 'arrow-1', type: 'arrow' } }] })
+    const sd = laserStepOf(d, 1, clean)
+    expect(sd.over[0].pos).toEqual({ x: 150, y: 150 })
+    expect(strokeAskOf(d.frames[0], sd, true)!.marks).toEqual([{ n: 1, id: 'arrow-1', crossed: true, pos: { x: 150, y: 150 } }])
+    // no along (a probe that dropped a point): no pos - the picture finds the crossing along the runs
+    d.frames[0].reply = admitReply({ scrollY: 0, scene: d.frames[0].points, hits: [{ rel: 'crossed', cover: 0.1, ms: 50, draw: { id: 'arrow-1', type: 'arrow' } }] })
+    expect(laserStepOf(d, 1, clean).over[0].pos).toBeUndefined()
+  })
+
   it('a dwell is placed in the frame it was over (document px), else on the canvas', () => {
     const still: [number, number, number][] = [[100, 100, 0], [140, 100, 30], [141, 101, 80], [141, 100, 500], [200, 100, 540], [260, 100, 580]]
     const w = strokeWork(stroke({ screen: still, world: still.map(([x, y, t]) => [x + 1000, y, t]), frames: [{ key: 'n_pay', frame: 'app/pay', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [still.map(([x, y, t]) => [x - 50, y - 50, t])] }] }))

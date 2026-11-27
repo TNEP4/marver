@@ -35,7 +35,10 @@ const DRAWING = {
   elements: [el('cart', 80, 200, { index: 'a0' }), el('pay', 520, 200, { index: 'a1', seed: 2, versionNonce: 2, boundElements: [{ id: 'label-pay', type: 'text' }] }),
     // 'pay' says its words through its bound text element
     el('label-pay', 580, 232, { index: 'a2', type: 'text', width: 60, height: 25, seed: 3, versionNonce: 3, text: 'Pay', originalText: 'Pay', fontSize: 20,
-      fontFamily: 5, textAlign: 'center', verticalAlign: 'middle', containerId: 'pay', lineHeight: 1.25, autoResize: true, roundness: null })],
+      fontFamily: 5, textAlign: 'center', verticalAlign: 'middle', containerId: 'pay', lineHeight: 1.25, autoResize: true, roundness: null }),
+    // a diagonal arrow (560, 330) -> (760, 630): its box is mostly paper (Codex r6)
+    el('diag', 560, 330, { index: 'a3', type: 'arrow', width: 200, height: 300, seed: 4, versionNonce: 4, points: [[0, 0], [200, 300]], lastCommittedPoint: null,
+      startBinding: null, endBinding: null, startArrowhead: null, endArrowhead: 'arrow', elbowed: false, roundness: null })],
   appState: { viewBackgroundColor: '#ffffff', gridSize: null }, files: {},
 }
 const PAY = `export const meta = { title: 'Pay', viewport: 'laptop' }
@@ -382,7 +385,7 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
     expect(p.file).toBe(true)
     expect(p.red).toBeGreaterThan(200)
     // the stroke never joined the drawing
-    expect(JSON.parse(readFileSync(join(root, 'design/scenes/sketches/flow.excalidraw'), 'utf8')).elements.map((e: any) => e.id)).toEqual(['cart', 'pay', 'label-pay'])
+    expect(JSON.parse(readFileSync(join(root, 'design/scenes/sketches/flow.excalidraw'), 'utf8')).elements.map((e: any) => e.id)).toEqual(['cart', 'pay', 'label-pay', 'diag'])
   }, 90_000)
 
   it('a capture in a drawing opened in play: its Target pick and its strokes name the drawing\'s elements, the view is play', async (ctx) => {
@@ -536,6 +539,41 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
     expect((da.hits ?? []).map((h: any) => h.draw?.id)).not.toContain('pay')
     expect(da.scene.map((p: number[]) => p.slice(0, 2))).toEqual(scene.map((p) => p.slice(0, 2)))
   }, 60_000)
+
+  it('a crossed element keeps where the stroke met it: a code frame\'s probe says it, and a real stroke across a drawing\'s diagonal arrow records it on the arrow, not on its box (Codex r6)', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    // the DOM probe: along a line level with Pay, from 100 px left of it to 100 px right - it met the button at its left edge
+    const box = await ev(`(() => { const e = document.querySelector('.sh-node[data-node="n_pay"] iframe.sh-live').contentDocument.querySelector('#pay').getBoundingClientRect(); return { x: e.x, y: e.y, w: e.width, h: e.height } })()`)
+    const y = box.y + box.h / 2, len = box.w + 200
+    const dom = await askPath('.sh-node[data-node="n_pay"] iframe.sh-live', { points: [[box.x - 100, y, 0], [box.x + box.w + 100, y, 1000]] })
+    const btn = (dom?.hits ?? []).find((h: any) => h.bundle?.el?.semantics?.tag === 'button')
+    expect(btn?.rel, JSON.stringify(dom)).toBe('crossed')
+    expect(Math.abs(box.x - 100 + btn.along * len - box.x)).toBeLessThanOrEqual(15)
+    // a real stroke on the drawing, right to left along y 555 (it points at nothing): it meets the arrow at (710, 555)
+    await ev(`window.__mvJamCanvas.fitNode('n_flow'), 1`)
+    await sleep(200)
+    await until(`!window.__mvJamCanvas.cameraBusy()`, 8_000)
+    await ev(`(() => { window.__mvStore.getState().select('n_flow'); return 1 })()`)
+    await until(`(() => { try { return document.querySelector('.sh-node[data-node="n_flow"] iframe').contentWindow.__mvAnchorProvider?.ready() } catch { return false } })()`, 30_000)
+    await sleep(300)
+    await focusShell()
+    await startCapture()
+    const id = await ev(`window.__mvJamCapture.getState().current`)
+    await laserOn(true)
+    const sel = '.sh-node[data-node="n_flow"] iframe'
+    const a = await inDrawing(sel, 800, 555), z = await inDrawing(sel, 450, 555)
+    await line(a.x, a.y, z.x, z.y)
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps.some((x) => x.event === 'laser' && x.over.some((o) => o.draw?.id === 'diag'))`, 5000)
+    await laserOn(false)
+    await ev(`window.__mvJamCapture.getState().end(), 1`)
+    const r = await sealedRecord(id)
+    const o = strokes(r)[0].over.find((x: any) => x.draw?.id === 'diag')
+    expect(o, JSON.stringify(strokes(r)[0].over)).toMatchObject({ rel: 'crossed', frame: 'sketches/flow' })
+    // on the arrow, in the drawing's scene units (its box it entered at x 760)
+    expect(Math.abs(o.pos.x - 710)).toBeLessThan(16); expect(Math.abs(o.pos.y - 555)).toBeLessThan(6)
+    // and its picture was taken with it
+    expect(pictureSteps(r).find((x: any) => x.id === strokes(r)[0].picture)).toMatchObject({ frame: 'sketches/flow', why: 'stroke', source: 'drawing-export' })
+  }, 90_000)
 
   it('a stroke keeps where it was at each pointer event: the frame scrolled halfway through moves none of its points (code review r2 #5)', async (ctx) => {
     if (!b) return ctx.skip('no Chrome')

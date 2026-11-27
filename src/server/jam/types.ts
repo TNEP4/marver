@@ -99,8 +99,9 @@ export type LaserRel = import('../../shared/laser-path.ts').LaserRel
  *  stroke entered it. */
 export interface LaserFrame { frame: string; runs?: LaserPoint[][]; scene?: LaserPoint[][]; box?: Box }
 /** What a stroke went over, ranked (`mark` is the number drawn on its picture): a DOM element (`bundle`, through
- *  safeBundle) or a drawing's element (`draw`), how it stands to it, the share it covered, the time spent on it. */
-export interface LaserOver { mark: number; frame?: string; rel: LaserRel; cover: number; ms: number; bundle?: Bundle; draw?: DrawRef }
+ *  safeBundle) or a drawing's element (`draw`), how it stands to it, the share it covered, the time spent on it; a
+ *  crossed one's `pos` is where the stroke met it, in its frame's runs' space (document px, a drawing's scene). */
+export interface LaserOver { mark: number; frame?: string; rel: LaserRel; cover: number; ms: number; bundle?: Bundle; draw?: DrawRef; pos?: { x: number; y: number } }
 /** Where the pointer held still 250 ms or more: frame document px (scene on a drawing) with its frame, else world px. */
 export interface LaserDwell { x: number; y: number; ms: number; frame?: string }
 /** The six computed properties a stroke's top element carries (spec 40 5b: "bigger" or "more air" starts from numbers). */
