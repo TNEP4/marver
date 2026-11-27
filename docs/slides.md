@@ -58,8 +58,11 @@ which marver never overwrites.
 Press `p` on a board whose publish row says slides and you get slides mode:
 the stage scaled to the window, the standard prototype toolbars (with
 `chrome: full`, the default), arrows / Space / click to advance, `d` cycles
-the theme, and two views of the stage: Slide (fit to the window, room for
-the chrome) and Fill window (edge to edge). `h` hides the chrome; in the Mac app (1.2) it hides the tab
+the theme, `l` turns on the laser (a red pointer for the people watching:
+a stroke never advances the slide, a click with the laser off still does;
+hold `l` while you drag to draw without toggling), and two views of the
+stage: Slide (fit to the window, room for the chrome) and Fill window (edge
+to edge). `h` hides the chrome; in the Mac app (1.2) it hides the tab
 strip too and the stage grows into the window ([Hide UI in play](app.md#hide-ui-in-play)). Publish it with:
 
 ```json
@@ -69,11 +72,12 @@ strip too and the stage grows into the window ([Hide UI in play](app.md#hide-ui-
 
 - `transition`: `fade` (default) or `none`.
 - `chrome`: `full` (default - the standard prototype chrome: the top-right
-  toolbar with comment, Target, theme, and devices, plus the bottom-left
+  toolbar with comment, Target, the laser, theme, and devices, plus the bottom-left
   walker; a locked deck-only share also carries the brand pill),
   `minimal` (a slim progress strip, comments, the canvas door when the
   board is not locked, and a pending-update control), or `none` (bare
-  stage).
+  stage). With `minimal` or `none` there is no laser button, and `l`
+  still works - on a published deck too: it needs no source.
 - Add `"lock": true` to freeze visitors in the deck - no way out to the
   canvas. When every published board is locked to present, focus, or
   slides, the canvas shell is left out of the bundle entirely.

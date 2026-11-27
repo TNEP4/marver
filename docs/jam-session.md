@@ -204,15 +204,27 @@ A bad value says so at boot and takes the default; nothing here turns Jam off.
 | Where | Keys |
 |---|---|
 | Anywhere on the canvas | `S` capture · `J` session · `Q` the lane · `V` next to review |
-| A capture recording | `E` stop and queue · `⇧E` stop to review · `N` note · `I` picture · `T` Target · `⌥T` inspect · `Esc` drop |
+| A capture recording | `E` stop and queue · `⇧E` stop to review · `N` note · `I` picture · `T` Target · `⌥T` inspect · `L` the laser · `Esc` drop |
 | A read-back | `⏎` add to queue · `K` keep · `R` resume · `Esc` drop |
 | A review | `⏎` looks good · `⇧⏎` more work · `→` later · `←` back · `B` both/before/after · `⌥←` `⌥→` frames · `Esc` leave |
 | The lane (`Q`) | `←` `→` move · `⏎` open (or open/fold the Done tile) · `⌘⏎` do next · `K` keep · `⌫` drop · `Esc` leave |
 | The Target on | `T` Target · `⌥T` inspect · `Esc` off (before it closes or drops anything) |
+| The laser on | `L` off (or, held, the end of the hold) · `Esc` off, after an open comment card or draft |
 
 The keys work inside frames too, in interactive mode and in play. Inside a drawing being edited, its
-letters stay Excalidraw's tools (`V` select, `Q` lock, `S` stroke, `T` text...): there the Jam letters
-wait until you leave the drawing (`Esc`), and only `T` turns a Target that is on off.
+letters stay Excalidraw's tools (`V` select, `Q` lock, `S` stroke, `T` text, `L` line...): there the Jam letters
+wait until you leave the drawing (`Esc`), only `T` turns a Target that is on off and `L` a laser that is on, and `K`
+turns the laser on.
+
+## The laser (`L`)
+
+`L` is a red pointer for showing something - the laser of Excalidraw, exactly: a 4 px red trail that draws while
+the button is down and is gone about a second after the pointer stops. It works over every kind of frame and the
+empty canvas, in play, in a deck's presentation and on a published canvas. A tap of `L` turns it on (and `L` or `Esc`
+off); holding `L` while you drag draws without toggling - let go and it is off again, and the Target or comment mode
+it replaced comes back. The Target, comment mode and the laser are one at a time. While it is on, frames do not see
+the pointer: a stroke never clicks a button, selects a frame or advances a slide, the wheel still pans and Space
+still drags the canvas. Outside a capture a stroke records nothing; `I` still pictures the frame you are over.
 
 ## Where things are kept
 
