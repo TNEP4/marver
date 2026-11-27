@@ -42,6 +42,9 @@ export const canvasHost: LayerHost = {
   zoom: () => canvasCtl.transform()?.s ?? 1,
   instanceAt: canvasInstanceAt,
   over: (key) => pointerOver(key),
+  // the canvas's comment controls - pins, the column's stack, an open card or a draft's composer - live in the world,
+  // under the layer: they keep the pointer with the laser on (play's sit above its layer already)
+  through: '.cm-pin, .cm-stack, .cm-card',
 }
 
 /** Play's stage ('stage') or a drawing in play ('draw-play'): one iframe, the layer's own px. */
@@ -62,7 +65,15 @@ export function frameHost(surface: Exclude<LaserSurface, 'canvas'>, iframe: () =
       if (!f || !w) return
       e.preventDefault()
       try {
-        if (surface === 'play') { w.scrollBy(e.deltaX, e.deltaY); return }
+        if (surface === 'play') {
+          // the wheel the frame would have had: the scrollable element under the pointer first (a panel, a list), then
+          // its ancestors, then the page - never the page alone (it left every nested scroller dead with the laser on)
+          const r = f.getBoundingClientRect()
+          const k = f.offsetWidth > 0 ? r.width / f.offsetWidth : 1
+          const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? w.innerHeight : 1
+          wheelScroll(w, (e.clientX - r.left) / k, (e.clientY - r.top) / k, e.deltaX * unit, e.deltaY * unit)
+          return
+        }
         // a drawing pans (and with ⌘/Ctrl zooms) on its own wheel: the same wheel, given to its canvas
         const r = f.getBoundingClientRect()
         const target = w.document.querySelector('.excalidraw__canvas.interactive') ?? w.document.querySelector('.excalidraw')
@@ -71,4 +82,29 @@ export function frameHost(surface: Exclude<LaserSurface, 'canvas'>, iframe: () =
       } catch { /* gone */ }
     },
   }
+}
+
+const SCROLLS = /^(auto|scroll|overlay)$/
+/** A wheel's delta given to a document at a point (its own CSS px), as the browser chains one: the innermost scrollable
+ *  element under the point takes what it can, each ancestor the rest, then the page. Instant, so what each one took is
+ *  known at once (a `scroll-behavior: smooth` page would otherwise pass the whole delta on). */
+export function wheelScroll(w: Window & typeof globalThis, x: number, y: number, dx: number, dy: number): void {
+  const doc = w.document
+  const page = doc.scrollingElement ?? doc.documentElement
+  let el: Element | null = doc.elementFromPoint(x, y)
+  while (el && el !== page && el !== doc.body && el !== doc.documentElement && (dx || dy)) {
+    const st = w.getComputedStyle(el)
+    const sx = dx && SCROLLS.test(st.overflowX) && el.scrollWidth > el.clientWidth
+    const sy = dy && SCROLLS.test(st.overflowY) && el.scrollHeight > el.clientHeight
+    if (sx || sy) {
+      const l = el.scrollLeft, t = el.scrollTop
+      el.scrollBy({ left: sx ? dx : 0, top: sy ? dy : 0, behavior: 'instant' as ScrollBehavior })
+      if (sx) dx -= el.scrollLeft - l
+      if (sy) dy -= el.scrollTop - t
+      if (Math.abs(dx) < 0.5) dx = 0
+      if (Math.abs(dy) < 0.5) dy = 0
+    }
+    el = el.parentElement ?? ((el.getRootNode() as ShadowRoot).host ?? null)
+  }
+  if (dx || dy) w.scrollBy({ left: dx, top: dy, behavior: 'instant' as ScrollBehavior })
 }

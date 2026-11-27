@@ -6,9 +6,12 @@
  *   - **Canvas:** the last child of `.sh-canvas`, under every chrome surface (z 1 - the sidebar, toolbar, lane, menus
  *     and toasts sit at 9 and up). A wheel over it reaches the canvas's own wheel handler (it is inside `.sh-canvas`),
  *     so pan and zoom keep working; holding Space pans (`body.sh-space`: the layer stops taking the pointer, as nodes
- *     do). The trail is kept in world coordinates.
+ *     do - a frame with the keyboard forwards Space while the laser is on, jam-keys.ts). The trail is kept in world
+ *     coordinates. The canvas's comment controls (pins, the stack, an open card, a draft's composer) live in the
+ *     transformed world, under the layer: the layer lets the pointer go while it is over one (`host.through`).
  *   - **Play:** a child of `.sh-play-stage`, under play's comments, so a live picture of the stage stays eligible
- *     (live-picture.ts admits what is inside the stage). A wheel scrolls the frame on stage.
+ *     (live-picture.ts admits what is inside the stage). A wheel scrolls what is under the pointer on stage (a panel,
+ *     then its ancestors, then the page).
  *   - **A drawing opened in play:** over its iframe, under its bars and comments.
  *
  * While the laser is on, a pointerdown on the layer starts a stroke (`preventDefault`, no propagation); the stroke's
@@ -21,7 +24,7 @@
  */
 import { Trails, type TrailView } from './laser-trail.ts'
 import { captureNow, emitStart, emitStroke, setFinisher, type LaserStroke, type LaserSurface, type StrokeFrame, type StrokePoint } from './laser-strokes.ts'
-import { laserCancelHold, laserOn, laserStroked } from './laser.ts'
+import { laserCancelHold, laserOn, laserStroked, useLaser } from './laser.ts'
 
 /** A frame instance under a point: the capture's instance key, the frame it shows, its iframe. */
 export interface LaserInstance { key: string; frame: string; iframe: HTMLIFrameElement }
@@ -40,6 +43,9 @@ export interface LayerHost {
   over?(key: string | null): void
   /** a wheel over the layer (play: the frame on stage scrolls); the canvas's own handler needs none */
   wheel?(e: WheelEvent): void
+  /** controls under the layer that keep the pointer while the laser is on (a selector): the canvas's comment pins,
+   *  cards and composers live in the transformed world (`.sh-content`'s stacking context), which the layer sits above */
+  through?: string
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -116,8 +122,49 @@ export function mountLaserLayer(parent: HTMLElement, host: LayerHost): () => voi
     if (k !== overKey || k) { overKey = k; host.over(k) }
   }
 
+  // the controls that keep the pointer (host.through): while the pointer is over one the layer lets it go
+  // (`.through`: pointer-events none) and takes it back once the pointer leaves it - a hit test from the shell's
+  // document at each move and over (an iframe takes the pointer from the shell: entering it is an over on its element)
+  let thru: Element | null = null
+  const controlAt = (cx: number, cy: number): Element | null => {
+    if (!host.through) return null
+    for (const el of document.elementsFromPoint(cx, cy)) {
+      if (el === layer || layer.contains(el)) continue
+      return el.closest(host.through)
+    }
+    return null
+  }
+  const setThrough = (c: Element | null) => {
+    if (c === thru) return
+    thru = c
+    layer.classList.toggle('through', !!c)
+  }
+  const recheck = (e: PointerEvent) => {
+    if (!host.through) return
+    if (!laserOn() || live) { setThrough(null); return }
+    setThrough(controlAt(e.clientX, e.clientY))
+  }
+  // the pointer leaving the control for no element of the shell's (a frame's iframe takes it, or it left the window):
+  // the layer takes it back - no move in the shell's document would say so
+  const left = (e: PointerEvent) => {
+    if (!thru || !(e.target instanceof Node) || !thru.contains(e.target)) return
+    const to = e.relatedTarget
+    if (!(to instanceof Node) || !thru.contains(to)) setThrough(null)
+  }
+  // turned on or off, the layer takes the pointer again: the next move says if it is over a control
+  const unsub = host.through ? useLaser.subscribe(() => setThrough(null)) : () => {}
+  if (host.through) {
+    addEventListener('pointermove', recheck, true)
+    addEventListener('pointerover', recheck, true)
+    addEventListener('pointerout', left, true)
+  }
+
   const down = (e: PointerEvent) => {
     if (!laserOn()) return
+    // a press over a control (a touch, with no move first): the layer lets go - the control has the next press, and
+    // this one draws nothing
+    const c = live ? null : controlAt(e.clientX, e.clientY)
+    if (c) { setThrough(c); e.preventDefault(); e.stopPropagation(); eatClick(); return }
     e.preventDefault()
     e.stopPropagation()
     if (e.button !== 0 || live) return
@@ -165,6 +212,8 @@ export function mountLaserLayer(parent: HTMLElement, host: LayerHost): () => voi
   return () => {
     finish(true)
     trails.clear()
+    unsub()
+    if (host.through) { removeEventListener('pointermove', recheck, true); removeEventListener('pointerover', recheck, true); removeEventListener('pointerout', left, true) }
     layer.remove()
   }
 }

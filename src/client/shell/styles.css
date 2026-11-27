@@ -2261,3 +2261,6 @@ textarea.jm-field:focus { border-color: transparent; box-shadow: 0 0 0 1px var(-
 body.sh-laser-pen .sh-laser-layer { pointer-events: auto; cursor: var(--sh-laser-cursor, crosshair) }
 body.sh-laser-pen .sh-app.dark .sh-laser-layer, body.sh-laser-pen .sh-play:not(.dk-playhost) .sh-laser-layer { cursor: var(--sh-laser-cursor-dark, crosshair) }
 body.sh-laser-pen.sh-space .sh-laser-layer { pointer-events: none }
+/* over a comment control of the canvas (a pin, a card, a composer: under the layer, in the world) the layer lets the
+   pointer go - laser-layer.ts sets it while the pointer is over one */
+body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
