@@ -44,6 +44,9 @@ export default () => <main style={{ padding: 120, minHeight: '100vh', boxSizing:
 const CART = `export const meta = { title: 'Cart', viewport: 'laptop' }
 export default () => <main style={{ padding: 120, minHeight: '100vh', boxSizing: 'border-box' }}><p id="total" style={{ fontSize: 30 }}>Total $153.60</p></main>
 `
+const LONG = `export const meta = { title: 'Long', viewport: 'laptop' }
+export default () => <main style={{ padding: 120, height: 3000, boxSizing: 'border-box' }}><p id="top" style={{ fontSize: 30 }}>A long page</p></main>
+`
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 describe('the laser in Live Jam (spec 40), in a real browser', () => {
@@ -53,11 +56,13 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
       'design/config.ts': "export default { jam: { agent: 'claude', concurrency: 1 } }\n",
       'design/scenes/app/pay.tsx': PAY,
       'design/scenes/app/cart.tsx': CART,
+      'design/scenes/app/long.tsx': LONG,
       'design/scenes/sketches/flow.excalidraw': JSON.stringify(DRAWING),
       'design/boards/main.json': JSON.stringify({ version: 1, name: 'main', order: 0, auto: false, nodes: [
         { key: 'n_pay', frame: 'app/pay', x: 0, y: 0, w: 1280, h: 800 },
         { key: 'n_cart', frame: 'app/cart', x: 1320, y: 0, w: 1280, h: 800 },
         { key: 'n_flow', frame: 'sketches/flow', x: 0, y: 1000, w: 960, h: 640 },
+        { key: 'n_long', frame: 'app/long', x: 2640, y: 1000, w: 1280, h: 800 },
       ] }),
     })
     bin = mkdtempSync(join(tmpdir(), 'mv-jam-laser-bin-'))
@@ -138,7 +143,7 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
   it('a circle over a code frame\'s button: a laser step whose over[0] is the button and its source line; a pick keeps its point and box; an empty-canvas Target click is a place; a comment written meanwhile is a step', async (ctx) => {
     if (!b) return ctx.skip('no Chrome')
     await b.go(s, `${dev!.origin}/#/b/main`)
-    await until(`window.__mvStore?.getState().nodes.length === 3 && window.__mvStore.getState().nodes.every((n) => n.status === 'ready') && !!window.__mvLaser && !!window.__mvJamCapture && !!window.__mvComments`, 60_000)
+    await until(`window.__mvStore?.getState().nodes.length === 4 && window.__mvStore.getState().nodes.every((n) => n.status === 'ready') && !!window.__mvLaser && !!window.__mvJamCapture && !!window.__mvComments`, 60_000)
     await until(`!!window.__mvJamCanvas && !window.__mvJamCanvas.cameraBusy()`, 8_000)
     await ev(`window.__mvJamCanvas.fitNodes(['n_pay', 'n_cart']), 1`)
     await sleep(200)
@@ -437,5 +442,177 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
     expect(r.id).toBe(id)
     expect(await ev(`window.__mvJamCapture.getState().current`)).toBe(null)
     expect(await ev(`document.querySelector('.sh-node[data-node="n_flow"] iframe').contentWindow.__mvDraw.engine.appState().activeTool.type`)).toBe('selection')
+  }, 90_000)
+
+  // (last: a second visit to play leaves the canvas camera where the drawing tests above cannot find their drawing)
+  it('in play: a path probe\'s reply handled after the stage moved on is not taken - the stroke says what it went over is not known (code review r2 #9)', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await ev(`(() => { window.__mvStore.getState().select('n_pay'); return 1 })()`)
+    await focusShell()
+    await key('p')
+    await until(`window.__mvStore.getState().play?.at === 'app/pay' && window.__mvStore.getState().stageShown?.at === 'app/pay' && !!document.querySelector('.sh-play-stage iframe')?.contentDocument?.querySelector('#pay')`, 30_000)
+    await sleep(400)
+    await startCapture()
+    const id = await ev(`window.__mvJamCapture.getState().current`)
+    await until(`!!window.__mvJamInstances.get('stage')?.captureDoc`, 5000)
+    // the stage's showing moves on as its reply reaches the shell - a navigation between the stage posting it and the
+    // shell handling it (the reply itself still echoes the showing it was asked about)
+    // (the stage posts through the shell's postMessage: a wrapper made in the stage's own realm keeps the message's source
+    // the stage, and moves its showing on right after the reply is posted - before the shell handles it)
+    await ev(`(() => {
+      const w = document.querySelector('.sh-play-stage iframe').contentWindow; const orig = window.postMessage
+      window.__r2moved = 0
+      window.postMessage = new w.Function('orig', 'shell', 'stage', 'return function (m, o) { const r = orig.call(shell, m, o); if (m && m.type === "sh:probe-path-reply" && !shell.__r2moved) { shell.__r2moved = 1; stage.__mvStage.seq += 1; shell.postMessage = orig } return r }')(orig, window, w)
+      return 1
+    })()`)
+    await laserOn(true)
+    const btn = await ev(`(() => {
+      const f = document.querySelector('.sh-play-stage iframe'); const r = f.getBoundingClientRect(); const k = r.width / f.offsetWidth
+      const e = f.contentDocument.querySelector('#pay').getBoundingClientRect()
+      return { x: r.x + (e.x + e.width / 2) * k, y: r.y + (e.y + e.height / 2) * k, rx: (e.width / 2) * k, ry: (e.height / 2) * k }
+    })()`)
+    await loop(btn.x, btn.y, btn.rx * 1.5, btn.ry * 2.2)
+    await laserOn(false)
+    await until(`window.__r2moved === 1`, 5000)
+    await ev(`window.__mvJamCapture.getState().end(), 1`)
+    const r = await sealedRecord(id)
+    await key('Escape')
+    await until(`!window.__mvStore.getState().play`, 8000).catch(async () => { await focusShell(); await key('Escape'); await until(`!window.__mvStore.getState().play`, 5000) })
+    const [st] = strokes(r)
+    expect(st.over).toEqual([])
+    expect(r.timeline.some((x: any) => x.event === 'missing' && /stroke 1 on app\/pay: the screen changed/.test(x.what))).toBe(true)
+  }, 90_000)
+
+  /** a node fitted to the screen and on it - fitted again while a camera move left over from leaving play overrides it */
+  const showNode = async (key: string) => {
+    const t = Date.now()
+    while (Date.now() - t < 15_000) {
+      await ev(`window.__mvJamCanvas.fitNode(${JSON.stringify(key)}), 1`)
+      await sleep(300)
+      await until(`!window.__mvJamCanvas.cameraBusy()`, 8_000)
+      const on = await ev(`(() => { const r = document.querySelector('.sh-node[data-node="${key}"] iframe')?.getBoundingClientRect(); return !!r && r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight })()`)
+      if (on) return
+    }
+    throw new Error(`${key} never came on screen`)
+  }
+  /** a path probe asked of a frame straight (as the shell asks it), its reply heard in the shell */
+  const askPath = (sel: string, msg: Record<string, unknown>) => ev(`new Promise((res) => {
+    const f = document.querySelector(${JSON.stringify(sel)}); const rid = 'pp-test-' + Math.random().toString(36).slice(2)
+    const on = (e) => { if (e.data?.type === 'sh:probe-path-reply' && e.data.requestId === rid) { removeEventListener('message', on); res(e.data) } }
+    addEventListener('message', on)
+    f.contentWindow.postMessage({ type: 'sh:probe-path', id: 'cap-test', requestId: rid, key: 'k', doc: 'd', seq: 1, ...${JSON.stringify(msg)} }, location.origin)
+    setTimeout(() => res(null), 3000)
+  })`)
+
+  it('a path probe reads each run on its own - nothing is crossed in the time a stroke spent outside the frame - on a code frame and on a drawing (code review r2 #4)', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    // two visits either side of the Pay button, level with it: joined, the gap between them runs over it
+    const box = await ev(`(() => { const e = document.querySelector('.sh-node[data-node="n_pay"] iframe.sh-live').contentDocument.querySelector('#pay').getBoundingClientRect(); return { x: e.x, y: e.y, w: e.width, h: e.height } })()`)
+    const y = box.y + box.h / 2
+    const pts = [[box.x - 100, y, 0], [box.x - 40, y, 100], [box.x + box.w + 40, y, 900], [box.x + box.w + 100, y, 1000]]
+    const tagsOf = (r: any) => (r?.hits ?? []).map((h: any) => h.bundle?.el?.semantics?.tag)
+    const joined = await askPath('.sh-node[data-node="n_pay"] iframe.sh-live', { points: pts })
+    expect(tagsOf(joined)).toContain('button')
+    const apart = await askPath('.sh-node[data-node="n_pay"] iframe.sh-live', { points: pts, lens: [2, 2] })
+    expect(apart).not.toBeNull()
+    expect(tagsOf(apart)).not.toContain('button')
+    // a drawing, in its scene units (as the shell keeps them): either side of `pay` (520..700 x 200..290)
+    await until(`(() => { try { return document.querySelector('.sh-node[data-node="n_flow"] iframe').contentWindow.__mvAnchorProvider?.ready() } catch { return false } })()`, 30_000)
+    const scene = [[440, 245, 0], [480, 245, 100], [740, 245, 900], [780, 245, 1000]]
+    const dj = await askPath('.sh-node[data-node="n_flow"] iframe', { points: scene, space: 'scene' })
+    expect((dj?.hits ?? []).map((h: any) => h.draw?.id)).toContain('pay')
+    const da = await askPath('.sh-node[data-node="n_flow"] iframe', { points: scene, space: 'scene', lens: [2, 2] })
+    expect(da).not.toBeNull()
+    expect((da.hits ?? []).map((h: any) => h.draw?.id)).not.toContain('pay')
+    expect(da.scene.map((p: number[]) => p.slice(0, 2))).toEqual(scene.map((p) => p.slice(0, 2)))
+  }, 60_000)
+
+  it('a stroke keeps where it was at each pointer event: the frame scrolled halfway through moves none of its points (code review r2 #5)', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await showNode('n_long')
+    await ev(`(() => { window.__mvStore.getState().select('n_long'); return 1 })()`)
+    await until(`!!document.querySelector('.sh-node[data-node="n_long"] iframe.sh-live')?.contentDocument?.querySelector('#top')`, 30_000)
+    await sleep(300)
+    await focusShell()
+    await startCapture()
+    const id = await ev(`window.__mvJamCapture.getState().current`)
+    await until(`!!window.__mvJamInstances.get('n_long')?.captureDoc`, 5000)
+    await laserOn(true)
+    const fr = await ev(`(() => { const f = document.querySelector('.sh-node[data-node="n_long"] iframe.sh-live'); const r = f.getBoundingClientRect(); return { x: r.x, y: r.y, k: r.width / f.offsetWidth } })()`)
+    const at = (vx: number, vy: number) => [fr.x + vx * fr.k, fr.y + vy * fr.k] as const
+    // down the frame at x 300 from y 200 to 400 (frame px), then the frame scrolls 500, then on to x 600
+    const [x0, y0] = at(300, 200)
+    await mouse('mouseMoved', x0, y0, { buttons: 0, button: 'none' })
+    await mouse('mousePressed', x0, y0)
+    for (let i = 1; i <= 10; i++) { const [x, yy] = at(300, 200 + i * 20); await mouse('mouseMoved', x, yy, { buttons: 1, button: 'left' }); await sleep(14) }
+    await ev(`document.querySelector('.sh-node[data-node="n_long"] iframe.sh-live').contentWindow.scrollTo(0, 500), 1`)
+    await sleep(60)
+    for (let i = 1; i <= 10; i++) { const [x, yy] = at(300 + i * 30, 400); await mouse('mouseMoved', x, yy, { buttons: 1, button: 'left' }); await sleep(14) }
+    const [x1, y1] = at(600, 400)
+    await mouse('mouseReleased', x1, y1)
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps.some((x) => x.event === 'laser')`, 5000)
+    await laserOn(false)
+    await ev(`window.__mvJamCapture.getState().end(), 1`)
+    const r = await sealedRecord(id)
+    const [st] = strokes(r)
+    const run = st.frames.find((f: any) => f.frame === 'app/long').runs.flat()
+    // its first point where it was drawn (scroll 0), its last 500 px further down the document (scrolled by then)
+    expect(Math.abs(run[0][0] - 300)).toBeLessThan(3)
+    expect(Math.abs(run[0][1] - 200)).toBeLessThan(3)
+    expect(Math.abs(run.at(-1)[0] - 600)).toBeLessThan(3)
+    expect(Math.abs(run.at(-1)[1] - 900)).toBeLessThan(3)
+    await ev(`document.querySelector('.sh-node[data-node="n_long"] iframe.sh-live').contentWindow.scrollTo(0, 0), 1`)
+  }, 60_000)
+
+  it('a resumed capture sealed as the page goes, past the 60 kB a going page can send: its inherited strokes go whole, only the new ones lose their paths, and it lands as the continuation (code review r2 #1)', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await showNode('n_pay')
+    await ev(`(() => { window.__mvStore.getState().select('n_pay'); return 1 })()`)
+    await focusShell()
+    await startCapture()
+    const a = await ev(`window.__mvJamCapture.getState().current`)
+    await laserOn(true)
+    const btn = await inFrame('n_pay', '#pay')
+    await loop(btn.x, btn.y, btn.rx * 1.5, btn.ry * 2.2)
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(a)}].steps.some((x) => x.event === 'laser' && x.over.length)`, 5000)
+    await laserOn(false)
+    await ev(`window.__mvJamCapture.getState().end(true), 1`)
+    await until(`(window.__mvJamQueue.getState().cards ?? []).some((c) => c.id === ${JSON.stringify(a)} && c.state === 'draft')`, 30_000)
+    await ev(`(window.__mvJamUi.getState().close(), 1)`)
+    // Resume, one stroke more - then strokes with long paths (8 frames of 4 runs each), to pass the 60 kB
+    await ev(`(window.__mvJamCapture.getState().resume(${JSON.stringify(a)}), 1)`)
+    await until(`!!window.__mvJamCapture.getState().current && window.__mvJamCapture.getState().current !== ${JSON.stringify(a)}`, 10_000)
+    const bId = await ev(`window.__mvJamCapture.getState().current`)
+    await showNode('n_pay')
+    const btn2 = await inFrame('n_pay', '#pay')
+    await laserOn(true)
+    await loop(btn2.x, btn2.y, btn2.rx * 1.5, btn2.ry * 2.2)
+    await until(`(() => { const c = window.__mvJamCapture.getState().caps[${JSON.stringify(bId)}]; return c.steps.some((x) => x.event === 'laser' && x.at > c.resumes.at) && c.probes === 0 })()`, 5000)
+    await laserOn(false)
+    const sizes = await ev(`(() => {
+      const c = window.__mvJamCapture.getState().caps[${JSON.stringify(bId)}]
+      const st = c.steps.find((x) => x.event === 'laser' && x.at > c.resumes.at)
+      const run = Array.from({ length: 32 }, (_, i) => [100 + i * 7.3, 200 + i * 3.1, i * 20])
+      for (let i = 0; i < 5; i++) c.steps.push({ ...st, n: 50 + i, at: st.at + 1 + i, over: [], frames: Array.from({ length: 8 }, () => ({ frame: 'app/pay', runs: [run, run, run, run] })) })
+      return { inherited: JSON.stringify(c.steps.filter((x) => x.at < c.resumes.at)).length, all: JSON.stringify(c.steps).length }
+    })()`)
+    expect(sizes.all).toBeGreaterThan(70_000)
+    expect(sizes.inherited).toBeLessThan(40_000)
+    // the page goes (the back-forward cache: it stays to hear the answer)
+    await ev(`window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })), 1`)
+    await until(`(window.__mvJamQueue.getState().cards ?? []).some((c) => c.id === ${JSON.stringify(bId)} && c.state === 'draft')`, 30_000)
+    const r = await sealedRecord(bId)
+    expect(r.context.resumes.id).toBe(a)
+    const old = strokes(r).filter((x: any) => x.at < r.context.resumes.at)
+    const added = strokes(r).filter((x: any) => x.at > r.context.resumes.at)
+    expect(old).toHaveLength(1)
+    expect(old[0].frames[0].runs.length).toBeGreaterThan(0)
+    expect(old[0].world.length).toBeGreaterThan(0)
+    expect(added.length).toBe(6)
+    for (const x of added) { expect(x.frames.every((f: any) => !f.runs)).toBe(true); expect(x.world).toBeUndefined() }
+    // the draft it resumed made way for it; nothing is left to send
+    await until(`!(window.__mvJamQueue.getState().cards ?? []).some((c) => c.id === ${JSON.stringify(a)} && c.state === 'draft') && !window.__mvJamCapture.getState().unsent.length`, 15_000)
+    await ev(`window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })), 1`)
+    await ev(`(() => { const q = window.__mvJamQueue.getState(); const c = (q.cards ?? []).find((x) => x.id === ${JSON.stringify(bId)}); return c ? q.act(c, 'drop') : 1 })()`)
   }, 90_000)
 })

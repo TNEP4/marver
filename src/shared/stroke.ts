@@ -19,14 +19,34 @@ export interface StrokeMark { n: number; rect: StrokeBox }
  *  arrowhead); absent, the runs are one stroke. */
 export interface StrokeOverlay { runs: [number, number][][]; marks: StrokeMark[]; crop?: StrokeBox; starts?: number[] }
 
-/** What one overlay may hold: an end picture carries every stroke on its frame (a capture keeps 200 strokes at most,
- *  4 runs each), so the bounds are generous - and the points are thinned to fit, never refused for their number. */
-export const STROKE_MAX = { runs: 256, points: 64, total: 8192, marks: 64, coord: 100_000 } as const
+/** What one overlay may hold: 256 runs, 64 marks, numbers 1-999 (a stroke's own picture numbers what it went over 1-4;
+ *  an end picture numbers each stroke by its `n` - a capture keeps 200, and a resumed one goes on counting) - and the
+ *  points are thinned to fit, never refused for their number. */
+export const STROKE_MAX = { runs: 256, points: 64, total: 8192, marks: 64, label: 999, coord: 100_000 } as const
+/** An end picture's strokes (code review r2 #7): a capture keeps up to 200 strokes, more than one overlay holds, so the
+ *  rule is said once here - an end picture draws the 64 NEWEST strokes on its frame, each with its first 4 runs (a
+ *  stroke's step keeps 4 runs a frame at most: jam-laser.ts), numbered by their own `n`; the older ones are left off,
+ *  and the capture says so in a missing step. 64 x 4 = STROKE_MAX.runs, 64 = STROKE_MAX.marks. */
+export const END_STROKES = { strokes: 64, runs: 4 } as const
 /** The smallest crop, either way (or the whole frame when it is smaller). */
 export const MIN_CROP = 480
 /** The laser's look (laser-trail.ts: Excalidraw's red, 4 px wide). */
 export const STROKE_RED = 'red'
 export const STROKE_WIDTH = 4
+
+/** An end picture's stroke (END_STROKES): of the strokes noted on `frame` (in the order they were drawn), the 64 newest,
+ *  each with its first 4 runs, each its own stroke (`starts`: a start dot and an arrowhead) and numbered at its start by
+ *  its `n` (a point mark); `left`: how many older strokes on the frame it leaves off. */
+export function endStrokeOf(noted: readonly { frame: string; n?: number; runs: [number, number][][] }[], frame: string): { runs: [number, number][][]; starts: number[]; marks: StrokeMark[]; left: number } | undefined {
+  const all = noted.filter((x) => x.frame === frame && x.runs.length && x.runs[0].length)
+  if (!all.length) return undefined
+  const ss = all.slice(-END_STROKES.strokes).map((x) => ({ ...x, runs: x.runs.slice(0, END_STROKES.runs) }))
+  const starts: number[] = []
+  let i = 0
+  for (const x of ss) { starts.push(i); i += x.runs.length }
+  return { runs: ss.flatMap((x) => x.runs), starts, left: all.length - ss.length,
+    marks: ss.flatMap((x) => (x.n !== undefined && Number.isInteger(x.n) && x.n >= 1 && x.n <= STROKE_MAX.label ? [{ n: x.n, rect: { x: x.runs[0][0][0], y: x.runs[0][0][1], w: 0, h: 0 } }] : [])) }
+}
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= STROKE_MAX.coord
 const boxOf = (v: unknown): StrokeBox | null => {
@@ -41,7 +61,7 @@ const thin = (pts: [number, number][], max: number): [number, number][] => {
   return Array.from({ length: max }, (_, i) => pts[Math.round(i * step)])
 }
 
-/** The overlay a page asked for, checked: runs of points (`[x, y]` or `[x, y, t]`, finite), marks numbered 1-99 on a
+/** The overlay a page asked for, checked: runs of points (`[x, y]` or `[x, y, t]`, finite), marks numbered 1-999 on a
  *  box, a crop with a size - or why not. Unknown fields are dropped; the time of a point is not drawn. */
 export function checkStroke(raw: unknown): StrokeOverlay | string {
   const o = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null
@@ -69,7 +89,7 @@ export function checkStroke(raw: unknown): StrokeOverlay | string {
   for (const m of marksRaw) {
     const mo = m && typeof m === 'object' ? m as Record<string, unknown> : null
     const rect = boxOf(mo?.rect)
-    if (!mo || !Number.isInteger(mo.n) || (mo.n as number) < 1 || (mo.n as number) > 99 || !rect) return 'each mark is { n (1-99), rect: { x, y, w, h } }'
+    if (!mo || !Number.isInteger(mo.n) || (mo.n as number) < 1 || (mo.n as number) > STROKE_MAX.label || !rect) return `each mark is { n (1-${STROKE_MAX.label}), rect: { x, y, w, h } }`
     marks.push({ n: mo.n as number, rect })
   }
   if (!runs.length && !marks.length) return 'a stroke has a run or a mark'
@@ -159,7 +179,9 @@ export function strokeSvg(s: { runs: [number, number][][]; marks: StrokeMark[]; 
   for (const m of s.marks) {
     const point = m.rect.w < 2 || m.rect.h < 2
     const cx = clamp(m.rect.x - (point ? 13 : 0), 11, W - 11), cy = clamp(m.rect.y - (point ? 13 : 0), 11, H - 11)
-    out.push(`<circle cx="${r1(cx)}" cy="${r1(cy)}" r="10" fill="${STROKE_RED}" stroke="#fff" stroke-width="1.5"/><text x="${r1(cx)}" y="${r1(cy)}" fill="#fff" font-family="-apple-system, system-ui, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" text-anchor="middle" dominant-baseline="central">${m.n}</text>`)
+    // a round label for one or two digits, a pill as wide as three (an end picture numbers strokes past 99)
+    const text = String(m.n), half = text.length > 2 ? (text.length * 7.4 + 8) / 2 : 10
+    out.push(`${half > 10 ? `<rect x="${r1(cx - half)}" y="${r1(cy - 10)}" width="${r1(half * 2)}" height="20" rx="10" fill="${STROKE_RED}" stroke="#fff" stroke-width="1.5"/>` : `<circle cx="${r1(cx)}" cy="${r1(cy)}" r="10" fill="${STROKE_RED}" stroke="#fff" stroke-width="1.5"/>`}<text x="${r1(cx)}" y="${r1(cy)}" fill="#fff" font-family="-apple-system, system-ui, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" text-anchor="middle" dominant-baseline="central">${m.n}</text>`)
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" data-mv-stroke="" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="position:absolute;left:0;top:0;width:${W}px;height:${H}px;margin:0;padding:0;border:0;pointer-events:none;z-index:2147483647;overflow:visible;display:block">${out.join('')}</svg>`
 }

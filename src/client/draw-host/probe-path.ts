@@ -19,6 +19,8 @@ export interface ProbeEngine {
   /** an element's unrotated box in drawing units, and its angle */
   geo(id: string): { type: string; x: number; y: number; w: number; h: number; angle: number; label: string } | null
   toScene(clientX: number, clientY: number): { x: number; y: number }
+  /** drawing units -> client px of the frame (a path asked about in scene units is placed through it) */
+  toView?(x: number, y: number): { x: number; y: number }
   elements(): readonly unknown[]
 }
 export type PathPoint = [number, number, number] | { x: number; y: number; t?: number }
@@ -101,14 +103,76 @@ function sample(pts: { x: number; y: number; t: number }[]): { x: number; y: num
   return out
 }
 
-/** What the path went over (client px of the drawing's frame), ranked - see the header. */
-export function probePath(eng: ProbeEngine, points: readonly PathPoint[]): ProbeResult {
-  const pts = normPoints(points)
-  const t0 = pts[0]?.t ?? 0
-  const scene = pts.map((p) => { const s = eng.toScene(p.x, p.y); return [round1(s.x), round1(s.y), Math.round(p.t - t0)] as [number, number, number] })
-  if (!pts.length) return { hits: [], closed: false, ms: 0, scene }
-  const ms = Math.round(pts[pts.length - 1].t - t0)
+/** A path's runs (`lens`: each run's length, in order - they must add up to the path's), else the path as one run. */
+export function splitRuns<T>(pts: readonly T[], lens?: readonly number[]): T[][] {
+  const ok = Array.isArray(lens) && lens.length > 0 && lens.every((n) => Number.isInteger(n) && n > 0) && lens.reduce((a, b) => a + b, 0) === pts.length
+  if (!ok) return pts.length ? [pts.slice()] : []
+  const out: T[][] = []
+  let i = 0
+  for (const n of lens!) { out.push(pts.slice(i, i + n)); i += n }
+  return out
+}
 
+/**
+ * What the path went over, ranked - see the header. Its points are client px of the drawing's frame, or (`scene`) the
+ * drawing's scene units as they were taken at each pointer event (code review r2 #5: placed through the camera as it is
+ * now, so a pan since changes nothing); `lens` splits it into its runs (code review r2 #4): each run is a visit of its
+ * own - read for its shape and sampled apart, never joined to the next across the time it spent outside the frame.
+ */
+export function probePath(eng: ProbeEngine, points: readonly PathPoint[], o: { scene?: boolean; lens?: readonly number[] } = {}): ProbeResult {
+  const given = normPoints(points)
+  // scene points: placed on the frame as the camera is now (no camera to ask - taken as they are)
+  const pts = o.scene && eng.toView ? given.map((p) => { const v = eng.toView!(p.x, p.y); return { x: v.x, y: v.y, t: p.t } }) : given
+  const t0 = pts[0]?.t ?? 0
+  const scene = o.scene ? given.map((p) => [round1(p.x), round1(p.y), Math.round(p.t - t0)] as [number, number, number])
+    : pts.map((p) => { const s = eng.toScene(p.x, p.y); return [round1(s.x), round1(s.y), Math.round(p.t - t0)] as [number, number, number] })
+  if (!pts.length) return { hits: [], closed: false, ms: 0, scene }
+  const runs = splitRuns(pts, o.lens && o.lens.reduce((a, b) => a + b, 0) === points.length && given.length === points.length ? o.lens : undefined)
+
+  // a client px in drawing units (the drawing's zoom), for the tolerances
+  const o0 = eng.toScene(0, 0), u = eng.toScene(1, 0)
+  const unit = Math.abs(u.x - o0.x) || 1
+  const ids = (eng.elements() as { id?: unknown; isDeleted?: unknown; containerId?: unknown; type?: unknown }[])
+    .filter((e) => e && typeof e.id === 'string' && !e.isDeleted && !(e.type === 'text' && e.containerId))
+    .map((e) => e.id as string)
+  const draw = (id: string, type: string, label: string) => ({ id, type, ...(label ? { label } : {}) })
+
+  type Acc = { id: string; type: string; label: string; ms: number; n: number }
+  const crossed = new Map<string, Acc>()
+  const shaped: ProbeHit[] = []
+  let total = 0, closedAny = false, ms = 0
+  for (const run of runs) {
+    const r = readRun(eng, run, ids, unit, draw)
+    for (const [id, a] of r.crossed) { const b = crossed.get(id) ?? { ...a, ms: 0, n: 0 }; b.ms += a.ms; b.n += a.n; crossed.set(id, b) }
+    shaped.push(...r.hits)
+    total += r.samples
+    closedAny ||= r.closed
+    ms += r.ms
+  }
+  // ranked across the runs: enclosed, under, pointed-at - each element once, its first reading kept
+  const RANK: Record<ProbeRel, number> = { enclosed: 0, under: 1, 'pointed-at': 2, crossed: 3 }
+  const hits: ProbeHit[] = []
+  const taken = new Set<string>()
+  for (const h of shaped.map((h, i) => ({ h, i })).sort((a, b) => RANK[a.h.rel] - RANK[b.h.rel] || a.i - b.i).map((x) => x.h)) {
+    if (taken.has(h.draw.id)) continue
+    // (its time: the whole path's on it, every run's - a tap's is its own)
+    hits.push({ ...h, ms: Math.round(crossed.get(h.draw.id)?.ms ?? h.ms) })
+    taken.add(h.draw.id)
+  }
+  // what it ran over, the longest first
+  for (const a of [...crossed.values()].sort((p, q) => q.ms - p.ms || q.n - p.n)) {
+    if (taken.has(a.id)) continue
+    hits.push({ draw: draw(a.id, a.type, a.label), rel: 'crossed', cover: round3(a.n / (total || 1)), ms: Math.round(a.ms) })
+    taken.add(a.id)
+  }
+  return { hits: hits.slice(0, 4), closed: closedAny, ms, scene }
+}
+
+/** One run read on its own: what its shape names (enclosed, under, pointed-at), what each of its samples is over (and for
+ *  how long), whether it closes, its time. */
+function readRun(eng: ProbeEngine, pts: { x: number; y: number; t: number }[], ids: string[], unit: number, draw: (id: string, type: string, label: string) => ProbeHit['draw']):
+  { hits: ProbeHit[]; crossed: Map<string, { id: string; type: string; label: string; ms: number; n: number }>; samples: number; closed: boolean; ms: number } {
+  const ms = Math.round(pts[pts.length - 1].t - pts[0].t)
   let len = 0
   for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
   const first = pts[0], last = pts[pts.length - 1]
@@ -117,10 +181,6 @@ export function probePath(eng: ProbeEngine, points: readonly PathPoint[]): Probe
   const bw = Math.max(...xs) - Math.min(...xs), bh = Math.max(...ys) - Math.min(...ys)
   const closed = len >= 60 && gap <= Math.max(24, 0.25 * len) && Math.min(bw, bh) >= 16
   const straight = len > 0 ? gap / len : 1
-
-  // a client px in drawing units (the drawing's zoom), for the tolerances
-  const o = eng.toScene(0, 0), u = eng.toScene(1, 0)
-  const unit = Math.abs(u.x - o.x) || 1
 
   type Acc = { id: string; type: string; label: string; ms: number; n: number }
   const crossed = new Map<string, Acc>()
@@ -135,16 +195,11 @@ export function probePath(eng: ProbeEngine, points: readonly PathPoint[]): Probe
 
   const hits: ProbeHit[] = []
   const taken = new Set<string>()
-  const draw = (id: string, type: string, label: string) => ({ id, type, ...(label ? { label } : {}) })
-  const ids = (eng.elements() as { id?: unknown; isDeleted?: unknown; containerId?: unknown; type?: unknown }[])
-    .filter((e) => e && typeof e.id === 'string' && !e.isDeleted && !(e.type === 'text' && e.containerId))
-    .map((e) => e.id as string)
-
   // a tap: what is under it
   if (len < 12) {
     const h = eng.hit(last.x, last.y)
     if (h) hits.push({ draw: draw(h.id, h.type, h.label), rel: 'pointed-at', cover: 1, ms })
-    return { hits, closed: false, ms, scene }
+    return { hits, crossed: new Map(), samples: 0, closed: false, ms }
   }
 
   if (closed) {
@@ -200,13 +255,5 @@ export function probePath(eng: ProbeEngine, points: readonly PathPoint[]): Probe
       if (best && !taken.has(best.id)) { hits.push({ draw: draw(best.id, best.g.type, best.g.label), rel: 'pointed-at', cover: 1, ms: Math.round(crossed.get(best.id)?.ms ?? 0) }); taken.add(best.id) }
     }
   }
-
-  // what it ran over, the longest first
-  const total = samples.length || 1
-  for (const a of [...crossed.values()].sort((p, q) => q.ms - p.ms || q.n - p.n)) {
-    if (taken.has(a.id)) continue
-    hits.push({ draw: draw(a.id, a.type, a.label), rel: 'crossed', cover: round3(a.n / total), ms: Math.round(a.ms) })
-    taken.add(a.id)
-  }
-  return { hits: hits.slice(0, 4), closed, ms, scene }
+  return { hits, crossed, samples: samples.length, closed, ms }
 }

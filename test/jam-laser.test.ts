@@ -161,6 +161,21 @@ describe('the packet (spec 40 5b, 10.12)', () => {
       expect(p.capture!.record.timeline[1]).toEqual({ at: T0 + 9000, event: 'words', text: 'and that' })
     }
   })
+  it('every capture in the packet is read so - the reviewed run\'s capture and a session record\'s captures too - and the brief itself is never changed (r2 #10)', () => {
+    const edited = (e?: string) => ({ record: rec([laser()]), recordHash: 'h', ...(e !== undefined ? { edited: e } : {}) })
+    const b = { asks: [], history: [], capture: { ...edited(), reviewed: { asks: [], result: 'done', capture: edited('bigger') } },
+      wrapup: { hash: 'w', content: { captures: [{ id: 'cap-1', title: 't', state: 'done', ...edited('') }, { id: 'cap-2', title: 't', state: 'done', ...edited() }] } } }
+    const frozen = JSON.stringify(b)
+    const p = packetBrief(b)
+    const saidOf = (r: { timeline: unknown[] }) => (r.timeline[0] as { said?: string }).said
+    // its own capture: not edited, keeps its said
+    expect(saidOf(p.capture!.record)).toBe('make this bigger')
+    expect(saidOf(p.capture!.reviewed!.capture!.record)).toBeUndefined()
+    expect(saidOf(p.wrapup!.content.captures[0].record)).toBeUndefined()
+    expect(saidOf(p.wrapup!.content.captures[1].record)).toBe('make this bigger')
+    expect(p.wrapup!.content.captures[1]).toBe(b.wrapup.content.captures[1])
+    expect(JSON.stringify(b)).toBe(frozen)
+  })
   it('the prompt teaches laser, place and comment steps', () => {
     const g = goalText({ v: 2, kind: 'marver.jam.job', batchId: 'b-1', frames: ['checkout/pay'], members: [{ id: 'm1', card: 'c', kind: 'capture', board: 'home', frames: ['checkout/pay'], brief: brief() as never }] })
     expect(g).toContain('A `laser` step')

@@ -30,13 +30,34 @@ export function threadId(ev: CommentEvent): string {
  *  past about 1 MB on macOS; the prompt names this file instead. */
 export const packetPath = (batchId: string): string => `design/.local/jam/packets/${batchId}.json`
 
-/** A brief as the agent reads it (spec 40 10.12): a capture whose words were edited in its read-back - even to nothing -
- *  loses every laser step's `said`, so the edited words are the only ask. The frozen brief and its hashes are untouched. */
-export function packetBrief<B extends { capture?: { edited?: string; record: { timeline: unknown[] } } }>(brief: B): B {
+/** A capture as the agent reads it (spec 40 10.12): one whose words were edited - even to nothing - loses every laser
+ *  step's `said`, so the edited words are the only ask. The same object back when nothing changes. */
+function unsaid<C extends { edited?: string; record: { timeline: unknown[] } }>(c: C): C {
+  const said = (s: unknown) => (s as { event?: string }).event === 'laser' && (s as { said?: unknown }).said !== undefined
+  if (c.edited === undefined || !c.record?.timeline?.some(said)) return c
+  const timeline = c.record.timeline.map((s) => { if (!said(s)) return s; const { said: _s, ...rest } = s as { said?: unknown }; return rest })
+  return { ...c, record: { ...c.record, timeline } }
+}
+
+/** A brief as the agent reads it (spec 40 10.12): EVERY capture it carries - its own (`capture`), the one a run being
+ *  reviewed was made of (`capture.reviewed.capture`), and each capture of a session record (`wrapup.content.captures`)
+ *  - is read with `unsaid`. Immutable: the frozen brief and its hashes are untouched; unchanged, the same object. */
+export function packetBrief<B extends { capture?: { edited?: string; record: { timeline: unknown[] }; reviewed?: { capture?: { edited?: string; record: { timeline: unknown[] } } } }; wrapup?: { content: { captures?: { edited?: string; record: { timeline: unknown[] } }[] } } }>(brief: B): B {
+  let out = brief
   const c = brief.capture
-  if (!c || c.edited === undefined || !c.record.timeline.some((s) => (s as { event?: string; said?: unknown }).event === 'laser' && (s as { said?: unknown }).said !== undefined)) return brief
-  const timeline = c.record.timeline.map((s) => { const x = s as { event?: string; said?: unknown }; if (x.event !== 'laser' || x.said === undefined) return s; const { said: _s, ...rest } = x; return rest })
-  return { ...brief, capture: { ...c, record: { ...c.record, timeline } } }
+  if (c) {
+    const own = unsaid(c)
+    const rc = own.reviewed?.capture
+    const rv = rc ? unsaid(rc) : rc
+    const next = rv !== rc ? { ...own, reviewed: { ...own.reviewed!, capture: rv } } : own
+    if (next !== c) out = { ...out, capture: next }
+  }
+  const caps = brief.wrapup?.content?.captures
+  if (Array.isArray(caps)) {
+    const next = caps.map((x) => (x && x.record ? unsaid(x) : x))
+    if (next.some((x, i) => x !== caps[i])) out = { ...out, wrapup: { ...brief.wrapup!, content: { ...brief.wrapup!.content, captures: next } } }
+  }
+  return out
 }
 
 export function buildPacket(batchId: string, members: PacketMember[], frames: string[], exclusive?: string[]): JobPacket {

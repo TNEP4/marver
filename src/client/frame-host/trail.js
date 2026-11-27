@@ -3,7 +3,7 @@
 //
 //   shell -> frame : sh:capture { id, on } · sh:capture-hello { nonce } · sh:probe { id, req, x, y }
 //                    sh:focus-at { x, y } · sh:laser { pointer } (the laser is on: no hover, no click - spec 40 10.4)
-//                    sh:probe-path { id, requestId, key, doc, showing, seq, points } (what a laser stroke went over -
+//                    sh:probe-path { id, requestId, key, doc, showing, seq, points, lens?, space? } (what a laser stroke went over -
 //                    spec 40 10.10, probe-dom.js; a drawing answers through its provider)
 //   frame -> shell : sh:capture-hello { nonce, captureDoc } · sh:probe { id, req, captureDoc, bundle, field }
 //                    sh:trail { id, captureDoc, frame, seq, at, event, mode, ...payload }
@@ -217,17 +217,23 @@ export function createRecorder({ post, getFrame, mode, trusted, showing }) {
       // what a laser stroke went over here (spec 40 10.10): one batched lookup - on a drawing its provider's, exact from
       // the element boxes (scene points back, 10.18), else the DOM's (probe-dom.js). The request's identity is echoed
       // whole, with this document's and the showing's, so the shell drops an answer that no longer matches
+      // its points: the frame's viewport px - or as the shell kept them at each pointer event (code review r2 #5): `doc`
+      // px (placed by the scroll now) or a drawing's `scene` units (placed by its camera now); `lens`: its runs, each a
+      // visit of its own (r2 #4)
       const points = m.points.slice(0, 64)
+      const lens = Array.isArray(m.lens) ? m.lens : undefined
+      const sy = window.scrollY
+      const view = m.space === 'doc' ? points.map((p) => (Array.isArray(p) ? [p[0], p[1] - sy, p[2]] : p)) : points
       const P = drawing()
       let out = { hits: [], closed: false }
       try {
         if (P && typeof P.probePath === 'function') {
-          const r = P.probePath(points)
+          const r = m.space === 'scene' ? P.probePath(points, { scene: true, lens }) : P.probePath(view, { lens })
           if (r) out = { hits: (r.hits ?? []).slice(0, 4).map((h) => ({ rel: h.rel, cover: h.cover, ms: h.ms, draw: h.draw })), closed: !!r.closed, scene: r.scene }
-        } else out = probeDom(points)
+        } else if (m.space !== 'scene') out = probeDom(view, document, window, lens)
       } catch { /* answered with nothing: the shell records the stroke without what it went over */ }
       post({ type: 'sh:probe-path-reply', id: m.id, requestId: m.requestId, key: m.key, doc: m.doc, seq: m.seq, captureDoc, frame: getFrame(),
-        ...(typeof showing === 'function' ? { showing: showing() } : {}), scrollY: Math.round(window.scrollY), ...out })
+        ...(typeof showing === 'function' ? { showing: showing() } : {}), scrollY: Math.round(sy), ...out })
     }
     else if (m.type === 'sh:focus-at' && Number.isFinite(m.x) && Number.isFinite(m.y)) {
       const el = document.elementFromPoint(m.x, m.y)

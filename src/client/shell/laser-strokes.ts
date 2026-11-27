@@ -29,6 +29,12 @@ export interface StrokeFrame {
   scale: number
   /** the points over it, in the frame's own viewport CSS px (before its scroll), one run per entry */
   runs: StrokePoint[][]
+  /** the same points as the record keeps them, taken at each event (code review r2 #5: a scroll or a drawing's pan
+   *  mid-stroke, or before its probe answers, changes nothing): `doc` - document px (`y + scrollY` then), or `scene` - a
+   *  drawing's scene units through its camera then. Absent when the frame could not say at the stroke's first point
+   *  there (its probe's answer places it then, as before). Parallel to `runs`, point for point. */
+  space?: 'doc' | 'scene'
+  stored?: StrokePoint[][]
 }
 
 export interface LaserStroke {

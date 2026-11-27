@@ -365,6 +365,16 @@ export async function pool<T, R>(n: number, items: T[], fn: (item: T, index: num
 export const SURFACE = 16384
 export const AREA = 64_000_000
 const fits = (w: number, h: number, dsf: number) => w * dsf <= SURFACE && h * dsf <= SURFACE && w * h * dsf * dsf <= AREA
+/** A stroke's crop (spec 40 10.14, code review r2 #3) held to the capture budget at `dsf`: each side within SURFACE and
+ *  the bitmap within AREA - shrunk around its centre, never moved off it. A crop fitted to a page can be as large as the
+ *  page (a scrolling document 100,000 px long), and it replaces the capture box after the budget checks above. */
+export function boundCrop<T extends { x: number; y: number; w: number; h: number }>(c: T, dsf: number): T {
+  const side = Math.floor(SURFACE / dsf)
+  let w = Math.max(1, Math.min(Math.floor(c.w), side)), h = Math.max(1, Math.min(Math.floor(c.h), side))
+  if (w * h * dsf * dsf > AREA) { const f = Math.sqrt(AREA / (w * h * dsf * dsf)); w = Math.max(1, Math.floor(w * f)); h = Math.max(1, Math.floor(h * f)) }
+  if (w === c.w && h === c.h) return c
+  return { ...c, x: Math.round(c.x + (c.w - w) / 2), y: Math.round(c.y + (c.h - h) / 2), w, h }
+}
 /** The tallest CSS height a full-height capture of `width` can hold at `dsf`. */
 const capFor = (width: number, dsf: number) => Math.max(1, Math.min(Math.floor(SURFACE / dsf), Math.floor(AREA / (width * dsf * dsf))))
 
@@ -379,7 +389,9 @@ export const shotSeams: {
   capture?: (png: Buffer, at: { attempt: number; view: { w: number; h: number } | null; windowId?: number }) => Buffer
   newWindow?: boolean
   resize?: boolean
-  onResize?: (windowId: number) => void
+  onResize?: (windowId: number, css: { w: number; h: number }) => void
+  /** each capture's clip (CSS px) and scale, just before it is taken - a throw here fails the shot before Chrome is asked */
+  onClip?: (clip: { x: number; y: number; w: number; h: number; scale: number }) => void
   watchdogMs?: number
   /** the time left a retake needs (RETRY_LEFT): the boundary moved, to test both sides of it */
   retryLeftMs?: number
@@ -471,10 +483,11 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
     // and clips keep the guard below only). Bounded: the platform may clamp, refuse or stall it - the guard decides then
     // a stroke's crop (spec 40 10.14): its window sized to the crop as asked - the most the fitted crop can be - so a
     // mostly blank crop of a tall document is never a picture bigger than its view (which the guard would take for tiling)
-    const pre = stroke?.crop && !clip ? { w: Math.max(MIN_CROP, Math.ceil(stroke.crop.w)), h: Math.max(MIN_CROP, Math.ceil(stroke.crop.h)) } : null
+    // (held to the capture budget, as the crop itself is below: an unbounded crop would size the window past it)
+    const pre = stroke?.crop && !clip ? boundCrop({ x: 0, y: 0, w: Math.max(MIN_CROP, Math.ceil(stroke.crop.w)), h: Math.max(MIN_CROP, Math.ceil(stroke.crop.h)) }, scale) : null
     if ((pre || (!fullHeight && !clip)) && view && windowId !== undefined && shotSeams.resize !== false && lv.windows.get(windowId) === 1 && lv.unknown === 0) {
       const cw = Math.round(((pre?.w ?? width) * scale) / view.dpr), ch = Math.round(((pre?.h ?? height) * scale) / view.dpr)
-      shotSeams.onResize?.(windowId)
+      shotSeams.onResize?.(windowId, { w: pre?.w ?? width, h: pre?.h ?? height })
       const ok = (await bounded(send('Browser.setWindowBounds', { windowId, bounds: { width: cw + view.decoW, height: ch + view.decoH } }).then(() => true), 1000)) === true
       for (const by = Date.now() + 500; ok && Date.now() < by;) {
         const r = await bounded(send('Runtime.evaluate', { expression: '[innerWidth, innerHeight]', returnByValue: true }, sessionId), by - Date.now())
@@ -680,7 +693,8 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
       const put = await sendD('Runtime.evaluate', { expression: `(() => { const d = document.createElement('div'); d.innerHTML = ${JSON.stringify(svg)}; const el = d.firstElementChild; if (!el) return false; document.documentElement.appendChild(el); return true })()`, returnByValue: true }, 2000).catch(() => null)
       if (put?.result?.value !== true) return { ok: false, error: 'could not draw the stroke on the frame' }
       await sendD('Runtime.evaluate', { expression: 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))', awaitPromise: true, returnByValue: true }, 1000).catch(() => null)
-      if (fitted.crop) { capX = fitted.crop.x; capY = fitted.crop.y; capW = fitted.crop.w; capH = fitted.crop.h }
+      // the crop replaces the capture box after its budget checks: held to the same budget (side and area) here
+      if (fitted.crop) { const c = boundCrop(fitted.crop, scale); capX = c.x; capY = c.y; capW = c.w; capH = c.h }
     }
     // clip in DIP + scale:1 so the PNG is exactly capW*deviceScaleFactor x capH*deviceScaleFactor;
     // captureBeyondViewport is a belt-and-suspenders for the clip. Deadline-bounded (a tall capture
@@ -689,6 +703,7 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
     let attempt = 0
     const take = async (): Promise<{ png: Buffer; view: { w: number; h: number } | null }> => {
       const v = await viewNow()
+      shotSeams.onClip?.({ x: capX, y: capY, w: capW, h: capH, scale })
       const shot = await sendD('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: capX, y: capY, width: capW, height: capH, scale: 1 } }, Math.max(1000, Math.min(15000, left() - 500)))
       let png: Buffer = Buffer.from(String(shot.data), 'base64')
       if (shotSeams.capture) png = shotSeams.capture(png, { attempt, view: v, windowId })
