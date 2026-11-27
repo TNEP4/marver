@@ -868,26 +868,30 @@ describe('captures in the browser: the first trial', () => {
     await decide(id2, 'drop')
   })
 
-  skippable('a capture at its picture limit still seals: E waits only for pictures actually under way', async () => {
+  skippable('a capture at its picture limit still seals: E waits only for pictures actually under way - I stops at 9, the end keeps its 3 (spec 40 10.18)', async () => {
     await key('s'); await until(`!!window.__mvJamCapture.getState().current`)
     const id = await browser!.eval(s, `window.__mvJamCapture.getState().current`)
-    const ka = await browser!.eval(s, `window.__mvStore.getState().nodes.find((x) => x.frame === 'spec/alpha').key`)
-    // twelve pictures of alpha (the limit)
+    // pictures of alpha until I takes no more: 9 - the last 3 of the 12 are kept for the end pictures
     // (one at a time, each awaited - a picture that fails is asked for again)
     for (let i = 0; i < 30; i++) {
       const n = await browser!.eval(s, `window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].pictures.length`)
-      if (n >= 12) break
+      if (n >= 9) break
       await browser!.eval(s, `window.__mvJamCapture.getState().picture('spec/alpha'), 1`)
       await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].shots === 0`, 20_000)
     }
-    expect(await browser!.eval(s, `window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].pictures.length`)).toBe(12)
-    // then bravo touched (selected) - its end picture is refused at the limit
+    // one more I asks for nothing
+    await browser!.eval(s, `window.__mvJamCapture.getState().picture('spec/alpha'), 1`)
+    expect(await browser!.eval(s, `window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].shots`)).toBe(0)
+    expect(await browser!.eval(s, `window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].pictures.length`)).toBe(9)
+    // then bravo touched (selected) - its end picture takes a kept slot
     const kb = await browser!.eval(s, `window.__mvStore.getState().nodes.find((x) => x.frame === 'spec/bravo').key`)
     await browser!.eval(s, `(window.__mvStore.getState().select(${JSON.stringify(kb)}), 1)`)
     await sleep(300)
     await key('e', true)
     await until(`(window.__mvJamQueue.getState().cards ?? []).some((c) => c.id === ${JSON.stringify(id)} && c.state === 'draft')`, 30_000)
-    void ka
+    const rec = await browser!.eval(s, `fetch('/__mv/api/jam/capture?id=${id}', { headers: { 'x-mv-c': (/(?:^|;\\s*)mv_c=([\\w-]+)/.exec(document.cookie) || [])[1] || '' } }).then((r) => r.json())`)
+    expect(rec.record.pictures).toHaveLength(10)
+    expect(rec.record.timeline.find((x: any) => x.event === 'picture' && x.why === 'end')).toMatchObject({ frame: 'spec/bravo' })
     await decide(id, 'drop')
     await browser!.eval(s, `(window.__mvStore.getState().select(null), 1)`)
   })
