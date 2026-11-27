@@ -25,6 +25,7 @@ import { ROUTE } from '../cli/name.ts'
 import { Browser, CHROMES, findChrome, PROFILE_PREFIXES } from './cdp.ts'
 import { staleSurface } from './stale.ts'
 import { logJam } from './perf-jam.ts'
+import { fitStroke, MIN_CROP, strokeSvg, type StrokeOverlay } from '../shared/stroke.ts'
 
 export { findChrome }
 
@@ -35,6 +36,9 @@ export interface ShotRequest {
   /** Capture only this element (a CSS selector) instead of the viewport - the poster generator's
    *  way of shooting a video's first frame at the clip's own size. Excludes fullHeight. */
   clip?: string
+  /** A laser stroke drawn on the page before the shot (spec 40 10.14, checked by `checkStroke`): its runs and numbered
+   *  marks injected as one SVG in document px, and the shot clipped to its crop (none: the whole frame). Excludes clip. */
+  stroke?: StrokeOverlay
 }
 export type ShotResult =
   | { ok: true; width: number; height: number; scale: number; truncated?: boolean; unsettled?: boolean; note?: string; recaptures: number; ms?: number }
@@ -99,6 +103,7 @@ export async function shootFrame(opts: {
   size?: SizeOverride     // the canvas node's size, when the caller wants "what the node shows"
   browser?: Browser       // a batch's browser: the frame renders in it instead of starting its own
   lane?: 'shot' | 'picture'   // its own operation's lane (a capture's picture never waits behind bakes)
+  stroke?: StrokeOverlay  // a laser stroke drawn on it and its crop (spec 40 10.14) - a file of its own each time
 }): Promise<FrameShot> {
   const { root, viewports, frameId, theme, origin, scale = 2, size, browser } = opts
   if (!/^[a-z0-9-]+$/i.test(theme)) return { ok: false, error: 'invalid theme' }
@@ -126,13 +131,16 @@ export async function shootFrame(opts: {
   // the capture had to step down, the name says both (`@4x-as-2x`) so `@4x` never lies. A capture's picture (its own
   // lane, at the size the frame was seen) has a file of its own: a batch shooting the same frame on the shot lane
   // meanwhile would otherwise report its size over the picture's pixels.
+  // a stroke's picture is that stroke's alone: two strokes on one frame at once never share a file (its caller keeps a
+  // copy and removes this one)
+  const strokeTag = opts.stroke ? `.stroke-${randomBytes(6).toString('hex')}` : ''
   const explicit = opts.scale !== undefined
   const relFor = (used: number) => {
     const tag = !explicit || (scale === 2 && used === 2) ? '' : used === scale ? `@${scale}x` : `@${scale}x-as-${used}x`
-    return `design/.local/shots/${slug(frameId)}--${theme}${tag}${opts.lane === 'picture' ? '.picture' : ''}.png`
+    return `design/.local/shots/${slug(frameId)}--${theme}${tag}${opts.lane === 'picture' ? '.picture' : ''}${strokeTag}.png`
   }
   const tmp = join(shotsDir, `.${slug(frameId)}--${theme}.${randomBytes(6).toString('hex')}.tmp.png`)
-  const req: ShotRequest = { url: frameUrl(origin, frame, theme), width: plan.width, height: plan.initialHeight, out: tmp, fullHeight: plan.fullHeight, scale }
+  const req: ShotRequest = { url: frameUrl(origin, frame, theme), width: plan.width, height: plan.initialHeight, out: tmp, fullHeight: plan.fullHeight, scale, ...(opts.stroke ? { stroke: opts.stroke } : {}) }
   const result = browser ? await captureIn(req, browser) : await capture(req, opts.lane ?? 'shot')
   // its timing, as a code and numbers (spec 27a Part D)
   logJam(root, shotEvent(frameId, scale, result))
@@ -390,7 +398,7 @@ export async function captureIn(req: ShotRequest, b: Browser): Promise<ShotResul
   return { ...r, ms: Math.round(performance.now() - t0) }
 }
 
-async function captureOnce({ url, width, height, out, fullHeight = false, timeoutMs = 30_000, scale: wantScale = 2, clip }: ShotRequest, b: Browser): Promise<ShotResult> {
+async function captureOnce({ url, width, height, out, fullHeight = false, timeoutMs = 30_000, scale: wantScale = 2, clip, stroke }: ShotRequest, b: Browser): Promise<ShotResult> {
   // retakes so far - kept on a failure too, a retake that threw included
   let recaptures = 0
   // fixed-size frames: step the scale down until the bitmap fits the budget (never up)
@@ -461,8 +469,11 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
     }
     // a fixed frame or a slide: its window sized to the capture, if the window is surely its own (full-height frames
     // and clips keep the guard below only). Bounded: the platform may clamp, refuse or stall it - the guard decides then
-    if (!fullHeight && !clip && view && windowId !== undefined && shotSeams.resize !== false && lv.windows.get(windowId) === 1 && lv.unknown === 0) {
-      const cw = Math.round((width * scale) / view.dpr), ch = Math.round((height * scale) / view.dpr)
+    // a stroke's crop (spec 40 10.14): its window sized to the crop as asked - the most the fitted crop can be - so a
+    // mostly blank crop of a tall document is never a picture bigger than its view (which the guard would take for tiling)
+    const pre = stroke?.crop && !clip ? { w: Math.max(MIN_CROP, Math.ceil(stroke.crop.w)), h: Math.max(MIN_CROP, Math.ceil(stroke.crop.h)) } : null
+    if ((pre || (!fullHeight && !clip)) && view && windowId !== undefined && shotSeams.resize !== false && lv.windows.get(windowId) === 1 && lv.unknown === 0) {
+      const cw = Math.round(((pre?.w ?? width) * scale) / view.dpr), ch = Math.round(((pre?.h ?? height) * scale) / view.dpr)
       shotSeams.onResize?.(windowId)
       const ok = (await bounded(send('Browser.setWindowBounds', { windowId, bounds: { width: cw + view.decoW, height: ch + view.decoH } }).then(() => true), 1000)) === true
       for (const by = Date.now() + 500; ok && Date.now() < by;) {
@@ -656,6 +667,20 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
       if (!box || box.w < 1 || box.h < 1) return { ok: false, error: `nothing to capture at "${clip}"` }
       capX = Math.max(0, Math.floor(box.x)); capY = Math.max(0, Math.floor(box.y))
       capW = Math.max(1, Math.round(box.w)); capH = Math.max(1, Math.round(box.h))
+    }
+    // a laser stroke (spec 40 10.14): the page measured as laid out (a full-height frame: its capture box; a fixed one: its
+    // document, which may scroll past the viewport), the overlay fitted to it and injected at document (0, 0) above
+    // everything, two frames for its paint - then the shot is the crop, or the whole frame when there is none
+    if (stroke && !clip) {
+      const r = await sendD('Runtime.evaluate', { expression: '[Math.max(document.documentElement.scrollWidth, innerWidth), Math.max(document.documentElement.scrollHeight, innerHeight)]', returnByValue: true }, 2000).catch(() => null)
+      const doc = r?.result?.value as number[] | undefined
+      const page = fullHeight || !Array.isArray(doc) ? { w: capW, h: capH } : { w: Math.max(capW, Math.round(doc[0]) || 0), h: Math.max(capH, Math.round(doc[1]) || 0) }
+      const fitted = fitStroke(stroke, page)
+      const svg = strokeSvg(fitted, page)
+      const put = await sendD('Runtime.evaluate', { expression: `(() => { const d = document.createElement('div'); d.innerHTML = ${JSON.stringify(svg)}; const el = d.firstElementChild; if (!el) return false; document.documentElement.appendChild(el); return true })()`, returnByValue: true }, 2000).catch(() => null)
+      if (put?.result?.value !== true) return { ok: false, error: 'could not draw the stroke on the frame' }
+      await sendD('Runtime.evaluate', { expression: 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))', awaitPromise: true, returnByValue: true }, 1000).catch(() => null)
+      if (fitted.crop) { capX = fitted.crop.x; capY = fitted.crop.y; capW = fitted.crop.w; capH = fitted.crop.h }
     }
     // clip in DIP + scale:1 so the PNG is exactly capW*deviceScaleFactor x capH*deviceScaleFactor;
     // captureBeyondViewport is a belt-and-suspenders for the clip. Deadline-bounded (a tall capture

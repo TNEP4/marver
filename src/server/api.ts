@@ -200,6 +200,10 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
     const { CAPTURE_ID, addPictureBytes, checkPng, isPng, readCapture, sweepPictures } = await import('./jam/capture.ts')
     if (String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase() !== 'image/png') return [415, { error: 'expected image/png' }]
     const capture = url.searchParams.get('capture') ?? '', frame = url.searchParams.get('frame') ?? ''
+    // a drawing's own export with a laser stroke drawn on it (spec 40 10.14) comes the same way: the page's bytes, checked
+    // whole, kept with its provenance
+    const exported = url.searchParams.get('source') === 'drawing-export'
+    const kind = url.searchParams.get('kind') === 'stroke' ? 'stroke' as const : undefined
     if (!CAPTURE_ID.test(capture)) return [400, { error: 'bad capture id' }]
     if (!devFrames().some((f) => f.id === frame)) return [404, { error: 'unknown frame' }]
     if (readCapture(root, capture)) return [409, { error: 'that capture is sealed' }]
@@ -213,7 +217,7 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
     // sealed while its bytes came in: the record is final, and nothing joins it
     if (readCapture(root, capture)) return [409, { error: 'that capture is sealed' }]
     sweepPictures(root)
-    return [200, { id: addPictureBytes(root, png, { frame, capture, source: 'live' }) }]
+    return [200, { id: addPictureBytes(root, png, { frame, capture, source: exported ? 'drawing-export' : 'live', ...(kind ? { kind } : {}) }) }]
   }
 
   return async (req, res, next) => {
@@ -1551,6 +1555,12 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
         if (!b || typeof b.capture !== 'string' || !CAPTURE_ID.test(b.capture) || typeof b.frame !== 'string') return json(res, 400, { error: 'expected { capture, frame, theme?, viewport? }' })
         if (readCapture(root, b.capture)) return json(res, 409, { error: 'that capture is sealed' })
         const theme = typeof b.theme === 'string' && /^[a-z0-9-]+$/i.test(b.theme) ? b.theme : 'light'
+        // a laser stroke drawn on it (spec 40 10.14): the numeric overlay contract, checked whole - a crop makes it that
+        // stroke's own picture (at 1x: a stroke's picture is read for its place, a few hundred image tokens), none an end
+        // picture with every stroke on the frame
+        const { checkStroke } = await import('../shared/stroke.ts')
+        const stroke = b.stroke === undefined || b.stroke === null ? undefined : checkStroke(b.stroke)
+        if (typeof stroke === 'string') return json(res, 400, { error: stroke })
         const { shootFrame } = await import('./shot.ts')
         const origin = opts.origin?.() ?? `http://${req.headers.host ?? 'localhost'}`
         // the size the instance shows (a responsive defect is shot at the size it was seen at), else a named viewport
@@ -1558,11 +1568,14 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
         const dim = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : undefined)
         const size = dim(b.w) ? { w: dim(b.w), h: dim(b.h) } : vp ? { w: vp.width, h: vp.height } : undefined
         // on a lane of its own: a bake pass on the shot lane would hold it past the capture's 20 s wait
-        const r = await shootFrame({ root, viewports: opts.viewports ?? {}, frameId: b.frame, theme, origin, lane: 'picture', ...(size ? { size } : {}) })
+        const r = await shootFrame({ root, viewports: opts.viewports ?? {}, frameId: b.frame, theme, origin, lane: 'picture', ...(size ? { size } : {}), ...(stroke ? { stroke, ...(stroke.crop ? { scale: 1 } : {}) } : {}) })
         if (!r.ok) return json(res, r.error.startsWith('unknown frame') ? 404 : 503, { error: r.error })
         sweepPictures(root)
         const unchecked = /not checked for a stale surface/.test(r.note ?? '')
-        return json(res, 200, { id: addPicture(root, r.path, { frame: b.frame, capture: b.capture, ...(unchecked ? { unchecked: true as const } : {}) }), ...(unchecked ? { unchecked: true } : {}) })
+        const id = addPicture(root, r.path, { frame: b.frame, capture: b.capture, ...(unchecked ? { unchecked: true as const } : {}), ...(stroke?.crop ? { kind: 'stroke' as const } : {}) })
+        // a stroke's shot is a file of its own (shot.ts): the picture is its copy
+        if (stroke) rmSync(join(root, r.path), { force: true })
+        return json(res, 200, { id, ...(unchecked ? { unchecked: true } : {}) })
       }
       if (path === 'jam/picture/live' && req.method === 'POST') {
         // a live picture (A4.6 #37): the owner's screen in play as the Mac app read it back, its raw PNG checked whole
