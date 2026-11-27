@@ -105,9 +105,13 @@ export type DrawCmd =
   | { type: 'sh:draw-cmd'; op: 'paste'; text: string; files?: { name: string; type: string; data: Blob }[] }
   /** spec 39 B8: a Cut finishing - exactly the elements it copied, never the selection at that later moment */
   | { type: 'sh:draw-cmd'; op: 'delete-ids'; ids: string[] }
+  /** spec 40 10.14: a laser stroke's picture, made by the drawing itself - its scene exported with the stroke as a
+   *  temporary red freedraw (never in the drawing) and the marks' numbers, clipped to `crop` (none: the whole drawing);
+   *  `runs` and the marks' rects in scene units (a mark may name its element instead). Answered `sh:draw-stroke-picture` */
+  | { type: 'sh:draw-cmd'; op: 'stroke-picture'; rid: string; runs: number[][][]; marks?: { n: number; rect?: { x: number; y: number; w: number; h: number }; id?: string }[]; crop?: { x: number; y: number; w: number; h: number }; starts?: number[]; dark?: boolean }
 
 /** The commands a published (view-only) drawing runs - none of them changes the drawing (spec 39 B2). */
-export const READ_ONLY_OPS: ReadonlySet<DrawCmd['op']> = new Set(['view', 'export', 'reveal', 'focus', 'menu', 'menu-data', 'flush', 'ui', 'current'])
+export const READ_ONLY_OPS: ReadonlySet<DrawCmd['op']> = new Set(['view', 'export', 'reveal', 'focus', 'menu', 'menu-data', 'flush', 'ui', 'current', 'stroke-picture'])
 
 /** spec 39 B2: the drawing's camera, posted (at most once a frame) while it pans or zooms - the shell moves pins with CSS
  *  variables, never a render. `moving`: a camera or element gesture is under way (pins are placed again when it ends). */

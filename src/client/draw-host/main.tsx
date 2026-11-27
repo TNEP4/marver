@@ -18,6 +18,7 @@ import { installCommentProvider } from './comments.ts'
 import { DrawSync } from './sync.ts'
 import { panelModel } from './state.ts'
 import type { Engine, EngineSnapshot } from './adapter.tsx'
+import { drawingStrokePlan, strokeCrop } from '../../shared/stroke.ts'
 
 const params = new URLSearchParams(location.search)
 const id = params.get('id') ?? ''
@@ -291,6 +292,7 @@ function Host({ data, DrawEngine }: { data: Loaded; DrawEngine: typeof import('.
     // calm updates (RC 0.39): the shell counts this live document as showing a revision only once it says so
     if (c.op === 'current') { void sync.current!.confirm().then((ok) => { if (ok) post({ type: 'sh:draw-current', id, ask: c.ask }) }); return }
     if (c.op === 'menu-data') { void menuData(eng, c.what, c.dark ?? theme === 'dark', c.rid, c.ids); return }
+    if (c.op === 'stroke-picture') { void strokePicture(eng, c); return }
     if (c.op === 'reveal') { comments.reveal(c.anchor as any); return }
     if (c.op === 'focus') { try { window.focus(); (document.querySelector('.excalidraw') as HTMLElement | null)?.focus({ preventScroll: true }) } catch { /* the next click focuses */ } return }
     // a view-only drawing runs only the commands that change nothing (spec 39 B2)
@@ -325,6 +327,30 @@ function Host({ data, DrawEngine }: { data: Loaded; DrawEngine: typeof import('.
       const { blob } = await eng.exportPng(dark, ids.length ? ids : undefined)
       post({ type: 'sh:draw-menu-data', id, rid, mime: 'image/png', blob })
     } catch (err) { post({ type: 'sh:draw-menu-data', id, rid, error: (err as Error).message }) }
+  }
+
+  /** A laser stroke's picture (spec 40 10.14): the drawing's own export with the stroke drawn on it (temporary elements,
+   *  never in the drawing) - its runs and marks in drawing units, a mark naming its element boxed by that element's
+   *  geometry; at the zoom it was seen at, its crop at least 480 px (no crop: the whole drawing, an end picture) */
+  async function strokePicture(eng: Engine, c: Extract<DrawCmd, { op: 'stroke-picture' }>) {
+    try {
+      const ok = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+      const runs = (Array.isArray(c.runs) ? c.runs : []).slice(0, 256).map((r) => (Array.isArray(r) ? r : []).flatMap((p) => (Array.isArray(p) && ok(p[0]) && ok(p[1]) ? [[p[0], p[1]] as [number, number]] : []))).filter((r) => r.length)
+      const marks = (Array.isArray(c.marks) ? c.marks : []).slice(0, 64).flatMap((m) => {
+        const g = !m?.rect && typeof m?.id === 'string' ? eng.geo(m.id) : null
+        const rect = m?.rect && ok(m.rect.x) && ok(m.rect.y) && ok(m.rect.w) && ok(m.rect.h) ? m.rect : g ? { x: g.x, y: g.y, w: g.w, h: g.h } : null
+        return Number.isInteger(m?.n) && rect ? [{ n: m.n, rect }] : []
+      })
+      if (!runs.length && !marks.length) throw new Error('nothing to draw')
+      const asked = c.crop && ok(c.crop.x) && ok(c.crop.y) && ok(c.crop.w) && ok(c.crop.h) && c.crop.w > 0 && c.crop.h > 0 ? c.crop : undefined
+      const stroke = strokeCrop(runs, marks)
+      const content = eng.contentBox()
+      const all = content && stroke ? { x: Math.min(content.x, stroke.x), y: Math.min(content.y, stroke.y), w: Math.max(content.x + content.w, stroke.x + stroke.w) - Math.min(content.x, stroke.x), h: Math.max(content.y + content.h, stroke.y + stroke.h) - Math.min(content.y, stroke.y) } : content ?? stroke
+      const plan = drawingStrokePlan(asked, eng.camera().zoom, all)
+      const starts = Array.isArray(c.starts) ? c.starts.filter((i) => Number.isInteger(i) && i >= 0 && i < runs.length) : undefined
+      const { blob, scale } = await eng.exportStroke(c.dark ?? theme === 'dark', { runs, marks, ...(plan.crop ? { crop: plan.crop } : {}), ...(starts?.length ? { starts } : {}), scale: plan.scale })
+      post({ type: 'sh:draw-stroke-picture', id, rid: c.rid, blob, scale })
+    } catch (err) { post({ type: 'sh:draw-stroke-picture', id, rid: c.rid, error: (err as Error).message }) }
   }
 
   async function exportAs(eng: Engine, format: 'png' | 'svg' | 'clipboard', dark: boolean, rid?: string) {

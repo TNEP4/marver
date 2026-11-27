@@ -13,6 +13,7 @@ import { Excalidraw, CaptureUpdateAction, FONT_FAMILY, reconcileElements, restor
 import '@excalidraw/excalidraw/index.css'
 import type { DrawAction, DrawElement, DrawTool, DrawViewOp, Box } from '../../shared/draw-protocol.ts'
 import { DRAW_ACTIONS } from '../../shared/draw-protocol.ts'
+import { strokesOf } from '../../shared/stroke.ts'
 
 type Api = any   // ExcalidrawImperativeAPI - typed loosely on purpose: the adapter is the type boundary
 type App = any   // Excalidraw's App instance, as an action's perform receives it
@@ -47,6 +48,10 @@ export interface Engine {
    *  (and what belongs to them - a shape's label, a frame's children) */
   exportPng(dark: boolean, ids?: string[]): Promise<{ blob: Blob; scale: number }>
   exportSvg(dark: boolean): Promise<string>
+  /** spec 40 10.14: a laser stroke's picture - the scene with the stroke as a temporary red freedraw (and its start dot,
+   *  arrowhead and numbered marks) that never joins the drawing, clipped to `crop` (none: the whole drawing), at `scale`
+   *  output px per drawing unit. Everything in drawing units. */
+  exportStroke(dark: boolean, stroke: StrokeDrawing): Promise<{ blob: Blob; scale: number }>
   /** re-render every element canvas at the current pixel ratio (after a crispness change) */
   rerender(): void
   insertImage(): void
@@ -78,6 +83,10 @@ export interface Engine {
    *  pointer, as its own paste does */
   paste(text: string, files?: { name: string; type: string; data: Blob }[], at?: { x: number; y: number }): void
 }
+
+/** A stroke to draw on a drawing's export (spec 40 10.14), in drawing units: its runs, the marks' numbered boxes, the
+ *  crop (none: the whole drawing) and the export's scale. */
+export interface StrokeDrawing { runs: [number, number][][]; marks: { n: number; rect: Box }[]; crop?: Box; scale: number; starts?: number[] }
 
 /** spec 39: a hit element, as a comment needs it */
 export interface Hit { id: string; type: string; label: string }
@@ -264,6 +273,26 @@ export function DrawEngine({ initial, theme, edit, editable, picking = false, on
         appState: { exportBackground: true, viewBackgroundColor: dark ? '#121212' : '#ffffff', exportWithDarkMode: dark },
       } as any)
       return svg.outerHTML
+    },
+    async exportStroke(dark, stroke) {
+      const api = apiRef.current
+      const scale = stroke.scale
+      // the stroke as Excalidraw elements of its own - copies handed to the export only, never to the scene, so the
+      // drawing, its file and its undo stack never see them
+      const temp = strokeElements(stroke)
+      const appState = { exportBackground: true, viewBackgroundColor: dark ? '#121212' : (api.getAppState()?.viewBackgroundColor ?? '#ffffff'), exportWithDarkMode: dark }
+      const dims = (w: number, h: number) => ({ width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)), scale })
+      if (!stroke.crop) {
+        const blob = await exportToBlob({ elements: [...api.getSceneElements(), ...temp], files: api.getFiles(), mimeType: 'image/png', exportPadding: 24, appState, getDimensions: dims } as any)
+        return { blob, scale }
+      }
+      // clipped: the export of a frame that exists only here, the crop's box - its canvas is exactly the crop, and
+      // everything overlapping it is drawn (frame children too: a real frame's own clip never applies to this export)
+      const c = stroke.crop
+      const crop = { ...tempBase('mv-stroke-crop'), type: 'frame', name: null, x: c.x, y: c.y, width: c.w, height: c.h }
+      const elements = [...(api.getSceneElements() as any[]).map((el) => (el.frameId ? { ...el, frameId: null } : el)), ...temp]
+      const blob = await exportToBlob({ elements, files: api.getFiles(), mimeType: 'image/png', exportingFrame: crop, appState, getDimensions: dims } as any)
+      return { blob, scale }
     },
     rerender() {
       const api = apiRef.current
@@ -619,4 +648,64 @@ function withAttached(all: readonly any[], ids: string[]): any[] {
     if (e.type === 'text' && e.containerId && want.has(e.containerId)) want.add(e.id)
   }
   return all.filter((e) => want.has(e.id))
+}
+
+// ---- a laser stroke on an export (spec 40 10.14) -----------------------------------------------------------------
+
+/** What every temporary element carries: an id of the stroke's own, never saved, never in the scene. */
+function tempBase(id: string): any {
+  return { id, version: 1, versionNonce: 1, index: null, isDeleted: false, fillStyle: 'solid', strokeWidth: 1, strokeStyle: 'solid', roughness: 0, opacity: 100,
+    angle: 0, strokeColor: STROKE_COLOR, backgroundColor: 'transparent', seed: 1, groupIds: [], frameId: null, roundness: null, boundElements: null, updated: 1, link: null, locked: false }
+}
+/** the laser's red (laser-trail.ts) */
+const STROKE_COLOR = '#ff0000'
+
+/** The stroke as elements, in drawing units sized for `scale` output px each: each run a red freedraw 4 px wide, a dot
+ *  where it started, an arrowhead where it ended, each mark's box dashed with its number in a round label at its
+ *  top-left corner. */
+export function strokeElements(s: StrokeDrawing): any[] {
+  const u = 1 / Math.max(0.05, s.scale)   // one output px, in drawing units
+  const out: any[] = []
+  for (const m of s.marks) {
+    if (m.rect.w * s.scale < 2 || m.rect.h * s.scale < 2) continue
+    out.push({ ...tempBase(`mv-stroke-box-${m.n}`), type: 'rectangle', x: m.rect.x, y: m.rect.y, width: m.rect.w, height: m.rect.h, strokeWidth: 1.5 * u, strokeStyle: 'dashed', opacity: 85 })
+  }
+  s.runs.forEach((run, i) => {
+    if (!run.length) return
+    const [x0, y0] = run[0]
+    const pts = run.map(([x, y]) => [x - x0, y - y0])
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1])
+    // perfect-freehand at a constant pressure of 0.5 draws 2 x 0.707 x (4.25 x strokeWidth) wide: 4 output px
+    out.push({ ...tempBase(`mv-stroke-run-${i}`), type: 'freedraw', x: x0, y: y0, width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys),
+      strokeWidth: (4 * u) / (2 * 0.7071 * 4.25), points: pts.length > 1 ? pts : [[0, 0], [0.01, 0.01]], pressures: pts.map(() => 0.5), simulatePressure: false, lastCommittedPoint: null })
+  })
+  strokesOf(s.runs, s.starts).forEach((runs, j) => strokeEnds(runs, j, u, out))
+  for (const m of s.marks) {
+    const point = m.rect.w * s.scale < 2 || m.rect.h * s.scale < 2
+    const cx = m.rect.x - (point ? 13 * u : 0), cy = m.rect.y - (point ? 13 * u : 0)
+    out.push({ ...tempBase(`mv-stroke-mark-${m.n}`), type: 'ellipse', x: cx - 10 * u, y: cy - 10 * u, width: 20 * u, height: 20 * u, strokeColor: '#ffffff', backgroundColor: STROKE_COLOR, strokeWidth: 1.5 * u })
+    const text = String(m.n), size = 12 * u, w = size * 0.62 * text.length, h = size * 1.25
+    out.push({ ...tempBase(`mv-stroke-num-${m.n}`), type: 'text', x: cx - w / 2, y: cy - h / 2, width: w, height: h, strokeColor: '#ffffff', text, originalText: text, fontSize: size,
+      fontFamily: (FONT_FAMILY as Record<string, number>).Helvetica ?? 2, textAlign: 'center', verticalAlign: 'middle', containerId: null, lineHeight: 1.25, autoResize: true })
+  }
+  return out
+}
+
+/** A stroke's start dot (its first run's first point) and arrowhead (its last run's end, the way it last went) */
+function strokeEnds(runs: [number, number][][], j: number, u: number, out: any[]): void {
+  const first = runs.find((r) => r.length)?.[0]
+  if (first) out.push({ ...tempBase(`mv-stroke-start-${j}`), type: 'ellipse', x: first[0] - 6 * u, y: first[1] - 6 * u, width: 12 * u, height: 12 * u, strokeColor: '#ffffff', backgroundColor: STROKE_COLOR, strokeWidth: 1.5 * u })
+  const last = [...runs].reverse().find((r) => r.length >= 2)
+  if (!last) return
+  const [tx, ty] = last[last.length - 1]
+  let k = last.length - 2
+  while (k > 0 && Math.hypot(tx - last[k][0], ty - last[k][1]) < 8 * u) k--
+  const dx = tx - last[k][0], dy = ty - last[k][1], d = Math.hypot(dx, dy)
+  if (d <= 0.01) return
+  const ux = dx / d, uy = dy / d, len = 16 * u, half = 7 * u
+  const tip = [tx + ux * 3 * u, ty + uy * 3 * u], bx = tx - ux * len, by = ty - uy * len
+  const a = [bx - uy * half, by + ux * half], b = [bx + uy * half, by - ux * half]
+  // a closed line, filled: Excalidraw fills a line whose ends meet
+  out.push({ ...tempBase(`mv-stroke-head-${j}`), type: 'line', x: tip[0], y: tip[1], width: 0, height: 0, strokeColor: '#ffffff', backgroundColor: STROKE_COLOR, strokeWidth: 1 * u, polygon: true,
+    points: [[0, 0], [a[0] - tip[0], a[1] - tip[1]], [b[0] - tip[0], b[1] - tip[1]], [0, 0]], startArrowhead: null, endArrowhead: null, lastCommittedPoint: null, startBinding: null, endBinding: null })
 }
