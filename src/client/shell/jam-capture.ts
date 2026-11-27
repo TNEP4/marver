@@ -31,6 +31,8 @@ import { admitReply, drawRefOf, dropPath, laserStepOf, strokeWork, thin, type La
 import { saidBetween } from '../../shared/laser-path.ts'
 import { useDrawPlay } from './draw/play-state.ts'
 import { onCommentsStored } from './comment-stored.ts'
+import { PICTURES, pictureRoom, picturesAtCap, strokeCrop, type PictureWhy, type StrokeBox } from '../../shared/stroke.ts'
+import { cleanRuns, drawingStroke, renderStroke, setStrokeTaker, uploadExport, type StrokeAsk, type StrokeMarkAsk } from './stroke-picture.ts'
 
 const csrf = () => /(?:^|;\s*)mv_c=([\w-]+)/.exec(document.cookie)?.[1] ?? ''
 const now = () => performance.timeOrigin + performance.now()
@@ -41,7 +43,6 @@ const PROBE_MS = 500
 /** A picture is a render on the server: two at once in a cold browser on a busy Mac (a model downloading,
  *  words being transcribed) took 5-6 s in a trial, so the page waits long enough not to throw a good one away. */
 const PICTURE_MS = 20_000
-const MAX_PICTURES = 12
 /** Spec 40 10.10, 10.18: a stroke's path probe is answered within this, or the stroke keeps no `over` from that frame. */
 const PATH_MS = 800
 /** Overflow at admission (10.18): 200 strokes at most, 16 steps of headroom under the server's 5,000 for the closing
@@ -120,6 +121,10 @@ interface Cap {
    *  `live` (A4.6 #36): the app's pictures of the stage kept, the ones that failed, and the renders that replaced them */
   timing?: { endAt?: number; wordsMs?: number; pics: number[]; late: number; failed: number; live?: { count: number; failed: number; fellBack: number } }
   shotFrames: string[]                     // frames pictured (or being pictured) in it: an automatic picture is taken once per frame
+  /** spec 40 10.14: the laser strokes on each frame (requestStrokePicture) - its end picture carries them all - and the
+   *  stroke pictures still being taken (their own budget) */
+  strokes: { frame: string; key: string; n?: number; runs: [number, number][][]; draw: boolean }[]
+  strokeShots: number
   review?: boolean                         // ended with ⇧E: it waits for its read-back (E: queued once sealed)
   endShot?: boolean                        // its end pictures were asked for (once its steps were all in)
   inherited?: string[]                     // Resume: the frames the capture it continues was about (its card's)
@@ -438,7 +443,7 @@ export function onFrameMessage(key: string, data: Record<string, any>): boolean 
         // `pos`: where it was, frame px (spec 40 10.18) - `point` stays the marker number
         c.steps.push({ ...base, event: data.event, bundle: cleanBundle(data.bundle), mode, ...(n ? { point: n } : {}), ...(pt ? { pos: posOf(pt) } : {}) }); sample(c, { at: base.at, event: data.event, frame: base.frame, src: key })
       })
-      if (data.event === 'pick' && frame) shoot(cap.id, frame, 'pick', key === 'stage' ? undefined : key)
+      if (data.event === 'pick' && frame) void shoot(cap.id, frame, 'pick', key === 'stage' ? undefined : key)
       return true
     }
     case 'field': addStep(cap.id, { ...base, event: 'field', bundle: cleanBundle(data.bundle), value: String(data.value ?? '') }); return true
@@ -750,24 +755,43 @@ export function recordPlace(world: { x: number; y: number }, near?: string | nul
 
 // ---- pictures ------------------------------------------------------------------------------------------
 
+/** A stroke drawn on a picture (spec 40 10.14): its runs and numbered marks - document px of the frame (a drawing: its
+ *  units) - and its crop (none: the whole frame, an end picture); `n` the stroke's number. */
+interface StrokeShot { runs: [number, number][][]; marks: StrokeMarkAsk[]; crop?: StrokeBox; n?: number; starts?: number[] }
+/** A drawing frame: its stroke pictures are its own exports */
+const isDrawing = (frame: string) => useStore.getState().manifest?.frames.find((x) => x.id === frame)?.kind === 'draw'
+
+/** What a capture's pictures use of its budget (shared/stroke.ts `PICTURES`): its ordinary ones (picks, I, the end)
+ *  and its stroke pictures, each with those still being taken. */
+function picturesUsed(c: Cap): { ordinary: number; stroke: number } {
+  const strokeDone = c.steps.filter((x) => x.event === 'picture' && x.why === 'stroke').length
+  return { ordinary: c.pictures.length - strokeDone + c.shots - c.strokeShots, stroke: strokeDone + c.strokeShots }
+}
+
 /**
  * One picture of `frame` - one bounded operation with one settlement, counted in `shots` from its start, so the seal
  * waits for it (A4.6 #36): in the Mac app, when the shot is eligible (live-picture.ts, decided here at the trigger), the
  * app's picture of the stage and its upload, under one deadline; on any failure there - and everywhere else - the
  * server's render, as in 0.28. One step at the end: a picture (`source: 'live'` for a live one), or the render's
  * missing step when that fails too; a live failure alone adds none.
+ *
+ * Spec 40 10.14: the budget - 12 ordinary pictures with 3 kept for the end (a pick or I takes none once 9 are used),
+ * and 6 stroke pictures of their own. A `stroke` is drawn on it: a stroke's own picture (`why: 'stroke'`, cropped) or an
+ * end picture with every stroke on its frame (taken even when the frame was pictured before) - never a live picture
+ * (the stroke has faded from the screen): the server's render with the stroke injected, or a drawing's own export.
+ * Resolves to the picture's id, or null.
  */
-function shoot(id: string, frame: string, why: 'key' | 'pick' | 'end', key?: string) {
+function shoot(id: string, frame: string, why: PictureWhy, key?: string, stroke?: StrokeShot): Promise<string | null> {
   const c = capOf(id)
-  if (!c || c.pictures.length + c.shots >= MAX_PICTURES) return
+  if (!c || !pictureRoom(why, picturesUsed(c))) return Promise.resolve(null)
   // each picture is a render on the server, and the capture waits for it as it ends: a point or the end
-  // pictures a frame once - only I asks for another
-  if (why !== 'key' && c.shotFrames.includes(frame)) return
-  const live = liveAsk(frame)
+  // pictures a frame once - only I asks for another, and a frame with strokes gets its end picture again
+  if ((why === 'pick' || (why === 'end' && !stroke)) && c.shotFrames.includes(frame)) return Promise.resolve(null)
+  const live = stroke ? null : liveAsk(frame)
   // the instance pictured is the one this frame is about (its size for the run's pictures)
   // (an I picture is a touch at this instant: a hover from before it, answering late, never overrides it)
   const touchAt = now()
-  mutate((s) => { const x = s.caps[id]; if (x) { if (!x.shotFrames.includes(frame)) x.shotFrames.push(frame); if (why === 'key') sample(x, { at: touchAt, event: 'picture', frame, src: key }) } })
+  mutate((s) => { const x = s.caps[id]; if (x) { if (why !== 'stroke' && !x.shotFrames.includes(frame)) x.shotFrames.push(frame); if (why === 'key') sample(x, { at: touchAt, event: 'picture', frame, src: key }) } })
   const at = now()
   // the instance it was seen in: its size (a responsive defect is shot as seen) and its theme
   const st = useStore.getState()
@@ -779,45 +803,109 @@ function shoot(id: string, frame: string, why: 'key' | 'pick' | 'end', key?: str
   const onStage = (st.play && st.play.at === frame) || drawPlayAt() === frame ? sizeNow(frame) : undefined
   const size = atEnd ? { width: atEnd.w, height: atEnd.h } : onStage ? { width: onStage.w, height: onStage.h } : seen?.play && why !== 'key' ? { width: seen.w, height: seen.h } : n ? { width: n.w, height: n.h } : undefined
   const theme = st.play && st.play.at === frame ? st.play.theme : n?.theme ?? st.viewTheme
-  mutate((s) => { const x = s.caps[id]; if (x) x.shots += 1 })
+  mutate((s) => { const x = s.caps[id]; if (x) { x.shots += 1; if (why === 'stroke') x.strokeShots += 1 } })
   const t0 = performance.now()
-  const done = (pid: string | null, late: boolean, source?: 'live') => {
+  let answer!: (pid: string | null) => void
+  const result = new Promise<string | null>((r) => { answer = r })
+  // `drew`: the stroke is on the picture (an end picture whose drawing could not draw it is a plain render)
+  const done = (pid: string | null, late: boolean, source?: 'live' | 'drawing-export', drew = !!stroke) => {
     mutate((s) => {
       const x = s.caps[id]
       if (!x) return
       x.shots -= 1
+      if (why === 'stroke') x.strokeShots -= 1
       const tm = (x.timing ??= { pics: [], late: 0, failed: 0 })
       if (pid) tm.pics.push(Math.round(performance.now() - t0)); else if (late) tm.late++; else tm.failed++
       if (live) { const l = (tm.live ??= { count: 0, failed: 0, fellBack: 0 }); if (source) l.count++; else { l.failed++; if (pid) l.fellBack++ } }
-      if (pid) { x.pictures.push(pid); x.steps.push({ at, frame, event: 'picture', id: pid, why, ...(source ? { source } : {}) }) }
-      else x.steps.push({ at, frame, event: 'missing', what: `no picture of ${frame} - ${late ? `it took over ${PICTURE_MS / 1000} s` : 'the render failed'}` })
+      if (pid) {
+        x.pictures.push(pid)
+        x.steps.push({ at, frame, event: 'picture', id: pid, why, ...(source ? { source } : {}), ...(why === 'stroke' && stroke?.n !== undefined ? { n: stroke.n } : {}), ...(why === 'end' && drew ? { strokes: true as const } : {}) })
+        // the laser step of this stroke names its picture (spec 40 5b `picture`)
+        if (why === 'stroke' && stroke?.n !== undefined) for (const y of x.steps as (Step & { n?: unknown; picture?: unknown })[]) if ((y.event as string) === 'laser' && y.n === stroke.n && y.frame === frame && y.picture === undefined) y.picture = pid
+      }
+      else x.steps.push({ at, frame, event: 'missing', what: `no ${why === 'stroke' ? `picture of stroke${stroke?.n !== undefined ? ` ${stroke.n}` : ''} on` : 'picture of'} ${frame} - ${late ? `it took over ${PICTURE_MS / 1000} s` : 'the render failed'}` })
     })
     trySeal(id)
+    answer(pid)
   }
-  const render = () => {
+  const render = (withStroke = stroke) => {
     const ctl = new AbortController()
     const timer = setTimeout(() => ctl.abort(), PICTURE_MS)
     // settled exactly once - a picture, or a missing one - whatever fails: the request, its body, the abort
     let settled = false
-    const finish = (pid: string | null) => { if (settled) return; settled = true; clearTimeout(timer); done(pid, ctl.signal.aborted) }
+    const finish = (pid: string | null) => { if (settled) return; settled = true; clearTimeout(timer); done(pid, ctl.signal.aborted, undefined, !!withStroke) }
+    const body = { capture: id, frame, theme, ...(size ? { w: Math.round(size.width), h: Math.round(size.height) } : {}) }
+    if (withStroke) {
+      // the numeric overlay contract: marks need their box here (a code frame has no element geometry to look up)
+      const marks = withStroke.marks.flatMap((m) => (m.rect ? [{ n: m.n, rect: m.rect }] : []))
+      void renderStroke({ ...body, stroke: { runs: withStroke.runs, marks, ...(withStroke.crop ? { crop: withStroke.crop } : {}), ...(withStroke.starts ? { starts: withStroke.starts } : {}) } }, ctl.signal).then(finish)
+      return
+    }
     api('jam/picture', {
       method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json', 'x-mv-c': csrf() },
-      body: JSON.stringify({ capture: id, frame, theme, ...(size ? { w: Math.round(size.width), h: Math.round(size.height) } : {}) }),
+      body: JSON.stringify(body),
     }).then(async (r) => (r.ok ? ((await r.json()) as { id?: string }).id ?? null : null))
       .catch(() => null)
       .then((pid) => finish(typeof pid === 'string' ? pid : null))
   }
-  if (!live) { render(); return }
+  // a stroke on a drawing: the drawing's own export, from the instance it was drawn on (the drawing's units); no drawing
+  // to ask - a stroke's picture is missing, an end picture is the plain render
+  if (stroke && isDrawing(frame)) {
+    const inst = (key ? instances.get(key) : undefined) ?? [...instances.values()].find((i) => frameIdOf(i.key) === frame)
+    const ctl = new AbortController()
+    const timer = setTimeout(() => ctl.abort(), PICTURE_MS)
+    void drawingStroke(inst?.iframe.contentWindow, { runs: stroke.runs, marks: stroke.marks, ...(stroke.crop ? { crop: stroke.crop } : {}), ...(stroke.starts ? { starts: stroke.starts } : {}), dark: theme === 'dark' }, ctl.signal)
+      .then((blob) => (blob && capOf(id) ? uploadExport(blob, id, frame, why === 'stroke' ? 'stroke' : undefined, ctl.signal) : null))
+      .then((pid) => {
+        clearTimeout(timer)
+        if (!capOf(id)) return answer(null)
+        if (pid) done(pid, false, 'drawing-export')
+        else if (why === 'end') render(undefined)
+        else done(null, ctl.signal.aborted)
+      })
+    return result
+  }
+  if (!live) { render(); return result }
   // the call and the upload under one deadline; a result after it is dropped, and the render starts. Sealed meanwhile
   // (the page left: sealOnLeave sealed it as it stood), nothing changes
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), LIVE_PICTURE_MS)
   void takeLive(live, id, () => !!capOf(id), ctl.signal).then((pid) => {
     clearTimeout(timer)
-    if (!capOf(id)) return
+    if (!capOf(id)) return answer(null)
     if (pid && !ctl.signal.aborted) done(pid, false, 'live')
     else render()
   })
+  return result
+}
+
+/** The frame an instance shows: a canvas node's, or what plays on the stage */
+const frameOfKey = (key: string): string | undefined => (key === 'stage' || key === 'draw-play' ? useStore.getState().play?.at : frameIdOf(key))
+
+/** requestStrokePicture's taker (stroke-picture.ts): the stroke is noted on its frame for the end picture, then pictured
+ *  on its own while the stroke pictures last - only while its capture records (a stroke finished at E is still in). */
+setStrokeTaker((ask: StrokeAsk) => {
+  const c = capOf(ask.captureId)
+  const frame = ask.frame ?? frameOfKey(ask.frameKey)
+  if (!c || !frame) return Promise.resolve(null)
+  const runs = cleanRuns(ask.runs)
+  const marks = (Array.isArray(ask.marks) ? ask.marks : []).filter((m) => Number.isInteger(m?.n) && m.n >= 1 && m.n <= 99 && (!!m.rect || typeof m.id === 'string'))
+  if (!runs.length) return Promise.resolve(null)
+  const n = Number.isInteger(ask.n) ? ask.n : undefined
+  mutate((s) => { s.caps[c.id]?.strokes.push({ frame, key: ask.frameKey, ...(n !== undefined ? { n } : {}), runs, draw: isDrawing(frame) }) })
+  const crop = ask.crop ?? strokeCrop(runs, marks) ?? undefined
+  return shoot(c.id, frame, 'stroke', ask.frameKey, { runs, marks, ...(crop ? { crop } : {}), ...(n !== undefined ? { n } : {}) })
+})
+
+/** An end picture's stroke: every stroke noted on the frame, each with its own start dot and arrowhead (`starts`) and
+ *  numbered at its start by its `n` */
+function endStroke(c: Cap, frame: string): StrokeShot | undefined {
+  const ss = c.strokes.filter((x) => x.frame === frame)
+  if (!ss.length) return undefined
+  const starts: number[] = []
+  let i = 0
+  for (const x of ss) { starts.push(i); i += x.runs.length }
+  return { runs: ss.flatMap((x) => x.runs), starts, marks: ss.flatMap((x) => (x.n !== undefined && x.n >= 1 && x.n <= 99 ? [{ n: x.n, rect: { x: x.runs[0][0][0], y: x.runs[0][0][1], w: 0, h: 0 } }] : [])) }
 }
 
 // ---- start, end, seal ----------------------------------------------------------------------------------
@@ -901,7 +989,7 @@ function begin(reviewing?: Cap['reviewing'], from?: CaptureRecord, session = ses
     id, state: 'recording', board: s.board, t0: from ? (steps[0]?.at ?? t) : t, steps, seen: new Set(),
     points: steps.flatMap((x) => ('point' in x && typeof x.point === 'number' ? [{ n: x.point, key: '', x: 0, y: 0 }] : [])), pictures: from ? [...from.pictures] : [],
     sizes: { ...(from?.sizes ?? {}) }, keys: {}, sizedAt: {},
-    probes: 0, shots: 0, shotFrames: steps.flatMap((x) => (x.event === 'picture' && x.frame ? [x.frame] : [])), hearing: false, flushWait: new Map(), ...(reviewing ? { reviewing } : {}), ...(from ? { resumes: { id: from.id, at: t }, inherited: cardFrames(from.id) } : {}),
+    probes: 0, shots: 0, strokes: [], strokeShots: 0, shotFrames: steps.flatMap((x) => (x.event === 'picture' && x.frame ? [x.frame] : [])), hearing: false, flushWait: new Map(), ...(reviewing ? { reviewing } : {}), ...(from ? { resumes: { id: from.id, at: t }, inherited: cardFrames(from.id) } : {}),
     lasers: new Map(), laserN: Math.max(0, ...steps.flatMap((x) => (x.event === 'laser' ? [x.n] : []))),
     ...(session ? { session } : {}),
   }
@@ -947,7 +1035,7 @@ function drain(id: string) {
   // in play the stage is what it is about: pictured now. On the canvas the end pictures wait until every frame
   // has flushed and every probe answered (trySeal) - a hover still in flight may name the frame to picture
   const st = useStore.getState()
-  if (st.play) { mutate((s) => { const x = s.caps[id]; if (x) x.endShot = true }); shoot(id, st.play.at, 'end') }
+  if (st.play) { mutate((s) => { const x = s.caps[id]; if (x) x.endShot = true }); const cc = capOf(id); void shoot(id, st.play.at, 'end', undefined, cc ? endStroke(cc, st.play.at) : undefined) }
   broadcast({ type: 'sh:capture', id, on: false })
   // the audio is cut at the key press, then its last words are awaited (15 s at most - E queues it only once they
   // are in its record, as ⇧E's read-back shows them)
@@ -977,7 +1065,8 @@ function drain(id: string) {
 
 /** The end pictures, once the timeline is whole: the frames it is about not pictured in it yet, three at most -
  *  each as the instance on screen shows it (a narrow, dark second copy as itself); never every frame that
- *  happens to be in view. None touched: the one frame it began on. Returns whether any was asked for. */
+ *  happens to be in view. None touched: the one frame it began on. Returns whether any was asked for.
+ *  Spec 40 10.14: the frames with laser strokes first, each pictured again with every stroke on it and numbered. */
 function endPictures(id: string): boolean {
   const c = capOf(id)
   if (!c || c.endShot) return false
@@ -987,9 +1076,11 @@ function endPictures(id: string): boolean {
   // none touched in a fresh capture: the one frame it began on
   const since = c.resumes?.at
   const touched = touchedFrames(since === undefined ? c.steps : c.steps.filter((x) => x.at >= since), undefined, false)
-  const frames = (touched.length || since !== undefined ? touched : touchedFrames(c.steps).slice(0, 1)).filter((f) => !c.shotFrames.includes(f)).slice(0, 3)
-  // each as the instance it was touched on (else the one in view)
-  for (const f of frames) shoot(id, f, 'end', c.keys[f] ?? onScreen.find((n) => n.frame === f)?.key)
+  const stroked = [...new Set(c.strokes.map((x) => x.frame))]
+  const plain = (touched.length || since !== undefined || stroked.length ? touched : touchedFrames(c.steps).slice(0, 1)).filter((f) => !c.shotFrames.includes(f) && !stroked.includes(f))
+  const frames = [...stroked, ...plain].slice(0, PICTURES.endFrames)
+  // each as the instance it was touched on (a stroke's, else the one in view)
+  for (const f of frames) void shoot(id, f, 'end', c.keys[f] ?? [...c.strokes].reverse().find((x) => x.frame === f)?.key ?? onScreen.find((n) => n.frame === f)?.key, endStroke(c, f))
   return frames.length > 0
 }
 
@@ -1373,15 +1464,18 @@ useJamCapture.subscribe((s, p) => { if (Object.keys(s.caps).length !== Object.ke
 
 /** What the capture tile shows (spec 40 5c): the timer, and each count apart - laser strokes, Target picks, clicks,
  *  comments written during it, pictures - and the notes. UI steps (select, device, theme) are recorded, never counted. */
-export function captureCounts(c: Cap | undefined, t = now()): { time: string; laser: number; target: number; clicks: number; comments: number; pictures: number; notes: number } {
-  if (!c) return { time: '0:00', laser: 0, target: 0, clicks: 0, comments: 0, pictures: 0, notes: 0 }
+/** `pictures` are the ordinary ones (picks, I, the end - a stroke's picture belongs to its stroke, counted as laser), and
+ *  `picturesMax` says picks and I take no more: 9 while recording, the 3 left kept for the end (spec 40 10.18). */
+export function captureCounts(c: Cap | undefined, t = now()): { time: string; laser: number; target: number; clicks: number; comments: number; pictures: number; picturesMax: boolean; notes: number } {
+  if (!c) return { time: '0:00', laser: 0, target: 0, clicks: 0, comments: 0, pictures: 0, picturesMax: false, notes: 0 }
+  const ordinary = c.pictures.length - c.steps.filter((x) => x.event === 'picture' && x.why === 'stroke').length
   const sec = Math.max(0, Math.floor((t - c.t0) / 1000))
   const n = (event: string) => c.steps.filter((x) => (x.event as string) === event).length
   return {
     time: `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`,
     // the laser and comment steps come with their own parts of spec 40 (5b, 10.13): counted once they are recorded
     // (a Target click on the empty canvas is a Target pick too - spec 40 section 2)
-    laser: n('laser'), target: n('pick') + n('place'), clicks: n('click'), comments: n('comment'), pictures: c.pictures.length,
+    laser: n('laser'), target: n('pick') + n('place'), clicks: n('click'), comments: n('comment'), pictures: ordinary, picturesMax: picturesAtCap(ordinary),
     notes: n('note'),
   }
 }

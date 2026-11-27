@@ -1,0 +1,213 @@
+/**
+ * A laser stroke drawn on a capture's picture (spec 40 5b, 10.14) - the numeric overlay contract of `jam/picture`'s
+ * `stroke` field, apart from the selector `clip`:
+ *
+ *   stroke: { runs: [[x, y, t?], ...][], marks: [{ n, rect: { x, y, w, h } }], crop?: { x, y, w, h } }
+ *
+ * every number in document px of the frame at its render size. `checkStroke` takes what a page posted (finite numbers,
+ * bounded counts, nothing else); `fitStroke` settles it against the page the render laid out (points and marks clamped
+ * to it; the crop at least 480 px - or the whole frame where it is smaller - and inside it); `strokeSvg` is what the
+ * server injects into the page before the shot: the red runs as the laser draws them (4 px, red, round), a dot where
+ * the stroke started, an arrowhead where it ended (a still picture keeps its direction), and each mark's number in a
+ * small round label on its rect (Set-of-Mark: the numbers match the laser step's `over[].mark`). No crop: the whole
+ * frame - an end picture with every stroke on it, each numbered at its start.
+ */
+
+export interface StrokeBox { x: number; y: number; w: number; h: number }
+export interface StrokeMark { n: number; rect: StrokeBox }
+/** `starts`: the runs that begin a stroke (an end picture carries several strokes - each gets its own start dot and
+ *  arrowhead); absent, the runs are one stroke. */
+export interface StrokeOverlay { runs: [number, number][][]; marks: StrokeMark[]; crop?: StrokeBox; starts?: number[] }
+
+/** What one overlay may hold: an end picture carries every stroke on its frame (a capture keeps 200 strokes at most,
+ *  4 runs each), so the bounds are generous - and the points are thinned to fit, never refused for their number. */
+export const STROKE_MAX = { runs: 256, points: 64, total: 8192, marks: 64, coord: 100_000 } as const
+/** The smallest crop, either way (or the whole frame when it is smaller). */
+export const MIN_CROP = 480
+/** The laser's look (laser-trail.ts: Excalidraw's red, 4 px wide). */
+export const STROKE_RED = 'red'
+export const STROKE_WIDTH = 4
+
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= STROKE_MAX.coord
+const boxOf = (v: unknown): StrokeBox | null => {
+  const o = v && typeof v === 'object' ? v as Record<string, unknown> : null
+  if (!o || !finite(o.x) || !finite(o.y) || !finite(o.w) || !finite(o.h) || o.w < 0 || o.h < 0) return null
+  return { x: o.x, y: o.y, w: o.w, h: o.h }
+}
+/** every `k`-th point of a long run, its last one kept */
+const thin = (pts: [number, number][], max: number): [number, number][] => {
+  if (pts.length <= max) return pts
+  const step = (pts.length - 1) / (max - 1)
+  return Array.from({ length: max }, (_, i) => pts[Math.round(i * step)])
+}
+
+/** The overlay a page asked for, checked: runs of points (`[x, y]` or `[x, y, t]`, finite), marks numbered 1-99 on a
+ *  box, a crop with a size - or why not. Unknown fields are dropped; the time of a point is not drawn. */
+export function checkStroke(raw: unknown): StrokeOverlay | string {
+  const o = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null
+  if (!o) return 'stroke must be { runs, marks, crop? }'
+  if (!Array.isArray(o.runs) || o.runs.length > STROKE_MAX.runs) return `stroke.runs must be an array of at most ${STROKE_MAX.runs} runs`
+  const runs: [number, number][][] = []
+  // each run's index once empty runs are dropped (`starts` names runs as the page sent them)
+  const moved: number[] = []
+  for (const r of o.runs) {
+    moved.push(runs.length)
+    if (!Array.isArray(r)) return 'each run is an array of points'
+    const pts: [number, number][] = []
+    for (const p of r) {
+      if (!Array.isArray(p) || p.length < 2 || p.length > 3 || !finite(p[0]) || !finite(p[1]) || (p.length === 3 && !finite(p[2]))) return 'each point is [x, y] or [x, y, t], finite numbers'
+      pts.push([p[0], p[1]])
+    }
+    if (pts.length) runs.push(thin(pts, STROKE_MAX.points))
+  }
+  // a whole overlay past its total is thinned further, run by run - what it shows stays the stroke
+  const total = runs.reduce((n, r) => n + r.length, 0)
+  if (total > STROKE_MAX.total) { const per = Math.max(2, Math.floor(STROKE_MAX.total / runs.length)); for (let i = 0; i < runs.length; i++) runs[i] = thin(runs[i], per) }
+  const marksRaw = o.marks ?? []
+  if (!Array.isArray(marksRaw) || marksRaw.length > STROKE_MAX.marks) return `stroke.marks must be an array of at most ${STROKE_MAX.marks} marks`
+  const marks: StrokeMark[] = []
+  for (const m of marksRaw) {
+    const mo = m && typeof m === 'object' ? m as Record<string, unknown> : null
+    const rect = boxOf(mo?.rect)
+    if (!mo || !Number.isInteger(mo.n) || (mo.n as number) < 1 || (mo.n as number) > 99 || !rect) return 'each mark is { n (1-99), rect: { x, y, w, h } }'
+    marks.push({ n: mo.n as number, rect })
+  }
+  if (!runs.length && !marks.length) return 'a stroke has a run or a mark'
+  let crop: StrokeBox | undefined
+  if (o.crop !== undefined && o.crop !== null) {
+    const c = boxOf(o.crop)
+    if (!c || c.w <= 0 || c.h <= 0) return 'stroke.crop must be { x, y, w, h } with a size'
+    crop = c
+  }
+  let starts: number[] | undefined
+  if (o.starts !== undefined && o.starts !== null) {
+    if (!Array.isArray(o.starts) || o.starts.length > STROKE_MAX.runs || !o.starts.every((i) => Number.isInteger(i) && (i as number) >= 0 && (i as number) < moved.length)) return 'stroke.starts must list run indexes'
+    starts = [...new Set((o.starts as number[]).map((i) => moved[i]).filter((i) => i < runs.length))].sort((a, b) => a - b)
+  }
+  return { runs, marks, ...(crop ? { crop } : {}), ...(starts?.length ? { starts } : {}) }
+}
+
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
+/** One side of the crop: at least MIN_CROP (the whole side where the page is smaller), centred where it was asked, and
+ *  inside the page - whole pixels. */
+function side(start: number, len: number, page: number): [number, number] {
+  const P = Math.max(1, Math.floor(page))
+  if (P <= MIN_CROP) return [0, P]
+  const L = Math.min(P, Math.max(MIN_CROP, Math.ceil(len)))
+  const s = clamp(Math.round(start + len / 2 - L / 2), 0, P - L)
+  return [s, L]
+}
+
+/** The crop as it will be taken from a page of this size (null: the whole page). */
+export function fitCrop(crop: StrokeBox | undefined, page: { w: number; h: number }): StrokeBox | null {
+  if (!crop) return null
+  const [x, w] = side(crop.x, crop.w, page.w), [y, h] = side(crop.y, crop.h, page.h)
+  return { x, y, w, h }
+}
+
+/** The overlay against the page the render laid out: every point and mark clamped to it, the crop fitted. */
+export function fitStroke(s: StrokeOverlay, page: { w: number; h: number }): { runs: [number, number][][]; marks: StrokeMark[]; crop: StrokeBox | null; starts?: number[] } {
+  const W = Math.max(1, page.w), H = Math.max(1, page.h)
+  const runs = s.runs.map((r) => r.map(([x, y]) => [clamp(x, 0, W), clamp(y, 0, H)] as [number, number]))
+  const marks = s.marks.map((m) => {
+    const x = clamp(m.rect.x, 0, W), y = clamp(m.rect.y, 0, H)
+    return { n: m.n, rect: { x, y, w: clamp(m.rect.w, 0, W - x), h: clamp(m.rect.h, 0, H - y) } }
+  })
+  return { runs, marks, crop: fitCrop(s.crop, { w: W, h: H }), ...(s.starts ? { starts: s.starts } : {}) }
+}
+
+const r1 = (n: number) => Math.round(n * 10) / 10
+/** The arrowhead at the end of a run: its tip on the last point, pointing the way the pointer last went (measured over
+ *  the last 8 px or more, so a jitter at the end does not turn it). */
+function arrowhead(run: [number, number][]): string | null {
+  if (run.length < 2) return null
+  const [tx, ty] = run[run.length - 1]
+  let i = run.length - 2
+  while (i > 0 && Math.hypot(tx - run[i][0], ty - run[i][1]) < 8) i--
+  const dx = tx - run[i][0], dy = ty - run[i][1], d = Math.hypot(dx, dy)
+  if (d < 0.5) return null
+  const ux = dx / d, uy = dy / d, len = 16, half = 7
+  const bx = tx - ux * len, by = ty - uy * len
+  return `M${r1(tx + ux * 3)} ${r1(ty + uy * 3)}L${r1(bx - uy * half)} ${r1(by + ux * half)}L${r1(bx + uy * half)} ${r1(by - ux * half)}Z`
+}
+
+/** The runs grouped by stroke (`starts`: the runs that begin one; none - one stroke). */
+export function strokesOf<T>(runs: T[], starts?: number[]): T[][] {
+  const at = starts?.length ? [...new Set([0, ...starts])].sort((a, b) => a - b) : [0]
+  return at.map((i, k) => runs.slice(i, at[k + 1] ?? runs.length)).filter((g) => g.length)
+}
+
+/** The overlay as one SVG laid over the page at document (0, 0) - pointer-events none, above everything. */
+export function strokeSvg(s: { runs: [number, number][][]; marks: StrokeMark[]; starts?: number[] }, page: { w: number; h: number }): string {
+  const W = Math.max(1, Math.ceil(page.w)), H = Math.max(1, Math.ceil(page.h))
+  const out: string[] = []
+  // the marks' boxes first (under the stroke), thin and dashed: what each number is on
+  for (const m of s.marks) if (m.rect.w >= 2 && m.rect.h >= 2) out.push(`<rect x="${r1(m.rect.x)}" y="${r1(m.rect.y)}" width="${r1(m.rect.w)}" height="${r1(m.rect.h)}" fill="none" stroke="${STROKE_RED}" stroke-width="1.5" stroke-dasharray="5 3" opacity="0.85"/>`)
+  for (const run of s.runs) {
+    if (run.length === 1) { out.push(`<circle cx="${r1(run[0][0])}" cy="${r1(run[0][1])}" r="${STROKE_WIDTH / 2}" fill="${STROKE_RED}"/>`); continue }
+    out.push(`<polyline points="${run.map(([x, y]) => `${r1(x)},${r1(y)}`).join(' ')}" fill="none" stroke="${STROKE_RED}" stroke-width="${STROKE_WIDTH}" stroke-linecap="round" stroke-linejoin="round"/>`)
+  }
+  // each stroke's start dot and arrowhead (its first run's first point, its last run's end)
+  for (const runs of strokesOf(s.runs, s.starts)) {
+    const first = runs.find((r) => r.length)?.[0]
+    if (first) out.push(`<circle cx="${r1(first[0])}" cy="${r1(first[1])}" r="6" fill="${STROKE_RED}" stroke="#fff" stroke-width="1.5"/>`)
+    const last = [...runs].reverse().find((r) => r.length >= 2)
+    const head = last ? arrowhead(last) : null
+    if (head) out.push(`<path d="${head}" fill="${STROKE_RED}" stroke="#fff" stroke-width="1" stroke-linejoin="round"/>`)
+  }
+  // the numbers: a round label on each mark's top-left corner (a point mark: just above and left of it), kept on the page
+  for (const m of s.marks) {
+    const point = m.rect.w < 2 || m.rect.h < 2
+    const cx = clamp(m.rect.x - (point ? 13 : 0), 11, W - 11), cy = clamp(m.rect.y - (point ? 13 : 0), 11, H - 11)
+    out.push(`<circle cx="${r1(cx)}" cy="${r1(cy)}" r="10" fill="${STROKE_RED}" stroke="#fff" stroke-width="1.5"/><text x="${r1(cx)}" y="${r1(cy)}" fill="#fff" font-family="-apple-system, system-ui, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" text-anchor="middle" dominant-baseline="central">${m.n}</text>`)
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" data-mv-stroke="" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="position:absolute;left:0;top:0;width:${W}px;height:${H}px;margin:0;padding:0;border:0;pointer-events:none;z-index:2147483647;overflow:visible;display:block">${out.join('')}</svg>`
+}
+
+/** The box of a stroke's points (and its marks), grown by 25 % - the crop a stroke picture asks for (spec 40 5b). */
+export function strokeCrop(runs: readonly (readonly (readonly number[])[])[], marks: readonly { rect?: StrokeBox | null }[] = []): StrokeBox | null {
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity
+  const add = (x: number, y: number) => { if (!Number.isFinite(x) || !Number.isFinite(y)) return; x1 = Math.min(x1, x); y1 = Math.min(y1, y); x2 = Math.max(x2, x); y2 = Math.max(y2, y) }
+  for (const r of runs) for (const p of r) add(p[0], p[1])
+  if (!Number.isFinite(x1)) return null
+  for (const m of marks) if (m.rect) { add(m.rect.x, m.rect.y); add(m.rect.x + m.rect.w, m.rect.y + m.rect.h) }
+  // a flat stroke (an underline) still has a box: a pixel of height at least - the crop's own minimum does the rest
+  const w = Math.max(1, (x2 - x1) * 1.25), h = Math.max(1, (y2 - y1) * 1.25)
+  return { x: (x1 + x2) / 2 - w / 2, y: (y1 + y2) / 2 - h / 2, w, h }
+}
+
+/**
+ * A capture's picture budget (spec 40 10.14, 10.18): 12 ordinary pictures - picks, I and the end pictures - of which 3
+ * are kept for the end (once 9 are used, a pick or I takes none), and 6 stroke pictures of their own: 18 in a record.
+ * Counts include the pictures still being taken.
+ */
+export const PICTURES = { ordinary: 12, endReserved: 3, stroke: 6, total: 18, endFrames: 3, openFirst: 8 } as const
+export type PictureWhy = 'key' | 'pick' | 'end' | 'stroke'
+export function pictureRoom(why: PictureWhy, used: { ordinary: number; stroke: number }): boolean {
+  if (why === 'stroke') return used.stroke < PICTURES.stroke
+  if (why === 'end') return used.ordinary < PICTURES.ordinary
+  return used.ordinary < PICTURES.ordinary - PICTURES.endReserved
+}
+/** The tile's cap: picks and I have none left (9 while recording; 12 once the end pictures came) */
+export const picturesAtCap = (ordinary: number): boolean => ordinary >= PICTURES.ordinary - PICTURES.endReserved
+
+/** The longest side of a stroke picture a drawing exports, in px. */
+export const DRAWING_PICTURE_MAX = 2048
+/**
+ * How a drawing exports a stroke's picture (spec 40 10.14), in drawing units: at the drawing's own zoom as it was seen
+ * (0.5-2 output px a unit), the crop at least 480 output px either way, centred where it was asked, and the whole
+ * picture within DRAWING_PICTURE_MAX; no crop - an end picture - the whole drawing (`content`, the stroke within it)
+ * at the same scale, within the same bound.
+ */
+export function drawingStrokePlan(crop: StrokeBox | undefined, zoom: number, content: StrokeBox | null): { crop?: StrokeBox; scale: number } {
+  let scale = Math.min(2, Math.max(0.5, Number.isFinite(zoom) && zoom > 0 ? zoom : 1))
+  if (crop) {
+    const min = MIN_CROP / scale
+    const w = Math.max(min, crop.w), h = Math.max(min, crop.h)
+    const out = { x: crop.x + crop.w / 2 - w / 2, y: crop.y + crop.h / 2 - h / 2, w, h }
+    scale = Math.min(scale, DRAWING_PICTURE_MAX / Math.max(w, h))
+    return { crop: out, scale }
+  }
+  if (content) scale = Math.min(scale, DRAWING_PICTURE_MAX / (Math.max(content.w, content.h) + 48))
+  return { scale }
+}

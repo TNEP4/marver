@@ -171,7 +171,7 @@ export function timelineLines(r: CaptureRecord, edited?: string): TimelineLine[]
       case 'interact': out.push({ t, kind: 'interact', text: s.on ? 'on' : 'off' }); break
       case 'picture':
         pictures++
-        out.push({ t, kind: 'picture', text: `${frameName(s.frame).toLowerCase()}${s.why === 'end' ? ' at E' : s.why === 'pick' ? ' at a pick' : ''}${s.source === 'live' ? ` · ${AS_SEEN}` : ''}`, point: pictures }); break
+        out.push({ t, kind: 'picture', text: `${frameName(s.frame).toLowerCase()}${s.why === 'end' ? ` at E${s.strokes ? ' with its strokes' : ''}` : s.why === 'pick' ? ' at a pick' : s.why === 'stroke' ? ` · stroke${s.n !== undefined ? ` ${s.n}` : ''}` : ''}${s.source === 'live' ? ` · ${AS_SEEN}` : ''}`, point: pictures }); break
       case 'missing': out.push({ t, kind: 'missing', text: s.what }); break
     }
   }
