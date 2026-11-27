@@ -115,8 +115,17 @@ screen is its source line.
   The always-on Jam letters (`S`, `J`, `Q`, `V`) are never taken there, so Excalidraw's `V` (select), `Q` (lock) and
   `S` (stroke) work while Jam is on.
 
-The agent changes the element it was given with `npx marver draw set|move|rm <id>` (see
-[jam-session.md](jam-session.md#the-laser-in-a-capture)).
+The agent changes the element it was given by its id - and a shape's words by its bound text element, which the
+capture names too (`labelId`): renaming a box is setting its label, not the box. How it edits depends on whether its
+run can reach the canvas:
+
+- **Your own session** (a Jam session, or chat): `npx marver draw set|move|rm <id>`, then `npx marver shot` to look.
+- **A Codex run** spawned by the canvas: the same - its reviewer lets the commands through.
+- **A Claude Code run** spawned by the canvas: its sandbox has no network and keeps it out of `design/.local`, so
+  neither `draw` nor `shot` works there. It edits the `.excalidraw` file directly - the canvas merges the edit, the
+  element ids kept - and says in its reply that it could not look at the result.
+
+(See [jam-session.md](jam-session.md#the-laser-in-a-capture).)
 
 ## Export
 

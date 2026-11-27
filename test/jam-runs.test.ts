@@ -1335,6 +1335,8 @@ describe('F5: a request with no frame runs beside the others for your session - 
     // it is told the frame it holds is its own to finish, never that the job reserves no frame
     expect(packet!.frames).toEqual(['menu/first'])
     expect([goal.includes('EDIT ONLY THE FRAMES THE PACKET RESERVES'), goal.includes('RESERVES NO FRAME')]).toEqual([true, false])
+    // a spawned Claude Code run is never promised marver shot (its sandbox cannot reach marver dev - the 0.40 trial)
+    expect([goal.includes('it cannot reach marver dev'), goal.includes('to see a frame')]).toEqual([true, false])
     expect((await s.ask('done', { handle: h1, text: REPLY('Labels done.') })).ok).toBe(true)
     await Promise.all([t, t2])
     s.jam.stop(); s.done()

@@ -63,6 +63,16 @@ describe('drawing packets and re-pins', () => {
     expect(drawingContext(root, 'flow', { ...t, anchor: anchor('box-cart', 'another') }).draw!.since).toBeUndefined()
     const packet = buildPacket('b', [{ id: 'm1', card: 'c', kind: 'comment', board: 'flow', frames: [frame], brief: { asks: [], history: [] }, ...context }], [frame])
     for (const words of [goalText(packet), sessionBrief(packet, 'r-12345678.1')]) { expect(words).toContain('Account sweep'); expect(words).toContain('draw.md'); expect(words).toContain('revision header'); expect(words).toContain('npx marver shot') }
+    // a Claude Code run spawned by the canvas cannot reach marver dev (the 0.40 trial): its prompt never promises draw or
+    // shot, and tells it to edit the file and say it could not look; a Codex run's still offers them
+    const claude = goalText(packet, false, { kind: 'fresh', shell: true, sandbox: 'the repo is writable, keys are not readable, no network', canvas: false })
+    expect(claude).toContain('edit the .excalidraw file directly - this run cannot reach marver dev')
+    expect(claude).toContain('you cannot look at a frame - say in your reply that you did not')
+    expect(claude).not.toContain('Check with npx marver shot')
+    expect(claude).not.toContain('to see a frame')
+    expect(claude).not.toContain('use npx marver draw when')
+    const codex = goalText(packet, false, { kind: 'fresh', shell: true, sandbox: 'no network' })
+    expect(codex).toContain('Check with npx marver shot'); expect(codex).toContain('`npx marver shot <scene/frame>` to see a frame')
     const j = fresh(); const ctx = ctxFor(root); ingest(j, ctx)
     appendEvents(join(root, 'design/comments'), 'flow', [{ id: 'tag-owner', ts: Date.now(), type: 'reply', parentId: t.id, commentId: 'tag-message', author: { email: 'nic@test.dev' }, body: '@marver align this' }]); record(root, 'flow', 'tag-owner')
     const freshCtx = ctxFor(root); ingest(j, freshCtx)
