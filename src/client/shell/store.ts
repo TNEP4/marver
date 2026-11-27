@@ -2035,7 +2035,7 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
         // render: abandon the fetch, toast now. A render failure surfaces its own cause.
         h.fail(renderErr ? (renderTimedOut ? 'render-timeout' : 'render-failed') : (err as Error)?.name === 'NotAllowedError' ? 'clipboard-blocked' : 'render-failed')
         if (!renderErr) ctl.abort()
-        s.toast(renderErr ? `render failed - ${renderErr}` : (err as Error)?.name === 'NotAllowedError' ? 'copy blocked - click the canvas first' : `copy failed - ${(err as Error)?.message ?? err}`)
+        s.toast(renderErr ? `render failed - ${renderErr}` : (err as Error)?.name === 'NotAllowedError' ? "couldn't copy - click once more" : `copy failed - ${(err as Error)?.message ?? err}`)
       }
       try {
         navigator.clipboard.write([new CI({ 'image/png': png })]).then(

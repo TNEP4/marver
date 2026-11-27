@@ -163,7 +163,7 @@ export function DrawPlay() {
   }
   leaveRef.current = leave
   const dark = theme === 'dark'
-  const copyPath = () => { if (!frame) return; navigator.clipboard.writeText(framePath(useStore.getState().board, frame)).then(() => toast('path copied'), () => toast('copy blocked - click the drawing first')) }
+  const copyPath = () => { if (!frame) return; navigator.clipboard.writeText(framePath(useStore.getState().board, frame)).then(() => toast('path copied'), () => toast("couldn't copy - click once more")) }
   const copyImage = () => exportDrawing(link, 'clipboard', toast, dark)
   // keeps the keyboard in the drawing - but text in a comment card can still be selected (spec 39 B4)
   const keepFocus = (e: React.MouseEvent) => { if (!(e.target as HTMLElement).closest('input, textarea, .cm-card, .cm-pin, .cm-stack, .cm-composer')) e.preventDefault() }

@@ -232,7 +232,7 @@ function SelectionBar() {
             for (const f of selectedFrames()) recordCopy('path', f.id)
             navigator.clipboard.writeText(text).then(
               () => { h.done(); toast(multi ? `${selection.length} paths copied` : 'path copied'); useStore.getState().pulsePath() },
-              () => { h.fail('clipboard-blocked'); toast('copy blocked - click the canvas first') })
+              () => { h.fail('clipboard-blocked'); toast("couldn't copy - click once more") })
           }}>{copied ? <CheckIcon size={15} /> : <SignpostIcon size={15} />}</button>
       </Tip>
       {/* copy as image: dev only (the renderer is the dev server's headless Chrome) and one
@@ -813,11 +813,11 @@ export function App() {
         if (f && String(data.id ?? '') === f.id) {
           const addr = `[${s.board} ▸ ${f.scene || '(root)'}]  ${f.file} · ${String(data.path ?? '')}${data.source ? ` (${String(data.source)})` : ''}`
           const h = cmd('laser-copy', { via: 'click', in: 'frame', frame: f.id })
-          // success confirms IN the frame's hover label (right where the eyes are);
-          // only failure needs the toast
+          // success confirms IN the frame's hover label (right where the eyes are), and a Target copy always says
+          // what it copied (spec 40 section 11) - the label is gone once the pointer has moved on
           navigator.clipboard.writeText(addr).then(
-            () => { h.done(); el.contentWindow?.postMessage({ type: 'sh:copy-ok', seq: data.seq }, location.origin) },
-            () => { h.fail('clipboard-blocked'); toast('copy blocked - click the canvas first') })
+            () => { h.done(); el.contentWindow?.postMessage({ type: 'sh:copy-ok', seq: data.seq }, location.origin); toast('address copied') },
+            () => { h.fail('clipboard-blocked'); toast("couldn't copy - click once more") })
         }
       } else if (data.type === 'sh:frame-down') {
         // clicks INSIDE a frame never reach the shell document - the frame reports
@@ -968,7 +968,7 @@ export function App() {
           for (const k of s.selection) { const f = s.frameFor(s.nodes.find((x) => x.key === k)!); if (f) recordCopy('path', f.id) }
           navigator.clipboard.writeText(paths.join('\n')).then(
             () => { h.done(); toast(paths.length > 1 ? `${paths.length} paths copied` : 'path copied'); s.pulsePath() },
-            () => { h.fail('clipboard-blocked'); toast('copy blocked - click the canvas first') })
+            () => { h.fail('clipboard-blocked'); toast("couldn't copy - click once more") })
         } else h.noop('no-selection')
       }
       if (e.key === 'd') {

@@ -564,8 +564,8 @@ function PlayInner() {
           const addr = `[${s.board} ▸ ${f.scene || '(root)'}]  ${f.file} · ${String(data.path ?? '')}${data.source ? ` (${String(data.source)})` : ''}`
           const h = cmd('laser-copy', { via: 'click', in: 'stage', frame: at })
           navigator.clipboard.writeText(addr).then(
-            () => { h.done(); postStage({ type: 'sh:copy-ok', seq: data.seq }) },
-            () => { h.fail('clipboard-blocked'); s.toast('copy blocked - click the canvas first') })
+            () => { h.done(); postStage({ type: 'sh:copy-ok', seq: data.seq }); s.toast('address copied') },
+            () => { h.fail('clipboard-blocked'); s.toast("couldn't copy - click once more") })
         }
       }
     }

@@ -146,7 +146,7 @@ describe('the drawing frame (spec 38), in a real browser', () => {
     await b.send('Page.bringToFront', {}, s)
     await b.send('Emulation.setFocusEmulationEnabled', { enabled: true }, s)
     await press('.dk-tools button[aria-label="Copy as image"]')
-    await until(`[...document.querySelectorAll('.sh-toast')].some((t) => /image copied|copy blocked/.test(t.textContent))`, 15_000)
+    await until(`[...document.querySelectorAll('.sh-toast')].some((t) => /image copied|couldn't copy/.test(t.textContent))`, 15_000)
     expect(await ev(`[...document.querySelectorAll('.sh-toast')].map((t) => t.textContent).join(' | ')`)).toMatch(/image copied/)
     await b.grant(s, dev!.origin, ['clipboardReadWrite'])
     const got = await ev(`(async () => { const items = await navigator.clipboard.read(); const it = items.find((i) => i.types.includes('image/png')); if (!it) return { types: items.map((i) => i.types) }; const bmp = await createImageBitmap(await it.getType('image/png')); return { w: bmp.width, h: bmp.height } })()`)

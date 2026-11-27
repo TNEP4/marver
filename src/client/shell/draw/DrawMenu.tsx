@@ -154,7 +154,7 @@ function itemsFor(m: Open): Item[] {
     // inside the click: a clipboard item whose data the drawing fills (a browser allows the write only here)
     navigator.clipboard.write([new ClipboardItem({ [mime]: data })]).then(
       () => { h.done(); toast(label); after?.() },
-      () => { h.fail('clipboard-blocked'); toast('copy blocked - click the drawing first') })
+      () => { h.fail('clipboard-blocked'); toast("couldn't copy - click once more") })
   }
   const action = (name: string) => { cmd('draw-cmd', { ...how, arg: name } as any); post(m.key, { type: 'sh:draw-cmd', op: 'action', name }) }
   for (const r of m.rows) {
@@ -184,7 +184,7 @@ function itemsFor(m: Open): Item[] {
     if (out.length && out[out.length - 1] !== '|') out.push('|')
     out.push({ id: 'fit', label: 'Zoom to fit', icon: <Ph n="Scan" size={15} />, k: '⇧1', run: () => { cmd('draw-cmd', { ...how, arg: 'fit' } as any); post(m.key, { type: 'sh:draw-cmd', op: 'view', v: 'fit' }) } })
     const f = s.manifest?.frames.find((x) => x.id === m.frame)
-    if (f) out.push({ id: 'path', label: 'Copy path', icon: <SignpostIcon size={15} />, k: '⇧P', run: () => { const h = cmd('copy-path', how); navigator.clipboard.writeText(framePath(s.board, f)).then(() => { h.done(); toast('path copied') }, () => { h.fail('clipboard-blocked'); toast('copy blocked - click the drawing first') }) } })
+    if (f) out.push({ id: 'path', label: 'Copy path', icon: <SignpostIcon size={15} />, k: '⇧P', run: () => { const h = cmd('copy-path', how); navigator.clipboard.writeText(framePath(s.board, f)).then(() => { h.done(); toast('path copied') }, () => { h.fail('clipboard-blocked'); toast("couldn't copy - click once more") }) } })
     if (!PUBLISHED && isNew(s.marks, m.frame)) out.push({ id: 'seen', label: 'Mark as seen', icon: <CheckIcon size={15} />, run: () => markSeenFrom(how, [m.frame]) })
     if (!PUBLISHED && useComments.getState().threads.some((t) => t.frame === m.frame && !t.resolved)) out.push({ id: 'resolve', label: 'Resolve comments', icon: <Ph n="Check" size={15} />, run: () => void resolveAllFrom(how, { frame: m.frame }) })
   }

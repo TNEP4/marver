@@ -70,7 +70,7 @@ export function DrawCanvasChrome() {
   const copyPath = () => {
     cmd('copy-path', { via: 'click', in: 'shell', frames: 1 })
     const text = framePath(useStore.getState().board, frame)
-    navigator.clipboard.writeText(text).then(() => { toast('path copied'); setCopied('path') }, () => toast('copy blocked - click the canvas first'))
+    navigator.clipboard.writeText(text).then(() => { toast('path copied'); setCopied('path') }, () => toast("couldn't copy - click once more"))
   }
   const copyImage = () => { exportDrawing(link, 'clipboard', (t) => { toast(t); if (t === 'image copied') setCopied('image') }, dark) }
   return (

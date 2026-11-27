@@ -67,7 +67,7 @@ export function exportDrawing(link: DrawLink, kind: Want['kind'], toast: (t: str
     const timer = setTimeout(() => { wants.delete(rid); want.reject?.(new Error('timed out')) }, 15_000)
     wants.set(rid, want)
     navigator.clipboard.write([new CI({ 'image/png': png })])
-      .then(() => toast('image copied'), () => toast('copy blocked - click the drawing first'))
+      .then(() => toast('image copied'), () => toast("couldn't copy - click once more"))
       .finally(() => clearTimeout(timer))
     drawSend(link, { op: 'export', format: 'png', dark, rid })
     return
@@ -160,7 +160,7 @@ async function deliver(w: Want, png: Blob, scale = 3): Promise<void> {
     doc.addPage([wPt, hPt]).drawImage(img, { x: 0, y: 0, width: wPt, height: hPt })
     download(new Blob([(await doc.save()) as unknown as BlobPart], { type: 'application/pdf' }), `${name}.pdf`)
   } catch (err) {
-    w.toast(w.kind === 'clipboard' ? 'copy blocked - click the drawing first' : `export failed: ${(err as Error).message}`)
+    w.toast(w.kind === 'clipboard' ? "couldn't copy - click once more" : `export failed: ${(err as Error).message}`)
   }
 }
 
