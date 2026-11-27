@@ -2,7 +2,7 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
-## 0.39.0 - 2026-11-26
+## 0.39.0 - 2026-11-27
 
 ### Highlights
 
