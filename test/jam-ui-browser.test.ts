@@ -38,6 +38,7 @@ beforeAll(async () => {
 
 afterAll(async () => { browser?.close(); await vite?.close() })
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const skippable = (name: string, fn: () => Promise<void>, ms = 60_000) =>
   it(name, async (ctx) => { if (!browser) return ctx.skip(); await fn() }, ms)
 const open = async (q: string) => {
@@ -184,5 +185,163 @@ describe('Jam V2 gallery: the panels', () => {
     await open('scene=thread')
     expect(await browser!.eval(s, `document.querySelector('.jm-capcm .hd').textContent`)).toBe('Capture 7f3a· 0:19 · 2 points · 2 notes')
     expect(await browser!.eval(s, `getComputedStyle(document.querySelector('.jm-capcm .hd svg')).color`)).toBe('rgb(0, 195, 208)')
+  })
+})
+
+// spec 40 5c, 10.15 and Nic's decision 9 (frames 05, 05b, 05c "Picked", 05d): one line, 44 px, fully round; the dot and
+// the time; counts only when not zero, laser first; Note, Review (⇧E) and Send (E); no keys on the tile, each in its tooltip
+describe('the capture tile (spec 40 5c)', () => {
+  const tile = (props: Record<string, unknown>) => browser!.eval(s, `window.__tile(${JSON.stringify(props)})`)
+  const counts = () => browser!.eval(s, `[...document.querySelectorAll('.jm-chip.rec .counts .stat')].map((e) => [e.dataset.count, e.querySelector('.is')?.textContent ?? e.textContent])`)
+  const hoverOn = async (sel: string) => {
+    await browser!.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 }, s)
+    await browser!.until(s, `!document.querySelector('.sh-tip')`, 3000)
+    const b = await box(sel)
+    await browser!.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: b.x + b.w / 2, y: b.y + b.h / 2 }, s)
+    await browser!.until(s, `!!document.querySelector('.sh-tip')`, 3000)
+    return browser!.eval(s, `[...document.querySelector('.sh-tip').children].map((e) => e.textContent)`)
+  }
+  const clickOn = async (sel: string) => {
+    const b = await box(sel)
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await browser!.send('Input.dispatchMouseEvent', { type, x: b.x + b.w / 2, y: b.y + b.h / 2, button: 'left', clickCount: 1 }, s)
+  }
+
+  skippable('just started: the dot and the time, Note, Review and Send - no counts, no "Capturing", no mic while it hears you, no keys', async () => {
+    for (const theme of ['light', 'dark']) {
+      await open(`scene=tile&theme=${theme}&mic=on`)
+      await shot(`tile-start-${theme}`)
+    }
+    const chip = await box('.jm-chip.rec')
+    expect(chip.h).toBe(44)
+    expect(await browser!.eval(s, `getComputedStyle(document.querySelector('.jm-chip.rec')).borderRadius`)).toBe('22px')
+    expect(await browser!.eval(s, `document.querySelector('.jm-chip.rec .clock').textContent`)).toBe('0:02')
+    expect(await browser!.eval(s, `document.querySelector('.jm-chip.rec').textContent`)).toBe('0:02NoteReviewSend')
+    expect(await browser!.eval(s, `document.querySelectorAll('.jm-chip.rec .counts, .jm-chip.rec .sep[data-sep="counts"], .jm-chip.rec .mic, .jm-chip.rec kbd').length`)).toBe(0)
+    // the mic is on: the live group says so to a screen reader, and no button shows
+    expect(await browser!.eval(s, `document.querySelector('.jm-chip.rec .live').getAttribute('data-jam-mic')`)).toBe('on')
+    // two short dividers: live | Note | the end
+    expect(await browser!.eval(s, `[...document.querySelectorAll('.jm-chip.rec .sep')].map((e) => e.getBoundingClientRect().height)`)).toEqual([24, 24])
+    // Send is last: round, filled in the Jam turquoise (dark: #00d2e0), white; Review wears the turquoise stop square
+    const send = await browser!.eval(s, `(() => { const b = document.querySelector('.jm-chip.rec .ends').lastElementChild; const c = getComputedStyle(b); return { send: b.matches('.send'), bg: c.backgroundColor, ink: c.color, r: c.borderRadius, h: b.getBoundingClientRect().height } })()`)
+    expect(send).toEqual({ send: true, bg: 'rgb(0, 210, 224)', ink: 'rgb(255, 255, 255)', r: '999px', h: 30 })
+    expect(await browser!.eval(s, `getComputedStyle(document.querySelector('.jm-chip.rec .stop.review .sq')).backgroundColor`)).toBe('rgb(0, 210, 224)')
+  })
+
+  skippable('counts appear only once they are not zero, each in its fixed place - laser, target, clicks, comments, pictures - and "12 · max" at the cap', async () => {
+    await open('scene=tile')
+    await tile({ clicks: 1 })
+    await browser!.until(s, `!!document.querySelector('.jm-chip.rec .counts')`, 3000)
+    expect(await counts()).toEqual([['clicks', '1']])
+    expect(await browser!.eval(s, `document.querySelectorAll('.jm-chip.rec .sep').length`)).toBe(3)   // the group brings its divider
+    await tile({ laser: 1 })
+    await browser!.until(s, `document.querySelectorAll('.jm-chip.rec .counts .stat').length === 2`, 3000)
+    expect(await counts()).toEqual([['laser', '1'], ['clicks', '1']])
+    await tile({ pictures: 2, target: 3 })
+    await browser!.until(s, `document.querySelectorAll('.jm-chip.rec .counts .stat').length === 4`, 3000)
+    expect(await counts()).toEqual([['laser', '1'], ['target', '3'], ['clicks', '1'], ['pictures', '2']])
+    await tile({ comments: 1, notes: 2 })
+    await browser!.until(s, `document.querySelectorAll('.jm-chip.rec .counts .stat').length === 5`, 3000)
+    expect(await counts()).toEqual([['laser', '1'], ['target', '3'], ['clicks', '1'], ['comments', '1'], ['pictures', '2']])
+    expect(await browser!.eval(s, `document.querySelector('.jm-chip.rec .notebtn b').textContent`)).toBe('2')
+    await tile({ pictures: 12, picturesMax: true })
+    await browser!.until(s, `document.querySelector('.jm-chip.rec [data-count="pictures"]').classList.contains('warn')`, 3000)
+    await sleep(700)
+    expect(await browser!.eval(s, `document.querySelector('.jm-chip.rec [data-count="pictures"] .is').textContent`)).toBe('12 · max')
+    expect(await browser!.eval(s, `getComputedStyle(document.querySelector('.jm-chip.rec [data-count="pictures"]')).color`)).toBe('rgb(122, 74, 0)')
+    // every count says what it counts on hover
+    expect(await hoverOn('.jm-chip.rec [data-count="laser"]')).toEqual(['1 laser stroke'])
+    expect(await hoverOn('.jm-chip.rec [data-count="target"]')).toEqual(['3 Target picks'])
+    await shot('tile-busy')
+    expect(await browser!.eval(s, `document.querySelectorAll('.jm-chip.rec kbd').length`)).toBe(0)
+  })
+
+  skippable('the tile only grows: a new count eases its width open, a moved count rolls and wears the wash, and Send stays in view', async () => {
+    await open('scene=tile')
+    const w0 = (await box('.jm-chip.rec')).w
+    // sample the width every frame while the first count comes in
+    await browser!.eval(s, `(() => { const el = document.querySelector('.jm-chip.rec'); const ws = window.__ws = []; const t = performance.now(); const f = () => { ws.push(el.getBoundingClientRect().width); if (performance.now() - t < 400) requestAnimationFrame(f) }; requestAnimationFrame(f); return 1 })()`)
+    await tile({ laser: 1 })
+    await sleep(500)
+    const ws: number[] = await browser!.eval(s, `window.__ws`)
+    const w1 = (await box('.jm-chip.rec')).w
+    expect(w1).toBeGreaterThan(w0)
+    expect(ws.every((w, i) => i === 0 || w >= ws[i - 1] - 0.5)).toBe(true)               // never shrinks on the way
+    expect(ws.some((w) => w > w0 + 1 && w < w1 - 1)).toBe(true)                            // eased, not a jump
+    // a count that moves: its digit rolls in and the wash shows, then goes
+    await tile({ laser: 2 })
+    await browser!.until(s, `document.querySelector('.jm-chip.rec [data-count="laser"]').classList.contains('tick') && !!document.querySelector('.jm-chip.rec [data-count="laser"] .was')`, 2000)
+    expect(await browser!.eval(s, `document.querySelector('.jm-chip.rec [data-count="laser"] .was').textContent`)).toBe('1')
+    await sleep(800)
+    expect(await browser!.eval(s, `document.querySelector('.jm-chip.rec [data-count="laser"]').classList.contains('tick')`)).toBe(false)
+    expect(await browser!.eval(s, `document.querySelector('.jm-chip.rec [data-count="laser"] .is').textContent`)).toBe('2')
+    // Send stays whole on screen at the lane's right end
+    await tile({ target: 4, clicks: 9, comments: 2, pictures: 3, notes: 3 })
+    await sleep(500)
+    const send = await box('.jm-chip.rec .send')
+    expect(send.right).toBeLessThanOrEqual(1280 - 10 + 0.5)
+    // reduced motion: no ease, no roll - the width is there at once
+    await browser!.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, s)
+    await open('scene=tile')
+    const r0 = (await box('.jm-chip.rec')).w
+    await tile({ laser: 1 })
+    await browser!.until(s, `!!document.querySelector('.jm-chip.rec .counts')`, 2000)
+    expect(await browser!.eval(s, `document.querySelector('.jm-chip.rec').getAnimations().length`)).toBe(0)
+    expect((await box('.jm-chip.rec')).w).toBeGreaterThan(r0)
+    await tile({ laser: 2 })
+    await browser!.until(s, `document.querySelector('.jm-chip.rec [data-count="laser"] .is')?.textContent === '2'`, 2000)
+    expect(await browser!.eval(s, `getComputedStyle(document.querySelector('.jm-chip.rec [data-count="laser"] .is')).animationName`)).toBe('none')
+    await browser!.send('Emulation.setEmulatedMedia', { features: [] }, s)
+  })
+
+  skippable('no keys on the tile: each button\'s tooltip says what it does and its key - Note N, Review ⇧E, Send E - and the buttons do it', async () => {
+    await open('scene=tile&laser=1')
+    expect(await hoverOn('.jm-chip.rec .notebtn')).toEqual(['Add a note', 'N'])
+    expect(await hoverOn('.jm-chip.rec .stop.review')).toEqual(['Stop and look it over first', '⇧E'])
+    expect(await hoverOn('.jm-chip.rec .send')).toEqual(['Stop and send it - the agent starts on it', 'E'])
+    await shot('tile-send-tip')
+    await clickOn('.jm-chip.rec .send')
+    await clickOn('.jm-chip.rec .stop.review')
+    await clickOn('.jm-chip.rec .notebtn')
+    expect(await browser!.eval(s, `window.__ended`)).toEqual({ send: 1, review: 1, note: 1, mic: 0 })
+    expect(await browser!.eval(s, `document.querySelector('.jm-chip.rec .notebtn').getAttribute('aria-pressed')`)).toBe('true')
+  })
+
+  skippable('the mic shows only when it is off, crossed - a button that asks again', async () => {
+    await open('scene=tile&mic=off')
+    expect(await browser!.eval(s, `document.querySelector('.jm-chip.rec .live [data-jam-mic="off"]')?.matches('button.mic')`)).toBe(true)
+    expect(await hoverOn('.jm-chip.rec .mic')).toEqual(['Microphone off - click to use it'])
+    await clickOn('.jm-chip.rec .mic')
+    expect(await browser!.eval(s, `window.__ended.mic`)).toBe(1)
+    await tile({ mic: 'on' })
+    await browser!.until(s, `!document.querySelector('.jm-chip.rec .mic')`, 2000)
+  })
+
+  skippable('finishing: the spinning glyph and "Finishing", Note, Review and Send off', async () => {
+    await open('scene=tile&finishing=1&laser=2')
+    expect(await browser!.eval(s, `!!document.querySelector('.jm-chip.rec .jm-st') && !document.querySelector('.jm-chip.rec .jm-live-dot')`)).toBe(true)
+    expect(await browser!.eval(s, `document.querySelector('.jm-chip.rec .clock').textContent`)).toBe('Finishing')
+    expect(await browser!.eval(s, `[...document.querySelectorAll('.jm-chip.rec button')].map((b) => b.disabled)`)).toEqual([true, true, true])
+  })
+
+  skippable('a narrow lane (under 560 px) shows the first three counts and "+n"; the hidden ones are in its tooltip', async () => {
+    await open('scene=tile&laser=1&target=2&clicks=3&comments=1&pictures=4')
+    expect((await counts()).length).toBe(5)
+    await browser!.eval(s, `(document.querySelector('.jm-lane').style.right = (1280 - 540) + 'px', 1)`)
+    await browser!.until(s, `!!document.querySelector('.jm-chip.rec [data-count="more"]')`, 3000)
+    expect(await counts()).toEqual([['laser', '1'], ['target', '2'], ['clicks', '3'], ['more', '+2']])
+    expect(await hoverOn('.jm-chip.rec [data-count="more"]')).toEqual(['1 comment · 4 pictures'])
+    await shot('tile-narrow')
+    await browser!.eval(s, `(document.querySelector('.jm-lane').style.right = '', 1)`)
+    await browser!.until(s, `!document.querySelector('.jm-chip.rec [data-count="more"]')`, 3000)
+  })
+
+  skippable('in play: the same tile on the stage\'s dark glass - round, 40 px, Send in the turquoise', async () => {
+    await open('scene=tile&stage=1&laser=1&target=1')
+    await shot('tile-stage')
+    const st = await browser!.eval(s, `(() => { const e = document.querySelector('.jm-chip.rec'); const c = getComputedStyle(e); return { stage: e.classList.contains('jm-stage'), h: e.getBoundingClientRect().height, bg: c.backgroundColor, send: getComputedStyle(e.querySelector('.send')).backgroundColor } })()`)
+    expect(st).toEqual({ stage: true, h: 40, bg: 'rgba(18, 18, 24, 0.82)', send: 'rgb(0, 210, 224)' })
+    expect(await browser!.eval(s, `getComputedStyle(document.querySelector('.jm-chip.rec')).borderRadius`)).toBe('999px')
+    expect(await hoverOn('.jm-chip.rec .send')).toEqual(['Stop and send it - the agent starts on it', 'E'])
+    expect(await browser!.eval(s, `document.querySelector('.sh-tip').classList.contains('inv')`)).toBe(true)
   })
 })

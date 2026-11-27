@@ -10,12 +10,12 @@
  * Presentational only - the shell decides what is on it (jam-capture.ts and App mount it). A tile's button names its
  * command here (spec 30); what the shell does with it ends it, from the handle it is handed.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { JamStateIcon, type JamGlyph } from './jam-ui.tsx'
 import { Tip } from './Tip.tsx'
 import { DONE_CLOSE, DONE_GROUP, doneFold, doneLine } from './jam-state.ts'
 import { cmd, endAfterFrames, type CmdHandle, type CmdOpts } from './commands.ts'
-import { ArrowsInLineHorizontalIcon, CursorClickIcon, FileCodeIcon, ImagesSquareIcon, LaserIcon, MicrophoneIcon, MicrophoneSlashIcon, PauseIcon, PencilSimpleIcon } from './icons.tsx'
+import { ArrowUpIcon, ArrowsInLineHorizontalIcon, CommentIcon, CursorClickIcon, FileCodeIcon, ImagesSquareIcon, LaserIcon, MicrophoneIcon, MicrophoneSlashIcon, PencilSimpleIcon } from './icons.tsx'
 
 /** The lane's height with its air: the 44 px tile + 12 px. While the lane shows, the sidebar stops
  *  above it and everything else on the bottom edge (the Update pill, toasts, notices) rises this much. */
@@ -43,27 +43,32 @@ export interface LaneTile {
 export interface LaneRecording {
   /** the capture's timer, "0:14" */
   time: string
-  /** what it holds so far, drawn as the hi-fi's quiet stats (laser 2 · pictures 1 · steps 3); a
-   *  picture count shows from the first picture, "12 · max" at the cap. `counts` is a plain-text
-   *  fallback when the numbers are not known. */
-  points?: number
+  /** what it holds so far (spec 40 5c), each shown only from its first: laser strokes, Target picks, clicks,
+   *  comments written during it, pictures ("12 · max" at the cap - `picturesMax`). UI steps are recorded, not counted. */
+  laser?: number
+  target?: number
+  clicks?: number
+  comments?: number
   pictures?: number
   picturesMax?: boolean
-  steps?: number
-  counts?: string
   /** notes added so far (the count on the Note button) */
   notes: number
   /** the notes card is open */
   noteOn: boolean
   /** after E, waiting for the last words and the frames' flush */
   finishing?: boolean
-  /** the microphone: hearing you (`on`), or not (`off` - a click asks again); none when never asked */
+  /** the microphone: hearing you (`on`: nothing shows, the words caption says it), or not (`off` - a crossed mic, a
+   *  click asks again); none when never asked */
   mic?: 'on' | 'off'
   /** a click asks again, once you were asked: it ends the handle when the voice state changed */
   onMic?(h: CmdHandle): void
   onNote(): void
+  /** Send (E): stop and send it to the agent */
   onStop(): void
+  /** Review (⇧E): stop and look it over first */
   onStopReview(): void
+  /** in play: the stage's dark glass (40 px, as the navigator) */
+  stage?: boolean
 }
 
 /**
@@ -227,39 +232,152 @@ export function BetweenTile({ since, mic, onCapture }: LaneBetween) {
   )
 }
 
-/** The capture recording now: a pulsing teal dot, "Capturing" and the timer over what it holds so far,
- *  then the Note button (N, with the count), Stop (E: queued at once) and Stop to review (⇧E, a pause icon: its read-back opens).
- *  After either it reads "Finishing". */
-export function CaptureTile({ time, points, pictures = 0, picturesMax, steps, counts, notes, noteOn, finishing, mic, onMic, onNote, onStop, onStopReview }: LaneRecording) {
+/** Excalidraw's laser-pointer tool icon (laserPointerToolIcon, 0.18.1), path for path: a wand with sparks - what
+ *  a laser stroke is counted with on the capture tile. */
+export const LaserWandIcon = ({ size = 16 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 20 20" aria-hidden="true">
+    <g fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" transform="rotate(90 10 10)">
+      <path clipRule="evenodd" d="m9.644 13.69 7.774-7.773a2.357 2.357 0 0 0-3.334-3.334l-7.773 7.774L8 12l1.643 1.69Z" />
+      <path d="m13.25 3.417 3.333 3.333M10 10l2-2M5 15l3-3M2.156 17.894l1-1M5.453 19.029l-.144-1.407M2.377 11.887l.866 1.118M8.354 17.273l-1.194-.758M.953 14.652l1.408.13" />
+    </g>
+  </svg>
+)
+
+type CountKey = 'laser' | 'target' | 'clicks' | 'comments' | 'pictures'
+/** The tile's counts, in their fixed order: laser first (spec 40 5c). */
+export const COUNT_ORDER: { k: CountKey; icon: ReactNode; one: string; many: string }[] = [
+  { k: 'laser', icon: <LaserWandIcon size={12} />, one: 'laser stroke', many: 'laser strokes' },
+  { k: 'target', icon: <LaserIcon size={12} />, one: 'Target pick', many: 'Target picks' },
+  { k: 'clicks', icon: <CursorClickIcon size={11} />, one: 'click', many: 'clicks' },
+  { k: 'comments', icon: <CommentIcon size={12} />, one: 'comment', many: 'comments' },
+  { k: 'pictures', icon: <ImagesSquareIcon size={12} />, one: 'picture', many: 'pictures' },
+]
+/** Under this lane width the counts show the first three and "+n" (spec 40 10.15). */
+export const NARROW_LANE = 560
+const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+const tipOf = (label: string, k: string) => <><b>{label}</b><span className="k">{k}</span></>
+
+/** One count: its icon and number. A count that moves rolls its digit in (the old one slides up and out, 140 ms) and
+ *  wears the tick wash (600 ms); a count that just appeared fades and rises in (CSS). */
+function Count({ k, icon, text, label, warn, inv }: { k: CountKey; icon: ReactNode; text: string; label: string; warn?: boolean; inv?: boolean }) {
+  const was = useRef(text)
+  const [moved, setMoved] = useState<{ from: string; at: number } | null>(null)
+  useLayoutEffect(() => {
+    if (was.current === text) return
+    const from = was.current
+    was.current = text
+    setMoved({ from, at: performance.now() })
+    const t = window.setTimeout(() => setMoved(null), 600)
+    return () => window.clearTimeout(t)
+  }, [text])
   return (
-    <div className={`jm-chip${finishing ? ' finishing' : ''}`} data-tile="capturing">
-      {finishing ? <JamStateIcon state="confirming" /> : <i className="jm-live-dot" />}
-      {mic && !finishing && (
-        <Tip label={mic === 'on' ? 'Hearing you - words on this Mac' : 'Microphone off - click to use it'}>
-          <button className={`mic${mic === 'off' ? ' off' : ''}`} data-jam-mic={mic} onClick={() => { const h = cmd('jam-mic', CLICK); if (onMic) onMic(h); else h.noop('on') }} aria-label={mic === 'on' ? 'Microphone on' : 'Microphone off'}>
-            {mic === 'on' ? <MicrophoneIcon size={13} /> : <MicrophoneSlashIcon size={13} />}
-          </button>
-        </Tip>
-      )}
-      <span className="tx">
-        <span className="lead">{finishing ? 'Finishing' : 'Capturing'}{!finishing && <span className="time">{time}</span>}</span>
-        <span className="stats">
-          {points != null && <span className="stat" title="points"><LaserIcon size={12} />{points}</span>}
-          {(pictures > 0 || picturesMax) && <span className={`stat${picturesMax ? ' warn' : ''}`} title="pictures"><ImagesSquareIcon size={12} />{picturesMax ? '12 · max' : pictures}</span>}
-          {steps != null && <span className="stat" title="UI steps"><CursorClickIcon size={11} />{steps}</span>}
-          {points == null && counts && <span className="stat">{counts}</span>}
+    <Tip label={<b>{label}</b>} inv={inv}>
+      <span className={`stat${warn ? ' warn' : ''}${moved ? ' tick' : ''}`} data-count={k} aria-label={label}>
+        {icon}
+        <span className="num">
+          {moved && <span key={`w${moved.at}`} className="was" aria-hidden="true">{moved.from}</span>}
+          <span key={`n${moved?.at ?? 0}`} className={moved ? 'is roll' : 'is'}>{text}</span>
         </span>
       </span>
+    </Tip>
+  )
+}
+
+/** The capture recording now (spec 40 5c, frames 05, 05b, 05c "Picked", 05d): one line, 44 px, fully round, in four
+ *  groups split by short dividers - live (the pulsing dot and the time beside it; a crossed mic only when it is off,
+ *  a button that asks again) | what you did (the counts that are not zero: laser, target, clicks, comments,
+ *  pictures) | Note and its count | Review (the stop square: stop, look it over - ⇧E) and Send, the primary (stop
+ *  and send it to the agent - E). No keys on the tile: each button's tooltip says what it does and its key.
+ *  The tile only grows: its width eases open as a count appears. After E it reads "Finishing", Review and Send off. */
+export function CaptureTile({ time, laser = 0, target = 0, clicks = 0, comments = 0, pictures = 0, picturesMax, notes, noteOn, finishing, mic, onMic, onNote, onStop, onStopReview, stage }: LaneRecording) {
+  const ref = useRef<HTMLDivElement>(null)
+  const values: Record<CountKey, number> = { laser, target, clicks, comments, pictures }
+  const all = COUNT_ORDER.filter((c) => values[c.k] > 0 || (c.k === 'pictures' && picturesMax))
+  // the lane's width: under NARROW_LANE the first three counts and "+n"
+  const [narrow, setNarrow] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    const lane = el?.closest('.jm-lane') as HTMLElement | null
+    if (!el) return
+    const check = () => setNarrow((lane?.clientWidth ?? window.innerWidth) < NARROW_LANE)
+    check()
+    const ro = new ResizeObserver((entries) => {
+      check()
+      // the tile grew: its end (Send) stays in view - the lane keeps its right end, where the tile is
+      if (!entries.some((e) => e.target === el)) return
+      const lin = el.closest('.jm-lane-in') as HTMLElement | null
+      if (lin) lin.scrollLeft = lin.scrollWidth
+    })
+    ro.observe(el)
+    if (lane) ro.observe(lane)
+    return () => ro.disconnect()
+  }, [])
+  const shown = narrow && all.length > 3 ? all.slice(0, 3) : all
+  const hidden = all.slice(shown.length)
+  // the tile only grows: a new count eases its width open (200 ms; the counts group gives way, so Note, Review and
+  // Send slide right with the edge) - never under reduced motion
+  const width = useRef(0)
+  const growing = useRef<Animation | null>(null)
+  const kinds = `${shown.map((c) => c.k).join(' ')}|${hidden.length}`
+  const lastKinds = useRef(kinds)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || growing.current) return
+    const w = el.getBoundingClientRect().width
+    const from = width.current
+    width.current = w
+    const added = kinds !== lastKinds.current
+    lastKinds.current = kinds
+    if (!added || !from || w <= from + 0.5 || reduced() || typeof el.animate !== 'function') return
+    el.classList.add('growing')
+    const a = el.animate([{ width: `${from}px` }, { width: `${w}px` }], { duration: 200, easing: 'cubic-bezier(.2, .8, .2, 1)' })
+    growing.current = a
+    a.onfinish = a.oncancel = () => { growing.current = null; el.classList.remove('growing') }
+  })
+  const label = (c: (typeof COUNT_ORDER)[number]) => {
+    const n = values[c.k]
+    return c.k === 'pictures' && picturesMax ? `${n} pictures - the most a capture takes` : `${n} ${n === 1 ? c.one : c.many}`
+  }
+  return (
+    <div ref={ref} className={`jm-chip rec${finishing ? ' finishing' : ''}${stage ? ' jm-stage' : ''}`} data-tile="capturing" data-jam-recording="">
+      <span className="live" {...(mic === 'on' && !finishing ? { 'data-jam-mic': 'on', 'aria-label': 'Hearing you - words on this Mac' } : {})}>
+        {finishing ? <JamStateIcon state="confirming" /> : <i className="jm-live-dot" />}
+        <span className="clock">{finishing ? 'Finishing' : time}</span>
+        {mic === 'off' && !finishing && (
+          <Tip label={<b>Microphone off - click to use it</b>} inv={stage}>
+            <button className="mic off" data-jam-mic="off" aria-label="Microphone off - click to use it" onClick={() => { const h = cmd('jam-mic', CLICK); if (onMic) onMic(h); else h.noop('on') }}>
+              <MicrophoneSlashIcon size={12} />
+            </button>
+          </Tip>
+        )}
+      </span>
+      {shown.length > 0 && <>
+        <i className="sep" data-sep="counts" />
+        <span className="counts" data-jam-counts="">
+          {shown.map((c) => <Count key={c.k} k={c.k} icon={c.icon} inv={stage} label={label(c)}
+            text={c.k === 'pictures' && picturesMax ? `${values.pictures} · max` : String(values[c.k])} warn={c.k === 'pictures' && picturesMax} />)}
+          {hidden.length > 0 && (
+            <Tip label={<b>{hidden.map(label).join(' · ')}</b>} inv={stage}>
+              <span className="stat more" data-count="more">+{hidden.length}</span>
+            </Tip>
+          )}
+        </span>
+      </>}
       <i className="sep" />
-      <button className={`notebtn${noteOn ? ' on' : ''}`} onClick={() => { const h = cmd('jam-notes', CLICK); onNote(); endAfterFrames(h) }} disabled={finishing} aria-pressed={noteOn}>
-        <PencilSimpleIcon size={13} />Note{notes ? <b>{notes}</b> : null}<kbd>N</kbd>
-      </button>
-      <Tip label="Stop and queue it - the agent starts on it">
-        <button className="stop" onClick={() => { const h = cmd('jam-end', CLICK); onStop(); endAfterFrames(h) }} disabled={finishing}>Stop<kbd>E</kbd></button>
+      <Tip label={tipOf('Add a note', 'N')} inv={stage}>
+        <button className={`notebtn${noteOn ? ' on' : ''}`} onClick={() => { const h = cmd('jam-notes', CLICK); onNote(); endAfterFrames(h) }} disabled={finishing} aria-pressed={noteOn}>
+          <PencilSimpleIcon size={13} />Note{notes ? <b>{notes}</b> : null}
+        </button>
       </Tip>
-      <Tip label="Stop and look it over first - add notes, then queue it">
-        <button className="stop review" onClick={() => { const h = cmd('jam-end-review', CLICK); onStopReview(); endAfterFrames(h) }} disabled={finishing}><PauseIcon size={12} />Stop to review<kbd>⇧E</kbd></button>
-      </Tip>
+      <i className="sep" />
+      <span className="ends">
+        <Tip label={tipOf('Stop and look it over first', '⇧E')} inv={stage}>
+          <button className="stop review" data-jam-end="review" onClick={() => { const h = cmd('jam-end-review', CLICK); onStopReview(); endAfterFrames(h) }} disabled={finishing}><i className="sq" />Review</button>
+        </Tip>
+        <Tip label={tipOf('Stop and send it - the agent starts on it', 'E')} inv={stage}>
+          <button className="send" data-jam-end="send" onClick={() => { const h = cmd('jam-end', CLICK); onStop(); endAfterFrames(h) }} disabled={finishing}><ArrowUpIcon size={13} />Send</button>
+        </Tip>
+      </span>
     </div>
   )
 }

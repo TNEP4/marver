@@ -210,6 +210,10 @@ canvas on Marver 0.32 or later. In a browser, or with an older app or canvas, Hi
   Not now, and it never offers again. Settings' Notices row turns them on or off later.
 - **The microphone.** macOS asks the first time a canvas listens, at your first Jam session or capture with the
   microphone on, giving Marver's reason: "Marver uses the microphone only during a Jam session you start."
+- **The clipboard.** A canvas served from this Mac (`localhost`) may write the clipboard and, from Marver for Mac
+  1.3.0, read it, so a drawing's right-click **Paste** pastes where you right-clicked, as in a browser. Only the canvas
+  the app checked (its proof current, on `localhost`, `127.0.0.1` or `[::1]`) reads it, from its own address; a shared
+  canvas can write the clipboard but never read it. An older app says "paste blocked - press ⌘V in the drawing".
 
 ## Updates
 

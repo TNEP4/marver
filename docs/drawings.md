@@ -44,6 +44,9 @@ design/scenes/<scene>/<name>.excalidraw
   drawing frame, Link, the four layer moves, Flip, Lock and Delete - each with its shortcut. Right-click the paper for
   **Comment here**, Paste, Select all, Copy as image, Zoom to fit and Copy path. The arrows walk any drawing menu,
   Enter runs a row, Esc closes it.
+- The right-click **Paste** pastes where you right-clicked: in a browser it asks once; in the Mac app (1.3.0 and later)
+  a canvas on this Mac reads the clipboard without asking. An older app grants a canvas no clipboard read: it says to
+  press ⌘V in the drawing.
 - **Esc** (or a click outside) leaves drawing mode. Everything is saved as you go - there is no save button.
 
 ## Comment
@@ -147,6 +150,4 @@ there keeps Comment, Copy selection as image and Copy as text. Who drew what sta
 - Jam captures treat a drawing as one frame (a pick records the frame, not the element); a comment goes on one element,
   never a whole group.
 - Pasted images are stored inside the drawing file for now.
-- In the Mac app, the right-click menu's **Paste** cannot read the clipboard (the app grants a canvas no clipboard read):
-  press ⌘V in the drawing. In a browser it asks once, then pastes where you right-clicked.
 - Mermaid to drawing (`draw add --mermaid`) is not available yet - the agent writes elements.

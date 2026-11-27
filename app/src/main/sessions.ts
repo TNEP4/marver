@@ -8,7 +8,8 @@
  *   deny-by-default permissions, the proof dispatcher (proof.ts), then `clearStorageData({ storages:
  *   ['serviceworkers'] })` awaited, so a worker planted earlier never serves a page (A2.3).
  * - Permissions: a local canvas with current trust may have `media` with audio alone from its main frame on its own
- *   origin, `clipboard-sanitized-write` and `fullscreen`; everything else, and everything for an untrusted document
+ *   origin, `clipboard-sanitized-write`, `fullscreen`, and `clipboard-read` from its own loopback origin (spec 40
+ *   10.17: the drawing menu's Paste); everything else, and everything for an untrusted document
  *   or an app page, is refused. Each request is answered at once, so none is left waiting when trust goes (A2.14 #13).
  * - The one `web-contents-created` hook (`installNavigationPolicy`), the webContents' kind read at event time from
  *   the bridge: a canvas's main frame stays on its bound origin and the shell's own document; a same-origin
@@ -128,6 +129,20 @@ function trustedCanvas(wc: WebContents | null | undefined): RegistryEntry | null
   const e = targetOf(wc.id)?.entry
   return e?.origin ? e : null
 }
+/** The hosts a canvas on this Mac is served from: a clipboard read is granted on these alone (spec 40 10.17). */
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+/**
+ * Clipboard read (spec 40 8, 10.17: the drawing menu's Paste): only for a trusted canvas - registered, with current
+ * proof (`trustedCanvas`) - bound to a loopback origin, and only for a request from that canvas's own origin (its
+ * draw-host frames share it; any other frame's origin is refused). Trust lost, `trustedCanvas` is null and it is
+ * refused again. A shared canvas never gets it (`allowRemote`).
+ */
+function clipboardReadOk(e: RegistryEntry, ...requesting: (string | undefined)[]): boolean {
+  let host: string
+  try { host = new URL(e.origin!).hostname } catch { return false }
+  const named = requesting.filter((r): r is string => !!r)
+  return LOCAL_HOSTS.has(host) && named.length > 0 && named.every((r) => originOf(r) === e.origin)
+}
 export function allowRequest(wc: WebContents | null, permission: string, details: PermissionRequest): boolean {
   const e = trustedCanvas(wc)
   if (!e) return false
@@ -135,12 +150,14 @@ export function allowRequest(wc: WebContents | null, permission: string, details
     const m = (details as MediaAccessPermissionRequest).mediaTypes ?? []
     return details.isMainFrame && m.length > 0 && m.every((t) => t === 'audio') && originOf(details.requestingUrl) === e.origin
   }
+  if (permission === 'clipboard-read') return clipboardReadOk(e, details.requestingUrl)
   return permission === 'clipboard-sanitized-write' || permission === 'fullscreen'
 }
 export function allowCheck(wc: WebContents | null, permission: string, requestingOrigin: string, details: PermissionCheckHandlerHandlerDetails): boolean {
   const e = trustedCanvas(wc)
   if (!e) return false
   if (permission === 'media') return details.isMainFrame && details.mediaType === 'audio' && originOf(details.securityOrigin ?? requestingOrigin) === e.origin
+  if (permission === 'clipboard-read') return clipboardReadOk(e, requestingOrigin, details.requestingUrl, details.securityOrigin)
   return permission === 'clipboard-sanitized-write' || permission === 'fullscreen'
 }
 
