@@ -194,7 +194,9 @@ export async function boardNodes(root: string, board: string, frames: (PlanFrame
   const cramped = !needTidy && composed && notesCramped(keyed, manifest, () => 0)
   if ((needTidy || cramped) && nodes.length) {
     const { tidy } = await import('../client/shell/tidy.ts')
-    const placed = tidy(tidyNodes(keyed, manifest, () => 0), flow, () => {}, new Set(scenes.map((sc) => sc.name)))
+    // a user-placed node (spec 40 10.16) keeps its x, y, as the canvas keeps it
+    const laid = keyed.filter((_, i) => (raw[i] as { placed?: unknown }).placed !== true)
+    const placed = tidy(tidyNodes(laid, manifest, () => 0), flow, () => {}, new Set(scenes.map((sc) => sc.name)))
     for (const p of placed) { const n = nodes[Number(p.key)]; if (n) { n.x = p.x; n.y = p.y } }
   }
   const title = typeof b.title === 'string' && b.title.trim() ? b.title.trim().slice(0, 200) : undefined
