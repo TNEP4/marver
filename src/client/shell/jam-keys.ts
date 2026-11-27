@@ -21,7 +21,8 @@
  * frame consumes an owned key - before a focused button sees ⏎ - and forwards it). `Tab` is never
  * owned. A tag's card never reaches `Q`, `V`, `K` or `⌘⏎`: it lives in its thread. A drawing being edited keeps its
  * plain letters (Excalidraw's tools: V select, Q lock, S stroke, T text...) unless that letter's mode is on - the
- * mirror says which (`on`: 't' while the Target is on, 'l' while the laser is; spec 40 10.2), and the draw host drops
+ * mirror says which (`on`: 't' while the Target is on, 'l' while the laser is, a capture's e n i t l while it records;
+ * spec 40 10.2), and the draw host drops
  * the rest. L, T and ⌥T never act on a key's auto-repeat (10.1): a held L is the laser's hold, not a stutter.
  *
  * A key the table takes is a command (spec 30 R12), named in its row and started before what it does; one no state takes
@@ -611,11 +612,15 @@ export function syncOwned() {
 }
 
 /** The letters of the shell modes on right now (spec 40 10.2): a drawing being edited gives up only these of its own
- *  letters - T while the Target is on, so T turns it off from inside the drawing. Every other owned plain letter (the
- *  always-on S J Q V, a capture's E N I...) stays Excalidraw's while it edits. */
+ *  letters - T while the Target is on, so T turns it off from inside the drawing; and while a capture records, the
+ *  capture row's own (E send, N note, I picture, T the Target, L the laser - the build note of 27 Nov: sending a capture
+ *  from inside a drawing you are editing must work; Excalidraw's E and I wait until it ends). Every other owned plain
+ *  letter (the always-on S J Q V...) stays Excalidraw's while it edits. */
+export const CAPTURE_LETTERS = ['e', 'n', 'i', 't', 'l']
 export function modeLetters(): string[] {
   const s = useStore.getState()
-  return [...(s.laser ? ['t'] : []), ...(laserOn() ? ['l'] : [])]
+  const capturing = !PUBLISHED && !!useJamCapture.getState().current
+  return [...new Set([...(s.laser ? ['t'] : []), ...(laserOn() ? ['l'] : []), ...(capturing ? CAPTURE_LETTERS : [])])]
 }
 
 if (typeof window !== 'undefined' && (import.meta as any).env?.DEV) void import('./canvas/ctl.ts').then(({ canvasCtl }) => { (window as any).__mvJamCanvas = canvasCtl })

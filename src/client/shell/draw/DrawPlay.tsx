@@ -12,7 +12,7 @@ import { DraftComposer, DrawWorkLayer, MarkerFace, Pins, ThreadCard, isDrawAncho
 import { commentGate, commentsEscape, toggleCommentMode, toggleLaserComment, togglePins } from '../comment-keys.ts'
 import { toggleHideUI, useHideUI } from '../Toolbar.tsx'
 import { jamKey } from '../jam-keys.ts'
-import { frameGone, frameLoaded, frameReady } from '../jam-capture.ts'
+import { frameGone, frameLoaded, frameReady, onFrameMessage } from '../jam-capture.ts'
 import { CommentIcon } from '../icons.tsx'
 import { useDrawPlay } from './play-state.ts'
 import { underChrome } from './chrome.ts'
@@ -91,6 +91,9 @@ export function DrawPlay() {
     const onMsg = (e: MessageEvent) => {
       if (e.source !== iframe.current?.contentWindow || (e.origin && e.origin !== location.origin)) return
       const d = e.data
+      // Jam (spec 40 10.7): the played drawing records like a frame, under its own identity - its handshake, trail,
+      // probes, path probes and flushes go to the capture
+      if (d && typeof d === 'object' && onFrameMessage('draw-play', d)) return
       // play owns the drawing's wheel and keys - published too (view only there: the host keeps it in view mode)
       if (d?.type === 'sh:ready') {
         try { iframe.current?.contentWindow?.postMessage({ type: 'sh:interactive', on: true }, location.origin) } catch { /* gone */ }

@@ -16,6 +16,7 @@ import { api as request, canvasStopped, scoped, stoppedLink, useLink } from './a
 import type { CmdHandle } from './commands.ts'
 import { clearSent, draftsVolatile } from './drafts.ts'
 import * as outbox from './outbox.ts'
+import { commentsStored } from './comment-stored.ts'
 import type { Pending } from './outbox.ts'
 export type { Pending } from './outbox.ts'
 
@@ -594,6 +595,8 @@ export const useComments = create<CommentsState>((set, get) => {
             set({ ownership: own })
           }
         }
+        // a capture recording now keeps what was written meanwhile (spec 40 10.13) - stored, so told now
+        commentsStored(stamped, target)
         // dev: stored, so its composer's kept words go - only if they are still these words (a newer comment may be
         // being written in the same place by now)
         clearDraftIf(draftKey, stamped)
