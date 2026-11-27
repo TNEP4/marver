@@ -163,7 +163,7 @@ describe('sidebar marks (spec 25)', () => {
     await until(`!!document.querySelector('[data-board="other"] [data-status-icon]') && !document.querySelector('[data-board="other"] .mk-bubble')`)
   })
 
-  skippable('a folded scene rolls its frames up into a blue count; U goes to what needs you first, then what is new', async () => {
+  skippable('a folded scene rolls its frames up into a blue count; G goes to what needs you first, then what is new', async () => {
     put('design/scenes/spec/charlie.tsx', frame('charlie, edited'))
     await until(`window.__mark('Charlie') === 'new'`)
     const scene = `Array.from(document.querySelectorAll('.sh-panel .it')).find((b) => b.textContent.startsWith('Spec'))`
@@ -173,12 +173,12 @@ describe('sidebar marks (spec 25)', () => {
     await until(`!!window.__row('Charlie')`)
     cli('comments', 'new', 'spec/bravo', '--board', 'main', '--at', 'h1', '--body', 'One more question')
     await until(`window.__mark('Bravo') === 'ask:1'`)
-    await browser!.press(s, 'u')
+    await browser!.press(s, 'g')
     await until(`window.__mvStore.getState().selection[0] === window.__key('spec/bravo')`)
     await browser!.eval(s, `window.__mvComments.getState().reply(${JSON.stringify(threadOn('main', 'spec/bravo'))}, 'answered').then(() => 1)`)
     await until(`window.__mark('Bravo') === 'answered:1'`)
     await browser!.eval(s, `window.__mvStore.getState().select(window.__key('spec/alpha')), 1`)
-    await browser!.press(s, 'u')                                                      // nothing needs you now: the next new one
+    await browser!.press(s, 'g')                                                      // nothing needs you now: the next new one
     await until(`window.__mvStore.getState().selection[0] === window.__key('spec/charlie') && window.__mark('Charlie') === 'none'`)
     await browser!.eval(s, `window.__mvStore.getState().select(null), 1`)
   })
