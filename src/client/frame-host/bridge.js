@@ -103,7 +103,7 @@ const keys = createKeys({ post, trusted })
 // laser / pick / anchor / highlight - one shared controller (see inspect.js). The id is
 // static here (one iframe per frame); onModeChange re-reports the lease when a mode flips.
 // Inside a capture a laser click is the capture's pick, not a path copy.
-const inspect = createInspect({ post, getId: () => id, getBoot: () => BOOT, onModeChange: () => reportInteraction(), onLaserPick: (el, e) => recorder.pick(el, e) })
+const inspect = createInspect({ post, getId: () => id, getBoot: () => BOOT, onModeChange: () => reportInteraction(), onLaserPick: (el, e, draw) => recorder.pick(el, e, draw) })
 
 document.addEventListener('mouseover', () => { if (!pointerInside) { pointerInside = true; reportInteraction() } })
 document.addEventListener('mouseout', (e) => { if (!e.relatedTarget) { pointerInside = false; reportInteraction() } })

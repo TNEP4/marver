@@ -4,4 +4,6 @@ export function createRecorder(opts: {
   getFrame: () => string
   mode: 'interact' | 'play'
   trusted: (e: MessageEvent) => boolean
-}): { pick: (el: Element, e: MouseEvent) => boolean; screen: (to: string) => void; dispose: () => void }
+  /** the stage's showing sequence, echoed in a path probe's reply (spec 40 10.18) */
+  showing?: () => number
+}): { pick: (el: Element, e: MouseEvent, draw?: { id?: string; type: string; label?: string; x?: number; y?: number }) => boolean; screen: (to: string) => void; dispose: () => void }
