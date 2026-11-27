@@ -183,6 +183,8 @@ interface CaptureState {
   resume(draft: string, ready?: () => Promise<boolean>): Promise<boolean>
   /** drafts being continued right now (recording, sealing or waiting to send) - the lane hides them */
   resuming: string[]
+  /** sealed captures the server refused for their size, kept here for recovery - each a tile on the lane (r2 #2) */
+  refused: string[]
   /** the draft whose Resume is settling (its edits saving, its record loading): its read-back's words are
    *  locked meanwhile, so nothing typed can race the start - set by the caller (resumeDraft) before its
    *  first wait, cleared when the Resume is over */
@@ -1218,10 +1220,58 @@ const syncUnsent = () => useJamCapture.setState({ unsent: [...pendingUploads.key
 /** A capture is still open (a page that goes seals and sends it), or sealed and not taken by the server yet (waiting,
  *  or on its way): the recorder leaves a page's keepalive allowance to it (spec 28 A1.7). By state, not by the order
  *  the pagehide listeners run in. */
-export const capturesPending = (): boolean => { const s = useJamCapture.getState(); return s.unsent.length > 0 || Object.keys(s.caps).length > 0 }
+export const capturesPending = (): boolean => { const s = useJamCapture.getState(); return s.unsent.length > 0 || Object.keys(s.caps).length > 0 || refusedVolatile.size > 0 }
 const keepSealed = (r: CaptureRecord) => { try { const all = JSON.parse(localStorage.getItem(KEPT) ?? '{}'); all[r.id] = r; localStorage.setItem(KEPT, JSON.stringify(all)) } catch { /* memory only */ } pendingUploads.set(r.id, r); syncUnsent() }
 const forgetKept = (id: string) => { try { const all = JSON.parse(localStorage.getItem(KEPT) ?? '{}'); delete all[id]; localStorage.setItem(KEPT, JSON.stringify(all)) } catch { /* memory only */ } }
 const pendingUploads = new Map<string, CaptureRecord>()
+
+/** Records the server refused for their size (spec 40 10.18, code review r2 #2): kept for recovery - in this browser under
+ *  their own key (never sent again: the next page would only be refused again), or in this page's memory when that write
+ *  failed (then leaving the page asks first, as for an unsent one). Each has a tile on the lane until it is saved as a
+ *  file or discarded. */
+const REFUSED_KEY = `mv-jam-refused:${CONFIG.workspace ?? 'unknown'}`
+const refusedRecords = new Map<string, CaptureRecord>()
+const refusedVolatile = new Set<string>()
+const syncRefused = () => useJamCapture.setState({ refused: [...refusedRecords.keys()] })
+function refuse(r: CaptureRecord) {
+  pendingUploads.delete(r.id); syncUnsent()
+  refusedRecords.set(r.id, r)
+  let kept = false
+  try { const all = JSON.parse(localStorage.getItem(REFUSED_KEY) ?? '{}'); all[r.id] = r; localStorage.setItem(REFUSED_KEY, JSON.stringify(all)); kept = true } catch { /* memory only */ }
+  // moved out of the outbox (the next page would send it again, only to be refused): only once it is kept under its own key
+  if (kept) { forgetKept(r.id); refusedVolatile.delete(r.id) } else refusedVolatile.add(r.id)
+  syncRefused()
+  releaseOpen(r.id, true)
+  // the draft it resumed never left the server: it is back on the lane, to resume again or decide
+  const was = r.context.resumes?.id
+  if (was) useJamCapture.setState((st) => ({ resuming: st.resuming.filter((x) => x !== was) }))
+  workChanged()
+  useStore.getState().toast('the capture is too large to send - it is kept in this browser (its tile can save it as a file)')
+}
+/** A refused record, as kept (for its tile). */
+export const refusedRecord = (id: string): CaptureRecord | undefined => refusedRecords.get(id)
+/** Its tile's Save the record: the record as a JSON file, to keep or hand on - it stays kept here too. */
+export function saveRefused(id: string): boolean {
+  const r = refusedRecords.get(id)
+  if (!r) return false
+  try {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: 'application/json' }))
+    const a = document.createElement('a')
+    a.href = url; a.download = `${id}.json`
+    document.body.appendChild(a); a.click(); a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 10_000)
+    return true
+  } catch { return false }
+}
+/** Its tile's Discard: gone from this browser for good. */
+export function discardRefused(id: string): boolean {
+  if (!refusedRecords.delete(id)) return false
+  refusedVolatile.delete(id)
+  try { const all = JSON.parse(localStorage.getItem(REFUSED_KEY) ?? '{}'); delete all[id]; localStorage.setItem(REFUSED_KEY, JSON.stringify(all)) } catch { /* memory only */ }
+  syncRefused()
+  workChanged()
+  return true
+}
 /** taken by the server, waiting only for its card on the page's queue: never posted again (a retry for another capture,
  *  a page shown again) - its one wait goes on, and its Sending tile with it */
 const acked = new Set<string>()
@@ -1231,25 +1281,44 @@ let retryTimer: ReturnType<typeof setTimeout> | null = null
 /** Post a sealed record - the same id, idempotent on the server - until it takes. A refusal about the
  *  record itself (not the network) is final and said once; a dev server that is away is waited for. */
 /** A record light enough for a page that is going (spec 40 10.8): its strokes without their runs and dwells - what they
- *  went over, their words and boxes stay. */
-function lighten(r: CaptureRecord): CaptureRecord {
+ *  went over, their words and boxes stay. Never a resumed capture's inherited strokes (10.18, code review r2 #1): they
+ *  are frozen - the server's continuity check compares them unchanged - so only the strokes after the resume are lightened. */
+export function lighten(r: CaptureRecord): CaptureRecord {
+  const since = r.context.resumes?.at
   return { ...r, timeline: r.timeline.map((x) => {
-    if (x.event !== 'laser') return x
+    if (x.event !== 'laser' || (since !== undefined && x.at < since)) return x
     const { world: _w, dwell: _d, ...rest } = x
     return { ...rest, frames: x.frames.map(({ runs: _r, scene: _s, ...f }) => f) }
   }) }
 }
 /** The server refused it for its size: it stays in this browser, never dropped (10.18). */
 const tooLarge = (error?: string) => !!error && /too large|bad timeline/.test(error)
+/** What the server says when another record holds the id: a lightened copy sent as a page went may be the one it took */
+const OTHER_COPY = 'a different capture is stored under this id'
+const KEEPALIVE = 60_000
+const payloadBytes = (record: CaptureRecord) => bytesOf(JSON.stringify({ record, workspace: CONFIG.workspace }))
 
-async function upload(record: CaptureRecord, leaving = false): Promise<void> {
-  if (acked.has(record.id) || inflight.has(record.id)) return
-  // a page that is going can send 60 kB at most: its strokes' paths go first, and the copy kept here is that one too
-  // (one record under its id, whichever lands)
-  if (leaving && record.timeline.some((x) => x.event === 'laser') && bytesOf(JSON.stringify({ record, workspace: CONFIG.workspace })) >= 60_000) {
-    const light = lighten(record)
-    if (bytesOf(JSON.stringify({ record: light, workspace: CONFIG.workspace })) < 60_000) { record = light; keepSealed(light) }
+/**
+ * `leaving`: the page is going. `light`: send its lightened copy (the one a page that went may have landed).
+ *
+ * Code review r2 #1: a page that is going can send 60 kB at most - a record with strokes past that sends its lightened
+ * copy (lighten: the new strokes' paths go first) when that fits, but the copy kept here for recovery is the FULL record,
+ * always: refused or never answered, the full one is sent again (from this page if it stays, else the next). When the
+ * light copy did land, the full one is told another copy holds its id - and its light copy is sent once, which the
+ * server takes as the record it holds. When even the light copy does not fit, nothing is lightened: the full record is
+ * sent and kept, as any record.
+ */
+async function upload(full: CaptureRecord, o: { leaving?: boolean; light?: boolean } = {}): Promise<void> {
+  if (acked.has(full.id) || inflight.has(full.id)) return
+  const leaving = !!o.leaving
+  const strokes = full.timeline.some((x) => x.event === 'laser')
+  let record = full
+  if (o.light && strokes) record = lighten(full)
+  else if (leaving && strokes && payloadBytes(full) >= KEEPALIVE) {
+    const light = lighten(full)
+    if (payloadBytes(light) < KEEPALIVE) record = light
   }
+  const isLight = record !== full
   type Verdict = { ok?: boolean; card?: { id: string; rev: number }; error?: string; outside?: boolean; held?: string }
   let r: Verdict | null = null
   try {
@@ -1262,7 +1331,7 @@ async function upload(record: CaptureRecord, leaving = false): Promise<void> {
     inflight.add(record.id)
     let res: Response, body: Verdict | null
     try {
-      res = await api('jam/capture', { method: 'POST', headers: { 'content-type': 'application/json', 'x-mv-c': csrf() }, body: payload, ...(leaving && bytesOf(payload) < 60_000 ? { keepalive: true } : {}) })
+      res = await api('jam/capture', { method: 'POST', headers: { 'content-type': 'application/json', 'x-mv-c': csrf() }, body: payload, ...(leaving && bytesOf(payload) < KEEPALIVE ? { keepalive: true } : {}) })
       body = (await res.json().catch(() => null)) as Verdict | null
     } finally { inflight.delete(record.id) }
     // only an explicit verdict on THIS record is final: taken (200, naming its card) or refused as a
@@ -1279,11 +1348,16 @@ async function upload(record: CaptureRecord, leaving = false): Promise<void> {
     return
   }
   if (useJamCapture.getState().away) useJamCapture.setState({ away: false })
-  // refused for its size: kept in this browser for recovery, never dropped (spec 40 10.18) - this page stops sending it
+  // its lightened copy refused (it went as the page left, and the page stayed): the full record is what is kept - sent
+  // again now, as itself (code review r2 #1)
+  if (!r.ok && isLight && !o.light) { void upload(full); return }
+  // another copy holds its id: the lightened one a page that went sent, which landed - sent once as that copy, the
+  // server takes it as the one it holds
+  if (!r.ok && r.error === OTHER_COPY && !isLight && strokes && JSON.stringify(lighten(full)) !== JSON.stringify(full)) { void upload(full, { light: true }); return }
+  // refused for its size: kept in this browser for recovery, never dropped (spec 40 10.18, code review r2 #2) - this page
+  // stops sending it, its tile says so (Save the record, Discard), and a draft it resumed is back on the lane
   if (!r.ok && tooLarge(r.error)) {
-    pendingUploads.delete(record.id); syncUnsent()
-    releaseOpen(record.id, true)
-    useStore.getState().toast('the capture is too large to send - it is kept in this browser')
+    refuse(full)
     return
   }
   forgetKept(record.id)
@@ -1391,7 +1465,7 @@ export function sealOnLeave() {
   cancelDwell()
   unwatch?.(); unwatch = null
   useJamCapture.setState((st) => ({ current: null, caps: {}, noteOpen: false, noteDraft: '', tick: st.tick + 1, sealed: [...st.sealed, ...records.map((r) => ({ id: r.id }))] }))
-  for (const r of records) { keepSealed(r); void upload(r, true) }
+  for (const r of records) { keepSealed(r); void upload(r, { leaving: true }) }
 }
 
 /** Records sealed in an earlier page that never reached the server: sent again at boot. */
@@ -1406,6 +1480,12 @@ export function resendSealed() {
     const was = Object.values(all).flatMap((r) => (r.context?.resumes?.id ? [r.context.resumes.id] : []))
     if (was.length) useJamCapture.setState((st) => ({ resuming: [...new Set([...st.resuming, ...was])] }))
   } catch { /* none */ }
+  // refused for their size in an earlier page: their tiles, never sent again
+  try {
+    const refused = JSON.parse(localStorage.getItem(REFUSED_KEY) ?? '{}') as Record<string, CaptureRecord>
+    for (const r of Object.values(refused)) if (r && typeof r.id === 'string') refusedRecords.set(r.id, r)
+    if (refusedRecords.size) syncRefused()
+  } catch { /* none */ }
 }
 
 // the canvas answered again after it stopped (spec 28 A1.11): the page reloads only when no capture is
@@ -1414,7 +1494,8 @@ holdsReload(() => capturesPending())
 // leaving the page with a capture open, or one sealed and not taken by the server yet - a memory-only one too, its
 // localStorage copy failed - asks first (spec 28 A2.9); the Mac app hears the same two reasons
 unsavedWhen('capture-recording', () => Object.keys(useJamCapture.getState().caps).length > 0)
-unsavedWhen('capture-unsent', () => useJamCapture.getState().unsent.length > 0)
+// (a refused record kept only in this page's memory - its localStorage copy failed - is as unsent: it asks too)
+unsavedWhen('capture-unsent', () => useJamCapture.getState().unsent.length > 0 || refusedVolatile.size > 0)
 
 /** Resume's work, while the caller holds `settling`: load the record, let the caller settle, start. */
 async function resumeNow(draft: string, ready?: () => Promise<boolean>): Promise<boolean> {
@@ -1446,6 +1527,7 @@ export const useJamCapture = create<CaptureState>((set, get) => ({
   unsent: [],
   away: false,
   resuming: [],
+  refused: [],
   lastEnded: null,
   settling: null,
   async resume(draft, ready) {
@@ -1510,7 +1592,7 @@ export const useJamCapture = create<CaptureState>((set, get) => ({
 }))
 
 // a capture opened, sealed or taken by the server: what this page holds changed (unsaved.ts)
-useJamCapture.subscribe((s, p) => { if (Object.keys(s.caps).length !== Object.keys(p.caps).length || s.unsent.length !== p.unsent.length) workChanged() })
+useJamCapture.subscribe((s, p) => { if (Object.keys(s.caps).length !== Object.keys(p.caps).length || s.unsent.length !== p.unsent.length || s.refused.length !== p.refused.length) workChanged() })
 
 /** What the capture tile shows (spec 40 5c): the timer, and each count apart - laser strokes, Target picks, clicks,
  *  comments written during it, pictures - and the notes. UI steps (select, device, theme) are recorded, never counted. */

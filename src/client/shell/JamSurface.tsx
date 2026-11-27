@@ -7,13 +7,13 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ROUTE } from '../const.ts'
-import { captureCounts, endedToReview, useJamCapture } from './jam-capture.ts'
+import { captureCounts, discardRefused, endedToReview, saveRefused, useJamCapture } from './jam-capture.ts'
 import { useJamVoice, voiceSession, voiceSessionEnd, voiceSessionId, type Heard } from './jam-voice.ts'
 import { holdsSessionMic, PlayCounter, RecordDetail, StartSheet, WrapSheet } from './jam-session.tsx'
 import { AsksAnswer, FocusPanel, Marver, VoiceAsk } from './jam-panel.tsx'
 import { addNote, decideDraft, endOnRecording, laneCards, openThread, openTile, pendingEdit, resumeDraft, reveal, saveEdit, shownLane, startCapture } from './jam-keys.ts'
 import { ContextMenu, useContextMenu, type MenuItem } from './ContextMenu.tsx'
-import { ArrowBendUpLeftIcon, ArrowLineUpIcon, ArrowUpIcon, CheckSquareOffsetIcon, CommentIcon, EyeIcon, NotebookIcon, PencilSimpleIcon, PlayIcon, ReloadIcon, XIcon } from './icons.tsx'
+import { ArrowBendUpLeftIcon, ArrowLineUpIcon, ArrowUpIcon, CheckSquareOffsetIcon, CommentIcon, ExportIcon, EyeIcon, NotebookIcon, PencilSimpleIcon, PlayIcon, ReloadIcon, XIcon } from './icons.tsx'
 import { laneLine, laneTip, pictureCaption, timelineLines } from './jam-lines.ts'
 import { changedShots, useJamQueue, type JamAction, type JamCard } from './jam-queue.ts'
 import { DONE_GROUP, doneFold, endOnOk, jamSurface, letGoOfTile, useJamUi } from './jam-state.ts'
@@ -204,6 +204,9 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
   const known = new Set(list.map((c) => c.id))
   for (const c of Object.values(cap.caps)) if (c.state === 'draining' && !known.has(c.id)) withMade.push({ made: made(c.id), tile: { id: c.id, state: 'confirming', title: 'Capture', line: c.review ? 'Finishing' : 'Sending' } })
   for (const id of cap.unsent) if (!known.has(id) && !cap.caps[id]) withMade.push({ made: made(id), tile: { id, state: 'confirming', title: 'Capture', line: cap.away ? 'Waiting to send' : endedToReview(id) ? 'Finishing' : 'Sending' } })
+  // refused for its size (spec 40 10.18, code review r2 #2): kept in this browser - its tile says so, and its menu saves it
+  // as a file or discards it
+  for (const id of cap.refused) if (!known.has(id) && !cap.caps[id] && !cap.unsent.includes(id)) withMade.push({ made: made(id), tile: { id, state: 'failed', title: 'Capture', line: 'Too large to send · kept here' } })
   const tiles = withMade.sort((a, b) => a.made - b.made).map((x) => x.tile)
   // a selected tile that became done while the Done group is folded: the group holds the selection now
   const doneNow = doneFold(tiles, ui.doneOpen)
@@ -249,7 +252,12 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
   }, [ui.panel, panelCard, list])
 
   // a right-click on a tile: its menu (each item a command of its own)
-  const menuAt = (e: React.MouseEvent, id: string) => { const c = cards?.find((x) => x.id === id); if (c) { ui.select(id); cm.open(e, tileMenu(c), `tile:${id}`) } else e.preventDefault() }
+  const menuAt = (e: React.MouseEvent, id: string) => {
+    const c = cards?.find((x) => x.id === id)
+    if (c) { ui.select(id); cm.open(e, tileMenu(c), `tile:${id}`) }
+    else if (cap.refused.includes(id)) cm.open(e, refusedMenu(id), `tile:${id}`)
+    else e.preventDefault()
+  }
 
   const sheetOpen = ui.sheet === 'start' || ui.sheet === 'wrap'
   // the microphone question in a session with no capture recording: under the Jam button
@@ -428,6 +436,15 @@ function replyIn(c: JamCard, h: CmdHandle) {
 }
 
 /** A tile's right-click menu: what can be done with this capture now. */
+/** A capture refused for its size (code review r2 #2): kept in this browser - saved as a file to keep or hand on, or
+ *  discarded for good. */
+function refusedMenu(id: string): MenuItem[] {
+  return [
+    { label: 'Save the record', icon: <ExportIcon size={14} />, onClick: () => { const h = cmd('jam-save-record', { via: 'context', in: 'shell' }); if (saveRefused(id)) h.done(); else h.fail('refused') } },
+    { label: 'Discard', icon: <XIcon size={14} />, onClick: () => { const h = cmd('jam-drop', { via: 'context', in: 'shell' }); if (discardRefused(id)) h.done(); else h.fail('refused') } },
+  ]
+}
+
 function tileMenu(c: JamCard): MenuItem[] {
   const fresh = () => useJamQueue.getState().cards?.find((x) => x.id === c.id)
   const act = (a: JamAction) => (h: CmdHandle) => { const card = fresh(); if (card) void endOnOk(h, useJamQueue.getState().act(card, a)); else h.fail('refused') }

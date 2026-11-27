@@ -1177,6 +1177,45 @@ describe('captures in the browser: the first trial', () => {
     await decide(id, 'drop')
   }, 120_000)
 
+  skippable('a resumed capture the canvas refuses for its size is kept for recovery: its tile says so (Save the record, Discard), the draft it resumed is back on the lane, and a reload keeps it without sending it again (code review r2 #2)', async () => {
+    await key('s'); await until(`!!window.__mvJamCapture.getState().current`)
+    const a = await browser!.eval(s, `window.__mvJamCapture.getState().current`)
+    await browser!.eval(s, `window.__mvJamCapture.getState().note('first part'), 1`)
+    await key('e', true)
+    await until(`window.__mvJamUi.getState().panel?.id === ${JSON.stringify(a)}`, 30_000)
+    await sleep(200)
+    await key('r')
+    await until(`!!window.__mvJamCapture.getState().current && window.__mvJamCapture.getState().current !== ${JSON.stringify(a)}`, 5000)
+    const b = await browser!.eval(s, `window.__mvJamCapture.getState().current`)
+    // past the 2,000,000 characters a record may hold: 110 notes of 19,000
+    await browser!.eval(s, `(() => { const c = window.__mvJamCapture.getState(); for (let i = 0; i < 110; i++) c.note(i + ' ' + 'x'.repeat(19000)); return 1 })()`)
+    await key('e')
+    await until(`window.__mvJamCapture.getState().refused.includes(${JSON.stringify(b)})`, 30_000)
+    // its tile: kept here, never Sending; the draft it resumed is back
+    await until(`/Too large to send/.test(document.querySelector('.jm-lane [data-tile="${b}"]')?.textContent ?? '') && !!document.querySelector('.jm-lane [data-tile="${a}"]')`, 5000)
+    expect(await browser!.eval(s, `window.__mvJamCapture.getState().resuming.includes(${JSON.stringify(a)})`)).toBe(false)
+    expect(await browser!.eval(s, `window.__mvJamCapture.getState().unsent.includes(${JSON.stringify(b)})`)).toBe(false)
+    expect(await browser!.eval(s, `window.__mvJamQueue.getState().cards.find((c) => c.id === ${JSON.stringify(a)}).state`)).toBe('draft')
+    // kept in this browser, out of the outbox (the next page would only be refused again)
+    const kept = await browser!.eval(s, `(() => { const ws = Object.keys(localStorage).find((k) => k.startsWith('mv-jam-refused:')); const all = JSON.parse(localStorage.getItem(ws) || '{}'); const out = Object.keys(localStorage).find((k) => k.startsWith('mv-jam-sealed:')); return { kept: !!all[${JSON.stringify(b)}], notes: all[${JSON.stringify(b)}]?.timeline.filter((x) => x.event === 'note').length, outbox: !!JSON.parse(localStorage.getItem(out) || '{}')[${JSON.stringify(b)}] } })()`)
+    expect(kept).toEqual({ kept: true, notes: 111, outbox: false })
+    // a reload: its tile again, and it is not sent again
+    await reload()
+    await browser!.eval(s, `(() => { const f = window.fetch; window.__fetchR = f; window.__postsR = 0; window.fetch = (u, o) => { if (String(u).includes('/api/jam/capture') && o && o.method === 'POST') window.__postsR++; return f(u, o) }; return 1 })()`)
+    await until(`/Too large to send/.test(document.querySelector('.jm-lane [data-tile="${b}"]')?.textContent ?? '')`, 10_000)
+    // its menu: Save the record, Discard - Discard lets it go for good
+    const at = await browser!.eval(s, `(() => { const r = document.querySelector('.jm-lane [data-tile="${b}"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+    await browser!.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'right', clickCount: 1 }, s)
+    await browser!.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'right', clickCount: 1 }, s)
+    await until(`!!document.querySelector('.sh-ctxmenu')`, 3000)
+    expect(await browser!.eval(s, `[...document.querySelectorAll('.sh-ctxmenu button')].map((b) => b.textContent)`)).toEqual(['Save the record', 'Discard'])
+    await browser!.eval(s, `[...document.querySelectorAll('.sh-ctxmenu button')].find((b) => b.textContent === 'Discard').click(), 1`)
+    await until(`!document.querySelector('.jm-lane [data-tile="${b}"]') && !window.__mvJamCapture.getState().refused.length`, 5000)
+    expect(await browser!.eval(s, `window.__postsR`)).toBe(0)
+    await browser!.eval(s, `(window.fetch = window.__fetchR, 1)`)
+    await decide(a, 'drop')
+  }, 120_000)
+
   skippable('a resumed capture still recording when the page goes is sealed as it stood and takes its draft\'s place', async () => {
     await key('s'); await until(`!!window.__mvJamCapture.getState().current`)
     const a = await browser!.eval(s, `window.__mvJamCapture.getState().current`)

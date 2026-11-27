@@ -258,6 +258,8 @@ export const COMMANDS = {
   'jam-answer': se('answer', { deadlineMs: S30, failed: ['send-failed'] }),
   'jam-close': se('2raf', { silent: true }),
   'jam-done-fold': se('2raf'),
+  // a capture refused for its size: its record saved as a file (code review r2 #2)
+  'jam-save-record': se('answer', { failed: REFUSED }),
   'jam-step': se('2raf'),
   'jam-pane': se('2raf'),
   // the download's 120 s is the longest of its choices'

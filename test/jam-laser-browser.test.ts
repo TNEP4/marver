@@ -483,6 +483,18 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
     expect(r.timeline.some((x: any) => x.event === 'missing' && /stroke 1 on app\/pay: the screen changed/.test(x.what))).toBe(true)
   }, 90_000)
 
+  /** a node fitted to the screen and on it - fitted again while a camera move left over from leaving play overrides it */
+  const showNode = async (key: string) => {
+    const t = Date.now()
+    while (Date.now() - t < 15_000) {
+      await ev(`window.__mvJamCanvas.fitNode(${JSON.stringify(key)}), 1`)
+      await sleep(300)
+      await until(`!window.__mvJamCanvas.cameraBusy()`, 8_000)
+      const on = await ev(`(() => { const r = document.querySelector('.sh-node[data-node="${key}"] iframe')?.getBoundingClientRect(); return !!r && r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight })()`)
+      if (on) return
+    }
+    throw new Error(`${key} never came on screen`)
+  }
   /** a path probe asked of a frame straight (as the shell asks it), its reply heard in the shell */
   const askPath = (sel: string, msg: Record<string, unknown>) => ev(`new Promise((res) => {
     const f = document.querySelector(${JSON.stringify(sel)}); const rid = 'pp-test-' + Math.random().toString(36).slice(2)
@@ -517,9 +529,7 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
 
   it('a stroke keeps where it was at each pointer event: the frame scrolled halfway through moves none of its points (code review r2 #5)', async (ctx) => {
     if (!b) return ctx.skip('no Chrome')
-    await ev(`window.__mvJamCanvas.fitNode('n_long'), 1`)
-    await sleep(200)
-    await until(`!window.__mvJamCanvas.cameraBusy()`, 8_000)
+    await showNode('n_long')
     await ev(`(() => { window.__mvStore.getState().select('n_long'); return 1 })()`)
     await until(`!!document.querySelector('.sh-node[data-node="n_long"] iframe.sh-live')?.contentDocument?.querySelector('#top')`, 30_000)
     await sleep(300)
@@ -553,4 +563,56 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
     expect(Math.abs(run.at(-1)[1] - 900)).toBeLessThan(3)
     await ev(`document.querySelector('.sh-node[data-node="n_long"] iframe.sh-live').contentWindow.scrollTo(0, 0), 1`)
   }, 60_000)
+
+  it('a resumed capture sealed as the page goes, past the 60 kB a going page can send: its inherited strokes go whole, only the new ones lose their paths, and it lands as the continuation (code review r2 #1)', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await showNode('n_pay')
+    await ev(`(() => { window.__mvStore.getState().select('n_pay'); return 1 })()`)
+    await focusShell()
+    await startCapture()
+    const a = await ev(`window.__mvJamCapture.getState().current`)
+    await laserOn(true)
+    const btn = await inFrame('n_pay', '#pay')
+    await loop(btn.x, btn.y, btn.rx * 1.5, btn.ry * 2.2)
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(a)}].steps.some((x) => x.event === 'laser' && x.over.length)`, 5000)
+    await laserOn(false)
+    await ev(`window.__mvJamCapture.getState().end(true), 1`)
+    await until(`(window.__mvJamQueue.getState().cards ?? []).some((c) => c.id === ${JSON.stringify(a)} && c.state === 'draft')`, 30_000)
+    await ev(`(window.__mvJamUi.getState().close(), 1)`)
+    // Resume, one stroke more - then strokes with long paths (8 frames of 4 runs each), to pass the 60 kB
+    await ev(`(window.__mvJamCapture.getState().resume(${JSON.stringify(a)}), 1)`)
+    await until(`!!window.__mvJamCapture.getState().current && window.__mvJamCapture.getState().current !== ${JSON.stringify(a)}`, 10_000)
+    const bId = await ev(`window.__mvJamCapture.getState().current`)
+    await showNode('n_pay')
+    const btn2 = await inFrame('n_pay', '#pay')
+    await laserOn(true)
+    await loop(btn2.x, btn2.y, btn2.rx * 1.5, btn2.ry * 2.2)
+    await until(`(() => { const c = window.__mvJamCapture.getState().caps[${JSON.stringify(bId)}]; return c.steps.some((x) => x.event === 'laser' && x.at > c.resumes.at) && c.probes === 0 })()`, 5000)
+    await laserOn(false)
+    const sizes = await ev(`(() => {
+      const c = window.__mvJamCapture.getState().caps[${JSON.stringify(bId)}]
+      const st = c.steps.find((x) => x.event === 'laser' && x.at > c.resumes.at)
+      const run = Array.from({ length: 32 }, (_, i) => [100 + i * 7.3, 200 + i * 3.1, i * 20])
+      for (let i = 0; i < 5; i++) c.steps.push({ ...st, n: 50 + i, at: st.at + 1 + i, over: [], frames: Array.from({ length: 8 }, () => ({ frame: 'app/pay', runs: [run, run, run, run] })) })
+      return { inherited: JSON.stringify(c.steps.filter((x) => x.at < c.resumes.at)).length, all: JSON.stringify(c.steps).length }
+    })()`)
+    expect(sizes.all).toBeGreaterThan(70_000)
+    expect(sizes.inherited).toBeLessThan(40_000)
+    // the page goes (the back-forward cache: it stays to hear the answer)
+    await ev(`window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })), 1`)
+    await until(`(window.__mvJamQueue.getState().cards ?? []).some((c) => c.id === ${JSON.stringify(bId)} && c.state === 'draft')`, 30_000)
+    const r = await sealedRecord(bId)
+    expect(r.context.resumes.id).toBe(a)
+    const old = strokes(r).filter((x: any) => x.at < r.context.resumes.at)
+    const added = strokes(r).filter((x: any) => x.at > r.context.resumes.at)
+    expect(old).toHaveLength(1)
+    expect(old[0].frames[0].runs.length).toBeGreaterThan(0)
+    expect(old[0].world.length).toBeGreaterThan(0)
+    expect(added.length).toBe(6)
+    for (const x of added) { expect(x.frames.every((f: any) => !f.runs)).toBe(true); expect(x.world).toBeUndefined() }
+    // the draft it resumed made way for it; nothing is left to send
+    await until(`!(window.__mvJamQueue.getState().cards ?? []).some((c) => c.id === ${JSON.stringify(a)} && c.state === 'draft') && !window.__mvJamCapture.getState().unsent.length`, 15_000)
+    await ev(`window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })), 1`)
+    await ev(`(() => { const q = window.__mvJamQueue.getState(); const c = (q.cards ?? []).find((x) => x.id === ${JSON.stringify(bId)}); return c ? q.act(c, 'drop') : 1 })()`)
+  }, 90_000)
 })
