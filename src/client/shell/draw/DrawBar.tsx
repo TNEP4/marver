@@ -9,6 +9,7 @@ import type { DrawState, DrawTool } from '../../../shared/draw-protocol.ts'
 import { ImagesSquareIcon, MoonIcon, PanelFilledIcon, SignpostIcon, SunIcon, CheckIcon } from '../icons.tsx'
 import { HoverTip, MI, MAIN_TOOLS, MORE_TOOLS, Ph, TOOL, type TipSide } from './kit.tsx'
 import { drawSend, type DrawLink } from './link.ts'
+import { toggleLaser, useLaser } from '../laser.ts'
 
 export function DrawBar({ link, state, tools, mode, tipSide, menuSide = 'below', style, cam, onCopyPath, onCopyImage, onExport, onCollapse, onHideUI, onBack, onTheme, dark, copied, comment }: {
   link: DrawLink
@@ -50,7 +51,14 @@ export function DrawBar({ link, state, tools, mode, tipSide, menuSide = 'below',
   const tool = state?.tool ?? 'selection'
   const side: TipSide = tipSide ?? (mode === 'canvas' ? 'top' : 'bottom')
   const inMore = !tools.includes(tool) && tool !== 'selection' ? tool : null
-  const pick = (t: DrawTool) => { drawSend(link, { op: 'tool', tool: t }); setOpen(false) }
+  // one laser (spec 40 section 4): the Laser pointer row turns on the shell's laser, never Excalidraw's own tool
+  const laser = useLaser((s) => s.on)
+  const pick = (t: DrawTool) => {
+    setOpen(false)
+    if (t === 'laser') { toggleLaser({ via: 'click', in: mode === 'play' ? 'stage' : 'shell' }); return }
+    drawSend(link, { op: 'tool', tool: t })
+  }
+  const isOn = (t: DrawTool) => (t === 'laser' ? laser : tool === t)
   const btn = (id: DrawTool | 'more', on: boolean, onClick: () => void, icon?: ReactNode, cls = '') => (
     <HoverTip key={id} label={TOOL[id].label} keys={TOOL[id].key} side={side}>
       <button className={`dk-b${on ? ' on' : ''}${cls}`} aria-label={TOOL[id].label} disabled={!editable && id !== 'hand' && id !== 'more'} onClick={onClick}>{icon ?? TOOL[id].icon}</button>
@@ -69,7 +77,7 @@ export function DrawBar({ link, state, tools, mode, tipSide, menuSide = 'below',
         </HoverTip>
         {tools.includes('hand') && btn('hand', tool === 'hand', () => pick('hand'))}
         <i className="dk-sep" />
-        {tools.filter((t) => t !== 'hand').map((t) => btn(t, tool === t, () => pick(t)))}
+        {tools.filter((t) => t !== 'hand').map((t) => btn(t, isOn(t), () => pick(t)))}
         {btn('more', !!inMore || open, () => setOpen((o) => !o), inMore ? TOOL[inMore].icon : undefined)}
         {mode === 'canvas' && <>
           <i className="dk-sep" />
@@ -92,7 +100,7 @@ export function DrawBar({ link, state, tools, mode, tipSide, menuSide = 'below',
         <div ref={menuRef} className="sh-menu dk-menu" style={{ position: 'absolute', ...menuPos }}>
           {editable && left.map((t) => <MI key={t} icon={TOOL[t].icon} label={TOOL[t].label} k={TOOL[t].key} on={tool === t} onClick={() => pick(t)} />)}
           {editable && left.length > 0 && more.length > 0 && <div className="div" />}
-          {editable && more.map((t) => <MI key={t} icon={TOOL[t].icon} label={TOOL[t].label} k={TOOL[t].key} on={tool === t} onClick={() => pick(t)} />)}
+          {editable && more.map((t) => <MI key={t} icon={TOOL[t].icon} label={TOOL[t].label} k={TOOL[t].key} on={isOn(t)} onClick={() => pick(t)} />)}
           {editable && <div className="div" />}
           {/* History arrives with its release; Marver is reached by @marver in a thread or the coding agent (spec 39, decision 2) */}
           <MI icon={<Ph n="ClockCounterClockwise" size={15} />} label="History" off />

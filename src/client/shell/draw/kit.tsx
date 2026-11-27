@@ -4,7 +4,7 @@
  * pieces; the live wiring is in DrawBar / DrawPanel / DrawView.
  */
 import { cloneElement, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type SVGProps } from 'react'
-import { CursorIcon, LaserIcon } from '../icons.tsx'
+import { CursorIcon, ExLaserIcon } from '../icons.tsx'
 import type { DrawTool } from '../../../shared/draw-protocol.ts'
 import { ROUTE } from '../../const.ts'
 import './draw.css'
@@ -130,7 +130,8 @@ export const TOOL: Record<BarTool, { label: string; key?: string; icon: ReactNod
   image: { label: 'Insert image', key: '9', icon: ph('Image') },
   frame: { label: 'Frame tool', key: 'F', icon: ph('Hash') },
   embeddable: { label: 'Web embed', icon: ph('Code') },
-  laser: { label: 'Laser pointer', key: 'K', icon: <LaserIcon size={16} /> },
+  // the shell's laser (spec 40): Excalidraw's wand, and the row turns on the one laser every frame shares (DrawBar)
+  laser: { label: 'Laser pointer', key: 'K', icon: <ExLaserIcon size={16} /> },
   more: { label: 'More', icon: ph('DotsThree') },
 }
 /** Excalidraw's toolbar, in its order (the lock goes first, apart). */

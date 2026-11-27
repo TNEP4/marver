@@ -15,7 +15,8 @@ import { NO_COMMENTS_HERE, useComments } from './comments-store.ts'
 import { UNPLACED } from './hash.ts'
 import { Tip } from './Tip.tsx'
 import { cmd } from './commands.ts'
-import { CaretIcon, CheckIcon, CommentIcon, DevicesIcon, EyeSlashIcon, FrameCornersIcon, LaserIcon, MoonIcon, SlideFrameIcon, SunIcon } from './icons.tsx'
+import { CaretIcon, CheckIcon, CommentIcon, DevicesIcon, ExLaserIcon, EyeSlashIcon, FrameCornersIcon, LaserIcon, MoonIcon, SlideFrameIcon, SunIcon } from './icons.tsx'
+import { toggleLaser, useLaser } from './laser.ts'
 import { deviceIcon, deviceLabel } from './devices.tsx'
 
 const commentsStore = () => useComments.getState()
@@ -107,6 +108,18 @@ export function LaserButton() {
         commentsStore().setMode(false)
         useStore.getState().toggleLaser(e.altKey)
       }}><LaserIcon size={16} /></button>
+    </Tip>
+  )
+}
+
+/** The laser (spec 40 section 4): the red pointer, beside the Target - on every canvas, a published one too (it needs
+ *  no source). The pill is all it changes; the layer (laser-layer.ts) draws. */
+export function LaserPenButton() {
+  const on = useLaser((s) => s.on)
+  return (
+    <Tip side="bottom" label={<><b>Laser</b><span>L</span></>}>
+      <button className={`sh-pill-btn${on ? ' on' : ''}`} data-laser-pen={on ? 'on' : 'off'} aria-label="Laser" aria-pressed={on}
+        onClick={() => toggleLaser({ via: 'click', in: 'pill' })}><ExLaserIcon size={17} /></button>
     </Tip>
   )
 }
