@@ -54,7 +54,11 @@ is safe to resolve either way.
   frames after it moved right to make room (it plays right after it, in a deck), and next to it
   in the board's order and its scene's recipe, so it stays there when the canvas lays the board
   out again (make the frame in the other's scene: on a board laid out scene by scene, one from
-  another scene is refused) - the way to rearrange with the canvas open: it waits for the canvas's own save, and an edit you are
+  another scene is refused) - the way to rearrange with the canvas open. `--at x,y` instead puts
+  it at a canvas point (world px - what a Target click on the empty canvas copies,
+  `[board] canvas (2800, 120) · between …`); `boards pin <board> <frames...> --at x,y` lines several
+  up from there. A frame put `--at` is placed by hand: the canvas's layout leaves it where it is
+  (`--after|--before` puts it back in the layout). Both wait for the canvas's own save, and an edit you are
   making on that board in the same second may be undone ("board changed on disk"). No board holds
   everything: a frame on no board is listed apart - `npx marver boards`, the dev log, the
   sidebar's Not on a board - and `work done` and `marver link` say where it belongs.
