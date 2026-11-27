@@ -27,12 +27,12 @@ import { unsavedWhen, workChanged } from './unsaved.ts'
 import { bytesOf } from './recorder-core.ts'
 import { LIVE_PICTURE_MS, liveAsk, takeLive } from './live-picture.ts'
 import { onStroke, onStrokeStart, finishStroke, type LaserStroke } from './laser-strokes.ts'
-import { admitReply, drawRefOf, dropPath, laserStepOf, strokeWork, thin, type LaserWork, type WorkFrame } from './jam-laser.ts'
+import { admitReply, drawRefOf, dropPath, laserStepOf, strokeAskOf, strokeWork, thin, type LaserWork, type WorkFrame } from './jam-laser.ts'
 import { saidBetween } from '../../shared/laser-path.ts'
 import { useDrawPlay } from './draw/play-state.ts'
 import { onCommentsStored } from './comment-stored.ts'
 import { PICTURES, pictureRoom, picturesAtCap, strokeCrop, type PictureWhy, type StrokeBox } from '../../shared/stroke.ts'
-import { cleanRuns, drawingStroke, renderStroke, setStrokeTaker, uploadExport, type StrokeAsk, type StrokeMarkAsk } from './stroke-picture.ts'
+import { cleanRuns, drawingStroke, renderStroke, requestStrokePicture, setStrokeTaker, uploadExport, type StrokeAsk, type StrokeMarkAsk } from './stroke-picture.ts'
 
 const csrf = () => /(?:^|;\s*)mv_c=([\w-]+)/.exec(document.cookie)?.[1] ?? ''
 const now = () => performance.timeOrigin + performance.now()
@@ -148,6 +148,8 @@ interface Cap {
   /** the overflow rules said so, once each */
   laserFull?: true
   laserThinned?: true
+  /** ended in play with strokes in it: the stage's end picture waits until they are all in, so it carries them */
+  playEnd?: string
 }
 
 interface CaptureState {
@@ -642,7 +644,29 @@ function recordStroke(stroke: LaserStroke) {
     for (const f of work.frames) sample(x, { at: step.at, event: 'laser', frame: f.frame, src: f.key })
   })
   for (const f of work.frames) askPath(id, n, f, f.key === 'stage' ? showing : undefined)
+  // no frame to ask (or none answers): its pictures now
+  pictureStroke(id, n)
   fitRecord(id)
+}
+
+/** Spec 40 10.14: once every frame a stroke crossed has said what it went over (or given up), each frame's picture of it
+ *  is asked for - its frame's first, so the step's own picture is the one the budget keeps when room runs out. Every
+ *  frame is asked even past the 6 stroke pictures: that is how its end picture learns the stroke (stroke-picture.ts).
+ *  Called before the seal is tried, so the seal waits for the pictures under way. */
+function pictureStroke(id: string, n: number) {
+  const c = capOf(id)
+  const l = c?.lasers.get(n)
+  if (!c || !l || l.work.pictured || l.work.frames.some((f) => !f.done)) return
+  l.work.pictured = true
+  const main = l.step.frame
+  const order = [...l.work.frames].sort((a, b) => Number(b.frame === main) - Number(a.frame === main))
+  for (const f of order) {
+    const ask = strokeAskOf(f, l.step as Extract<Step, { event: 'laser' }>, isDrawing(f.frame))
+    // cropped to the stroke's own box plus 25 % (5b) - never grown to a mark's: a stroke across a button inside a page
+    // also crossed the page, and its picture would be the whole frame
+    const crop = ask && strokeCrop(ask.runs)
+    if (ask) void requestStrokePicture({ captureId: id, frameKey: f.key, frame: f.frame, n, runs: ask.runs, marks: ask.marks, ...(crop ? { crop } : {}) })
+  }
 }
 
 /** One frame's path probe: the points it crossed (64 at most), with the request's whole identity (10.18). */
@@ -661,6 +685,7 @@ function askPath(id: string, n: number, f: WorkFrame, showing?: number) {
     if (!pathProbes.delete(requestId)) return
     f.done = true
     mutate((st) => { const x = st.caps[id]; if (x) { x.probes -= 1; rebuild(x, n); x.steps.push({ at: now(), frame: f.frame, event: 'missing', what: `what stroke ${n} went over in ${f.frame} never answered` }) } })
+    pictureStroke(id, n)
     trySeal(id)
   }, PATH_MS)
   pathProbes.set(requestId, { cap: id, key: f.key, doc, ...(showing !== undefined ? { showing } : {}), frame: f.frame, n, wf: f, timer })
@@ -680,6 +705,7 @@ function pathAnswered(key: string, data: Record<string, any>) {
   p.wf.reply = admitReply(data)
   p.wf.done = true
   mutate((st) => { const x = st.caps[p.cap]; if (x) { x.probes -= 1; rebuild(x, p.n) } })
+  pictureStroke(p.cap, p.n)
   trySeal(p.cap)
 }
 
@@ -821,7 +847,11 @@ function shoot(id: string, frame: string, why: PictureWhy, key?: string, stroke?
         x.pictures.push(pid)
         x.steps.push({ at, frame, event: 'picture', id: pid, why, ...(source ? { source } : {}), ...(why === 'stroke' && stroke?.n !== undefined ? { n: stroke.n } : {}), ...(why === 'end' && drew ? { strokes: true as const } : {}) })
         // the laser step of this stroke names its picture (spec 40 5b `picture`)
-        if (why === 'stroke' && stroke?.n !== undefined) for (const y of x.steps as (Step & { n?: unknown; picture?: unknown })[]) if ((y.event as string) === 'laser' && y.n === stroke.n && y.frame === frame && y.picture === undefined) y.picture = pid
+        // (kept in its work, so a rebuild - a probe answering late, the words joined - keeps it: its own frame's, else
+        // the first that landed)
+        const l = why === 'stroke' && stroke?.n !== undefined ? x.lasers.get(stroke.n) : undefined
+        if (l) { if (!l.work.pictures?.[frame]) { (l.work.pictures ??= {})[frame] = pid; rebuild(x, stroke!.n!) } }
+        else if (why === 'stroke' && stroke?.n !== undefined) for (const y of x.steps as (Step & { n?: unknown; picture?: unknown })[]) if ((y.event as string) === 'laser' && y.n === stroke.n && y.frame === frame && y.picture === undefined) y.picture = pid
       }
       else x.steps.push({ at, frame, event: 'missing', what: `no ${why === 'stroke' ? `picture of stroke${stroke?.n !== undefined ? ` ${stroke.n}` : ''} on` : 'picture of'} ${frame} - ${late ? `it took over ${PICTURE_MS / 1000} s` : 'the render failed'}` })
     })
@@ -1035,7 +1065,11 @@ function drain(id: string) {
   // in play the stage is what it is about: pictured now. On the canvas the end pictures wait until every frame
   // has flushed and every probe answered (trySeal) - a hover still in flight may name the frame to picture
   const st = useStore.getState()
-  if (st.play) { mutate((s) => { const x = s.caps[id]; if (x) x.endShot = true }); const cc = capOf(id); void shoot(id, st.play.at, 'end', undefined, cc ? endStroke(cc, st.play.at) : undefined) }
+  // (with strokes, it waits for them as the canvas does: a stroke's frames answer after E - spec 40 10.14 - and its
+  // picture is a render with the strokes on it, never the app's live picture of the moment)
+  const playAt = st.play?.at
+  if (playAt && capOf(id)?.lasers.size) mutate((s) => { const x = s.caps[id]; if (x) x.playEnd = playAt })
+  else if (playAt) { mutate((s) => { const x = s.caps[id]; if (x) x.endShot = true }); const cc = capOf(id); void shoot(id, playAt, 'end', undefined, cc ? endStroke(cc, playAt) : undefined) }
   broadcast({ type: 'sh:capture', id, on: false })
   // the audio is cut at the key press, then its last words are awaited (15 s at most - E queues it only once they
   // are in its record, as ⇧E's read-back shows them)
@@ -1071,6 +1105,8 @@ function endPictures(id: string): boolean {
   const c = capOf(id)
   if (!c || c.endShot) return false
   mutate((s) => { const x = s.caps[id]; if (x) x.endShot = true })
+  // ended in play with strokes: the stage, now that every stroke is in
+  if (c.playEnd) { void shoot(id, c.playEnd, 'end', undefined, endStroke(c, c.playEnd)); return true }
   const onScreen = visibleNodes()
   // resumed: the new part's frames (what the part before was about was pictured then - its pictures are carried);
   // none touched in a fresh capture: the one frame it began on
