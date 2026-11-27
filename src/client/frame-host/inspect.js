@@ -17,8 +17,9 @@
 //     getBoot?()       this document's boot id, echoed in sh:mode-applied (spec 30 #26)
 //     onModeChange?()  called after any laser/pick flip (the canvas bridge uses it
 //                      to report its interaction lease; the stage ignores it)
-//     onLaserPick?(el, e)  a laser click; returning true means a capture took it as its pick
-//                      (trail.js) - no sh:laser-copy then
+//     onLaserPick?(el, e, draw?)  a Target click; returning true means a capture took it as its pick
+//                      (trail.js) - no sh:laser-copy then. On a drawing `draw` is the element the drawing
+//                      named (describeAt: {id?, type, label?, x, y}), for a capture to record (spec 40 section 7)
 //
 //   shell -> frame : sh:laser · sh:pick · sh:copy-ok · sh:resolve-anchors · sh:highlight-anchor
 //   frame -> shell : sh:frame-down · sh:picked · sh:laser-copy · sh:anchor-rects · sh:mode-applied
