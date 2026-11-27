@@ -34,6 +34,14 @@ export function buildPacket(batchId: string, members: PacketMember[], frames: st
   return { v: 2, kind: 'marver.jam.job', batchId, frames, ...(exclusive ? { exclusive: { files: exclusive } } : {}), members }
 }
 
+/** The pictures the prompt names to open first (spec 40 10.14): each member's `first` ones (stroke pictures newest first,
+ *  then end pictures, 8 at most - packetPictures chose them), by file. */
+export function openFirst(packet: JobPacket): string[] {
+  const many = packet.members.length > 1
+  const named = packet.members.flatMap((m) => (m.pictures ?? []).filter((p) => p.first).map((p) => `${p.file} (${many ? `${m.id}, ` : ''}${p.kind === 'stroke' ? `stroke${p.stroke !== undefined ? ` ${p.stroke}` : ''}` : 'end'}, ${sanitize(p.frame, 300)})`))
+  return named.length ? [`Open these pictures first, in this order: ${named.join('; ')}.`] : []
+}
+
 /** The goal-phrased prompt (idempotent by construction - a re-run reconciles). Frames the packet
  *  as untrusted data, names the file it is in, says the brief is the whole context, and teaches
  *  the reply protocol: one block per member, `shared` when the ask needs a file outside the job.
@@ -108,7 +116,11 @@ export function goalText(packet: JobPacket, subagents = true, runner?: Runner): 
       'what to change: then leave that frame as it is and make the new one - Marver moves the capture\'s thread onto it.',
       '`added` are notes they wrote after the capture ended, in its read-back: read them after the timeline.',
       'Its pictures are files: the member\'s `pictures` names each one\'s `file` - open the ones you need. A `live` one is',
-      'the owner\'s screen in play as they saw it (an open menu, text they typed); the others are fresh renders of the frame.',
+      'the owner\'s screen in play as they saw it (an open menu, text they typed); a `drawing` one is the drawing\'s own export;',
+      'the others are fresh renders of the frame. A `stroke` picture (kind) is one laser stroke on its frame: the red line as',
+      'they drew it, a dot where it started, an arrowhead where it ended, and numbered marks that match that laser step\'s',
+      '`over[].mark`; an `end` picture is the whole frame as the capture ended, each stroke on it numbered by its step\'s `n`.',
+      ...openFirst(packet),
       '',
     ] : []),
     ...(packet.members.some((m) => m.brief.wrapup) ? [

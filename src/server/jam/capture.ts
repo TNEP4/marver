@@ -17,13 +17,15 @@ import { sanitize } from './packet.ts'
 import { speechLines } from '../../shared/speech.ts'
 import { touchedFrames } from '../../shared/capture-frames.ts'
 import { BOUNDS } from '../../shared/app-api.ts'
+import { PICTURES } from '../../shared/stroke.ts'
 import type { Brief, Bundle, CaptureRecord, PacketPicture, Step, View } from './types.ts'
 
 export const CAPTURE_ID = /^cap-\d{10,16}-[a-z0-9]{4,12}$/
 export const PICTURE_ID = /^p-[0-9a-f]{16}$/
 const BOARD = /^[a-z0-9][a-z0-9-]*$/
-/** At most this many pictures in one capture (the spec's 12), and this many steps. */
-export const MAX_PICTURES = 12
+/** At most this many pictures in one capture - the 12 of spec 27 and up to 6 stroke pictures (spec 40 10.14) - and this
+ *  many steps. */
+export const MAX_PICTURES = PICTURES.total
 const MAX_STEPS = 5000
 const MAX_RECORD = 2_000_000
 
@@ -75,7 +77,12 @@ function stepOf(v: unknown): Step | null {
     case 'theme': return o.theme === 'light' || o.theme === 'dark' ? { ...base, event: 'theme', theme: o.theme } : null
     case 'copied': return o.what === 'path' || o.what === 'image' ? { ...base, event: 'copied', what: o.what, frame: str(o.frame, 300) ?? '' } : null
     case 'interact': return { ...base, event: 'interact', on: o.on === true }
-    case 'picture': return typeof o.id === 'string' && PICTURE_ID.test(o.id) ? { ...base, event: 'picture', id: o.id, why: ['key', 'pick', 'end'].includes(o.why) ? o.why : 'key', ...(o.source === 'live' ? { source: 'live' as const } : {}) } : null
+    // `stroke`: a laser stroke's own picture (spec 40 10.14), `n` the stroke's number; `source`: how it was made - the
+    // Mac app's picture of the stage (`live`), a drawing's own export with the stroke on it (`drawing-export`), else a render
+    case 'picture': return typeof o.id === 'string' && PICTURE_ID.test(o.id) ? { ...base, event: 'picture', id: o.id, why: ['key', 'pick', 'end', 'stroke'].includes(o.why) ? o.why : 'key',
+      ...(o.source === 'live' || o.source === 'drawing-export' ? { source: o.source as 'live' | 'drawing-export' } : {}),
+      ...(Number.isInteger(o.n) && o.n >= 1 && o.n <= 100_000 ? { n: o.n as number } : {}),
+      ...(o.strokes === true ? { strokes: true as const } : {}) } : null
     case 'missing': return { ...base, event: 'missing', what: str(o.what, 300) ?? '' }
     default: return null
   }
@@ -215,8 +222,11 @@ export function factsOf(r: CaptureRecord): string {
 export interface PictureEntry { file: string; frame: string; when: number; capture?: string; batch?: string
   /** the stale-surface guard could not read it (0.26.1): kept, but not known to be free of Chrome's tiling */
   unchecked?: true
-  /** the Mac app's picture of the play stage, as the owner saw it (A4.6 #33, #37); absent, the server's render */
-  source?: 'live'
+  /** the Mac app's picture of the play stage, as the owner saw it (A4.6 #33, #37); a drawing's own export with a stroke
+   *  drawn on it (spec 40 10.14); absent, the server's render */
+  source?: 'live' | 'drawing-export'
+  /** a laser stroke's picture (spec 40 10.14) */
+  kind?: 'stroke'
   /** its capture sealed with it in the record: the sweep never reads that record for it again */
   listed?: true }
 
@@ -260,7 +270,7 @@ export function picturePath(root: string, id: string): { path: string; entry: Pi
 
 /** Keep a live picture's bytes (A4.6 #37) - already checked whole (`checkPng`) - as a jam picture: the same store and
  *  index as a render, the file 600, `source: 'live'` on its entry. */
-export function addPictureBytes(root: string, png: Uint8Array, entry: { frame: string; capture: string; source: 'live' }): string {
+export function addPictureBytes(root: string, png: Uint8Array, entry: { frame: string; capture: string; source: 'live' | 'drawing-export'; kind?: 'stroke' }): string {
   const id = `p-${randomBytes(8).toString('hex')}`
   mkdirSync(picturesDir(root), { recursive: true })
   const file = join('pictures', `${id}.png`)
@@ -297,19 +307,39 @@ export function sweepPictures(root: string, now = Date.now()) {
 
 /** The pictures a packet member's brief names - its capture's, the capture it reviewed, a session record's captures' -
  *  each once, as files the agent can open (A4.6 #38): `file` relative to the repo, resolved through `picturePath`, so an
- *  id that no longer resolves is left out; `live` for the owner's screen in play. */
+ *  id that no longer resolves is left out; `live` for the owner's screen in play, `drawing` for a drawing's own export.
+ *  Spec 40 10.14: each says what it is (`kind`: a stroke's picture, with its number, or an end picture), and the
+ *  member's own capture names at most 8 to open first (`first`) - its stroke pictures newest first, then its end
+ *  pictures - listed ahead of the rest in that order. */
 export function packetPictures(root: string, brief: Brief): PacketPicture[] {
-  const ids = [
-    ...(brief.capture?.record.pictures ?? []), ...(brief.capture?.reviewed?.capture?.record.pictures ?? []),
-    ...(brief.wrapup?.content.captures ?? []).flatMap((c) => c.record.pictures ?? []),
-  ]
+  const own = brief.capture?.record
+  const records = [own, brief.capture?.reviewed?.capture?.record, ...(brief.wrapup?.content.captures ?? []).map((c) => c.record)]
+  const ids = records.flatMap((r) => r?.pictures ?? [])
+  const steps = new Map<string, Extract<Step, { event: 'picture' }>>()
+  for (const r of records) for (const s of r?.timeline ?? []) if (s.event === 'picture' && !steps.has(s.id)) steps.set(s.id, s)
   const out: PacketPicture[] = []
   for (const id of new Set(ids)) {
     const p = picturePath(root, id)
     if (!p) continue
-    out.push({ id, frame: p.entry.frame, file: ['design', '.local', 'jam', ...p.entry.file.split(/[\\/]/)].join('/'), ...(p.entry.source === 'live' ? { live: true as const } : {}) })
+    const s = steps.get(id)
+    const kind = s?.why === 'stroke' || p.entry.kind === 'stroke' ? 'stroke' as const : s?.why === 'end' ? 'end' as const : undefined
+    out.push({ id, frame: p.entry.frame, file: ['design', '.local', 'jam', ...p.entry.file.split(/[\\/]/)].join('/'), ...(p.entry.source === 'live' ? { live: true as const } : {}),
+      ...(p.entry.source === 'drawing-export' ? { drawing: true as const } : {}), ...(kind ? { kind } : {}), ...(kind === 'stroke' && s?.n !== undefined ? { stroke: s.n } : {}) })
   }
-  return out
+  return readingOrder(out, own)
+}
+
+/** The pictures to open first (spec 40 10.14): the member's own capture's stroke pictures, newest first, then its end
+ *  pictures, at most 8 - marked `first` and put ahead of the rest, which keep their order. */
+export function readingOrder(pictures: PacketPicture[], own?: CaptureRecord): PacketPicture[] {
+  if (!own) return pictures
+  const at = new Map(own.timeline.flatMap((s) => (s.event === 'picture' ? [[s.id, s.at] as const] : [])))
+  const mine = pictures.filter((p) => at.has(p.id))
+  const strokes = mine.filter((p) => p.kind === 'stroke').sort((a, b) => (at.get(b.id) ?? 0) - (at.get(a.id) ?? 0))
+  const ends = mine.filter((p) => p.kind === 'end').sort((a, b) => (at.get(a.id) ?? 0) - (at.get(b.id) ?? 0))
+  const first = [...strokes, ...ends].slice(0, PICTURES.openFirst)
+  const chosen = new Set(first.map((p) => p.id))
+  return [...first.map((p) => ({ ...p, first: true as const })), ...pictures.filter((p) => !chosen.has(p.id))]
 }
 
 // ---- a live picture's bytes, checked whole (A4.6 #37, r1 #10) -------------------------------------------------

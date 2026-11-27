@@ -95,8 +95,10 @@ export type Step = { at: number; frame?: string } & (
   | { event: 'theme'; theme: 'light' | 'dark' }
   | { event: 'copied'; what: 'path' | 'image'; frame: string }
   | { event: 'interact'; on: boolean }
-  /** `source: 'live'` (A4.6 #33): the Mac app's picture of the play stage as the owner saw it; absent, the server's render */
-  | { event: 'picture'; id: string; why: 'key' | 'pick' | 'end'; source?: 'live' }
+  /** `source: 'live'` (A4.6 #33): the Mac app's picture of the play stage as the owner saw it; `drawing-export`: a
+   *  drawing's own export with the stroke drawn on it (spec 40 10.14); absent, the server's render. `why: 'stroke'`: a
+   *  laser stroke's picture, `n` its number (the laser step's); `strokes`: an end picture with the frame's strokes on it */
+  | { event: 'picture'; id: string; why: 'key' | 'pick' | 'end' | 'stroke'; source?: 'live' | 'drawing-export'; n?: number; strokes?: true }
   | { event: 'missing'; what: string })
 /** The sealed capture (design/.local/jam/captures/<id>.json). No category: a capture is what you said and did. */
 export interface CaptureRecord {
@@ -311,7 +313,9 @@ export interface PacketDraw {
   open: { element: string; thread: string; board: string }[]
   comment?: { rev: number; epoch?: string }; now: { rev: number; epoch?: string }; since?: number
 }
-export interface PacketPicture { id: string; frame: string; file: string; live?: true }
+/** `kind`: a laser stroke's picture or an end picture (spec 40 10.14), `stroke` the stroke's number, `drawing` a drawing's
+ *  own export; `first`: among the pictures to open first (at most 8: stroke pictures newest first, then end pictures) */
+export interface PacketPicture { id: string; frame: string; file: string; live?: true; drawing?: true; kind?: 'stroke' | 'end'; stroke?: number; first?: true }
 
 export interface JobPacket {
   v: 2
