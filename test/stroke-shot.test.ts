@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { inflateSync } from 'node:zlib'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { capture, findChrome } from '../src/server/shot.ts'
+import { AREA, SURFACE, boundCrop, capture, findChrome, shotSeams } from '../src/server/shot.ts'
 import { checkStroke, strokeCrop, type StrokeOverlay } from '../src/shared/stroke.ts'
 
 /**
@@ -50,6 +50,8 @@ describe.skipIf(!hasChrome)('a stroke drawn on a real render (spec 40 10.14)', (
       res.setHeader('content-type', 'text/html')
       // a white page with a blue button at a known place; `tall`: a full-height document 2400 px long
       if (u.pathname === '/narrow') { res.end(`<!doctype html><html><head><style>html,body{margin:0;background:#fff}</style></head><body><div id="root"><p>narrow</p></div></body></html>`); return }
+      // `huge`: a fixed frame whose document scrolls 30,000 px both ways
+      if (u.pathname === '/huge') { res.end(`<!doctype html><html><head><style>html,body{margin:0;background:#fff}</style></head><body><div id="root"><div style="width:30000px;height:30000px"></div></div></body></html>`); return }
       if (u.pathname === '/tall') { res.end(`<!doctype html><html><head><style>html,body{margin:0;background:#fff}</style></head><body><div id="root"><div class="mv-doc" style="height:2400px"><button style="position:absolute;left:100px;top:1600px;width:200px;height:60px;background:#1971c2;border:0">Pay</button></div></div></body></html>`); return }
       res.end(`<!doctype html><html><head><style>html,body{margin:0;background:#fff}</style></head><body><div id="root"><button style="position:absolute;left:300px;top:300px;width:200px;height:60px;background:#1971c2;border:0">Pay</button></div></body></html>`)
     })
@@ -139,4 +141,37 @@ describe.skipIf(!hasChrome)('a stroke drawn on a real render (spec 40 10.14)', (
     const [, , bb] = img.at(250, 1640 - 1390)
     expect(bb).toBeGreaterThan(150)
   }, 60_000)
+
+  it('a crop as large as a huge scrolling page is held to the capture budget - side and area - before the window is sized and the shot taken (code review r2 #3)', async () => {
+    const clips: { w: number; h: number; scale: number }[] = [], sized: { w: number; h: number }[] = []
+    shotSeams.onClip = (c) => { clips.push(c); throw new Error('stopped before the capture') }
+    shotSeams.onResize = (_w, css) => sized.push(css)
+    try {
+      const run: [number, number][] = [[10, 10], [29_990, 29_990]]
+      const r = await shoot('huge', checkStroke({ runs: [run], marks: [], crop: { x: 0, y: 0, w: 30_000, h: 30_000 } }) as StrokeOverlay, { path: '/huge', scale: 2 })
+      expect(r.ok).toBe(false)
+    } finally { shotSeams.onClip = undefined; shotSeams.onResize = undefined }
+    expect(clips).toHaveLength(1)
+    const c = clips[0]
+    expect(c.w * c.scale).toBeLessThanOrEqual(SURFACE)
+    expect(c.h * c.scale).toBeLessThanOrEqual(SURFACE)
+    expect(c.w * c.h * c.scale * c.scale).toBeLessThanOrEqual(AREA)
+    for (const z of sized) { expect(z.w * c.scale).toBeLessThanOrEqual(SURFACE); expect(z.w * z.h * c.scale * c.scale).toBeLessThanOrEqual(AREA) }
+  }, 60_000)
+})
+
+describe('boundCrop (code review r2 #3)', () => {
+  it('keeps a crop inside the budget, centred where it was; a crop within it is returned as it is', () => {
+    const small = { x: 10, y: 20, w: 480, h: 480 }
+    expect(boundCrop(small, 2)).toBe(small)
+    const tall = boundCrop({ x: 0, y: 0, w: 480, h: 100_000 }, 1)
+    expect(tall.h).toBe(SURFACE)
+    expect(tall.y).toBe(Math.round((100_000 - SURFACE) / 2))
+    for (const dsf of [1, 2, 4]) {
+      const b = boundCrop({ x: 0, y: 0, w: 100_000, h: 100_000 }, dsf)
+      expect(b.w * dsf).toBeLessThanOrEqual(SURFACE); expect(b.h * dsf).toBeLessThanOrEqual(SURFACE)
+      expect(b.w * b.h * dsf * dsf).toBeLessThanOrEqual(AREA)
+      expect(b.w).toBeGreaterThan(1000)
+    }
+  })
 })
