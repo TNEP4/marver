@@ -268,12 +268,14 @@ export function installCommentProvider(host: CommentHost) {
     /** spec 40: a press that moved 4 px or more panned the drawing - no Target click */
     panned: () => travelled >= 4,
     /** spec 40: the Target over the drawing - the element (or the paper) under this point, outlined and named in the
-     *  drawing's own words, with the point in scene coordinates; at most one hit-test an animation frame */
-    describeAt(cx: number, cy: number): Described | null {
+     *  drawing's own words, with the point in scene coordinates. A hover is throttled to one hit-test an animation frame
+     *  (the last answer in between); `fresh` (a click: what it copies or records) always hit-tests - a click within
+     *  16 ms of the last move would otherwise name the element the pointer just left */
+    describeAt(cx: number, cy: number, fresh = false): Described | null {
       const eng = host.engine()
       if (!eng) return null
       const now = performance.now()
-      if (now - lastDescAt < 16 && lastDesc !== undefined && lastDesc) {
+      if (!fresh && now - lastDescAt < 16 && lastDesc !== undefined && lastDesc) {
         // the same answer, the point moved: only the coordinates change
         const s = eng.toScene(cx, cy)
         const x = Math.round(s.x), y = Math.round(s.y)
