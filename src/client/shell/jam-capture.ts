@@ -702,6 +702,16 @@ function pathAnswered(key: string, data: Record<string, any>) {
   if (typeof data.frame === 'string' && data.frame !== p.frame) return
   pathProbes.delete(String(data.requestId))
   clearTimeout(p.timer)
+  // the stage moved on since it answered (a reply posted just before a navigation, handled after it - code review r2
+  // #9): what it says it went over is about the screen the stroke was on, but its scroll and boxes may be the next
+  // one's - settled now as not known, as a swap before the ask is
+  if (p.showing !== undefined && showingOf(instances.get(key)) !== p.showing) {
+    p.wf.done = true
+    mutate((st) => { const x = st.caps[p.cap]; if (x) { x.probes -= 1; rebuild(x, p.n); x.steps.push({ at: now(), frame: p.frame, event: 'missing', what: `stroke ${p.n} on ${p.frame}: the screen changed under it - what it went over is not known` }) } })
+    pictureStroke(p.cap, p.n)
+    trySeal(p.cap)
+    return
+  }
   p.wf.reply = admitReply(data)
   p.wf.done = true
   mutate((st) => { const x = st.caps[p.cap]; if (x) { x.probes -= 1; rebuild(x, p.n) } })

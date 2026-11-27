@@ -438,4 +438,43 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
     expect(await ev(`window.__mvJamCapture.getState().current`)).toBe(null)
     expect(await ev(`document.querySelector('.sh-node[data-node="n_flow"] iframe').contentWindow.__mvDraw.engine.appState().activeTool.type`)).toBe('selection')
   }, 90_000)
+
+  // (last: a second visit to play leaves the canvas camera where the drawing tests above cannot find their drawing)
+  it('in play: a path probe\'s reply handled after the stage moved on is not taken - the stroke says what it went over is not known (code review r2 #9)', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await ev(`(() => { window.__mvStore.getState().select('n_pay'); return 1 })()`)
+    await focusShell()
+    await key('p')
+    await until(`window.__mvStore.getState().play?.at === 'app/pay' && window.__mvStore.getState().stageShown?.at === 'app/pay' && !!document.querySelector('.sh-play-stage iframe')?.contentDocument?.querySelector('#pay')`, 30_000)
+    await sleep(400)
+    await startCapture()
+    const id = await ev(`window.__mvJamCapture.getState().current`)
+    await until(`!!window.__mvJamInstances.get('stage')?.captureDoc`, 5000)
+    // the stage's showing moves on as its reply reaches the shell - a navigation between the stage posting it and the
+    // shell handling it (the reply itself still echoes the showing it was asked about)
+    // (the stage posts through the shell's postMessage: a wrapper made in the stage's own realm keeps the message's source
+    // the stage, and moves its showing on right after the reply is posted - before the shell handles it)
+    await ev(`(() => {
+      const w = document.querySelector('.sh-play-stage iframe').contentWindow; const orig = window.postMessage
+      window.__r2moved = 0
+      window.postMessage = new w.Function('orig', 'shell', 'stage', 'return function (m, o) { const r = orig.call(shell, m, o); if (m && m.type === "sh:probe-path-reply" && !shell.__r2moved) { shell.__r2moved = 1; stage.__mvStage.seq += 1; shell.postMessage = orig } return r }')(orig, window, w)
+      return 1
+    })()`)
+    await laserOn(true)
+    const btn = await ev(`(() => {
+      const f = document.querySelector('.sh-play-stage iframe'); const r = f.getBoundingClientRect(); const k = r.width / f.offsetWidth
+      const e = f.contentDocument.querySelector('#pay').getBoundingClientRect()
+      return { x: r.x + (e.x + e.width / 2) * k, y: r.y + (e.y + e.height / 2) * k, rx: (e.width / 2) * k, ry: (e.height / 2) * k }
+    })()`)
+    await loop(btn.x, btn.y, btn.rx * 1.5, btn.ry * 2.2)
+    await laserOn(false)
+    await until(`window.__r2moved === 1`, 5000)
+    await ev(`window.__mvJamCapture.getState().end(), 1`)
+    const r = await sealedRecord(id)
+    await key('Escape')
+    await until(`!window.__mvStore.getState().play`, 8000).catch(async () => { await focusShell(); await key('Escape'); await until(`!window.__mvStore.getState().play`, 5000) })
+    const [st] = strokes(r)
+    expect(st.over).toEqual([])
+    expect(r.timeline.some((x: any) => x.event === 'missing' && /stroke 1 on app\/pay: the screen changed/.test(x.what))).toBe(true)
+  }, 90_000)
 })
