@@ -18,6 +18,7 @@ import { ZOOM_MAX } from '../../const.ts'
 import { answerProbesWith } from '../app-perf.ts'
 import { pick, verify } from '../whiteout-probes.ts'
 import { mountLaserLayer } from '../laser-layer.ts'
+import { laserOn } from '../laser.ts'
 import { canvasHost } from '../laser-hosts.ts'
 
 // the white-out probes the Mac app's recorder asks for (app-perf.ts): the canvas's own, so a locked bundle has none
@@ -538,25 +539,38 @@ export function Canvas() {
 
   // space-pan: hold space, drag anywhere - nodes drop pointer-events so the canvas takes the drag
   useEffect(() => {
+    const hold = (from: 'shell' | 'frame') => {
+      document.body.classList.add('sh-space')
+      // spec 30: ends with the pan it was held for, or - let go with no drag - `no-drag`
+      spacePan.current = { h: cmd('space-pan', { via: 'key', in: from, keys: 'Space' }), panned: false }
+    }
     const down = (e: KeyboardEvent) => {
       if (e.code !== 'Space' || e.repeat) return
       const t = e.target as HTMLElement
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return
       e.preventDefault()
-      document.body.classList.add('sh-space')
-      // spec 30: ends with the pan it was held for, or - let go with no drag - `no-drag`
-      spacePan.current = { h: cmd('space-pan', { via: 'key', in: 'shell', keys: 'Space' }), panned: false }
+      hold('shell')
     }
     const letGo = () => { const sp = spacePan.current; if (sp && !sp.panned) { sp.h.noop('no-drag'); spacePan.current = null } }
     const up = (e: KeyboardEvent) => { if (e.code === 'Space') { document.body.classList.remove('sh-space'); letGo() } }
     const drop = () => { document.body.classList.remove('sh-space'); letGo() }
+    // Space from a frame that has the keyboard while the laser owns the pointer (spec 40 10.3: jam-keys.ts owns it then,
+    // the frame forwards it - its release latched, or cancelled when the frame loses the keyboard first)
+    const relayed = (e: MessageEvent) => {
+      if (e.origin && e.origin !== location.origin) return
+      const d = e.data
+      if (d?.type === 'sh:key' && d.key === ' ' && !d.repeat && !d.shift && !d.alt && !d.meta && !d.ctrl && laserOn()) hold('frame')
+      else if (d?.type === 'sh:keyup' && d.code === 'Space') drop()
+    }
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
     window.addEventListener('blur', drop)
+    window.addEventListener('message', relayed)
     return () => {
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
       window.removeEventListener('blur', drop)
+      window.removeEventListener('message', relayed)
     }
   }, [])
 

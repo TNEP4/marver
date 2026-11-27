@@ -212,6 +212,27 @@ describe('the Target (spec 40), in a real browser', () => {
     expect((await copies())[0]).toMatch(/^\[checkout ▸ sketches\]  \S*flow\.excalidraw · paper · (69\d|70\d), (55\d|56\d)$/)
   }, 120_000)
 
+  it('a fast click on a drawing copies the element under the click - never the one a hover a moment before named (no 16 ms reuse)', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await ev(`window.__mvStore.getState().setLaser(false)`)
+    await stubClipboard()
+    await sleep(2200)   // the last copy's "Address copied" is gone
+    await ev(`window.__mvStore.getState().setLaser(true)`)
+    await until(`document.querySelector('${DRAW}').contentWindow.__mvAnchorProvider?.ready()`)
+    // in one task: a move over the cart names it, then a click on Login lands within the same millisecond
+    await ev(`(() => {
+      const f = document.querySelector('${DRAW}'), w = f.contentWindow, d = f.contentDocument, eng = w.__mvDraw.engine
+      const cart = eng.toView(155, 155), login = eng.toView(430, 330)
+      d.dispatchEvent(new w.MouseEvent('mousemove', { clientX: cart.x, clientY: cart.y, bubbles: true }))
+      if (!(d.getElementById('mv-laser-label')?.textContent ?? '').startsWith('rectangle · ')) throw new Error('the hover named nothing')
+      d.elementFromPoint(login.x, login.y).dispatchEvent(new w.MouseEvent('click', { clientX: login.x, clientY: login.y, bubbles: true, cancelable: true }))
+      return true
+    })()`)
+    await until(`window.__copies.length === 1`, 5000)
+    expect((await copies())[0]).toMatch(/· rectangle "Login" \(el rect-login\) · (42\d|43\d), (32\d|33\d)$/)
+    await ev(`window.__mvStore.getState().setLaser(false)`)
+  }, 60_000)
+
   it('Inspect (⌥T) on a drawing outlines every element in its depth hue - a shape\'s label counts as its shape - and still names the one under the pointer', async (ctx) => {
     if (!b) return ctx.skip('no Chrome')
     await ev(`window.__mvStore.getState().setLaser(true, true)`)

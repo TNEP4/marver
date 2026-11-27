@@ -41,6 +41,7 @@ import { navigated, switchFor } from './goto.ts'
 import { unsavedWhen, workChanged } from './unsaved.ts'
 import { cmd, endAfterFrames, type CmdHandle, type CmdOpts } from './commands.ts'
 import { laserKeyDown, laserOffBy, laserOn, useLaser } from './laser.ts'
+import { useDrawPlay } from './draw/play-state.ts'
 import { commentsEscape } from './comment-keys.ts'
 import type { CmdIn } from '../../shared/perf-records.ts'
 
@@ -608,8 +609,16 @@ export function jamKey(k: KeyIn, from: CmdIn = 'shell'): boolean {
 export function syncOwned() {
   const owned = new Set<string>()
   for (const row of rowsNow()) if (row.on()) for (const k of Object.keys(row.keys)) owned.add(k)
+  if (spacePans()) owned.add(' ')
   setOwnedKeys([...owned], modeLetters())
 }
+
+/** Space while the laser owns the canvas's pointer (spec 40 10.3, "holding Space pans"): the keyboard may still be in a
+ *  frame - the laser turned on from inside a recording frame, or with K in a drawing - where Space would never reach
+ *  the shell, so `body.sh-space` would never come on. The frames forward it then (down as `sh:key`, up as `sh:keyup`,
+ *  latched), and the canvas's space-pan takes it (Canvas.tsx). Never in play or a drawing in play: no camera there, and
+ *  Space is a slide's. A row it is not: the shell's own Space is the canvas's handler, never a command of its own. */
+const spacePans = () => laserOn() && !useStore.getState().play && !useDrawPlay.getState().at
 
 /** The letters of the shell modes on right now (spec 40 10.2): a drawing being edited gives up only these of its own
  *  letters - T while the Target is on, so T turns it off from inside the drawing; and while a capture records, the
@@ -633,7 +642,8 @@ if (typeof window !== 'undefined') {
     useJamQueue.subscribe(syncOwned)
   }
   // and the laser (its keys are owned while it is on - on a published canvas too)
-  useStore.subscribe((s, p) => { if (s.laser !== p.laser || s.laserInspect !== p.laserInspect) syncOwned() })
+  useStore.subscribe((s, p) => { if (s.laser !== p.laser || s.laserInspect !== p.laserInspect || !s.play !== !p.play) syncOwned() })
+  useDrawPlay.subscribe((s, p) => { if (s.at !== p.at) syncOwned() })
   // and the laser's (spec 40: L and Esc owned while it is on - everywhere, a published canvas too)
   useLaser.subscribe((s, p) => { if (s.on !== p.on) syncOwned() })
 }

@@ -312,6 +312,10 @@ function Stage() {
     // the release of an L forwarded above - latched, so it goes up whatever the focus became (the laser's hold ends on it)
     const onKeyUp = (e: KeyboardEvent) => { if (lPressed && e.code === 'KeyL') { lPressed = false; post({ type: 'sh:keyup', key: 'l', code: e.code }) } }
     window.addEventListener('keyup', onKeyUp)
+    // the stage loses the keyboard with L still down: its release lands elsewhere - the hold is let go of (keys.js's rule)
+    const onBlur = () => { if (lPressed) { lPressed = false; post({ type: 'sh:keyup', key: 'l', code: 'KeyL', cancel: true }) } }
+    window.addEventListener('blur', onBlur)
+    window.addEventListener('pagehide', onBlur)
 
     const onMsg = (e: MessageEvent) => {
       if (e.source !== window.parent || (e.origin && e.origin !== location.origin)) return
@@ -330,6 +334,8 @@ function Stage() {
       document.removeEventListener('click', onClick, true)
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+      window.removeEventListener('pagehide', onBlur)
       window.removeEventListener('message', onMsg)
       inspect.dispose()
       keys.dispose()

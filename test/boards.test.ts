@@ -975,6 +975,47 @@ describe('boards place|pin --at x,y (spec 40 10.16): a frame at a canvas point -
     expect(read('dup').nodes.length).toBe(2)
   })
 
+  it('a drawing is sized as the canvas sizes it: its file\'s header size, else 960 x 640 - never a phone\'s viewport (--at and --after)', async () => {
+    const { boardsPlaceAt, boardsPlace } = await boards()
+    mkdirSync(join(root, 'design', 'scenes', 'sketches'), { recursive: true })
+    const drawing = (size?: { w: number; h: number }) => JSON.stringify({ type: 'excalidraw', version: 2, source: 'marver', marver: { rev: 0, ...(size ? { size } : {}) }, elements: [], appState: {}, files: {} })
+    writeFileSync(join(root, 'design', 'scenes', 'sketches', 'wide.excalidraw'), drawing({ w: 1500, h: 500 }))
+    writeFileSync(join(root, 'design', 'scenes', 'sketches', 'plain.excalidraw'), drawing())
+    await boardsPlaceAt(root, 'deck', ['sketches/wide'], { at: '0,2000' }, false)
+    expect(at('deck', 'sketches/wide')).toEqual({ frame: 'sketches/wide', x: 0, y: 2000, placed: true, w: 1500, h: 500 })
+    // pin --at: the next frame's gap follows the drawing's real width
+    await boardsPlaceAt(root, 'deck', ['sketches/plain', 'deck/01b-variant'], { at: '0,3000' }, true)
+    expect(at('deck', 'sketches/plain')).toEqual({ frame: 'sketches/plain', x: 0, y: 3000, placed: true, w: 960, h: 640 })
+    expect(at('deck', 'deck/01b-variant')).toMatchObject({ x: Math.round(960 + Math.max(140, 1280 * 0.12)), y: 3000 })
+    // --after: a drawing added beside a slide is its own size too
+    w('flat', { version: 1, name: 'flat', auto: false, nodes: [S(0, 'deck/01-slide')] })
+    await boardsPlace(root, 'flat', ['sketches/wide'], { after: 'deck/01-slide' })
+    expect(read('flat').nodes.find((n: any) => n.frame === 'sketches/wide')).toEqual({ frame: 'sketches/wide', x: 1280 + 1500 * 0.12, y: 0, w: 1500, h: 500 })
+  })
+
+  it('placed beside a frame --at holds (user-placed): the frame is held beside it too, so the next tidy keeps the two together', async () => {
+    const { boardsPlaceAt, boardsPlace } = await boards()
+    await boardsPlaceAt(root, 'deck', ['deck/02-slide'], { at: '2800,4000' }, false)
+    const p = await boardsPlace(root, 'deck', ['deck/01b-variant'], { after: 'deck/02-slide' })
+    expect(p).toMatchObject({ added: true, held: true })
+    expect(at('deck', 'deck/01b-variant')).toEqual({ frame: 'deck/01b-variant', x: 2800 + 1280 + 154, y: 4000, w: 1280, h: 720, placed: true })
+    // the canvas's own reflow (store.ts tidyInput: every node but the user-placed ones) moves neither
+    const { tidy, parseLayout } = await import('../src/client/shell/tidy.ts')
+    const b = read('deck')
+    const laid = b.nodes.filter((n: any) => !n.placed).map((n: any) => ({ key: n.key ?? n.frame, frame: n.frame, scene: 'deck', w: n.w, h: n.h }))
+    const moved = tidy(laid, parseLayout(b.layout, () => {}) ?? undefined).map((q) => q.key)
+    expect(moved.length).toBeGreaterThan(0)
+    expect(moved).not.toContain('deck/01b-variant')
+    expect(moved).not.toContain('02-slide')
+    // before, too; and asked again nothing is written
+    await boardsPlace(root, 'deck', ['deck/03-slide'], { before: 'deck/02-slide' })
+    expect(at('deck', 'deck/03-slide')).toMatchObject({ x: 2800, y: 4000, placed: true })
+    expect(at('deck', 'deck/02-slide')).toMatchObject({ x: 2800 + 1434, placed: true })
+    const was = raw('deck')
+    expect(await boardsPlace(root, 'deck', ['deck/03-slide'], { before: 'deck/02-slide' })).toMatchObject({ already: true })
+    expect(raw('deck')).toBe(was)
+  })
+
   it('the CLI: boards place and boards pin take --at, and print where each frame went', async () => {
     const CLI = join(import.meta.dirname, '..', 'dist', 'cli.mjs')
     const run = (args: string[]) => new Promise<string>((res) => execFile(process.execPath, [CLI, 'boards', ...args, '--root', root], (err, out, errOut) => res(err ? `ERR ${errOut}` : out)))

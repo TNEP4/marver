@@ -586,7 +586,7 @@ body [data-mv-hover] { outline: 2px solid hsl(var(--mv-hue) 95% 45%); outline-of
     const D = laserOn && !pickOn && provider()
     if (D?.describeAt) {
       if (D.panned?.() || D.ready?.() === false) return
-      const d = D.describeAt(e.clientX, e.clientY)
+      const d = D.describeAt(e.clientX, e.clientY, true)   // a click hit-tests afresh: never the last hover's answer
       if (!d) return
       const target = e.target instanceof Element ? e.target : document.body
       if (onLaserPick?.(target, e, d.draw)) return   // a capture's pick (its drawing element: spec 40 section 7)

@@ -249,7 +249,17 @@ export function createRecorder({ post, getFrame, mode, trusted, showing }) {
      *  `draw` is the element the drawing named (spec 40 section 7): the pick records it, with its revision. */
     pick(el, e, draw) {
       if (!captureId) return false
-      const named = draw ? drawBundle(e.clientX, e.clientY) ?? { el: { semantics: { tag: `excalidraw:${draw.type}`, ...(draw.label ? { quote: draw.label } : {}) } }, draw } : null
+      // the element is the one the click named (inspect's describeAt): a lookup here only adds its box, revision and
+      // words when it finds that same element - never another one (a pointer that moved meanwhile)
+      let named = null
+      if (draw) {
+        const near = drawBundle(e.clientX, e.clientY)
+        const same = near && (draw.id ? near.draw.id === draw.id : near.draw.type === 'paper' && draw.type === 'paper')
+        // the revision is the drawing's, whichever element the lookup found
+        const rev = Number.isInteger(near?.draw?.rev) ? { rev: near.draw.rev } : {}
+        named = same ? near : { el: { semantics: { tag: `excalidraw:${draw.type}`, ...(draw.label ? { quote: draw.label } : {}) } },
+          draw: draw.id ? { id: draw.id, type: draw.type, ...(draw.label ? { label: draw.label } : {}), ...rev } : { type: 'paper', x: Math.round(draw.x), y: Math.round(draw.y), ...rev } }
+      }
       record('pick', { bundle: named ?? safeBundle(el, { x: e.clientX, y: e.clientY }), point: { x: e.clientX, y: e.clientY } })
       return true
     },

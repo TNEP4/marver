@@ -108,6 +108,8 @@ function Host({ data, DrawEngine }: { data: Loaded; DrawEngine: typeof import('.
   const editable = !PUBLISHED
   const editRef = useRef(edit)
   editRef.current = edit
+  /** L pressed here (a drawing not being edited) and not yet released: its keyup goes up as the hold's end */
+  const lHeld = useRef(false)
   // spec 40 10.2: while Excalidraw edits, its plain letters are its tools (V select, Q lock, S stroke, T text...) - the
   // shell's owned keys (keys.js, from the bridge) take only Esc, modified keys and the letters of a shell mode on now
   w.__mvYieldLetters = () => editRef.current && !pickingRef.current
@@ -261,8 +263,14 @@ function Host({ data, DrawEngine }: { data: Loaded; DrawEngine: typeof import('.
       // the laser (spec 40 10.2): K, Excalidraw's own laser key, turns on the shell's laser - one laser, the same trail on
       // every frame - and Excalidraw's own tool never runs. L too where L is not Excalidraw's line: a drawing not being
       // edited (a published one in play). With the laser on, L and Esc are the shell's owned keys (keys.js, above)
+      // K is a direct toggle (as Excalidraw's own); L is the shell's press/release machine (10.1): its press goes up as a
+      // press - held, a stroke drawn, its release turns the laser off again - and its release follows as `sh:keyup`,
+      // latched here until it comes (or cancelled when the drawing loses the keyboard first)
       if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === 'KeyK' || (e.code === 'KeyL' && !editRef.current))) {
-        e.preventDefault(); e.stopPropagation(); post({ type: 'sh:draw-key', key: 'laser', code: e.code }); return
+        e.preventDefault(); e.stopPropagation()
+        if (e.code === 'KeyL') { lHeld.current = true; post({ type: 'sh:draw-key', key: 'laser', code: e.code, press: true, repeat: e.repeat }) }
+        else if (!e.repeat) post({ type: 'sh:draw-key', key: 'laser', code: e.code })
+        return
       }
       if ((e.metaKey || e.ctrlKey) && (e.key === '\\' || e.key === '/') && !typing) { e.preventDefault(); e.stopPropagation(); post({ type: 'sh:draw-key', key: e.key === '/' ? 'toolbar' : 'panel' }); return }
       // ⌥⇧D - the theme (Excalidraw's own key for it): D alone stays the diamond inside a drawing (Nic, 26 Nov)
@@ -279,8 +287,14 @@ function Host({ data, DrawEngine }: { data: Loaded; DrawEngine: typeof import('.
       void sync.current!.flush()
       post({ type: 'sh:exit-interact' })
     }
+    // L's release (latched at its press, above), and its loss with the keyboard
+    const onKeyUp = (e: KeyboardEvent) => { if (lHeld.current && e.code === 'KeyL') { lHeld.current = false; post({ type: 'sh:keyup', key: 'l', code: 'KeyL' }) } }
+    const lose = () => { if (lHeld.current) { lHeld.current = false; post({ type: 'sh:keyup', key: 'l', code: 'KeyL', cancel: true }) } }
     addEventListener('keydown', onKey, true)
-    return () => removeEventListener('keydown', onKey, true)
+    addEventListener('keyup', onKeyUp, true)
+    addEventListener('blur', lose)
+    addEventListener('pagehide', lose)
+    return () => { removeEventListener('keydown', onKey, true); removeEventListener('keyup', onKeyUp, true); removeEventListener('blur', lose); removeEventListener('pagehide', lose) }
   }, [])
 
   const run = (c: DrawCmd) => {

@@ -29,7 +29,7 @@ import { HoverTip, MAIN_TOOLS, MI, Ph } from './kit.tsx'
 import { drawMessage, exportDrawing, sendQuiet, useDraw, type DrawLink } from './link.ts'
 import { cmd } from '../commands.ts'
 import { frameAddress } from '../../../shared/where.ts'
-import { toggleLaser } from '../laser.ts'
+import { laserKeyDown, toggleLaser } from '../laser.ts'
 import { mountLaserLayer } from '../laser-layer.ts'
 import { frameHost } from '../laser-hosts.ts'
 
@@ -139,7 +139,9 @@ export function DrawPlay() {
         else if (d.key === 'comments') toggleCommentMode({ via: 'key', in: 'stage', keys: 'c' })
         else if (d.key === 'pins') togglePins({ via: 'key', in: 'stage', keys: '⇧c' })
         else if (d.key === 'laser-comment') toggleLaserComment({ via: 'key', in: 'stage', keys: '⇧t' })
-        else if (d.key === 'laser') toggleLaser({ via: 'key', in: 'stage', keys: d.code === 'KeyL' ? 'l' : 'k' })   // spec 40: K (L view-only)
+        // spec 40: K toggles; L (a drawing not being edited) is the press/release machine, its release a sh:keyup
+        else if (d.key === 'laser' && d.press === true) laserKeyDown({ repeat: !!d.repeat }, { via: 'key', in: 'stage', keys: 'l' })
+        else if (d.key === 'laser') toggleLaser({ via: 'key', in: 'stage', keys: d.code === 'KeyL' ? 'l' : 'k' })
         else if (d.key === 'theme') switchTheme('key')
         else if (d.key === 'panel') setPanelOpen((o) => !o)
         else if (d.key === 'toolbar') setBarOpen((o) => !o)

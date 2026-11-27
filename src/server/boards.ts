@@ -292,7 +292,9 @@ function pinLocked(file: string, board: string, frames: readonly string[], live:
 // ---- boards place (F1): a frame next to another, through Marver ----------------------------------------
 
 /** A frame as `boards place` sizes and lays it out: the manifest's entry (what the canvas does it from). */
-export interface PlaceFrameInfo { id: string; scene?: string; variantGroup?: string; variant?: string; slide?: boolean; viewport?: string; contentWidth?: number }
+export interface PlaceFrameInfo { id: string; scene?: string; variantGroup?: string; variant?: string; slide?: boolean; viewport?: string; contentWidth?: number
+  /** 'draw': a drawing (spec 38), sized by its file's header (`size`), never by a viewport */
+  kind?: string; size?: { w: number; h: number } }
 export interface Placed { board: string; frame: string; anchor: string; rel: 'after' | 'before'
   /** already where it was asked to be: nothing written */
   already?: boolean
@@ -301,14 +303,22 @@ export interface Placed { board: string; frame: string; anchor: string; rel: 'af
   /** frames moved right to make room */
   shifted: number
   /** the board has positions (else the node went next to the anchor's in its list, and the canvas lays it out) */
-  laidOut: boolean }
+  laidOut: boolean
+  /** the anchor is held where `--at` put it: the frame is held beside it too (user-placed), so a tidy keeps both */
+  held?: boolean }
 
-/** A frame's size on the canvas when its node does not say (the shell's defaultSize, store.ts): a slide's stage, else a
- *  content frame's width (the declared viewport wins) with its committed height (`_sizes.json`), else its viewport,
+/** A frame's size on the canvas when its node does not say (the shell's defaultSize, store.ts): a slide's stage, a
+ *  drawing's header size, else a content frame's width (the declared viewport wins) with its committed height (`_sizes.json`), else its viewport,
  *  else the mobile one. */
 function sizeOf(f: PlaceFrameInfo | undefined, viewports: Record<string, { width: number; height: number }>, heights: Record<string, number>): { w: number; h: number; auto: boolean } {
   if (!f) return { w: 390, h: 844, auto: false }
   if (f.slide) { const vp = f.viewport ? viewports[f.viewport] : undefined; return { w: vp?.width ?? 1280, h: vp?.height ?? 720, auto: false } }
+  // a drawing: the size its file's header gives it on the board, else the drawing default (manifest.ts DRAW_SIZE) - the
+  // shell's own rule, never a phone's viewport
+  if (f.kind === 'draw') {
+    const w = Number(f.size?.w), h = Number(f.size?.h)
+    return { w: Number.isFinite(w) && w > 0 ? w : 960, h: Number.isFinite(h) && h > 0 ? h : 640, auto: false }
+  }
   if (f.contentWidth) {
     const vp = viewports[f.viewport ?? '']
     const w = vp?.width ?? f.contentWidth
@@ -394,8 +404,13 @@ export function placeFrame(root: string, board: string, frame: string, rel: 'aft
     const size = (n: N) => { const d = sizeOf(info(n.frame), viewports, heights); return { w: num(n.w) ? n.w : d.w, h: num(n.h) ? n.h : d.h } }
     const laidOut = num(A.x) && num(A.y)
     const node: N = M ?? { frame }
-    // placed beside a frame, it is in the layout again: no longer where `--at` held it (spec 40 10.16)
-    delete node.placed
+    // placed beside a frame, it is in the layout again: no longer where `--at` held it (spec 40 10.16) - unless that frame
+    // is itself held where `--at` put it: the board's layout (tidy, a recipe, the auto board) lays out every node but the
+    // user-placed ones, so a laid-out neighbour of a held frame would leave it on the next tidy. It is held beside it
+    // instead, and both stay where they are
+    const held = A.placed === true && num(A.x) && num(A.y)
+    if (held) node.placed = true
+    else delete node.placed
     let shifted = 0
     if (laidOut) {
       const a = size(A)
@@ -425,7 +440,7 @@ export function placeFrame(root: string, board: string, frame: string, rel: 'aft
     if (sceneOf(frame) === sceneOf(anchor)) placeInRecipe(b.layout, sceneOf(anchor), frame, anchor, rel)
     // a board the canvas lays out (itself, or when it opens one not laid out yet): its layout must keep it there
     const { composed, flow } = boardLayoutOf(b)
-    if (composed || !laidOut) {
+    if (!held && (composed || !laidOut)) {
       const placed = rest.filter((n): n is N => !!n && typeof (n as N).frame === 'string' && (n === node || n === A || (n as N).placed !== true))
       const tn = placed.map((n, i) => { const fi = info(n.frame); const s = size(n); return { key: String(i), frame: n.frame, scene: sceneOf(n.frame), group: fi?.variantGroup, variant: fi?.variant, w: s.w, h: s.h } })
       const at = new Map(tidy(tn, flow).map((p) => [p.key, p]))
@@ -438,7 +453,7 @@ export function placeFrame(root: string, board: string, frame: string, rel: 'aft
         throw new Error(`${how}, and its layout keeps ${sceneOf(anchor)} in an order of its own (a variant group, or the scene's recipe) - ${frame} cannot stay ${rel} ${anchor}: place it by hand on the canvas`)
       }
     }
-    const base = { board, frame, anchor, rel }
+    const base = { board, frame, anchor, rel, ...(held ? { held: true } : {}) }
     if (JSON.stringify(b) === was) return { ...base, already: true, added: false, shifted: 0, laidOut }
     const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
     writeFileSync(tmp, JSON.stringify(b, null, 2) + '\n', { flag: 'wx' })

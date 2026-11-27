@@ -16,7 +16,9 @@
  *     is the usual one).
  *   - L down while the laser is on (not from a hold) turns it off.
  *   - Window blur, `visibilitychange` and `pointercancel` release a hold: the laser turns off. A release is honoured
- *     whatever the ownership or focus became (the frames latch the press until its keyup), with no time limit.
+ *     whatever the ownership or focus became (the frames latch the press until its keyup), with no time limit; the
+ *     frame that took the press losing the keyboard first (the focus moved to another frame, its page went away) is
+ *     the blur of that hold - it says so (`sh:keyup { cancel: true }`), and the laser turns off.
  *   - The Mac app's View menu toggles directly (its replayed key carries `menu: true`), and so do K, the button and the
  *     drawing bar's row.
  *
@@ -149,7 +151,10 @@ if (typeof window !== 'undefined') {
   addEventListener('message', (e) => {
     if (e.origin && e.origin !== location.origin) return
     const d = e.data
-    if (d && d.type === 'sh:keyup' && (d.code === 'KeyL' || d.key === 'l')) laserKeyUp({ via: 'key', in: e.source && useStore.getState().play ? 'stage' : 'frame', keys: 'l' })
+    if (!d || d.type !== 'sh:keyup' || !(d.code === 'KeyL' || d.key === 'l')) return
+    // the frame that took the press lost the keyboard before its release (blur, pagehide): the hold is lost with it
+    if (d.cancel === true) laserCancelHold()
+    else laserKeyUp({ via: 'key', in: e.source && useStore.getState().play ? 'stage' : 'frame', keys: 'l' })
   })
   addEventListener('blur', laserCancelHold)
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') laserCancelHold() })
