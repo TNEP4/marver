@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkStroke, END_STROKES, endStrokeOf, drawingStrokePlan, fitCrop, fitStroke, MIN_CROP, PICTURES, pictureRoom, picturesAtCap, strokeCrop, strokeSvg, STROKE_MAX } from '../src/shared/stroke.ts'
+import { checkStroke, crossingOf, END_STROKES, endStrokeOf, drawingStrokePlan, fitCrop, fitStroke, markAnchor, MIN_CROP, PICTURES, pictureRoom, picturesAtCap, strokeCrop, strokeSvg, STROKE_MAX } from '../src/shared/stroke.ts'
 import { addPicture, addPictureBytes, checkRecord, MAX_PICTURES, packetPictures, readingOrder } from '../src/server/jam/capture.ts'
 import { buildPacket, goalText } from '../src/server/jam/packet.ts'
 import { sessionBrief } from '../src/server/jam/session-brief.ts'
@@ -96,6 +96,34 @@ describe('the SVG the server injects', () => {
     // one stroke of two runs (it left the frame and came back): one dot, one arrowhead at the second run's end
     const one = strokeSvg({ runs: [[[0, 0], [50, 0]], [[60, 0], [100, 0]]], marks: [] }, { w: 400, h: 400 })
     expect(one.match(/r="6"/g)).toHaveLength(1); expect(one.match(/<path /g)).toHaveLength(1)
+  })
+})
+
+describe('a crossed element\'s number where the stroke crosses it (the 0.40 real-agent trial)', () => {
+  // a stroke down x 200 from y 0 to 300; an arrow it crossed (a flat box along y 150, x 50..350), a box it enclosed
+  const runs: [number, number][][] = [[[200, 0], [200, 300]]]
+  const arrow = { x: 50, y: 150, w: 300, h: 0 }, box = { x: 150, y: 100, w: 100, h: 100 }
+  it('where the stroke meets the box - the first point inside it, else the nearest; none without points', () => {
+    expect(crossingOf(runs, arrow)).toEqual([200, 148])
+    expect(crossingOf(runs, box)).toEqual([200, 100])
+    // never inside: the point of the stroke nearest the box
+    expect(crossingOf([[[0, 0], [0, 40]]], { x: 100, y: 20, w: 10, h: 10 })).toEqual([0, 20])
+    expect(crossingOf([], box)).toBeNull()
+  })
+  it('the number just above and left of the crossing; an enclosed one on its corner, a point mark beside its point', () => {
+    expect(markAnchor({ n: 2, rect: arrow, crossed: true }, runs)).toEqual({ x: 187, y: 135 })
+    expect(markAnchor({ n: 1, rect: box }, runs)).toEqual({ x: 150, y: 100 })
+    expect(markAnchor({ n: 3, rect: { x: 300, y: 300, w: 0, h: 0 } }, runs)).toEqual({ x: 287, y: 287 })
+    // a drawing's export, at 2 output px a unit: the same place, the offsets in output px
+    expect(markAnchor({ n: 2, rect: arrow, crossed: true }, runs, 2)).toEqual({ x: 193.5, y: 143.5 })
+  })
+  it('the server\'s overlay draws it there, and the contract keeps `crossed` (true only)', () => {
+    const svg = strokeSvg({ runs, marks: [{ n: 1, rect: box }, { n: 2, rect: arrow, crossed: true }] }, { w: 400, h: 400 })
+    expect(svg).toMatch(/<text x="150" y="100"[^>]*>1<\/text>/)
+    expect(svg).toMatch(/<text x="187" y="135"[^>]*>2<\/text>/)
+    const ok = checkStroke({ runs, marks: [{ n: 1, rect: box, crossed: 'yes' }, { n: 2, rect: arrow, crossed: true }] }) as { marks: unknown[] }
+    expect(ok.marks).toEqual([{ n: 1, rect: box }, { n: 2, rect: arrow, crossed: true }])
+    expect(fitStroke(ok as never, { w: 400, h: 400 }).marks[1]).toEqual({ n: 2, rect: arrow, crossed: true })
   })
 })
 

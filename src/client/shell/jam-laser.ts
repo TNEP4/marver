@@ -172,15 +172,17 @@ export function laserStepOf(w: LaserWork, n: number, clean: (b: unknown) => Bund
  *  settled: the runs whole (never thinned - the picture shows the stroke as drawn), in the space the picture is drawn
  *  in - document px (code frames, slides, docs), or the drawing's scene units (none without the drawing's scene points:
  *  viewport px would be drawn in the wrong place) - and its marks, numbered as `over[].mark`: a box on a code frame, an
- *  element id on a drawing (the drawing boxes it by its own geometry). */
-export function strokeAskOf(f: WorkFrame, step: { over: LaserOver[] }, drawing: boolean): { runs: LaserPoint[][]; marks: { n: number; rect?: { x: number; y: number; w: number; h: number }; id?: string }[] } | null {
+ *  element id on a drawing (the drawing boxes it by its own geometry); a crossed one says so (its number goes where the
+ *  stroke crosses it). */
+export function strokeAskOf(f: WorkFrame, step: { over: LaserOver[] }, drawing: boolean): { runs: LaserPoint[][]; marks: { n: number; rect?: { x: number; y: number; w: number; h: number }; id?: string; crossed?: true }[] } | null {
   const r = runsOf(f)
   const runs = drawing ? r.scene : r.runs
   if (!runs?.length || !runs.some((x) => x.length)) return null
-  type Mark = { n: number; rect?: { x: number; y: number; w: number; h: number }; id?: string }
-  const marks = step.over.filter((o) => o.frame === f.frame).flatMap((o): Mark[] => (drawing
-    ? (o.draw?.id ? [{ n: o.mark, id: o.draw.id }] : [])
-    : (o.bundle?.rect && [o.bundle.rect.x, o.bundle.rect.y, o.bundle.rect.w, o.bundle.rect.h].every(Number.isFinite) ? [{ n: o.mark, rect: { x: o.bundle.rect.x, y: o.bundle.rect.y, w: o.bundle.rect.w, h: o.bundle.rect.h } }] : [])))
+  type Mark = { n: number; rect?: { x: number; y: number; w: number; h: number }; id?: string; crossed?: true }
+  // a crossed element's number goes where the stroke crosses it (the picture places it), an enclosed one's on it
+  const marks = step.over.filter((o) => o.frame === f.frame).flatMap((o): Mark[] => { const x = o.rel === 'crossed' ? { crossed: true as const } : {}; return drawing
+    ? (o.draw?.id ? [{ n: o.mark, id: o.draw.id, ...x }] : [])
+    : (o.bundle?.rect && [o.bundle.rect.x, o.bundle.rect.y, o.bundle.rect.w, o.bundle.rect.h].every(Number.isFinite) ? [{ n: o.mark, rect: { x: o.bundle.rect.x, y: o.bundle.rect.y, w: o.bundle.rect.w, h: o.bundle.rect.h }, ...x }] : []) })
   return { runs, marks }
 }
 

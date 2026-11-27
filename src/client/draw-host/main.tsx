@@ -353,7 +353,7 @@ function Host({ data, DrawEngine }: { data: Loaded; DrawEngine: typeof import('.
       const marks = (Array.isArray(c.marks) ? c.marks : []).slice(0, 64).flatMap((m) => {
         const g = !m?.rect && typeof m?.id === 'string' ? eng.geo(m.id) : null
         const rect = m?.rect && ok(m.rect.x) && ok(m.rect.y) && ok(m.rect.w) && ok(m.rect.h) ? m.rect : g ? { x: g.x, y: g.y, w: g.w, h: g.h } : null
-        return Number.isInteger(m?.n) && rect ? [{ n: m.n, rect }] : []
+        return Number.isInteger(m?.n) && rect ? [{ n: m.n, rect, ...(m.crossed === true ? { crossed: true as const } : {}) }] : []
       })
       if (!runs.length && !marks.length) throw new Error('nothing to draw')
       const asked = c.crop && ok(c.crop.x) && ok(c.crop.y) && ok(c.crop.w) && ok(c.crop.h) && c.crop.w > 0 && c.crop.h > 0 ? c.crop : undefined

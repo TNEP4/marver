@@ -2,19 +2,22 @@
  * A laser stroke drawn on a capture's picture (spec 40 5b, 10.14) - the numeric overlay contract of `jam/picture`'s
  * `stroke` field, apart from the selector `clip`:
  *
- *   stroke: { runs: [[x, y, t?], ...][], marks: [{ n, rect: { x, y, w, h } }], crop?: { x, y, w, h } }
+ *   stroke: { runs: [[x, y, t?], ...][], marks: [{ n, rect: { x, y, w, h }, crossed? }], crop?: { x, y, w, h } }
  *
  * every number in document px of the frame at its render size. `checkStroke` takes what a page posted (finite numbers,
  * bounded counts, nothing else); `fitStroke` settles it against the page the render laid out (points and marks clamped
  * to it; the crop at least 480 px - or the whole frame where it is smaller - and inside it); `strokeSvg` is what the
  * server injects into the page before the shot: the red runs as the laser draws them (4 px, red, round), a dot where
  * the stroke started, an arrowhead where it ended (a still picture keeps its direction), and each mark's number in a
- * small round label on its rect (Set-of-Mark: the numbers match the laser step's `over[].mark`). No crop: the whole
+ * small round label on its rect - a crossed element's where the stroke crosses it (Set-of-Mark: the numbers match the
+ * laser step's `over[].mark`). No crop: the whole
  * frame - an end picture with every stroke on it, each numbered at its start.
  */
 
 export interface StrokeBox { x: number; y: number; w: number; h: number }
-export interface StrokeMark { n: number; rect: StrokeBox }
+/** `crossed`: the stroke only crossed it (`over[].rel`) - its number goes where the stroke crosses it, not on its
+ *  corner (an arrow crossed near a box read as that box marked: the 0.40 real-agent trial). */
+export interface StrokeMark { n: number; rect: StrokeBox; crossed?: true }
 /** `starts`: the runs that begin a stroke (an end picture carries several strokes - each gets its own start dot and
  *  arrowhead); absent, the runs are one stroke. */
 export interface StrokeOverlay { runs: [number, number][][]; marks: StrokeMark[]; crop?: StrokeBox; starts?: number[] }
@@ -89,8 +92,8 @@ export function checkStroke(raw: unknown): StrokeOverlay | string {
   for (const m of marksRaw) {
     const mo = m && typeof m === 'object' ? m as Record<string, unknown> : null
     const rect = boxOf(mo?.rect)
-    if (!mo || !Number.isInteger(mo.n) || (mo.n as number) < 1 || (mo.n as number) > STROKE_MAX.label || !rect) return `each mark is { n (1-${STROKE_MAX.label}), rect: { x, y, w, h } }`
-    marks.push({ n: mo.n as number, rect })
+    if (!mo || !Number.isInteger(mo.n) || (mo.n as number) < 1 || (mo.n as number) > STROKE_MAX.label || !rect) return `each mark is { n (1-${STROKE_MAX.label}), rect: { x, y, w, h }, crossed? }`
+    marks.push({ n: mo.n as number, rect, ...(mo.crossed === true ? { crossed: true as const } : {}) })
   }
   if (!runs.length && !marks.length) return 'a stroke has a run or a mark'
   let crop: StrokeBox | undefined
@@ -131,12 +134,47 @@ export function fitStroke(s: StrokeOverlay, page: { w: number; h: number }): { r
   const runs = s.runs.map((r) => r.map(([x, y]) => [clamp(x, 0, W), clamp(y, 0, H)] as [number, number]))
   const marks = s.marks.map((m) => {
     const x = clamp(m.rect.x, 0, W), y = clamp(m.rect.y, 0, H)
-    return { n: m.n, rect: { x, y, w: clamp(m.rect.w, 0, W - x), h: clamp(m.rect.h, 0, H - y) } }
+    return { n: m.n, rect: { x, y, w: clamp(m.rect.w, 0, W - x), h: clamp(m.rect.h, 0, H - y) }, ...(m.crossed ? { crossed: true as const } : {}) }
   })
   return { runs, marks, crop: fitCrop(s.crop, { w: W, h: H }), ...(s.starts ? { starts: s.starts } : {}) }
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10
+
+/** Where a stroke crosses a box: along its runs (sampled every `step` units), the first point inside the box grown by
+ *  `pad` - else the point nearest the box (a thin box, an arrow's, the stroke passing just by). Null without points. */
+export function crossingOf(runs: readonly (readonly (readonly number[])[])[], r: StrokeBox, step = 4, pad = 2): [number, number] | null {
+  let best: [number, number] | null = null, bestD = Infinity
+  const x1 = r.x - pad, y1 = r.y - pad, x2 = r.x + r.w + pad, y2 = r.y + r.h + pad
+  const visit = (x: number, y: number): boolean => {
+    if (x >= x1 && x <= x2 && y >= y1 && y <= y2) { best = [x, y]; return true }
+    const dx = Math.max(x1 - x, 0, x - x2), dy = Math.max(y1 - y, 0, y - y2), d = dx * dx + dy * dy
+    if (d < bestD) { bestD = d; best = [x, y] }
+    return false
+  }
+  for (const run of runs) {
+    for (let i = 0; i < run.length; i++) {
+      const [ax, ay] = run[i]
+      if (!Number.isFinite(ax) || !Number.isFinite(ay)) continue
+      if (visit(ax, ay)) return best
+      const b = run[i + 1]
+      if (!b || !Number.isFinite(b[0]) || !Number.isFinite(b[1])) continue
+      const d = Math.hypot(b[0] - ax, b[1] - ay), k = Math.min(2000, Math.floor(d / step))
+      for (let j = 1; j <= k; j++) if (visit(ax + ((b[0] - ax) * j * step) / d, ay + ((b[1] - ay) * j * step) / d)) return best
+    }
+  }
+  return best
+}
+
+/** Where a mark's number goes: a crossed element's where the stroke crosses it (just above and left of that point, so
+ *  the crossing stays in sight), a point mark's just above and left of it, any other's on its box's top-left corner. */
+export function markAnchor(m: StrokeMark, runs: readonly (readonly (readonly number[])[])[], unit = 1): { x: number; y: number } {
+  const point = m.rect.w * unit < 2 || m.rect.h * unit < 2
+  const at = m.crossed ? crossingOf(runs, m.rect, 4 / unit, 2 / unit) : null
+  if (at) return { x: at[0] - 13 / unit, y: at[1] - 13 / unit }
+  return { x: m.rect.x - (point ? 13 / unit : 0), y: m.rect.y - (point ? 13 / unit : 0) }
+}
+
 /** The arrowhead at the end of a run: its tip on the last point, pointing the way the pointer last went (measured over
  *  the last 8 px or more, so a jitter at the end does not turn it). */
 function arrowhead(run: [number, number][]): string | null {
@@ -175,10 +213,11 @@ export function strokeSvg(s: { runs: [number, number][][]; marks: StrokeMark[]; 
     const head = last ? arrowhead(last) : null
     if (head) out.push(`<path d="${head}" fill="${STROKE_RED}" stroke="#fff" stroke-width="1" stroke-linejoin="round"/>`)
   }
-  // the numbers: a round label on each mark's top-left corner (a point mark: just above and left of it), kept on the page
+  // the numbers: a round label on each mark's top-left corner (a point mark: just above and left of it; a crossed
+  // element's where the stroke crosses it), kept on the page
   for (const m of s.marks) {
-    const point = m.rect.w < 2 || m.rect.h < 2
-    const cx = clamp(m.rect.x - (point ? 13 : 0), 11, W - 11), cy = clamp(m.rect.y - (point ? 13 : 0), 11, H - 11)
+    const a = markAnchor(m, s.runs)
+    const cx = clamp(a.x, 11, W - 11), cy = clamp(a.y, 11, H - 11)
     // a round label for one or two digits, a pill as wide as three (an end picture numbers strokes past 99)
     const text = String(m.n), half = text.length > 2 ? (text.length * 7.4 + 8) / 2 : 10
     out.push(`${half > 10 ? `<rect x="${r1(cx - half)}" y="${r1(cy - 10)}" width="${r1(half * 2)}" height="20" rx="10" fill="${STROKE_RED}" stroke="#fff" stroke-width="1.5"/>` : `<circle cx="${r1(cx)}" cy="${r1(cy)}" r="10" fill="${STROKE_RED}" stroke="#fff" stroke-width="1.5"/>`}<text x="${r1(cx)}" y="${r1(cy)}" fill="#fff" font-family="-apple-system, system-ui, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" text-anchor="middle" dominant-baseline="central">${m.n}</text>`)

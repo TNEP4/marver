@@ -13,7 +13,7 @@ import { Excalidraw, CaptureUpdateAction, FONT_FAMILY, reconcileElements, restor
 import '@excalidraw/excalidraw/index.css'
 import type { DrawAction, DrawElement, DrawTool, DrawViewOp, Box } from '../../shared/draw-protocol.ts'
 import { DRAW_ACTIONS } from '../../shared/draw-protocol.ts'
-import { strokesOf } from '../../shared/stroke.ts'
+import { markAnchor, strokesOf } from '../../shared/stroke.ts'
 
 type Api = any   // ExcalidrawImperativeAPI - typed loosely on purpose: the adapter is the type boundary
 type App = any   // Excalidraw's App instance, as an action's perform receives it
@@ -86,7 +86,7 @@ export interface Engine {
 
 /** A stroke to draw on a drawing's export (spec 40 10.14), in drawing units: its runs, the marks' numbered boxes, the
  *  crop (none: the whole drawing) and the export's scale. */
-export interface StrokeDrawing { runs: [number, number][][]; marks: { n: number; rect: Box }[]; crop?: Box; scale: number; starts?: number[] }
+export interface StrokeDrawing { runs: [number, number][][]; marks: { n: number; rect: Box; crossed?: true }[]; crop?: Box; scale: number; starts?: number[] }
 
 /** spec 39: a hit element, as a comment needs it */
 export interface Hit { id: string; type: string; label: string }
@@ -672,7 +672,7 @@ const STROKE_COLOR = '#ff0000'
 
 /** The stroke as elements, in drawing units sized for `scale` output px each: each run a red freedraw 4 px wide, a dot
  *  where it started, an arrowhead where it ended, each mark's box dashed with its number in a round label at its
- *  top-left corner. */
+ *  top-left corner (a crossed element's where the stroke crosses it). */
 export function strokeElements(s: StrokeDrawing): any[] {
   const u = 1 / Math.max(0.05, s.scale)   // one output px, in drawing units
   const out: any[] = []
@@ -691,8 +691,8 @@ export function strokeElements(s: StrokeDrawing): any[] {
   })
   strokesOf(s.runs, s.starts).forEach((runs, j) => strokeEnds(runs, j, u, out))
   for (const m of s.marks) {
-    const point = m.rect.w * s.scale < 2 || m.rect.h * s.scale < 2
-    const cx = m.rect.x - (point ? 13 * u : 0), cy = m.rect.y - (point ? 13 * u : 0)
+    // on its box's corner - a crossed element's where the stroke crosses it (stroke.ts markAnchor, as the server's)
+    const { x: cx, y: cy } = markAnchor(m, s.runs, s.scale)
     out.push({ ...tempBase(`mv-stroke-mark-${m.n}`), type: 'ellipse', x: cx - 10 * u, y: cy - 10 * u, width: 20 * u, height: 20 * u, strokeColor: '#ffffff', backgroundColor: STROKE_COLOR, strokeWidth: 1.5 * u })
     const text = String(m.n), size = 12 * u, w = size * 0.62 * text.length, h = size * 1.25
     out.push({ ...tempBase(`mv-stroke-num-${m.n}`), type: 'text', x: cx - w / 2, y: cy - h / 2, width: w, height: h, strokeColor: '#ffffff', text, originalText: text, fontSize: size,

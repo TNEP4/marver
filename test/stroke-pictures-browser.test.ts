@@ -156,4 +156,34 @@ describe('stroke pictures in a capture (spec 40 10.14), in a real browser', () =
     expect(end.w).toBeGreaterThan(390); expect(end.red).toBeGreaterThan(1000)
     await ev(`(() => { const q = window.__mvJamQueue.getState(); const c = (q.cards ?? []).find((x) => x.id === ${JSON.stringify(id)}); return c ? q.act(c, 'drop') : 1 })()`)
   }, 240_000)
+
+  it('a crossed element\'s number is drawn where the stroke crosses it, an enclosed one\'s on its corner (the 0.40 real-agent trial: an arrow crossed near Cart read as Cart marked)', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    // the drawing's export with a stroke straight down x 170 through 'cart' (80..260 x 200..290), cropped at 1 px a unit:
+    // where the number's red disc lands is the densest red the mark adds (the same stroke exported with no mark is taken
+    // away)
+    const disc = (crossed: boolean) => ev(`(async () => {
+      const eng = document.querySelector('iframe[data-kind="draw"]').contentWindow.__mvDraw.engine
+      const runs = [[[170, 120], [170, 380]]], crop = { x: 0, y: 100, w: 480, h: 480 }
+      const read = async (marks) => { const { blob } = await eng.exportStroke(false, { runs, marks, crop, scale: 1 }); const bmp = await createImageBitmap(blob); const c = new OffscreenCanvas(bmp.width, bmp.height); const g = c.getContext('2d'); g.drawImage(bmp, 0, 0); return { w: bmp.width, d: g.getImageData(0, 0, bmp.width, bmp.height).data } }
+      const bare = await read([]), marked = await read([{ n: 1, rect: { x: 80, y: 200, w: 180, h: 90 }, ...(${crossed} ? { crossed: true } : {}) }])
+      const red = (d, i) => d[i] > 200 && d[i + 1] < 60 && d[i + 2] < 60
+      // the added red, binned in 8 px cells: the disc is the densest (the dashed box around the element is a thin line)
+      const pts = []
+      for (let i = 0; i < marked.d.length; i += 4) if (red(marked.d, i) && !red(bare.d, i)) { const p = i / 4; pts.push([p % marked.w, Math.floor(p / marked.w)]) }
+      const cells = new Map()
+      for (const [x, y] of pts) { const k = Math.floor(x / 8) + ',' + Math.floor(y / 8); cells.set(k, (cells.get(k) ?? 0) + 1) }
+      const top = [...cells.entries()].sort((a, b) => b[1] - a[1])[0]
+      if (!top) return null
+      const [cx, cy] = top[0].split(',').map((v) => Number(v) * 8 + 4)
+      const near = pts.filter(([x, y]) => Math.hypot(x - cx, y - cy) <= 14)
+      return { x: near.reduce((a, p) => a + p[0], 0) / near.length, y: near.reduce((a, p) => a + p[1], 0) / near.length, n: near.length }
+    })()`)
+    const crossed = await disc(true), enclosed = await disc(false)
+    expect(crossed?.n).toBeGreaterThan(50); expect(enclosed?.n).toBeGreaterThan(50)
+    // crossed: just above and left of (170, 198) - the stroke entering the box - in the crop's px (y - 100)
+    expect(Math.abs(crossed.x - 157)).toBeLessThan(8); expect(Math.abs(crossed.y - 85)).toBeLessThan(8)
+    // enclosed: on the box's top-left corner (80, 200)
+    expect(Math.abs(enclosed.x - 80)).toBeLessThan(8); expect(Math.abs(enclosed.y - 100)).toBeLessThan(8)
+  }, 60_000)
 })
