@@ -2231,3 +2231,13 @@ textarea.jm-field:focus { border-color: transparent; box-shadow: 0 0 0 1px var(-
 .sh-banner.sh-stopped.dark .sh-banner-act { background: #f5f5f7; color: #18181b }
 /* the first message's marks sit under its words as a reply's do (the scroller's gap is pulled back, as for the body) */
 .cm-scroll > .cm-unsent { margin-top: -8px }
+
+/* the laser (spec 40 10.3, laser-layer.ts): one screen-space layer per surface, taking the pointer only while the laser
+   is on - under all chrome (z 1 on the canvas, where the panels sit at 9 and up; under play's comments, z 31). Holding
+   Space pans: the layer lets go of the pointer as the nodes do. Excalidraw's laser cursor, light or dark. */
+.sh-laser-layer { position: absolute; inset: 0; z-index: 1; pointer-events: none; touch-action: none }
+.sh-laser-layer.play, .sh-laser-layer.draw-play { z-index: 30 }
+.sh-laser-layer svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; image-rendering: auto }
+body.sh-laser-pen .sh-laser-layer { pointer-events: auto; cursor: var(--sh-laser-cursor, crosshair) }
+body.sh-laser-pen .sh-app.dark .sh-laser-layer, body.sh-laser-pen .sh-play:not(.dk-playhost) .sh-laser-layer { cursor: var(--sh-laser-cursor-dark, crosshair) }
+body.sh-laser-pen.sh-space .sh-laser-layer { pointer-events: none }

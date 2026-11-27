@@ -88,6 +88,8 @@ export const COMMANDS = {
   laser: se('mode-applied', { noop: ['stripped'] }),
   inspect: se('mode-applied', { noop: ['stripped'] }),
   'laser-comment': se('mode-applied'),
+  // the laser (spec 40 section 4): the red pointer on L, K, its button and the menu - on or off, drawn by the shell alone
+  'laser-pen': se('2raf'),
   // `nothing-to-play` (not in R12's table): `enterPlay` refused - no playable frame, or a lock
   play: se('stage-shown', { deadlineMs: S30, noop: ['nothing-to-play'], failed: ['stage-error'] }),
   slides: se('stage-shown', { deadlineMs: S30, noop: ['nothing-to-play'], failed: ['stage-error'] }),
@@ -122,7 +124,7 @@ export const COMMANDS = {
   select: se('selection'),
   'select-all': se('selection'),
   deselect: se('2raf', { silent: true }),
-  escape: se('exit', { steps: ['comments-off', 'laser-off', 'interact-off', 'deselect'] }),
+  escape: se('exit', { steps: ['comments-off', 'laser-off', 'laser-pen-off', 'interact-off', 'deselect'] }),
   interact: se('mode'),
   'interact-off': se('mode'),
   'frame-move': se('save', { deadlineMs: S30, failed: ['save-conflict', 'save-failed'] }),

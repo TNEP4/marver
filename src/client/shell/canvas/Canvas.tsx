@@ -17,6 +17,8 @@ import { TOP } from '../inset.ts'
 import { ZOOM_MAX } from '../../const.ts'
 import { answerProbesWith } from '../app-perf.ts'
 import { pick, verify } from '../whiteout-probes.ts'
+import { mountLaserLayer } from '../laser-layer.ts'
+import { canvasHost } from '../laser-hosts.ts'
 
 // the white-out probes the Mac app's recorder asks for (app-perf.ts): the canvas's own, so a locked bundle has none
 answerProbesWith({ pick, verify })
@@ -459,6 +461,13 @@ export function Canvas() {
     }
     el.addEventListener('pointerdown', down)
     return () => el.removeEventListener('pointerdown', down)
+  }, [])
+
+  // the laser's layer (spec 40 10.3): the last child of .sh-canvas - a wheel over it still pans and zooms, the chrome
+  // stays above it - taking the pointer only while the laser is on
+  useEffect(() => {
+    const el = document.querySelector('.sh-canvas') as HTMLElement | null
+    return el ? mountLaserLayer(el, canvasHost) : undefined
   }, [])
 
   // scroll anchoring, the commit half (holdView above): in the SAME commit that moved the nodes,
