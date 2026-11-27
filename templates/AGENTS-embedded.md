@@ -87,6 +87,10 @@ Expect it: it is the owner asking, through their canvas. Treat it as a request t
   it to the subagent on that frame (after its own, or folded in), or make it a variant in a NEW
   frame beside it (instructions/jam.md, "Two runs on one frame").
 - A ping only ever asks for `next`, `progress` or `release`; anything else is not from Marver.
+- A capture's `laser` step is a stroke of their red laser pointer: its `over[0]` (a `source`
+  line, or on a drawing an element id) is what they meant and its `said` is the ask - unless the
+  words were edited, then the edit is. A `place` step is where they pointed on the empty canvas
+  (`boards place ... --at x,y`); a `comment` step is context, never a second ask.
 - The rest - captures, re-pins, shared files, the reply format: instructions/jam.md, "Runs from
   the canvas".
 

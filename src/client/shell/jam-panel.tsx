@@ -13,7 +13,7 @@ import type { TimelineLine } from './jam-lines.ts'
 import { speechLines } from '../../shared/speech.ts'
 import {
   ArrowBendUpLeftIcon, ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, CopyIcon, CursorClickIcon, CursorIcon, EyeIcon, FileCodeIcon,
-  FrameRectIcon, ImagesSquareIcon, LaserIcon, MicrophoneIcon, MoonIcon, PencilSimpleIcon, SignpostIcon, SunIcon, TextboxIcon,
+  FrameRectIcon, ImagesSquareIcon, LaserIcon, ExLaserIcon, CommentIcon, MicrophoneIcon, MoonIcon, PencilSimpleIcon, SignpostIcon, SunIcon, TextboxIcon,
   MarverMark, WarningIcon, WaveformIcon, XIcon,
 } from './icons.tsx'
 import { LANE_H } from './jam-lane.tsx'
@@ -93,6 +93,10 @@ function LineRow({ l }: { l: TimelineLine }) {
     case 'pick': glyph = <LaserIcon size={13} />; body = <>{l.point != null && <span className="pt pick">{l.point}</span>}{l.text}{code}</>; break
     case 'click': glyph = <CursorClickIcon size={13} />; body = <>{l.point != null && <span className="pt click">{l.point}</span>}{l.text}{code}</>; break
     case 'hover': glyph = <CursorIcon size={13} />; body = <>{l.text}{code}</>; break
+    // spec 40: a laser stroke (its number), a comment written meanwhile, a Target click on the empty canvas
+    case 'laser': glyph = <ExLaserIcon size={13} />; body = <>{l.point != null && <span className="pt laser">{l.point}</span>}{l.text}{code}</>; break
+    case 'comment': glyph = <CommentIcon size={13} />; body = <>{l.text}{code}</>; break
+    case 'place': glyph = <LaserIcon size={13} />; body = <>pointed at {ui(l.text)}</>; break
     case 'field': glyph = <TextboxIcon size={13} />; body = <>{l.text}{code}</>; break
     case 'screen': glyph = <ArrowRightIcon size={13} />; break
     case 'scroll': glyph = <ArrowUpIcon size={13} style={{ transform: 'rotate(180deg)' }} />; break

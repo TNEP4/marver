@@ -17,7 +17,9 @@ import { sanitize } from './packet.ts'
 import { speechLines } from '../../shared/speech.ts'
 import { touchedFrames } from '../../shared/capture-frames.ts'
 import { BOUNDS } from '../../shared/app-api.ts'
-import type { Brief, Bundle, CaptureRecord, PacketPicture, Step, View } from './types.ts'
+import type { Box, Brief, Bundle, CaptureRecord, DrawRef, LaserDwell, LaserFrame, LaserOver, LaserPoint, LaserStyle, PacketPicture, Step, View } from './types.ts'
+import { LASER_STYLE } from './types.ts'
+import { LASER_RELS, LASER_SHAPES } from '../../shared/laser-path.ts'
 
 export const CAPTURE_ID = /^cap-\d{10,16}-[a-z0-9]{4,12}$/
 export const PICTURE_ID = /^p-[0-9a-f]{16}$/
@@ -38,11 +40,88 @@ const str = (v: unknown, cap = 4096): string | undefined => (typeof v === 'strin
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 const strs = (v: unknown, cap = 200): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, cap).map((x) => sanitize(x, 400)) : [])
 
+// ---- bounds (spec 40 10.8): finite numbers clamped, strings capped, enums, lists cut -------------------------------
+
+/** A finite number clamped to +-`lim` (to a tenth), else undefined. */
+const coord = (v: unknown, lim = 1e6): number | undefined => { const n = num(v); return n === undefined ? undefined : Math.round(Math.max(-lim, Math.min(lim, n)) * 10) / 10 }
+const clampN = (v: unknown, lo: number, hi: number): number | undefined => { const n = num(v); return n === undefined ? undefined : Math.max(lo, Math.min(hi, n)) }
+const obj = (v: unknown): Record<string, any> | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, any> : null)
+/** A stroke lasts 10 minutes at most: every relative time is within it. */
+const MAX_DUR = 600_000
+function boxOfV(v: unknown): Box | undefined {
+  const o = obj(v)
+  if (!o) return undefined
+  const x = coord(o.x), y = coord(o.y), w = coord(o.w), h = coord(o.h)
+  return x !== undefined && y !== undefined && w !== undefined && h !== undefined ? { x, y, w: Math.max(0, w), h: Math.max(0, h) } : undefined
+}
+/** A run of `[x, y, t]`: 32 points at most, finite, `t` within the stroke. */
+function runOf(v: unknown, max = 32): LaserPoint[] {
+  if (!Array.isArray(v)) return []
+  return v.slice(0, max).flatMap((p): LaserPoint[] => {
+    if (!Array.isArray(p)) return []
+    const x = coord(p[0]), y = coord(p[1]), t = clampN(p[2], 0, MAX_DUR)
+    return x !== undefined && y !== undefined && t !== undefined ? [[x, y, Math.round(t)]] : []
+  })
+}
+const runsOf = (v: unknown): LaserPoint[][] => (Array.isArray(v) ? v.slice(0, 4).map((r) => runOf(r)).filter((r) => r.length) : [])
+/** A drawing's element (spec 40 section 7): id, type, label, revision - or the paper's scene point. */
+function drawOf(v: unknown): DrawRef | undefined {
+  const o = obj(v)
+  const type = str(o?.type, 40)
+  if (!o || !type) return undefined
+  const id = str(o.id, 256), label = str(o.label, 200), rev = num(o.rev), x = coord(o.x), y = coord(o.y)
+  return { ...(id ? { id } : {}), type, ...(label ? { label } : {}), ...(rev !== undefined && Number.isInteger(rev) && rev >= 0 ? { rev } : {}), ...(x !== undefined && y !== undefined ? { x, y } : {}) }
+}
+
 function bundleOf(v: unknown): Bundle {
   const b = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
   const out: Bundle = {}
   for (const k of ['tag', 'quote', 'testId', 'ariaLabel', 'role', 'cssPath', 'source'] as const) { const s = str(b[k], 600); if (s) out[k] = s }
+  // its box and where in it (spec 40 5b: clicks and Target picks keep the element's box), a drawing's element
+  const rect = boxOfV(b.rect); if (rect) out.rect = rect
+  const pos = obj(b.pos), fx = clampN(pos?.fx, 0, 1), fy = clampN(pos?.fy, 0, 1)
+  if (fx !== undefined && fy !== undefined) out.pos = { fx: Math.round(fx * 1000) / 1000, fy: Math.round(fy * 1000) / 1000 }
+  const draw = drawOf(b.draw); if (draw) out.draw = draw
   return out
+}
+
+/** A laser step (spec 40 10.8): every field bounded - 8 frames of 4 runs of 32 points, 8 dwells, 4 marks, 6 style
+ *  properties, 2,000 characters said. */
+function laserOf(o: Record<string, any>, base: { at: number; frame?: string }): Step | null {
+  const n = num(o.n)
+  if (n === undefined || !Number.isInteger(n) || n < 1 || n > 100_000) return null
+  const dur = Math.round(clampN(o.dur, 0, MAX_DUR) ?? 0)
+  const frames: LaserFrame[] = (Array.isArray(o.frames) ? o.frames : []).slice(0, 8).flatMap((f: unknown): LaserFrame[] => {
+    const x = obj(f)
+    const frame = str(x?.frame, 300)
+    if (!x || !frame) return []
+    const runs = runsOf(x.runs), scene = runsOf(x.scene), box = boxOfV(x.box)
+    return [{ frame, ...(runs.length ? { runs } : {}), ...(scene.length ? { scene } : {}), ...(box ? { box } : {}) }]
+  })
+  const world = runOf(o.world)
+  const box = boxOfV(o.box)
+  const sh = obj(o.shape)
+  const shape = { kind: LASER_SHAPES.includes(sh?.kind) ? sh!.kind : 'scribble', conf: Math.round((clampN(sh?.conf, 0, 1) ?? 0) * 100) / 100 }
+  const dwell: LaserDwell[] = (Array.isArray(o.dwell) ? o.dwell : []).slice(0, 8).flatMap((d: unknown): LaserDwell[] => {
+    const x = obj(d), px = coord(x?.x), py = coord(x?.y), ms = clampN(x?.ms, 0, MAX_DUR), frame = str(x?.frame, 300)
+    return px !== undefined && py !== undefined && ms !== undefined ? [{ x: px, y: py, ms: Math.round(ms), ...(frame ? { frame } : {}) }] : []
+  })
+  const over: LaserOver[] = (Array.isArray(o.over) ? o.over : []).slice(0, 4).flatMap((v: unknown, i: number): LaserOver[] => {
+    const x = obj(v)
+    if (!x || !LASER_RELS.includes(x.rel)) return []
+    const mark = num(x.mark), frame = str(x.frame, 300)
+    const draw = drawOf(x.draw)
+    const bundle = x.bundle !== undefined ? bundleOf(x.bundle) : undefined
+    return [{ mark: mark !== undefined && Number.isInteger(mark) && mark >= 1 && mark <= 4 ? mark : i + 1, ...(frame ? { frame } : {}), rel: x.rel,
+      cover: Math.round((clampN(x.cover, 0, 1) ?? 0) * 1000) / 1000, ms: Math.round(clampN(x.ms, 0, MAX_DUR) ?? 0),
+      ...(draw ? { draw } : bundle && Object.keys(bundle).length ? { bundle } : {}) }]
+  })
+  const st = obj(o.style)
+  const style: LaserStyle = {}
+  if (st) for (const k of LASER_STYLE) { const v = str(st[k], 100); if (v) style[k] = v }
+  const said = str(o.said, 2000)
+  return { ...base, event: 'laser', n, dur, ...(world.length ? { world } : {}), ...(box ? { box } : {}), frames, shape, ...(dwell.length ? { dwell } : {}), over,
+    ...(Object.keys(style).length ? { style } : {}), ...(said ? { said } : {}), ...(typeof o.picture === 'string' && PICTURE_ID.test(o.picture) ? { picture: o.picture } : {}) }
 }
 function viewOf(v: unknown): View {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
@@ -64,7 +143,21 @@ function stepOf(v: unknown): Step | null {
     case 'note': return { ...base, event: 'note', text: str(o.text, 20_000) ?? '' }
     case 'pick': case 'click': case 'hover': {
       const mode = ['canvas', 'interact', 'play'].includes(o.mode) ? o.mode : 'canvas'
-      return { ...base, event: o.event, bundle: bundleOf(o.bundle), mode, ...(num(o.point) !== undefined ? { point: o.point } : {}), ...(o.selects === true ? { selects: true } : {}) }
+      const pos = obj(o.pos), px = coord(pos?.x), py = coord(pos?.y)
+      return { ...base, event: o.event, bundle: bundleOf(o.bundle), mode, ...(num(o.point) !== undefined ? { point: o.point } : {}), ...(px !== undefined && py !== undefined ? { pos: { x: px, y: py } } : {}), ...(o.selects === true ? { selects: true } : {}) }
+    }
+    case 'laser': return laserOf(o, base)
+    case 'comment': {
+      const threadId = str(o.threadId, 200), eventId = str(o.eventId, 200)
+      if (!threadId || !eventId) return null
+      return { ...base, event: 'comment', threadId, eventId, ...(o.reply === true ? { reply: true as const } : {}), ...(o.anchor !== undefined ? { anchor: bundleOf(o.anchor) } : {}),
+        excerpt: str(o.excerpt, 280) ?? '', ...(o.queued === true ? { queued: true as const } : {}) }
+    }
+    case 'place': {
+      const w = obj(obj(o.where)?.world), x = coord(w?.x), y = coord(w?.y)
+      if (x === undefined || y === undefined) return null
+      const near = str(o.near, 300)
+      return { ...base, event: 'place', where: { world: { x, y } }, ...(near ? { near } : {}) }
     }
     case 'field': return { ...base, event: 'field', bundle: bundleOf(o.bundle), value: str(o.value, 2000) ?? '' }
     case 'screen': return { ...base, event: 'screen', to: str(o.to, 300) ?? '' }
@@ -193,10 +286,19 @@ export function continues(prev: CaptureRecord, next: CaptureRecord, at: number):
   return b.slice(a.length).every((x) => x.at > at)
 }
 
-/** The first pick or click: where the capture's comment is pinned. */
-export function firstPoint(r: CaptureRecord): { frame?: string; bundle: Bundle } | undefined {
-  const s = r.timeline.find((x) => x.event === 'pick' || x.event === 'click') as (Step & { bundle: Bundle }) | undefined
-  return s ? { frame: s.frame, bundle: s.bundle } : undefined
+/** The first pick, click or laser stroke that went over something: where the capture's comment is pinned - its element
+ *  (`bundle`), or a drawing's element (`draw`: a pick's or click's `bundle.draw`, a stroke's `over[0]` - spec 40 10.9,
+ *  10.18). */
+export function firstPoint(r: CaptureRecord): { frame?: string; bundle: Bundle; draw?: DrawRef } | undefined {
+  for (const s of r.timeline) {
+    if (s.event === 'pick' || s.event === 'click') return { frame: s.frame, bundle: s.bundle, ...(s.bundle.draw ? { draw: s.bundle.draw } : {}) }
+    if (s.event === 'laser' && s.over[0]) {
+      const o = s.over[0]
+      const draw = o.draw ?? o.bundle?.draw
+      return { frame: o.frame ?? s.frame, bundle: o.bundle ?? {}, ...(draw ? { draw } : {}) }
+    }
+  }
+  return undefined
 }
 
 /** "0:19 · 2 points · 1 picture" - the short line a capture's comment carries. */
@@ -204,9 +306,10 @@ export function factsOf(r: CaptureRecord): string {
   const first = r.timeline[0]?.at ?? 0, last = r.timeline[r.timeline.length - 1]?.at ?? first
   const s = Math.max(0, Math.round((last - first) / 1000))
   const points = r.timeline.filter((x) => x.event === 'pick' || x.event === 'click').length
+  const strokes = r.timeline.filter((x) => x.event === 'laser').length
   const notes = r.timeline.filter((x) => x.event === 'note').length
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
-  return [`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, points ? plural(points, 'point') : '', r.pictures.length ? plural(r.pictures.length, 'picture') : '', notes ? plural(notes, 'note') : '']
+  return [`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, strokes ? plural(strokes, 'stroke') : '', points ? plural(points, 'point') : '', r.pictures.length ? plural(r.pictures.length, 'picture') : '', notes ? plural(notes, 'note') : '']
     .filter(Boolean).join(' · ')
 }
 

@@ -3,7 +3,7 @@
  * capture's merged timeline. Pure, so it is tested without a page.
  */
 import type { JamCard } from './jam-queue.ts'
-import type { Bundle, CaptureRecord } from '../../server/jam/types.ts'
+import type { Bundle, CaptureRecord, DrawRef } from '../../server/jam/types.ts'
 
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`
 const clock = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
@@ -110,11 +110,15 @@ export interface TimelineLine { t: string; kind: string; text: string; source?: 
   /** a device or view step's viewport name, as configured - the panel shows its label and icon (spec 31 F.3) */
   device?: string }
 
-/** `<span> "Save 20%"` - an element as a line names it; a secret stays "•••". */
-const el = (b: Bundle): string =>
+/** A drawing's element as a line names it (spec 40 section 7): `rectangle "Login" (rect-login)`, `paper`. */
+const drawn = (d: DrawRef): string => (d.id ? `${d.type}${d.label ? ` "${d.label}"` : ''} (${d.id})` : 'paper')
+/** `<span> "Save 20%"` - an element as a line names it; a secret stays "•••"; a drawing's element in its own words. */
+const el = (b: Bundle): string => b.draw ? drawn(b.draw) :
   [b.tag ? `<${b.tag}>` : '', b.quote ? `"${b.quote}"` : b.ariaLabel ? `"${b.ariaLabel}"` : b.testId ? `#${b.testId}` : ''].filter(Boolean).join(' ') || 'an element'
 /** The source without its column: file:line is what a reader follows. */
 const src = (b: Bundle): string | undefined => (b.source ? b.source.replace(/:\d+:\d+$/, (m) => m.slice(0, m.lastIndexOf(':'))) : undefined)
+/** What a stroke did, by the shape it reads as - "circled", "underlined" - and what it went over. */
+const STROKE: Record<string, string> = { circle: 'circled', arrow: 'pointed at', underline: 'underlined', cross: 'crossed out', line: 'drew over', scribble: 'scribbled over' }
 /** A frame as a reader says it: its last segment, capitalised. */
 const frameName = (f?: string): string => {
   const last = (f ?? '').split('/').pop() ?? ''
@@ -133,13 +137,24 @@ export function timelineLines(r: CaptureRecord, edited?: string): TimelineLine[]
   let pictures = 0
   for (const s of r.timeline) {
     const t = at(s.at)
-    const from = (b: Bundle) => (src(b) ? { source: src(b) } : {})
+    // a drawing's element names its drawing where a DOM element names its source line (spec 40 section 7)
+    const from = (b: Bundle, frame?: string) => (b.draw ? (frame ? { source: frame } : {}) : src(b) ? { source: src(b) } : {})
     switch (s.event) {
       case 'words': if (ed === undefined) out.push({ t, kind: 'words', text: `"${s.text}"` }); break
       case 'note': if (ed === undefined) out.push({ t, kind: 'note', text: `"${s.text}"` }); break
       case 'pick': case 'click':
-        out.push({ t, kind: s.event, text: `${el(s.bundle)}${s.mode !== 'canvas' ? ` · ${s.mode}` : ''}`, ...from(s.bundle), ...(s.point != null ? { point: s.point } : {}) }); break
-      case 'hover': out.push({ t, kind: 'hover', text: `held over ${el(s.bundle)}`, ...from(s.bundle) }); break
+        out.push({ t, kind: s.event, text: `${el(s.bundle)}${s.mode !== 'canvas' && !s.bundle.draw ? ` · ${s.mode}` : ''}`, ...from(s.bundle, s.frame), ...(s.point != null ? { point: s.point } : {}) }); break
+      case 'hover': out.push({ t, kind: 'hover', text: `held over ${el(s.bundle)}`, ...from(s.bundle, s.frame) }); break
+      // `[0:12] (laser 2) circled <button> "Pay $153.60" · checkout/PayButton.tsx:14` - what it went over first, or where
+      case 'laser': {
+        const o = s.over[0]
+        const verb = STROKE[s.shape?.kind] ?? 'drew over'
+        const what = o ? (o.draw ? drawn(o.draw) : o.bundle ? el(o.bundle) : 'an element') : s.frames.length ? frameName(s.frames[0].frame).toLowerCase() : 'the canvas'
+        const more = s.over.length > 1 ? ` (+${s.over.length - 1})` : ''
+        out.push({ t, kind: 'laser', text: `${verb} ${what}${more}`, ...(o?.draw ? { source: o.frame ?? s.frame } : o?.bundle ? from(o.bundle) : {}), point: s.n }); break
+      }
+      case 'comment': out.push({ t, kind: 'comment', text: `${s.reply ? 'replied' : 'commented'} "${s.excerpt}"${s.queued ? ' · @marver' : ''}`, ...(s.frame ? { source: s.frame } : {}) }); break
+      case 'place': out.push({ t, kind: 'place', text: `x ${Math.round(s.where.world.x)} · y ${Math.round(s.where.world.y)}${s.near ? ` · ${s.near}` : ''}` }); break
       case 'field': out.push({ t, kind: 'field', text: `${el(s.bundle)} → ${s.value}`, ...from(s.bundle) }); break
       case 'screen': out.push({ t, kind: 'screen', text: `moved to ${s.to}` }); break
       case 'scroll': out.push({ t, kind: 'scroll', text: `scrolled to ${Math.round(s.y)}` }); break

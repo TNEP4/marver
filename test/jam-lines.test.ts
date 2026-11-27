@@ -161,3 +161,31 @@ describe('who runs it, in words (spec 29b)', () => {
     expect(laneTip({ ...base }, name)).toBeUndefined()   // working with no runner yet: no tooltip
   })
 })
+
+describe('the read-back over strokes, drawings, comments and places (spec 40 5b, 7, 10.13)', () => {
+  const rec = (timeline: unknown[]): CaptureRecord => ({ format: 'marver.jam.capture', v: 1, id: 'cap-1', context: { canvas: 'x', board: 'checkout' }, view: {}, timeline: timeline as CaptureRecord['timeline'], pictures: [] })
+  const stroke = (o: Record<string, unknown> = {}) => ({ at: 12_000, frame: 'checkout/pay', event: 'laser', n: 2, dur: 800, frames: [{ frame: 'checkout/pay' }], shape: { kind: 'circle', conf: 0.9 },
+    over: [{ mark: 1, rel: 'enclosed', cover: 0.9, ms: 500, bundle: { tag: 'button', quote: 'Pay $153.60', source: 'checkout/PayButton.tsx:14:9' } }], said: 'bigger', ...o })
+  it('a stroke: its number, what it did and to what, the source line - in the spec\'s words', () => {
+    const l = timelineLines(rec([{ at: 0, event: 'view', view: {} }, stroke()]))
+    expect(lineText(l[1])).toBe('[0:12] (laser 2) circled <button> "Pay $153.60" · checkout/PayButton.tsx:14')
+    expect(lineText(timelineLines(rec([stroke({ shape: { kind: 'underline', conf: 0.9 }, over: [...stroke().over, { mark: 2, rel: 'crossed', cover: 0.1, ms: 3, bundle: { tag: 'span' } }] })]))[0]))
+      .toBe('[0:00] (laser 2) underlined <button> "Pay $153.60" (+1) · checkout/PayButton.tsx:14')
+    // over nothing: the frame it was on, or the canvas
+    expect(timelineLines(rec([stroke({ over: [], shape: { kind: 'scribble', conf: 0.6 } })]))[0].text).toBe('scribbled over pay')
+    expect(timelineLines(rec([stroke({ over: [], frames: [], shape: { kind: 'arrow', conf: 0.8 } })]))[0].text).toBe('pointed at the canvas')
+  })
+  it('a pick on a drawing names its element and its drawing', () => {
+    const l = timelineLines(rec([{ at: 0, frame: 'sketches/checkout-flow', event: 'pick', point: 3, mode: 'interact', bundle: { tag: 'excalidraw:rectangle', draw: { id: 'rect-login', type: 'rectangle', label: 'Login' } } }]))
+    expect(lineText(l[0])).toBe('[0:00] (pick 3) rectangle "Login" (rect-login) · sketches/checkout-flow')
+    expect(timelineLines(rec([stroke({ over: [{ mark: 1, frame: 'sk/flow', rel: 'enclosed', cover: 1, ms: 9, draw: { id: 'r1', type: 'ellipse' } }] })]))[0]).toMatchObject({ text: 'circled ellipse (r1)', source: 'sk/flow' })
+  })
+  it('a comment written meanwhile and a place on the empty canvas', () => {
+    const l = timelineLines(rec([
+      { at: 0, frame: 'checkout/pay', event: 'comment', threadId: 't', eventId: 'e', excerpt: 'tighter', queued: true },
+      { at: 3000, event: 'place', where: { world: { x: 2800.4, y: 120 } }, near: 'between checkout/02-cart and checkout/03-pay' },
+    ]))
+    expect(lineText(l[0])).toBe('[0:00] (comment) commented "tighter" · @marver · checkout/pay')
+    expect(lineText(l[1])).toBe('[0:03] (place) x 2800 · y 120 · between checkout/02-cart and checkout/03-pay')
+  })
+})

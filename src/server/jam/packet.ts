@@ -30,6 +30,15 @@ export function threadId(ev: CommentEvent): string {
  *  past about 1 MB on macOS; the prompt names this file instead. */
 export const packetPath = (batchId: string): string => `design/.local/jam/packets/${batchId}.json`
 
+/** A brief as the agent reads it (spec 40 10.12): a capture whose words were edited in its read-back - even to nothing -
+ *  loses every laser step's `said`, so the edited words are the only ask. The frozen brief and its hashes are untouched. */
+export function packetBrief<B extends { capture?: { edited?: string; record: { timeline: unknown[] } } }>(brief: B): B {
+  const c = brief.capture
+  if (!c || c.edited === undefined || !c.record.timeline.some((s) => (s as { event?: string; said?: unknown }).event === 'laser' && (s as { said?: unknown }).said !== undefined)) return brief
+  const timeline = c.record.timeline.map((s) => { const x = s as { event?: string; said?: unknown }; if (x.event !== 'laser' || x.said === undefined) return s; const { said: _s, ...rest } = x; return rest })
+  return { ...brief, capture: { ...c, record: { ...c.record, timeline } } }
+}
+
 export function buildPacket(batchId: string, members: PacketMember[], frames: string[], exclusive?: string[]): JobPacket {
   return { v: 2, kind: 'marver.jam.job', batchId, frames, ...(exclusive ? { exclusive: { files: exclusive } } : {}), members }
 }
@@ -107,6 +116,17 @@ export function goalText(packet: JobPacket, subagents = true, runner?: Runner): 
       'A frame they pointed at can be WHERE they want something new ("a new frame to the right of this one"), not',
       'what to change: then leave that frame as it is and make the new one - Marver moves the capture\'s thread onto it.',
       '`added` are notes they wrote after the capture ended, in its read-back: read them after the timeline.',
+      'A `laser` step is a stroke of their red pointer - THE STRONGEST POINTER IN A CAPTURE: `over[0]` (its `bundle.source`',
+      '= file:line:col, or on a drawing its `draw` element id) is what they meant; `said` is the words they said around the',
+      'stroke - the ask for that element (when `edited` is present `said` is gone: the edited words are the ask);',
+      '`shape.kind` (circle, arrow, underline, cross, line, scribble) is how they marked it; `frames[].runs` is the path in',
+      'the frame\'s document px (`scene` on a drawing; `world` on the canvas), `t` ms from `at`; `dwell` where they held',
+      'still; `style` the top element\'s size, padding and colours, so "bigger" or "more air" starts from numbers. A',
+      'stroke\'s picture numbers its marks as `over[].mark`. Picks and clicks carry `pos` (frame px) and the element\'s',
+      '`bundle.rect`; on a drawing their `bundle.draw` names the element (id, type, label). A `place` step is where they',
+      'pointed on the empty canvas (`where.world`, with the frames `near` it) - put new work there with',
+      '`npx marver boards place <board> <scene/frame> --at x,y`. A `comment` step is a comment they wrote meanwhile: context;',
+      'one with `queued` tagged @marver and is its own job - never do it twice here.',
       'Its pictures are files: the member\'s `pictures` names each one\'s `file` - open the ones you need. A `live` one is',
       'the owner\'s screen in play as they saw it (an open menu, text they typed); the others are fresh renders of the frame.',
       '',

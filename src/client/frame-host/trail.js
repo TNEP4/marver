@@ -3,9 +3,17 @@
 //
 //   shell -> frame : sh:capture { id, on } · sh:capture-hello { nonce } · sh:probe { id, req, x, y }
 //                    sh:focus-at { x, y } · sh:laser { pointer } (the laser is on: no hover, no click - spec 40 10.4)
+//                    sh:probe-path { id, requestId, key, doc, showing, seq, points } (what a laser stroke went over -
+//                    spec 40 10.10, probe-dom.js; a drawing answers through its provider)
 //   frame -> shell : sh:capture-hello { nonce, captureDoc } · sh:probe { id, req, captureDoc, bundle, field }
 //                    sh:trail { id, captureDoc, frame, seq, at, event, mode, ...payload }
 //                    sh:capture-flushed { id, captureDoc, seq }
+//                    sh:probe-path-reply { id, requestId, key, captureDoc, doc, showing, seq, frame, hits, scrollY, style?,
+//                    scene?, closed } (the request's identity echoed - the shell drops a reply that no longer matches)
+//
+// On a drawing (spec 40 section 7) a click, a hover, a probe and a Target pick ask the drawing first
+// (`window.__mvAnchorProvider`): the bundle names the element (`draw: { id, type, label, rev }`, the paper's scene point
+// on the paper) beside its tag, as a pick on a code frame names its source line.
 //
 // `captureDoc` is a nonce drawn once per document load - the shell's load-bound handshake learns it,
 // and drops anything from a document it did not bind. `at` is when the thing happened, on the one
@@ -16,6 +24,7 @@
 // is never read, keys outside fields are never recorded.
 import { fieldValue, safeBundle } from './inspect.js'
 import { inField } from './keys.js'
+import { probeDom } from './probe-dom.js'
 
 const FIELD_IDLE_MS = 600
 const HOVER_MS = 800
@@ -34,19 +43,44 @@ const editingHost = (el) => {
 const nonce = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`)
 
 /**
- *   createRecorder({ post, getFrame, mode, trusted })
+ *   createRecorder({ post, getFrame, mode, trusted, showing? })
  *     post(msg)      send to the shell
  *     getFrame()     the frame showing now (static on canvas, the current screen in play)
  *     mode           'interact' (a canvas frame - the shell's overlay keeps canvas-mode clicks, so a
  *                    click that reaches the frame is interact) or 'play' (the stage)
  *     trusted(e)     is this message the shell's?
- *   returns { pick(el, e) -> boolean, screen(to), dispose() }
+ *     showing()      the stage's showing sequence (stage/main.tsx `__mvStage.seq`), echoed in a path probe's reply
+ *   returns { pick(el, e, draw?) -> boolean, screen(to), dispose() }
  */
+
+/** The drawing's provider, when this document is a drawing that is ready (the draw host installs it). */
+const drawing = () => {
+  const p = typeof window !== 'undefined' ? window.__mvAnchorProvider : null
+  return p && (typeof p.ready !== 'function' || p.ready()) ? p : null
+}
+/** A drawing's element under a point as a bundle (spec 40 section 7): its tag and words for the reader, `draw` for the
+ *  agent - the comment anchor's own lookup (anchorFor: no outline, no lock), so ids follow the drawing's rules. Null off a
+ *  drawing (and for an element whose id a comment could not take: the DOM bundle stands). */
+function drawBundle(x, y) {
+  const P = drawing()
+  if (!P || typeof P.anchorFor !== 'function') return null
+  let a = null
+  try { a = P.anchorFor(x, y) } catch { a = null }
+  const d = a?.el?.draw
+  if (!d) return null
+  const draw = d.at
+    ? { type: 'paper', x: Math.round(d.at.x), y: Math.round(d.at.y), ...(Number.isInteger(d.rev) ? { rev: d.rev } : {}) }
+    : { id: d.id, type: d.type, ...(d.label ? { label: d.label } : {}), ...(Number.isInteger(d.rev) ? { rev: d.rev } : {}) }
+  return { el: { semantics: { tag: a.el.semantics?.tag ?? `excalidraw:${draw.type}`, ...(a.el.semantics?.quote ? { quote: a.el.semantics.quote } : {}) } }, draw,
+    ...(a.rect ? { rect: a.rect } : {}), ...(a.pos ? { pos: a.pos } : {}) }
+}
+/** What is under a point, as a capture records it: the drawing's element first, else the DOM element through safeBundle. */
+const bundleAt = (el, x, y) => drawBundle(x, y) ?? (el ? safeBundle(el, { x, y }) : null)
 /** One per document load (spec 27): a recorder created again in the same document keeps it, so the
  *  shell's binding to this document holds. */
 const captureDoc = nonce()
 
-export function createRecorder({ post, getFrame, mode, trusted }) {
+export function createRecorder({ post, getFrame, mode, trusted, showing }) {
   let captureId = null
   let seq = 0
   // fields changed and not sent yet: element -> { id, frame, at, timer }
@@ -102,7 +136,7 @@ export function createRecorder({ post, getFrame, mode, trusted }) {
     if (!captureId || window.__mvPick || pointerLaser) return
     const el = e.target instanceof Element ? e.target : null
     if (!el) return
-    record('click', { bundle: safeBundle(el, { x: e.clientX, y: e.clientY }), point: { x: e.clientX, y: e.clientY } })
+    record('click', { bundle: bundleAt(el, e.clientX, e.clientY), point: { x: e.clientX, y: e.clientY } })
   }, { capture: true, passive: true })
 
   // ---- hovers: held still 0.8 s without a click, at most one per 2 s ----------------------------
@@ -121,9 +155,10 @@ export function createRecorder({ post, getFrame, mode, trusted }) {
       hoverTimer = 0
       if (!captureId || !from || pointerLaser || Date.now() - lastHoverAt < HOVER_EVERY_MS || Date.now() - lastClickAt < HOVER_MS) return
       const el = document.elementFromPoint(from.x, from.y)
-      if (!el || el === document.documentElement || el === document.body) return
+      const draw = drawBundle(from.x, from.y)
+      if (!draw && (!el || el === document.documentElement || el === document.body)) return
       lastHoverAt = Date.now()
-      record('hover', { bundle: safeBundle(el, from), point: from }, frame)
+      record('hover', { bundle: draw ?? safeBundle(el, from), point: from }, frame)
     }, HOVER_MS)
   }, true)
   onArmed(document, 'mousedown', cancelHover, true)
@@ -172,9 +207,27 @@ export function createRecorder({ post, getFrame, mode, trusted }) {
       // what is at this point, as a canvas-mode click would have hit it - nothing is clicked
       const el = document.elementFromPoint(m.x, m.y)
       const hit = el && el !== document.documentElement ? el : null
+      // a drawing names its element (spec 40 section 7) - and has no field to type in
+      const draw = drawBundle(m.x, m.y)
       // a field there: the shell makes the frame interactive and puts the caret in it, so what you type
       // next is the field's - never a capture key
-      post({ type: 'sh:probe', id: m.id, req: m.req, captureDoc, bundle: hit ? safeBundle(hit, { x: m.x, y: m.y }) : null, field: !!hit && inField(hit) })
+      post({ type: 'sh:probe', id: m.id, req: m.req, captureDoc, bundle: draw ?? (hit ? safeBundle(hit, { x: m.x, y: m.y }) : null), field: !draw && !!hit && inField(hit) })
+    }
+    else if (m.type === 'sh:probe-path' && typeof m.requestId === 'string' && Array.isArray(m.points)) {
+      // what a laser stroke went over here (spec 40 10.10): one batched lookup - on a drawing its provider's, exact from
+      // the element boxes (scene points back, 10.18), else the DOM's (probe-dom.js). The request's identity is echoed
+      // whole, with this document's and the showing's, so the shell drops an answer that no longer matches
+      const points = m.points.slice(0, 64)
+      const P = drawing()
+      let out = { hits: [], closed: false }
+      try {
+        if (P && typeof P.probePath === 'function') {
+          const r = P.probePath(points)
+          if (r) out = { hits: (r.hits ?? []).slice(0, 4).map((h) => ({ rel: h.rel, cover: h.cover, ms: h.ms, draw: h.draw })), closed: !!r.closed, scene: r.scene }
+        } else out = probeDom(points)
+      } catch { /* answered with nothing: the shell records the stroke without what it went over */ }
+      post({ type: 'sh:probe-path-reply', id: m.id, requestId: m.requestId, key: m.key, doc: m.doc, seq: m.seq, captureDoc, frame: getFrame(),
+        ...(typeof showing === 'function' ? { showing: showing() } : {}), scrollY: Math.round(window.scrollY), ...out })
     }
     else if (m.type === 'sh:focus-at' && Number.isFinite(m.x) && Number.isFinite(m.y)) {
       const el = document.elementFromPoint(m.x, m.y)
@@ -192,10 +245,12 @@ export function createRecorder({ post, getFrame, mode, trusted }) {
   })
 
   return {
-    /** A laser click: inside a capture it is the capture's pick (true); outside, inspect copies the path. */
-    pick(el, e) {
+    /** A Target click: inside a capture it is the capture's pick (true); outside, inspect copies the path. On a drawing
+     *  `draw` is the element the drawing named (spec 40 section 7): the pick records it, with its revision. */
+    pick(el, e, draw) {
       if (!captureId) return false
-      record('pick', { bundle: safeBundle(el, { x: e.clientX, y: e.clientY }), point: { x: e.clientX, y: e.clientY } })
+      const named = draw ? drawBundle(e.clientX, e.clientY) ?? { el: { semantics: { tag: `excalidraw:${draw.type}`, ...(draw.label ? { quote: draw.label } : {}) } }, draw } : null
+      record('pick', { bundle: named ?? safeBundle(el, { x: e.clientX, y: e.clientY }), point: { x: e.clientX, y: e.clientY } })
       return true
     },
     /** The stage moved to another screen. */

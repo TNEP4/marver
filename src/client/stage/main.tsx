@@ -259,7 +259,7 @@ function Stage() {
     // we only borrow modeActive() to keep a review click from ALSO navigating.
     const trusted = (e: MessageEvent) => e.source === window.parent && window.parent !== window && (!e.origin || e.origin === location.origin)
     // the capture recorder records against the screen showing when a thing happens
-    recorder.current = createRecorder({ post, getFrame: () => current.current, mode: 'play', trusted })
+    recorder.current = createRecorder({ post, getFrame: () => current.current, mode: 'play', trusted, showing: () => stageRecord.seq })
     // the keys the shell owns right now: consumed here, ahead of the frame, and forwarded as sh:key
     const keys = createKeys({ post, trusted })
     const inspect = createInspect({ post, getId: () => current.current, getBoot: () => stageRecord.boot, onLaserPick: (el, e) => recorder.current?.pick(el, e) ?? false })

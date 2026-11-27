@@ -1,0 +1,336 @@
+/**
+ * Spec 40 sections 5, 5b and 7, 10.2, 10.7, 10.10, 10.13, 10.18 - the laser in Live Jam, end to end: a real `marver dev`
+ * with Jam on (a fake `claude` on PATH), a real Chrome, real pointer and key input (CDP), the sealed record read from
+ * disk. A laser circle over a code frame's button is a `laser` step whose over[0] is that button with its source line
+ * (and its style, its runs in the frame's document px, its world path); a Target pick keeps its point and the element's
+ * box; a Target click on the empty canvas is a `place`; a comment written meanwhile is a `comment` step; a stroke across
+ * two frames has both; E during a stroke ends it with the capture; a circle over a drawing's element names it (its id,
+ * scene runs); a capture in a drawing opened in play records its elements as play; and E from inside a drawing being
+ * edited sends the capture (its letter is the capture's while it records).
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Browser } from './browser.ts'
+import { fixtureRoot, startDev, type Dev } from './dev-server.ts'
+
+/** A fake `claude -p <goal>`: answers every member of the packet it is given. */
+const FAKE_CLAUDE = `#!/usr/bin/env node
+const fs = require('fs')
+const goal = process.argv[process.argv.indexOf('-p') + 1] || ''
+const file = (/design\\/\\.local\\/jam\\/packets\\/[\\w-]+\\.json/.exec(goal) || [])[0]
+if (!file) process.exit(1)
+const p = JSON.parse(fs.readFileSync(file, 'utf8'))
+const F = '\`\`\`'
+process.stdout.write(JSON.stringify({ type: 'result', result: p.members.map((m) => F + 'marver-reply ' + m.id + '\\nDone\\n' + F).join('\\n') }) + '\\n')
+`
+const el = (id: string, x: number, y: number, extra: Record<string, unknown> = {}) => ({
+  id, type: 'rectangle', x, y, width: 180, height: 90, angle: 0, strokeColor: '#1e1e1e', backgroundColor: 'transparent', fillStyle: 'solid',
+  strokeWidth: 2, strokeStyle: 'solid', roughness: 1, opacity: 100, groupIds: [], frameId: null, roundness: { type: 3 }, seed: 1, version: 1,
+  versionNonce: 1, isDeleted: false, boundElements: null, updated: 1, link: null, locked: false, ...extra,
+})
+const DRAWING = {
+  type: 'excalidraw', version: 2, source: 'marver', marver: { rev: 0, epoch: 'e1', title: 'Flow', size: { w: 960, h: 640 }, view: { x: 0, y: 0, zoom: 1 } },
+  elements: [el('cart', 80, 200, { index: 'a0' }), el('pay', 520, 200, { index: 'a1', seed: 2, versionNonce: 2 })],
+  appState: { viewBackgroundColor: '#ffffff', gridSize: null }, files: {},
+}
+const PAY = `export const meta = { title: 'Pay', viewport: 'laptop' }
+export default () => <main style={{ padding: 120, minHeight: '100vh', boxSizing: 'border-box' }}>
+  <h1 style={{ margin: '0 0 40px' }}>Checkout</h1>
+  <button id="pay" style={{ fontSize: 22, padding: '18px 40px', width: 360, height: 90 }}><span>Pay $153.60</span></button>
+</main>
+`
+const CART = `export const meta = { title: 'Cart', viewport: 'laptop' }
+export default () => <main style={{ padding: 120, minHeight: '100vh', boxSizing: 'border-box' }}><p id="total" style={{ fontSize: 30 }}>Total $153.60</p></main>
+`
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+describe('the laser in Live Jam (spec 40), in a real browser', () => {
+  let root = '', bin = '', dev: Dev | undefined, b: Browser | null = null, s = ''
+  beforeAll(async () => {
+    root = fixtureRoot('mv-jam-laser-', {
+      'design/config.ts': "export default { jam: { agent: 'claude', concurrency: 1 } }\n",
+      'design/scenes/app/pay.tsx': PAY,
+      'design/scenes/app/cart.tsx': CART,
+      'design/scenes/sketches/flow.excalidraw': JSON.stringify(DRAWING),
+      'design/boards/main.json': JSON.stringify({ version: 1, name: 'main', order: 0, auto: false, nodes: [
+        { key: 'n_pay', frame: 'app/pay', x: 0, y: 0, w: 1280, h: 800 },
+        { key: 'n_cart', frame: 'app/cart', x: 1320, y: 0, w: 1280, h: 800 },
+        { key: 'n_flow', frame: 'sketches/flow', x: 0, y: 1000, w: 960, h: 640 },
+      ] }),
+    })
+    bin = mkdtempSync(join(tmpdir(), 'mv-jam-laser-bin-'))
+    writeFileSync(join(bin, 'claude'), FAKE_CLAUDE)
+    chmodSync(join(bin, 'claude'), 0o755)
+    dev = await startDev(root, { env: { PATH: `${bin}:${process.env.PATH}` } })
+    b = await Browser.launch()
+    if (!b) return
+    s = await b.tab({ width: 1440, height: 900 })
+  }, 120_000)
+  afterAll(async () => {
+    if (b && s) await b.closeTab(s).catch(() => {})
+    await dev?.stop()
+    b?.close()
+    for (const d of [root, bin]) if (d) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  })
+
+  const ev = async (x: string): Promise<any> => { for (let i = 0; i < 8; i++) { try { return await b!.eval(s, x) } catch { await sleep(300) } } throw new Error(`eval kept failing: ${x}`) }
+  const until = async (x: string, ms = 20_000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await ev(x).catch(() => false)) return true; await sleep(100) } throw new Error(`timed out: ${x}`) }
+  const mouse = (type: string, x: number, y: number, extra: Record<string, unknown> = {}) =>
+    b!.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && !extra.buttons ? 'none' : 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, ...extra }, s)
+  const click = async (x: number, y: number, count = 1) => { await mouse('mouseMoved', x, y, { buttons: 0, button: 'none' }); await sleep(40); await mouse('mousePressed', x, y, { clickCount: count }); await mouse('mouseReleased', x, y, { clickCount: count }) }
+  /** a hand-drawn loop around a centre: pressed, `steps` moves, released (a small gap left between its ends) */
+  const loop = async (cx: number, cy: number, rx: number, ry: number, steps = 28) => {
+    const at = (i: number) => { const a = (i / steps) * Math.PI * 2 * 0.95; return [cx + rx * Math.cos(a), cy + ry * Math.sin(a)] }
+    const [x0, y0] = at(0)
+    await mouse('mouseMoved', x0, y0, { buttons: 0, button: 'none' })
+    await mouse('mousePressed', x0, y0)
+    for (let i = 1; i <= steps; i++) { const [x, y] = at(i); await mouse('mouseMoved', x, y, { buttons: 1, button: 'left' }); await sleep(14) }
+    const [x1, y1] = at(steps)
+    await mouse('mouseReleased', x1, y1)
+  }
+  const line = async (x0: number, y0: number, x1: number, y1: number, steps = 24) => {
+    await mouse('mouseMoved', x0, y0, { buttons: 0, button: 'none' })
+    await mouse('mousePressed', x0, y0)
+    for (let i = 1; i <= steps; i++) { await mouse('mouseMoved', x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps, { buttons: 1, button: 'left' }); await sleep(14) }
+    await mouse('mouseReleased', x1, y1)
+  }
+  const key = async (k: string, o: { shift?: boolean } = {}) => {
+    const code = k === 'Escape' ? 'Escape' : `Key${k.toUpperCase()}`
+    const base = { key: o.shift ? k.toUpperCase() : k, code, windowsVirtualKeyCode: k === 'Escape' ? 27 : k.toUpperCase().charCodeAt(0), modifiers: o.shift ? 8 : 0 }
+    await b!.send('Input.dispatchKeyEvent', { type: k === 'Escape' ? 'rawKeyDown' : 'keyDown', ...base, ...(k === 'Escape' ? {} : { text: base.key }) }, s)
+    await b!.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base }, s)
+  }
+  /** an element in a canvas node's frame, on the page: its centre and half-size */
+  const inFrame = (node: string, sel: string) => ev(`(() => {
+    const f = document.querySelector('.sh-node[data-node="${node}"] iframe.sh-live'); const r = f.getBoundingClientRect(); const k = r.width / f.offsetWidth
+    const e = f.contentDocument.querySelector(${JSON.stringify(sel)}).getBoundingClientRect()
+    return { x: r.x + (e.x + e.width / 2) * k, y: r.y + (e.y + e.height / 2) * k, rx: (e.width / 2) * k, ry: (e.height / 2) * k }
+  })()`)
+  /** a drawing point on the page (the iframe's rect, then the drawing's own camera) */
+  const inDrawing = (frameSel: string, x: number, y: number) => ev(`(() => { const f = document.querySelector(${JSON.stringify(frameSel)}); const r = f.getBoundingClientRect(); const p = f.contentWindow.__mvDraw.engine.toView(${x}, ${y}); const k = r.width / f.offsetWidth; return { x: r.x + p.x * k, y: r.y + p.y * k, k: k * f.contentWindow.__mvDraw.engine.camera().zoom } })()`)
+  const laserOn = async (on: boolean) => { await ev(`(() => { const L = window.__mvLaser.store; if (L.getState().on !== ${on}) L.setState({ on: ${on} }); return 1 })()`); await until(`document.body.classList.contains('sh-laser-pen') === ${on}`) }
+  const startCapture = async () => { await ev(`window.__mvJamCapture.getState().start(), 1`); await until(`!!window.__mvJamCapture.getState().current`) }
+  /** E's capture, sealed and stored: its record from disk */
+  const sealedRecord = async (id: string): Promise<any> => {
+    await until(`window.__mvJamCapture.getState().sealed.some((x) => x.id === ${JSON.stringify(id)})`, 20_000)
+    const file = join(root, 'design', '.local', 'jam', 'captures', `${id}.json`)
+    const t = Date.now()
+    while (!existsSync(file) && Date.now() - t < 15_000) await sleep(100)
+    return JSON.parse(readFileSync(file, 'utf8'))
+  }
+  const strokes = (r: any) => r.timeline.filter((x: any) => x.event === 'laser')
+  const focusShell = () => ev(`(document.activeElement?.blur?.(), document.querySelector('.sh-app')?.focus?.(), 1)`)
+
+  it('a circle over a code frame\'s button: a laser step whose over[0] is the button and its source line; a pick keeps its point and box; an empty-canvas Target click is a place; a comment written meanwhile is a step', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await b.go(s, `${dev!.origin}/#/b/main`)
+    await until(`window.__mvStore?.getState().nodes.length === 3 && window.__mvStore.getState().nodes.every((n) => n.status === 'ready') && !!window.__mvLaser && !!window.__mvJamCapture && !!window.__mvComments`, 60_000)
+    await until(`!!window.__mvJamCanvas && !window.__mvJamCanvas.cameraBusy()`, 8_000)
+    await ev(`window.__mvJamCanvas.fitNodes(['n_pay', 'n_cart']), 1`)
+    await sleep(200)
+    await until(`!window.__mvJamCanvas.cameraBusy()`, 8_000)
+    await sleep(300)
+    await focusShell()
+    await key('s')
+    await until(`!!window.__mvJamCapture.getState().current`, 5000)
+    const id = await ev(`window.__mvJamCapture.getState().current`)
+    // the laser (a tap of L), a circle around the button
+    await key('l')
+    await until(`window.__mvLaser.store.getState().on`, 3000)
+    const btn = await inFrame('n_pay', '#pay')
+    await loop(btn.x, btn.y, btn.rx * 1.5, btn.ry * 2.2)
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps.some((x) => x.event === 'laser' && x.over.length)`, 5000)
+    // the tile counts it
+    expect(await ev(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps.filter((x) => x.event === 'laser').length`)).toBe(1)
+    await laserOn(false)
+    // a Target pick on the button: its point and the element's box are kept
+    await key('t')
+    await until(`window.__mvStore.getState().laser === true`, 3000)
+    await sleep(300)
+    await click(btn.x + 10, btn.y + 4)
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps.some((x) => x.event === 'pick')`, 5000)
+    // a Target click on the empty canvas: a place
+    const empty = await ev(`(() => {
+      const c = document.querySelector('.sh-canvas').getBoundingClientRect()
+      for (let y = c.bottom - 40; y > c.top + 80; y -= 30) for (let x = c.right - 60; x > c.left + 200; x -= 30) {
+        const hit = document.elementsFromPoint(x, y).find((e) => !e.closest('.sh-laser-layer') && !e.closest('#sh-target-card'))
+        if (hit && hit.closest('.sh-canvas') && !hit.closest('.sh-node, .sh-gcaption, .sh-ctx, .sh-zoom')) return { x, y }
+      }
+      return null
+    })()`)
+    expect(empty).toBeTruthy()
+    await mouse('mouseMoved', empty.x, empty.y, { buttons: 0, button: 'none' })
+    await sleep(60)
+    await click(empty.x, empty.y)
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps.some((x) => x.event === 'place')`, 5000)
+    await key('t')
+    await until(`window.__mvStore.getState().laser === false`, 3000)
+    // a comment written meanwhile (as the composer sends one), once stored
+    await ev(`(async () => { const id = crypto.randomUUID(); await window.__mvComments.getState().send([{ id, ts: Date.now(), type: 'create', commentId: id, frame: 'app/pay', nodeKey: 'n_pay', anchor: { el: { semantics: { tag: 'button', quote: 'Pay $153.60' }, cssPath: 'main > button' } }, body: 'the button feels small' }], 'main'); return 1 })()`)
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps.some((x) => x.event === 'comment')`, 5000)
+    await focusShell()
+    await key('e')
+    const r = await sealedRecord(id)
+    const [st] = strokes(r)
+    expect(st).toMatchObject({ event: 'laser', n: 1, frame: 'app/pay', shape: { kind: 'circle' } })
+    expect(st.over[0]).toMatchObject({ mark: 1, frame: 'app/pay', rel: 'enclosed', bundle: { tag: 'button' } })
+    expect(st.over[0].bundle.source).toMatch(/design\/scenes\/app\/pay\.tsx:\d+/)
+    expect(st.over[0].bundle.rect.w).toBeGreaterThan(300)
+    expect(st.over[0].cover).toBeGreaterThanOrEqual(0.6)
+    expect(st.style).toMatchObject({ fontSize: '22px', width: '360px', height: '90px' })
+    expect(Object.keys(st.style).sort()).toEqual(['background', 'color', 'fontSize', 'height', 'padding', 'width'])
+    expect(st.frames).toHaveLength(1)
+    expect(st.frames[0].frame).toBe('app/pay')
+    expect(st.frames[0].runs[0].length).toBeLessThanOrEqual(32)
+    expect(st.frames[0].runs[0].length).toBeGreaterThan(6)
+    // the runs are the frame's own px around the button (its document px: the frame is not scrolled)
+    const bx = st.over[0].bundle.rect
+    for (const [x, y, t] of st.frames[0].runs[0]) { expect(x).toBeGreaterThan(bx.x - bx.w); expect(x).toBeLessThan(bx.x + 2 * bx.w); expect(y).toBeGreaterThan(bx.y - 2 * bx.h); expect(y).toBeLessThan(bx.y + 3 * bx.h); expect(t).toBeLessThanOrEqual(st.dur) }
+    expect(st.world.length).toBeGreaterThan(6)
+    expect(st.box.w).toBeGreaterThan(0)
+    expect(st.dur).toBeGreaterThan(100)
+    const pick = r.timeline.find((x: any) => x.event === 'pick')
+    expect(pick).toMatchObject({ point: 1, frame: 'app/pay', bundle: { tag: expect.stringMatching(/button|span/) } })
+    expect(pick.pos.x).toBeGreaterThan(0)
+    expect(pick.bundle.rect.w).toBeGreaterThan(0)
+    expect(typeof pick.at).toBe('number')
+    const place = r.timeline.find((x: any) => x.event === 'place')
+    expect(Number.isFinite(place.where.world.x) && Number.isFinite(place.where.world.y)).toBe(true)
+    expect(typeof place.near).toBe('string')
+    expect(r.timeline.find((x: any) => x.event === 'comment')).toMatchObject({ frame: 'app/pay', excerpt: 'the button feels small', anchor: { tag: 'button', quote: 'Pay $153.60' } })
+    expect(r.timeline.find((x: any) => x.event === 'comment').queued).toBeUndefined()
+    // no hover or click came from under the laser
+    expect(r.timeline.filter((x: any) => x.event === 'hover' || x.event === 'click')).toEqual([])
+  }, 120_000)
+
+  it('a stroke across two frames keeps both; E during a stroke ends it with the capture', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await focusShell()
+    await startCapture()
+    const id = await ev(`window.__mvJamCapture.getState().current`)
+    await laserOn(true)
+    await sleep(1200)   // (words a second before the stroke are inside the capture)
+    const a = await inFrame('n_pay', '#pay'), c = await inFrame('n_cart', '#total')
+    await line(a.x, a.y, c.x, c.y)
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps.some((x) => x.event === 'laser' && x.frames.length === 2)`, 5000)
+    // words heard around it (as the microphone's phrase lands): joined into the stroke at the seal, those inside its
+    // window only - from 1 s before it to 1.5 s after it (10.12)
+    await ev(`(() => { const S = window.__mvJamCapture; const c = S.getState().caps[${JSON.stringify(id)}]; const l = c.steps.find((x) => x.event === 'laser')
+      const w = [{ w: 'long', at: l.at - 3000 }, { w: 'before', at: l.at - 2000 }, { w: 'make', at: l.at - 500 }, { w: 'these', at: l.at + 100 }, { w: 'match', at: l.at + l.dur + 1000 }, { w: 'later', at: l.at + l.dur + 4000 }]
+      c.steps.push({ at: w[0].at, event: 'words', text: w.map((x) => x.w).join(' '), words: w }); S.setState({ tick: S.getState().tick + 1 }); return 1 })()`)
+    // pressed, moving - and E: the stroke is the capture's, ended now
+    await mouse('mouseMoved', a.x, a.y - 30, { buttons: 0, button: 'none' })
+    await mouse('mousePressed', a.x, a.y - 30)
+    for (let i = 1; i <= 8; i++) { await mouse('mouseMoved', a.x + i * 12, a.y - 30, { buttons: 1, button: 'left' }); await sleep(16) }
+    await ev(`(() => { window.__mvJamCapture.getState().end(); return 1 })()`)
+    await mouse('mouseReleased', a.x + 96, a.y - 30)
+    const r = await sealedRecord(id)
+    const st = strokes(r)
+    expect(st.map((x: any) => x.n)).toEqual([1, 2])
+    expect(st[0].frames.map((f: any) => f.frame)).toEqual(['app/pay', 'app/cart'])
+    expect(st[0].said).toBe('make these match')
+    expect(new Set(st[0].over.map((o: any) => o.frame))).toEqual(new Set(['app/pay', 'app/cart']))
+    expect(st[1].dur).toBeGreaterThan(50)
+    expect(st[1].frames[0].frame).toBe('app/pay')
+    // both frames touched (10.9)
+    expect(Object.keys(r.sizes ?? {})).toEqual(expect.arrayContaining(['app/pay', 'app/cart']))
+    await laserOn(false)
+  }, 90_000)
+
+  it('a circle over a drawing\'s element names it - its id, the drawing\'s scene runs', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await ev(`window.__mvJamCanvas.fitNode('n_flow'), 1`)
+    await sleep(200)
+    await until(`!window.__mvJamCanvas.cameraBusy()`, 8_000)
+    await ev(`(() => { window.__mvStore.getState().select('n_flow'); return 1 })()`)
+    await until(`(() => { try { return !!document.querySelector('.sh-node[data-node="n_flow"] iframe').contentWindow.__mvDraw?.ready && document.querySelector('.sh-node[data-node="n_flow"] iframe').contentWindow.__mvAnchorProvider?.ready() } catch { return false } })()`, 30_000)
+    await sleep(400)
+    await focusShell()
+    await startCapture()
+    const id = await ev(`window.__mvJamCapture.getState().current`)
+    await laserOn(true)
+    const sel = '.sh-node[data-node="n_flow"] iframe'
+    const c = await inDrawing(sel, 80 + 90, 200 + 45)
+    await loop(c.x, c.y, 90 * c.k * 1.4, 45 * c.k * 1.8)
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps.some((x) => x.event === 'laser' && x.over.length)`, 5000)
+    await laserOn(false)
+    await focusShell()
+    await key('e')
+    const r = await sealedRecord(id)
+    const [st] = strokes(r)
+    expect(st.frame).toBe('sketches/flow')
+    expect(st.over[0]).toMatchObject({ mark: 1, frame: 'sketches/flow', rel: 'enclosed', draw: { id: 'cart', type: 'rectangle', rev: 0 } })
+    expect(st.over[0].bundle).toBeUndefined()
+    expect(st.frames[0].scene[0].length).toBeGreaterThan(6)
+    expect(st.frames[0].runs).toBeUndefined()
+    // scene px around the element
+    for (const [x, y] of st.frames[0].scene[0]) { expect(x).toBeGreaterThan(-100); expect(x).toBeLessThan(400); expect(y).toBeGreaterThan(80); expect(y).toBeLessThan(420) }
+    expect(st.frames[0].box.x).toBeLessThan(90)
+  }, 90_000)
+
+  it('a capture in a drawing opened in play: its Target pick and its strokes name the drawing\'s elements, the view is play', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await ev(`(() => { window.__mvStore.getState().select('n_flow'); return 1 })()`)
+    await focusShell()
+    await key('p')
+    await until(`(() => { try { return !!document.querySelector('.dk-playhost iframe').contentWindow.__mvDraw?.ready && document.querySelector('.dk-playhost iframe').contentWindow.__mvAnchorProvider?.ready() } catch { return false } })()`, 30_000)
+    await sleep(500)
+    await startCapture()
+    const id = await ev(`window.__mvJamCapture.getState().current`)
+    // its handshake went through drawing play (10.7): the instance is bound
+    await until(`!!window.__mvJamInstances.get('draw-play')?.captureDoc`, 5000)
+    const sel = '.dk-playhost iframe'
+    // the Target: a pick on 'pay'
+    await ev(`window.__mvStore.getState().setLaser(true), 1`)
+    await sleep(300)
+    const p = await inDrawing(sel, 520 + 90, 200 + 45)
+    await click(p.x, p.y)
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps.some((x) => x.event === 'pick')`, 5000)
+    await ev(`window.__mvStore.getState().setLaser(false), 1`)
+    // a stroke around 'cart'
+    await laserOn(true)
+    const c = await inDrawing(sel, 80 + 90, 200 + 45)
+    await loop(c.x, c.y, 90 * c.k * 1.4, 45 * c.k * 1.8)
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps.some((x) => x.event === 'laser' && x.over.length)`, 5000)
+    await laserOn(false)
+    await ev(`window.__mvJamCapture.getState().end(), 1`)
+    const r = await sealedRecord(id)
+    expect(r.timeline.find((x: any) => x.event === 'view').view).toMatchObject({ frames: ['sketches/flow'], mode: 'play' })
+    expect(r.timeline.find((x: any) => x.event === 'pick')).toMatchObject({ frame: 'sketches/flow', bundle: { draw: { id: 'pay', type: 'rectangle' } } })
+    expect(strokes(r)[0].over[0]).toMatchObject({ frame: 'sketches/flow', draw: { id: 'cart' } })
+    expect(r.sizes?.['sketches/flow']?.play).toBe(true)
+    await ev(`document.querySelector('.dk-playhost iframe').contentWindow.focus()`)
+    await key('Escape')
+    await until(`!document.querySelector('.dk-playhost')`, 8000).catch(async () => { await key('Escape'); await until(`!document.querySelector('.dk-playhost')`, 5000) })
+  }, 90_000)
+
+  it('E from inside a drawing being edited sends the capture - its letters are the capture\'s while it records (10.2)', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    const r0 = await ev(`(() => { const r = document.querySelector('.sh-node[data-node="n_flow"]').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } })()`)
+    const at = { x: r0.x + r0.w * 0.85, y: r0.y + r0.h * 0.8 }
+    await click(at.x, at.y)
+    await mouse('mousePressed', at.x, at.y, { clickCount: 1 }); await mouse('mouseReleased', at.x, at.y, { clickCount: 1 })
+    await mouse('mousePressed', at.x, at.y, { clickCount: 2 }); await mouse('mouseReleased', at.x, at.y, { clickCount: 2 })
+    await until(`document.querySelector('.sh-app').classList.contains('drawing')`, 10_000)
+    await until(`document.querySelector('.sh-node[data-node="n_flow"] iframe').contentWindow.__mvDraw.engine.appState().viewModeEnabled === false`, 10_000)
+    await sleep(200)
+    expect(await ev(`document.activeElement?.tagName`)).toBe('IFRAME')
+    // not recording: E is Excalidraw's (the eraser)
+    await key('e')
+    await until(`document.querySelector('.sh-node[data-node="n_flow"] iframe').contentWindow.__mvDraw.engine.appState().activeTool.type === 'eraser'`, 3000)
+    await key('v')
+    await until(`document.querySelector('.sh-node[data-node="n_flow"] iframe').contentWindow.__mvDraw.engine.appState().activeTool.type === 'selection'`, 3000)
+    await startCapture()
+    const id = await ev(`window.__mvJamCapture.getState().current`)
+    await ev(`document.querySelector('.sh-node[data-node="n_flow"] iframe').contentWindow.focus()`)
+    await sleep(150)
+    // recording: E sends it, from inside the drawing - and Excalidraw's tool stays as it was
+    await key('e')
+    const r = await sealedRecord(id)
+    expect(r.id).toBe(id)
+    expect(await ev(`window.__mvJamCapture.getState().current`)).toBe(null)
+    expect(await ev(`document.querySelector('.sh-node[data-node="n_flow"] iframe').contentWindow.__mvDraw.engine.appState().activeTool.type`)).toBe('selection')
+  }, 90_000)
+})

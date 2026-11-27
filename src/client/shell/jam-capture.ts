@@ -26,6 +26,11 @@ import { api, holdsReload } from './api.ts'
 import { unsavedWhen, workChanged } from './unsaved.ts'
 import { bytesOf } from './recorder-core.ts'
 import { LIVE_PICTURE_MS, liveAsk, takeLive } from './live-picture.ts'
+import { onStroke, onStrokeStart, finishStroke, type LaserStroke } from './laser-strokes.ts'
+import { admitReply, drawRefOf, dropPath, laserStepOf, strokeWork, thin, type LaserWork, type WorkFrame } from './jam-laser.ts'
+import { saidBetween } from '../../shared/laser-path.ts'
+import { useDrawPlay } from './draw/play-state.ts'
+import { onCommentsStored } from './comment-stored.ts'
 
 const csrf = () => /(?:^|;\s*)mv_c=([\w-]+)/.exec(document.cookie)?.[1] ?? ''
 const now = () => performance.timeOrigin + performance.now()
@@ -37,6 +42,14 @@ const PROBE_MS = 500
  *  words being transcribed) took 5-6 s in a trial, so the page waits long enough not to throw a good one away. */
 const PICTURE_MS = 20_000
 const MAX_PICTURES = 12
+/** Spec 40 10.10, 10.18: a stroke's path probe is answered within this, or the stroke keeps no `over` from that frame. */
+const PATH_MS = 800
+/** Overflow at admission (10.18): 200 strokes at most, 16 steps of headroom under the server's 5,000 for the closing
+ *  steps, and runs thinned to 8 points while the record passes 1,500,000 characters. */
+const MAX_STROKES = 200
+const MAX_STEPS = 5000
+const HEADROOM = 16
+const THIN_AT = 1_500_000
 
 // ---- mounted instances: one per canvas node, and the play stage ------------------------------------
 
@@ -122,6 +135,14 @@ interface Cap {
   resumes?: { id: string; at: number }
   /** the Jam session it was made in (Part 5) */
   session?: string
+  /** spec 40 5b: each stroke recorded in it, by its number - what its step is rebuilt from as its probes answer (a
+   *  resumed capture's inherited strokes are not here: they are frozen, 10.18) */
+  lasers: Map<number, { work: LaserWork; step: Step }>
+  /** the highest stroke number in it (a resume continues from the draft's, 10.11) */
+  laserN: number
+  /** the overflow rules said so, once each */
+  laserFull?: true
+  laserThinned?: true
 }
 
 interface CaptureState {
@@ -197,6 +218,8 @@ function sizeNow(f: string, key?: string): { w: number; h: number; play?: true }
     const v = CONFIG.viewports[st.play.device]
     return v ? { w: Math.round(v.width), h: Math.round(v.height), play: true } : undefined
   }
+  // a drawing opened in play: as it is shown there (spec 40 10.7)
+  if (drawPlayAt() === f) { const z = drawPlaySize(); if (z) return { ...z, play: true } }
   // the instance touched first; else the one in view; else any
   const n = (key ? st.nodes.find((x) => x.key === key && x.frame === f) : undefined) ?? visibleNodes().find((x) => x.frame === f) ?? st.nodes.find((x) => x.frame === f)
   return n && n.w > 0 && n.h > 0 ? { w: Math.round(n.w), h: Math.round(n.h) } : undefined
@@ -213,11 +236,12 @@ function sizeAtEnd(c: Cap, f: string, key?: string): { w: number; h: number; pla
 }
 /** Each frame a step touches, at the size it is as it is touched (a frame visited on a phone in play keeps the
  *  phone's size, wherever the capture ends). */
-function sample(c: Cap, step: { at?: number; event: string; frame?: string; to?: string; frames?: string[]; src?: string; view?: { frames?: string[] } }, keys?: string[], auto = false) {
+function sample(c: Cap, step: { at?: number; event: string; frame?: string; to?: string; frames?: readonly unknown[]; src?: string; view?: { frames?: string[] } }, keys?: string[], auto = false) {
   const nodes = useStore.getState().nodes
   // (a view of one frame - the stage as play opens, a frame zoomed to - is a frame it is about)
   const viewed = step.event === 'view' && step.view?.frames?.length === 1 ? step.view.frames : []
-  for (const f of [step.frame, step.to, ...(step.event === 'select' ? step.frames ?? [] : []), ...viewed]) {
+  // (a laser stroke's frames are sized as they were sampled when it ended - jam-laser.ts - never here)
+  for (const f of [step.frame, step.to, ...(step.event === 'select' ? (step.frames ?? []) as string[] : []), ...viewed]) {
     if (!f) continue
     // a touch older than the one that sized this frame (its answer came late) changes nothing
     if (step.at !== undefined && (c.sizedAt[f] ?? -Infinity) > step.at) continue
@@ -237,7 +261,14 @@ function sample(c: Cap, step: { at?: number; event: string; frame?: string; to?:
   }
 }
 
-const frameIdOf = (key: string): string | undefined => useStore.getState().nodes.find((n) => n.key === key)?.frame
+const frameIdOf = (key: string): string | undefined => key === DRAW_PLAY ? drawPlayAt() ?? undefined : useStore.getState().nodes.find((n) => n.key === key)?.frame
+/** A drawing opened in play (spec 40 10.7): its instance key, the drawing, and its size as shown. */
+const DRAW_PLAY = 'draw-play'
+const drawPlayAt = (): string | null => useDrawPlay.getState().at
+function drawPlaySize(): { w: number; h: number } | undefined {
+  const f = instances.get(DRAW_PLAY)?.iframe
+  return f && f.clientWidth > 0 && f.clientHeight > 0 ? { w: Math.round(f.clientWidth), h: Math.round(f.clientHeight) } : undefined
+}
 /** The view: in play the stage; on the canvas the frames on screen - or, at the start only, the frames
  *  selected (a selection is the capture's focus, not what it keeps seeing). */
 const viewNow = (focus = false): View => {
@@ -247,6 +278,9 @@ const viewNow = (focus = false): View => {
     const vp = CONFIG.viewports[s.play.device]
     return { board: s.board, frames: [s.play.at], theme: s.play.theme, viewport: s.play.device, ...(vp ? { width: vp.width, height: vp.height } : {}), mode: s.play.slides ? 'slides' : 'play' }
   }
+  // a drawing opened in play (spec 40 10.7): the drawing is the surface, as the stage is
+  const dp = drawPlayAt()
+  if (dp) { const z = drawPlaySize(); return { board: s.board, frames: [dp], theme: s.viewTheme, ...(z ? { width: z.w, height: z.h } : {}), mode: 'play' } }
   const sel = s.selection.map((k) => s.nodes.find((n) => n.key === k)).filter((n): n is Node => !!n)
   const shown = focus && sel.length ? sel : visibleNodes()
   const first = shown[0]
@@ -284,7 +318,7 @@ function watchUi() {
   let sample = lastView
   const settle = setInterval(() => {
     const id = useJamCapture.getState().current
-    if (!id || useStore.getState().play) return
+    if (!id || useStore.getState().play || drawPlayAt()) return
     const now_ = sig()
     if (now_ === sample && now_ !== lastView) { lastView = now_; addStep(id, { at: now(), event: 'view', view: viewNow() }) }
     sample = now_
@@ -334,7 +368,14 @@ function watchUi() {
     if (!!s.play !== !!p.play) addStep(id, { at, event: 'view', view: viewNow() })
     if (!!s.interact !== !!p.interact) addStep(id, { at, ...(s.interact || p.interact ? { frame: frameIdOf((s.interact ?? p.interact)!), src: (s.interact ?? p.interact)! } : {}), event: 'interact', on: !!s.interact })
   })
-  unwatch = () => { unsub(); clearInterval(settle) }
+  // a drawing opened in play, or closed: the surface changed (spec 40 10.7)
+  const unDraw = useDrawPlay.subscribe((s, p) => {
+    const id = useJamCapture.getState().current
+    if (!id || s.at === p.at) return
+    if (!s.at) playLeftAt = performance.now()
+    addStep(id, { at: now(), event: 'view', view: viewNow() })
+  })
+  unwatch = () => { unsub(); unDraw(); clearInterval(settle) }
 }
 
 /** Words heard for a capture (recording or still draining): one `words` step per phrase, at its first
@@ -358,7 +399,7 @@ export function recordCopy(what: 'path' | 'image', frame: string) {
  *  true when the message was a capture message (handled or dropped). */
 export function onFrameMessage(key: string, data: Record<string, any>): boolean {
   const t = data.type
-  if (t !== 'sh:capture-hello' && t !== 'sh:trail' && t !== 'sh:probe' && t !== 'sh:capture-flushed') return false
+  if (t !== 'sh:capture-hello' && t !== 'sh:trail' && t !== 'sh:probe' && t !== 'sh:capture-flushed' && t !== 'sh:probe-path-reply') return false
   const inst = instances.get(key)
   if (!inst || !current(inst)) return true
   if (t === 'sh:capture-hello') {
@@ -371,6 +412,7 @@ export function onFrameMessage(key: string, data: Record<string, any>): boolean 
   }
   if (!inst.captureDoc || data.captureDoc !== inst.captureDoc) return true
   if (t === 'sh:probe') { probeAnswered(key, data); return true }
+  if (t === 'sh:probe-path-reply') { pathAnswered(key, data); return true }
   const cap = typeof data.id === 'string' ? capOf(data.id) : undefined
   if (!cap) return true                                   // a capture neither recording nor draining
   if (t === 'sh:capture-flushed') {
@@ -393,7 +435,8 @@ export function onFrameMessage(key: string, data: Record<string, any>): boolean 
         const c = s.caps[cap.id]
         if (!c) return
         if (n && pt) c.points.push({ n, key, x: pt.x, y: pt.y })
-        c.steps.push({ ...base, event: data.event, bundle: cleanBundle(data.bundle), mode, ...(n ? { point: n } : {}) }); sample(c, { at: base.at, event: data.event, frame: base.frame, src: key })
+        // `pos`: where it was, frame px (spec 40 10.18) - `point` stays the marker number
+        c.steps.push({ ...base, event: data.event, bundle: cleanBundle(data.bundle), mode, ...(n ? { point: n } : {}), ...(pt ? { pos: posOf(pt) } : {}) }); sample(c, { at: base.at, event: data.event, frame: base.frame, src: key })
       })
       if (data.event === 'pick' && frame) shoot(cap.id, frame, 'pick', key === 'stage' ? undefined : key)
       return true
@@ -405,6 +448,7 @@ export function onFrameMessage(key: string, data: Record<string, any>): boolean 
   }
 }
 
+const posOf = (p: { x: number; y: number }) => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 })
 /** A frame's bundle (`{ el: { semantics: { tag, quote, testId, ariaLabel, role }, cssPath, source } }`,
  *  safeBundle) as the record keeps it: flat, strings only - a masked one keeps its '•••'. */
 /** One screen change - each navigation once, by whoever made it (revisits are their own lines). */
@@ -419,13 +463,23 @@ let stageNav: string | null = null
  *  shell does not record a second line. */
 export function stageNavigated(at: string, update: () => void) { stageNav = at; try { update() } finally { stageNav = null } }
 
-const cleanBundle = (b: unknown): Bundle => {
+export const cleanBundle = (b: unknown): Bundle => {
   const o = (b && typeof b === 'object' ? b : {}) as Record<string, any>
   const el = (o.el && typeof o.el === 'object' ? o.el : o) as Record<string, any>
   const sem = (el.semantics && typeof el.semantics === 'object' ? el.semantics : el) as Record<string, unknown>
   const out: Bundle = {}
   for (const k of ['tag', 'quote', 'testId', 'ariaLabel', 'role'] as const) if (typeof sem[k] === 'string') out[k] = sem[k] as string
   for (const k of ['cssPath', 'source'] as const) if (typeof el[k] === 'string') out[k] = el[k] as string
+  // the element's box and where in it it was hit (spec 40 5b: kept, no longer dropped), a drawing's element (section 7:
+  // a frame's `draw`, or a comment anchor's `el.draw` - its paper point as the paper)
+  const fin = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
+  const r = o.rect
+  if (r && [r.x, r.y, r.w, r.h].every(fin)) out.rect = { x: Math.round(r.x * 10) / 10, y: Math.round(r.y * 10) / 10, w: Math.round(r.w * 10) / 10, h: Math.round(r.h * 10) / 10 }
+  const pos = o.pos
+  if (pos && fin(pos.fx) && fin(pos.fy)) out.pos = { fx: Math.round(pos.fx * 1000) / 1000, fy: Math.round(pos.fy * 1000) / 1000 }
+  const d = o.draw ?? el.draw
+  const draw = d && typeof d === 'object' && d.at && typeof d.at === 'object' ? drawRefOf({ type: 'paper', x: d.at.x, y: d.at.y, rev: d.rev }) : drawRefOf(d)
+  if (draw) out.draw = draw
   return out
 }
 
@@ -481,7 +535,7 @@ function probeAnswered(key: string, data: Record<string, any>) {
     const i = p.selectStep ? c.steps.indexOf(p.selectStep as (typeof c.steps)[number]) : -1
     const selects = i >= 0
     if (selects) c.steps.splice(i, 1)
-    c.steps.push({ at: p.at, ...(frame ? { frame } : {}), event: p.event, bundle: cleanBundle(data.bundle), mode: 'canvas', ...(n ? { point: n } : {}), ...(selects ? { selects: true } : {}) }); sample(c, { at: p.at, event: p.event, frame, src: key })
+    c.steps.push({ at: p.at, ...(frame ? { frame } : {}), event: p.event, bundle: cleanBundle(data.bundle), mode: 'canvas', ...(n ? { point: n } : {}), pos: posOf(p), ...(selects ? { selects: true } : {}) }); sample(c, { at: p.at, event: p.event, frame, src: key })
   })
   trySeal(p.cap)
   // a click on a field: you mean to type there - the frame turns interactive and the caret goes in the
@@ -535,6 +589,165 @@ export function pointerOver(key: string | null) {
   if (key) pointerAt = { key, at: performance.now() }
 }
 
+// ---- the laser (spec 40 5b, 10.8-10.12, 10.18): one step per stroke, its frames asked what it went over ----------
+
+/** The stage's showing sequence now (stage/main.tsx `__mvStage.seq`), read straight from its same-origin document. */
+const showingOf = (inst: Instance | undefined): number | undefined => {
+  try { const r = (inst?.iframe.contentWindow as { __mvStage?: { seq?: unknown } } | null)?.__mvStage; return typeof r?.seq === 'number' ? r.seq : undefined } catch { return undefined }
+}
+/** Each stroke's stage showing as it began (a swap mid-stroke makes its probe stale). */
+const strokeShowing = new Map<string, number>()
+const pathProbes = new Map<string, { cap: string; key: string; doc: string; showing?: number; frame: string; n: number; wf: WorkFrame; timer: ReturnType<typeof setTimeout> }>()
+let pathSeq = 0
+
+/** A stroke's step rebuilt from its work (a probe answered, gave up, the record was thinned, its words joined). */
+function rebuild(c: Cap, n: number) {
+  const l = c.lasers.get(n)
+  if (!l) return
+  const i = c.steps.indexOf(l.step as (typeof c.steps)[number])
+  const next = laserStepOf(l.work, n, cleanBundle)
+  if (i >= 0) c.steps[i] = next
+  l.step = next
+}
+
+/** A stroke ended while a capture records: its step, now, with nothing it went over yet - then one path probe per
+ *  frame it crossed (10.10), counted in the work the seal waits for. Past the limits (10.18) it is not recorded: a
+ *  missing step says so, once. */
+function recordStroke(stroke: LaserStroke) {
+  const showing = strokeShowing.get(stroke.id)
+  strokeShowing.delete(stroke.id)
+  const id = useJamCapture.getState().current
+  const c = id ? capOf(id) : undefined
+  if (!id || !c || c.state !== 'recording') return
+  const held = c.steps.reduce((k, x) => k + (x.event === 'laser' ? 1 : 0), 0)
+  if (held >= MAX_STROKES || c.steps.length >= MAX_STEPS - HEADROOM) {
+    if (!c.laserFull) mutate((st) => { const x = st.caps[id]; if (x) { x.laserFull = true; x.steps.push({ at: stroke.startedAt, event: 'missing', what: `strokes were not recorded from here on - the capture holds ${held >= MAX_STROKES ? `${MAX_STROKES} strokes` : 'all the steps it can'}` }) } })
+    return
+  }
+  const work = strokeWork(stroke)
+  const n = c.laserN + 1
+  const step = laserStepOf(work, n, cleanBundle)
+  mutate((st) => {
+    const x = st.caps[id]
+    if (!x) return
+    x.laserN = n
+    x.steps.push(step)
+    x.lasers.set(n, { work, step })
+    // each frame it went over is touched (10.9): sized as it is now, on the instance it was drawn on
+    for (const f of work.frames) sample(x, { at: step.at, event: 'laser', frame: f.frame, src: f.key })
+  })
+  for (const f of work.frames) askPath(id, n, f, f.key === 'stage' ? showing : undefined)
+  fitRecord(id)
+}
+
+/** One frame's path probe: the points it crossed (64 at most), with the request's whole identity (10.18). */
+function askPath(id: string, n: number, f: WorkFrame, showing?: number) {
+  const inst = instances.get(f.key)
+  if (!inst || !current(inst) || !inst.captureDoc || !f.points.length) { f.done = true; return }
+  // the stage moved to another screen since the stroke began: what it would answer is about another screen
+  if (f.key === 'stage' && showing !== undefined && showingOf(inst) !== showing) {
+    f.done = true
+    mutate((st) => { st.caps[id]?.steps.push({ at: now(), frame: f.frame, event: 'missing', what: `stroke ${n} on ${f.frame}: the screen changed under it - what it went over is not known` }) })
+    return
+  }
+  const requestId = `pp-${rand(10)}`
+  const doc = inst.captureDoc
+  const timer = setTimeout(() => {
+    if (!pathProbes.delete(requestId)) return
+    f.done = true
+    mutate((st) => { const x = st.caps[id]; if (x) { x.probes -= 1; rebuild(x, n); x.steps.push({ at: now(), frame: f.frame, event: 'missing', what: `what stroke ${n} went over in ${f.frame} never answered` }) } })
+    trySeal(id)
+  }, PATH_MS)
+  pathProbes.set(requestId, { cap: id, key: f.key, doc, ...(showing !== undefined ? { showing } : {}), frame: f.frame, n, wf: f, timer })
+  mutate((st) => { const x = st.caps[id]; if (x) x.probes += 1 })
+  post(inst, { type: 'sh:probe-path', id, requestId, key: f.key, doc, ...(showing !== undefined ? { showing } : {}), seq: ++pathSeq, points: f.points })
+}
+
+/** A path probe answered. Dropped unless it is the answer to a request still out, from the same instance and document,
+ *  for the same capture and showing (a reply after the seal, a navigation or a replaced capture - 10.10, 10.18). */
+function pathAnswered(key: string, data: Record<string, any>) {
+  const p = pathProbes.get(String(data.requestId ?? ''))
+  if (!p || p.key !== key || data.id !== p.cap || data.doc !== p.doc || data.captureDoc !== p.doc || data.key !== key) return
+  if (p.showing !== undefined && data.showing !== p.showing) return
+  if (typeof data.frame === 'string' && data.frame !== p.frame) return
+  pathProbes.delete(String(data.requestId))
+  clearTimeout(p.timer)
+  p.wf.reply = admitReply(data)
+  p.wf.done = true
+  mutate((st) => { const x = st.caps[p.cap]; if (x) { x.probes -= 1; rebuild(x, p.n) } })
+  trySeal(p.cap)
+}
+
+/** Bounded at admission (10.18): while the record passes 1,500,000 characters, its strokes' runs are thinned to 8
+ *  points; then the oldest paths go (what they went over, their words and picture stay). A resumed capture's inherited
+ *  strokes are never touched. Said once, in a missing step. */
+function fitRecord(id: string) {
+  const size = (x: Cap) => JSON.stringify(x.steps).length
+  const c = capOf(id)
+  if (!c || size(c) <= THIN_AT) return
+  mutate((st) => {
+    const x = st.caps[id]
+    if (!x) return
+    for (const [n, l] of x.lasers) if (!l.work.thin) { thin(l.work); rebuild(x, n) }
+    for (const n of [...x.lasers.keys()].sort((a, b) => a - b)) {
+      if (size(x) <= THIN_AT) break
+      const l = x.lasers.get(n)!
+      if (!l.work.noPath) { dropPath(l.work); rebuild(x, n) }
+    }
+    if (!x.laserThinned) { x.laserThinned = true; x.steps.push({ at: now(), event: 'missing', what: 'the record grew large: the strokes\' paths were thinned (what they went over and the words stay)' }) }
+  })
+}
+
+/** At the seal, once the words are in (10.12): each stroke's words, from 1 s before it to 1.5 s after it, clamped to
+ *  the capture. A resumed capture's inherited strokes keep theirs, frozen. */
+function joinSaid(c: Cap) {
+  const words = c.steps.flatMap((x) => (x.event === 'words' ? x.words ?? [] : []))
+  // the capture's last instant: its last step, or the last word of its last phrase
+  const end = Math.max(c.t0, ...c.steps.map((x) => x.at), ...words.map((w) => w.at))
+  for (const [n, l] of c.lasers) {
+    const s = l.work.stroke
+    const said = saidBetween(words, Math.max(c.t0, s.startedAt - 1000), Math.min(Math.max(end, s.startedAt + s.dur), s.startedAt + s.dur + 1500))
+    if (said !== (l.work.said ?? '')) { l.work.said = said || undefined; rebuild(c, n) }
+  }
+}
+
+if (typeof window !== 'undefined') {
+  onStrokeStart((st) => { const v = showingOf(instances.get('stage')); if (v !== undefined) strokeShowing.set(st.id, v) })
+  onStroke(recordStroke)
+}
+
+// ---- comments written during a capture (spec 40 10.13), a Target click on the empty canvas (section 2) ----------
+
+if (typeof window !== 'undefined') onCommentsStored((events) => {
+  const id = useJamCapture.getState().current
+  if (!id) return
+  const at = now()
+  for (const e of events) {
+    if ((e.type !== 'create' && e.type !== 'reply') || e.agent || !e.id) continue
+    const threadId = e.type === 'create' ? e.commentId : e.parentId
+    if (!threadId) continue
+    // a reply's frame and anchor are its thread's
+    const thread = e.type === 'reply' ? threadOf(threadId) : undefined
+    const frame = e.frame ?? thread?.frame
+    const anchor = e.anchor ?? thread?.anchor
+    const body = String(e.body ?? '')
+    addStep(id, { at, ...(frame ? { frame } : {}), event: 'comment', threadId, eventId: e.id, ...(e.type === 'reply' ? { reply: true as const } : {}),
+      ...(anchor ? { anchor: cleanBundle(anchor) } : {}), excerpt: body.length > 280 ? body.slice(0, 279) + '…' : body, ...(/@marver\b/i.test(body) ? { queued: true as const } : {}) })
+  }
+})
+/** A thread this page knows (the comment store's), for a reply's frame and anchor. */
+let threadOf: (id: string) => { frame?: string; anchor?: unknown } | undefined = () => undefined
+void import('./comments-store.ts').then(({ useComments }) => { threadOf = (tid) => useComments.getState().threads.find((t) => t.id === tid) as { frame?: string; anchor?: unknown } | undefined })
+
+/** A Target click on the empty canvas while a capture records (spec 40 section 2): a `place` step - where, in world px,
+ *  and the frames around it. True when a capture took it (the click copies nothing then, as a pick in a frame). */
+export function recordPlace(world: { x: number; y: number }, near?: string | null): boolean {
+  const id = useJamCapture.getState().current
+  if (!id || !Number.isFinite(world.x) || !Number.isFinite(world.y)) return false
+  addStep(id, { at: now(), event: 'place', where: { world: { x: Math.round(world.x), y: Math.round(world.y) } }, ...(near ? { near } : {}) })
+  return true
+}
+
 // ---- pictures ------------------------------------------------------------------------------------------
 
 /**
@@ -563,7 +776,7 @@ function shoot(id: string, frame: string, why: 'key' | 'pick' | 'end', key?: str
   const seen = c.sizes[frame]
   // after E: as the frame was at E (a resize while it finishes is not part of it); else as it is seen now
   const atEnd = c.state === 'draining' ? c.endSizes?.[frame] ?? (c.endNodes ? sizeAtEnd(c, frame) : undefined) ?? seen : undefined
-  const onStage = st.play && st.play.at === frame ? sizeNow(frame) : undefined
+  const onStage = (st.play && st.play.at === frame) || drawPlayAt() === frame ? sizeNow(frame) : undefined
   const size = atEnd ? { width: atEnd.w, height: atEnd.h } : onStage ? { width: onStage.w, height: onStage.h } : seen?.play && why !== 'key' ? { width: seen.w, height: seen.h } : n ? { width: n.w, height: n.h } : undefined
   const theme = st.play && st.play.at === frame ? st.play.theme : n?.theme ?? st.viewTheme
   mutate((s) => { const x = s.caps[id]; if (x) x.shots += 1 })
@@ -679,7 +892,8 @@ function begin(reviewing?: Cap['reviewing'], from?: CaptureRecord, session = ses
   // (to just before this instant: everything carried over is strictly before `resumes.at`, the new part after)
   // (the latest instant in it: a step's, or a word's inside the last phrase - every carried word stays
   // before the resume)
-  const latest = from ? Math.max(...from.timeline.flatMap((x) => [x.at, ...(x.event === 'words' && x.words ? x.words.map((w) => w.at) : [])]), -Infinity) : 0
+  // (a stroke ends at `at + dur` - spec 40 10.18: its end is the capture's end too)
+  const latest = from ? Math.max(...from.timeline.flatMap((x) => [x.at, ...(x.event === 'words' && x.words ? x.words.map((w) => w.at) : []), ...(x.event === 'laser' ? [x.at + x.dur] : [])]), -Infinity) : 0
   const shift = from && Number.isFinite(latest) ? t - 1 - latest : 0
   // (a phrase's words move with it - each word keeps its place in the phrase)
   const steps = from ? from.timeline.map((x) => ({ ...x, at: x.at + shift, ...(x.event === 'words' && x.words ? { words: x.words.map((w) => ({ ...w, at: w.at + shift })) } : {}) }) as Step) : []
@@ -688,6 +902,7 @@ function begin(reviewing?: Cap['reviewing'], from?: CaptureRecord, session = ses
     points: steps.flatMap((x) => ('point' in x && typeof x.point === 'number' ? [{ n: x.point, key: '', x: 0, y: 0 }] : [])), pictures: from ? [...from.pictures] : [],
     sizes: { ...(from?.sizes ?? {}) }, keys: {}, sizedAt: {},
     probes: 0, shots: 0, shotFrames: steps.flatMap((x) => (x.event === 'picture' && x.frame ? [x.frame] : [])), hearing: false, flushWait: new Map(), ...(reviewing ? { reviewing } : {}), ...(from ? { resumes: { id: from.id, at: t }, inherited: cardFrames(from.id) } : {}),
+    lasers: new Map(), laserN: Math.max(0, ...steps.flatMap((x) => (x.event === 'laser' ? [x.n] : []))),
     ...(session ? { session } : {}),
   }
   // what is on screen and selected as it starts - a resumed one too, just after the resume (you may have
@@ -697,7 +912,8 @@ function begin(reviewing?: Cap['reviewing'], from?: CaptureRecord, session = ses
   // starting with frames selected makes them its focus (on the canvas - in play the stage is the surface)
   if (!s.play && s.selection.length) cap.steps.push({ at: at0, event: 'select', frames: [...new Set(s.selection.map((k) => frameIdOf(k)).filter((f): f is string => !!f))] })
   // the sizes it starts with: the stage's device in play, the selected frames on the canvas
-  if (s.play) { const z = sizeNow(s.play.at); if (z) cap.sizes[s.play.at] = z } else if (s.selection.length) sample(cap, cap.steps[cap.steps.length - 1] as { event: string; frames?: string[] }, s.selection)
+  const dp0 = drawPlayAt()
+  if (s.play) { const z = sizeNow(s.play.at); if (z) cap.sizes[s.play.at] = z } else if (dp0) { const z = sizeNow(dp0); if (z) cap.sizes[dp0] = z } else if (s.selection.length) sample(cap, cap.steps[cap.steps.length - 1] as { event: string; frames?: string[] }, s.selection)
   useJamCapture.setState((st) => ({ current: id, caps: { ...st.caps, [id]: cap }, tick: st.tick + 1, ...(from ? { resuming: [...st.resuming, from.id] } : {}) }))
   if (cap.session) holdOpen(id, cap.session)
   broadcast({ type: 'sh:capture', id, on: true })
@@ -842,6 +1058,8 @@ function trySeal(id: string) {
   if (!c.endShot) endPictures(id)
   const c2 = capOf(id)
   if (!c2 || c2.shots > 0 || c2.hearing) return
+  // the words are all in: each stroke's are joined now (spec 40 10.12)
+  joinSaid(c2)
   const record = buildRecord(c2, c2.steps)
   timeCapture(c2, false)
   // sealed: drop everything for this id that arrives later
@@ -871,8 +1089,26 @@ const inflight = new Set<string>()
 let retryTimer: ReturnType<typeof setTimeout> | null = null
 /** Post a sealed record - the same id, idempotent on the server - until it takes. A refusal about the
  *  record itself (not the network) is final and said once; a dev server that is away is waited for. */
+/** A record light enough for a page that is going (spec 40 10.8): its strokes without their runs and dwells - what they
+ *  went over, their words and boxes stay. */
+function lighten(r: CaptureRecord): CaptureRecord {
+  return { ...r, timeline: r.timeline.map((x) => {
+    if (x.event !== 'laser') return x
+    const { world: _w, dwell: _d, ...rest } = x
+    return { ...rest, frames: x.frames.map(({ runs: _r, scene: _s, ...f }) => f) }
+  }) }
+}
+/** The server refused it for its size: it stays in this browser, never dropped (10.18). */
+const tooLarge = (error?: string) => !!error && /too large|bad timeline/.test(error)
+
 async function upload(record: CaptureRecord, leaving = false): Promise<void> {
   if (acked.has(record.id) || inflight.has(record.id)) return
+  // a page that is going can send 60 kB at most: its strokes' paths go first, and the copy kept here is that one too
+  // (one record under its id, whichever lands)
+  if (leaving && record.timeline.some((x) => x.event === 'laser') && bytesOf(JSON.stringify({ record, workspace: CONFIG.workspace })) >= 60_000) {
+    const light = lighten(record)
+    if (bytesOf(JSON.stringify({ record: light, workspace: CONFIG.workspace })) < 60_000) { record = light; keepSealed(light) }
+  }
   type Verdict = { ok?: boolean; card?: { id: string; rev: number }; error?: string; outside?: boolean; held?: string }
   let r: Verdict | null = null
   try {
@@ -902,6 +1138,13 @@ async function upload(record: CaptureRecord, leaving = false): Promise<void> {
     return
   }
   if (useJamCapture.getState().away) useJamCapture.setState({ away: false })
+  // refused for its size: kept in this browser for recovery, never dropped (spec 40 10.18) - this page stops sending it
+  if (!r.ok && tooLarge(r.error)) {
+    pendingUploads.delete(record.id); syncUnsent()
+    releaseOpen(record.id, true)
+    useStore.getState().toast('the capture is too large to send - it is kept in this browser')
+    return
+  }
   forgetKept(record.id)
   releaseOpen(record.id, !r.ok)   // it landed (the server knows); refused, it is no longer open either
   useJamCapture.setState((st) => ({ sealed: st.sealed.map((x) => (x.id === record.id ? { ...x, ...(r!.card ? { card: r!.card } : {}) } : x)) }))
@@ -980,6 +1223,8 @@ function guardUnload() {
 
 /** Seal every capture not sealed yet, as it stands, and tear it down as a drop does - synchronously: the page is going. */
 export function sealOnLeave() {
+  // a stroke in progress ends with the page (spec 40 10.10) - recorded first, what it went over unknown
+  if (useJamCapture.getState().current) finishStroke()
   const s = useJamCapture.getState()
   const caps = Object.values(s.caps)
   if (!caps.length) return
@@ -987,6 +1232,7 @@ export function sealOnLeave() {
   const records: CaptureRecord[] = []
   for (const c of caps) {
     const at = now()
+    joinSaid(c)
     const steps = [...c.steps]
     // text written in the notes card and never added is the capture's last note, as at E
     if (c.id === s.current && draft) steps.push({ at, event: 'note', text: draft })
@@ -1078,6 +1324,8 @@ export const useJamCapture = create<CaptureState>((set, get) => ({
   end(review = false) {
     const id = get().current
     if (!id) return
+    // a stroke still being drawn is the capture's: it ends now, with it (spec 40 10.10)
+    finishStroke()
     // ⇧E: its record says so, and it waits for its read-back; E: the server makes its card queued - no read-back,
     // nothing opens or moves here
     if (review) mutate((st) => { const x = st.caps[id]; if (x) x.review = true })
@@ -1112,6 +1360,8 @@ export const useJamCapture = create<CaptureState>((set, get) => ({
     if (!id) return
     const s = useStore.getState()
     if (s.play) { shoot(id, frame ?? s.play.at, 'key'); return }   // in play: the screen on stage
+    const dp = drawPlayAt()
+    if (dp) { shoot(id, frame ?? dp, 'key', DRAW_PLAY); return }   // a drawing opened in play is play too (spec 40 10.7)
     const key = pointerAt && performance.now() - pointerAt.at < 5_000 ? pointerAt.key : s.selection[s.selection.length - 1]
     const f = frame ?? (key ? frameIdOf(key) : undefined)
     if (f) shoot(id, f, 'key', key)
@@ -1130,7 +1380,8 @@ export function captureCounts(c: Cap | undefined, t = now()): { time: string; la
   return {
     time: `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`,
     // the laser and comment steps come with their own parts of spec 40 (5b, 10.13): counted once they are recorded
-    laser: n('laser'), target: n('pick'), clicks: n('click'), comments: n('comment'), pictures: c.pictures.length,
+    // (a Target click on the empty canvas is a Target pick too - spec 40 section 2)
+    laser: n('laser'), target: n('pick') + n('place'), clicks: n('click'), comments: n('comment'), pictures: c.pictures.length,
     notes: n('note'),
   }
 }

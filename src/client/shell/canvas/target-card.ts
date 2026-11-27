@@ -13,6 +13,7 @@ import { useStore } from '../store.ts'
 import { canvasCtl } from './ctl.ts'
 import { cmd } from '../commands.ts'
 import { canvasAddress, canvasCard, relationTo, worldAt, type NodeBox, type XY } from '../../../shared/where.ts'
+import { recordPlace } from '../jam-capture.ts'
 
 /** The Target's cursor (inspect.js LASER_CURSOR, the same reticle): black with a white halo, hotspot dead centre. */
 export const TARGET_CURSOR = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 256 256'%3E%3Cg stroke='%23fff' stroke-width='46' fill='none'%3E%3Ccircle cx='128' cy='128' r='56'/%3E%3Cpath d='M128 24 V56 M128 200 V232 M24 128 H56 M200 128 H232' stroke-linecap='round'/%3E%3C/g%3E%3Cg stroke='%23141418' stroke-width='20' fill='none'%3E%3Ccircle cx='128' cy='128' r='56'/%3E%3Cpath d='M128 24 V56 M128 200 V232 M24 128 H56 M200 128 H232' stroke-linecap='round'/%3E%3C/g%3E%3Ccircle cx='128' cy='128' r='16' fill='%23141418' stroke='%23fff' stroke-width='8'/%3E%3C/svg%3E") 12 12, crosshair`
@@ -114,6 +115,10 @@ export function startTargetCard(): () => void {
     down = null
     // a press that panned the canvas is not a click on it
     if (!from || !onEmpty(e.target) || Math.hypot(e.clientX - from.x, e.clientY - from.y) >= 4) return
+    // while a capture records, the click is the capture's: a `place` step - where, and the frames around it - and
+    // nothing is copied, as a Target pick inside a frame (spec 40 section 2)
+    const w = worldUnder({ x: e.clientX, y: e.clientY })
+    if (w && recordPlace(w, relationTo(w, boxes()))) { cmd('laser-copy', { via: 'click', in: 'shell', arg: 'place' }).done(); return }
     const text = canvasTargetText({ x: e.clientX, y: e.clientY })
     if (!text) return
     const h = cmd('laser-copy', { via: 'click', in: 'shell', arg: 'canvas' })
