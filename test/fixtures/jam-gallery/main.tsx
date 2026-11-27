@@ -1,9 +1,11 @@
 // The Jam V2 gallery (test/jam-ui-browser.test.ts): each presentational component in a real `.sh-app`
-// over the canvas ground, in light or dark - `?scene=lane|readback|review|notes|thread|marks&theme=dark`.
-import { useState } from 'react'
+// over the canvas ground, in light or dark - `?scene=lane|readback|review|notes|thread|marks|tile&theme=dark`.
+// `scene=tile`: the capture tile alone, its props from the query (laser, target, clicks, comments, pictures, max, notes,
+// mic, stage, finishing) and live from `window.__tile(props)`; its buttons count into `window.__ended`.
+import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../../../src/client/shell/styles.css'
-import { Lane, type LaneTile } from '../../../src/client/shell/jam-lane.tsx'
+import { Lane, type LaneRecording, type LaneTile } from '../../../src/client/shell/jam-lane.tsx'
 import { CaptureBlock, CapturePoint, EdgeRing, FocusPanel, NotesCard, ReadBack, ReviewDetail } from '../../../src/client/shell/jam-panel.tsx'
 import { timelineLines } from '../../../src/client/shell/jam-lines.ts'
 import type { CaptureRecord } from '../../../src/server/jam/types.ts'
@@ -59,7 +61,7 @@ function Scene() {
   const [more, setMore] = useState(q.get('more') === '1')
   const [draft, setDraft] = useState(q.get('draft') ?? '')
   const recording = scene === 'lane' || scene === 'notes' || scene === 'marks'
-    ? { time: '0:14', points: 3, pictures: 1, steps: 5, notes: scene === 'notes' ? 2 : 1, noteOn: scene === 'notes', onNote() {}, onStop() {}, onStopReview() {} } : undefined
+    ? { time: '0:14', target: 2, clicks: 1, pictures: 1, notes: scene === 'notes' ? 2 : 1, noteOn: scene === 'notes', onNote() {}, onStop() {}, onStopReview() {} } : undefined
   const tiles = [...(many ? MORE : []), ...TILES]
   return (
     <>
@@ -95,10 +97,34 @@ function Scene() {
           </div>
         </div>
       )}
+      {scene === 'tile' && <TileScene />}
       {(scene === 'lane' || scene === 'readback' || scene === 'review' || scene === 'notes' || scene === 'marks') && (
         <Lane tiles={scene === 'notes' || scene === 'marks' ? TILES.slice(0, 3) : tiles} recording={recording} selected={sel} onOpen={setSel} followEnd={tiles.length} doneOpen={doneOpen} onDoneOpen={(o) => setDoneOpen(o)} />
       )}
     </>
+  )
+}
+
+const num = (k: string) => Number(q.get(k) ?? 0) || 0
+/** The capture tile alone on an empty lane (spec 40 5c): what it shows, and what its buttons do. */
+function TileScene() {
+  const ended = ((window as any).__ended ??= { send: 0, review: 0, note: 0, mic: 0 })
+  const [p, setP] = useState<Partial<LaneRecording>>({
+    time: q.get('time') ?? '0:02', laser: num('laser'), target: num('target'), clicks: num('clicks'), comments: num('comments'), pictures: num('pictures'),
+    picturesMax: q.get('max') === '1', notes: num('notes'), ...(q.get('mic') ? { mic: q.get('mic') as 'on' | 'off' } : {}),
+    stage: q.get('stage') === '1', finishing: q.get('finishing') === '1',
+  })
+  useEffect(() => { (window as any).__tile = (x: Partial<LaneRecording>) => { setP((o) => ({ ...o, ...x })); return 1 } }, [])
+  const [noteOn, setNoteOn] = useState(false)
+  const rec: LaneRecording = {
+    time: '0:00', notes: 0, ...p, noteOn,
+    onNote: () => { ended.note++; setNoteOn((o) => !o) }, onStop: () => { ended.send++ }, onStopReview: () => { ended.review++ },
+    onMic: (h) => { ended.mic++; h.done() },
+  }
+  return (
+    <div style={p.stage ? { position: 'absolute', inset: 0, background: '#0a0a0b' } : undefined}>
+      <Lane tiles={[]} recording={rec} onOpen={() => {}} />
+    </div>
   )
 }
 

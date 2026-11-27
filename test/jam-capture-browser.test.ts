@@ -1255,7 +1255,7 @@ describe('captures in the browser: the first trial', () => {
     await decide(id, 'good')
   }, 150_000)
 
-  skippable('E: Capturing, Sending, then queued or working - never To confirm, no read-back, the canvas stays put; ⇧E: To confirm and its read-back', async () => {
+  skippable('E: recording, Sending, then queued or working - never To confirm, no read-back, the canvas stays put; ⇧E: To confirm and its read-back', async () => {
     agentMode({})
     await browser!.eval(s, `window.__mvJamUi.getState().close(), 1`)
     // the clicky frame on screen, at rest, on the canvas (the tests before may leave the camera anywhere)
@@ -1315,6 +1315,45 @@ describe('captures in the browser: the first trial', () => {
     expect(lines2).not.toContain('Sending')
     expect(lines2).not.toContain('Waiting to send')             // the canvas answers: never the offline line
     expect(await browser!.eval(s, `document.querySelector('.jm-lane [data-tile="${id2}"] .m')?.textContent`)).toBe('To confirm')
+    await decide(id2, 'drop')
+  }, 180_000)
+
+  // spec 40 5c: the tile counts clicks apart from Target picks, shows no keys, and its Send is E, its Review ⇧E
+  skippable('the capture tile: a click counts as a click (not a pick), no keys on it; its Send queues like E, its Review opens the read-back like ⇧E', async () => {
+    agentMode({})
+    await browser!.eval(s, `window.__mvJamUi.getState().close(), 1`)
+    const clicky = await browser!.eval(s, `window.__mvStore.getState().nodes.find((x) => x.frame === 'spec/clicky').key`)
+    await browser!.eval(s, `(window.__mvStore.getState().setPlay(null), window.__mvStore.getState().setInteract(null), window.__mvJamCanvas.fitNodes([${JSON.stringify(clicky)}]), 1)`)
+    await sleep(100)
+    await until(`!window.__mvJamCanvas.cameraBusy()`, 5000)
+    await key('s')
+    await until(`!!window.__mvJamCapture.getState().current && !!document.querySelector('.jm-chip.rec')`)
+    const id = await browser!.eval(s, `window.__mvJamCapture.getState().current`)
+    // just started: nothing counted, no keys
+    expect(await browser!.eval(s, `[document.querySelectorAll('.jm-chip.rec .counts').length, document.querySelectorAll('.jm-chip.rec kbd').length, /Capturing/.test(document.querySelector('.jm-chip.rec').textContent)]`)).toEqual([0, 0, false])
+    const at = await browser!.eval(s, `(() => { const f = document.querySelector('.sh-node[data-node="${clicky}"] iframe'); const b = f.contentDocument.querySelector('button').getBoundingClientRect(); const r = f.getBoundingClientRect(); const sx = r.width / f.clientWidth; return { x: r.left + (b.left + b.width / 2) * sx, y: r.top + (b.top + b.height / 2) * sx } })()`)
+    await browser!.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', clickCount: 1 }, s)
+    await browser!.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', clickCount: 1 }, s)
+    await until(`(window.__mvJamCapture.getState().caps[${JSON.stringify(id)}]?.steps ?? []).some((x) => x.event === 'click')`)
+    await until(`document.querySelector('.jm-chip.rec [data-count="clicks"] .is')?.textContent === '1'`, 5000)
+    expect(await browser!.eval(s, `[...document.querySelectorAll('.jm-chip.rec .counts .stat')].map((e) => e.dataset.count).filter((k) => k !== 'pictures')`)).toEqual(['clicks'])
+    await browser!.eval(s, `window.__mvJamCapture.getState().note('sent from the tile'), 1`)
+    await until(`document.querySelector('.jm-chip.rec .notebtn b')?.textContent === '1'`, 3000)
+    await until(`!window.__mvJamCanvas.cameraBusy()`, 5000)
+    // Send: as E - queued, no read-back
+    await browser!.eval(s, `(window.__sendPanels = [], window.__sendU = window.__mvJamUi.subscribe((st) => { if (st.panel) window.__sendPanels.push(st.panel.kind) }), 1)`)
+    await click('.jm-chip.rec .send')
+    await until(`(window.__mvJamQueue.getState().cards ?? []).some((c) => c.id === ${JSON.stringify(id)} && (c.state === 'queued' || c.state === 'working' || c.state === 'review'))`, 40_000)
+    expect(await browser!.eval(s, `(window.__sendU(), window.__sendPanels)`)).toEqual([])
+    await until(`(window.__mvJamQueue.getState().cards ?? []).some((c) => c.id === ${JSON.stringify(id)} && c.state === 'review')`, 90_000)
+    await decide(id, 'good')
+    // Review: as ⇧E - it finishes and opens its read-back
+    await key('s')
+    await until(`!!window.__mvJamCapture.getState().current && !!document.querySelector('.jm-chip.rec')`)
+    const id2 = await browser!.eval(s, `window.__mvJamCapture.getState().current`)
+    await browser!.eval(s, `window.__mvJamCapture.getState().note('look first, from the tile'), 1`)
+    await click('.jm-chip.rec .stop.review')
+    await until(`window.__mvJamUi.getState().panel?.kind === 'capture' && window.__mvJamUi.getState().panel?.id === ${JSON.stringify(id2)} && !!document.querySelector('.jm-focus')`, 30_000)
     await decide(id2, 'drop')
   }, 180_000)
 

@@ -347,6 +347,9 @@ describe('the laser points; inspect is its own mode (0.26.1)', () => {
     const at = await hoverIn('spec/phone', '#b')
     await mouse(at.x, at.y, true)
     await until(`(window.__mvJamCapture.getState().caps[${JSON.stringify(id)}]?.steps ?? []).some((x) => x.event === 'pick')`, 5000)
+    // the tile counts it as a Target pick, apart from clicks (spec 40 5c)
+    await until(`document.querySelector('.jm-chip.rec [data-count="target"] .is')?.textContent === '1'`, 5000)
+    expect(await ev(`!!document.querySelector('.jm-chip.rec [data-count="clicks"]')`)).toBe(false)
     await escape()
     await until(`!window.__mvStore.getState().laser`, 3000)
     expect(await ev(`window.__mvJamCapture.getState().current`)).toBe(id)     // still recording
