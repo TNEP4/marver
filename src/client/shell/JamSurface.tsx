@@ -213,8 +213,8 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
   const recording = cap.current ? (() => {
     const c = cap.caps[cap.current!]
     const counts = captureCounts(c)
-    const steps = (c?.steps ?? []).filter((x) => ['select', 'device', 'theme', 'copied', 'interact'].includes(x.event)).length
-    return { time: counts.time, points: c?.points.length ?? 0, pictures: c?.pictures.length ?? 0, picturesMax: (c?.pictures.length ?? 0) >= 12, steps,
+    return { time: counts.time, laser: counts.laser, target: counts.target, clicks: counts.clicks, comments: counts.comments, pictures: counts.pictures,
+      picturesMax: counts.pictures >= 12, stage: playing,
       notes: counts.notes, noteOn: cap.noteOpen, onNote: () => cap.setNoteOpen(!cap.noteOpen), onStop: () => cap.end(), onStopReview: () => cap.end(true),
       // the microphone: on while it hears this capture; off once you were asked (a click asks again)
       ...(voice.hearing === cap.current ? { mic: 'on' as const } : voice.choice !== null || voice.denied ? { mic: 'off' as const, onMic: (h: CmdHandle) => { useJamVoice.setState({ asking: true, choice: null }); endAfterFrames(h) } } : {}) }

@@ -1115,17 +1115,17 @@ export const useJamCapture = create<CaptureState>((set, get) => ({
 // a capture opened, sealed or taken by the server: what this page holds changed (unsaved.ts)
 useJamCapture.subscribe((s, p) => { if (Object.keys(s.caps).length !== Object.keys(p.caps).length || s.unsent.length !== p.unsent.length) workChanged() })
 
-/** What the capture tile shows: the timer and the counts. */
-export function captureCounts(c: Cap | undefined, t = now()): { time: string; counts: string; notes: number } {
-  if (!c) return { time: '0:00', counts: '', notes: 0 }
+/** What the capture tile shows (spec 40 5c): the timer, and each count apart - laser strokes, Target picks, clicks,
+ *  comments written during it, pictures - and the notes. UI steps (select, device, theme) are recorded, never counted. */
+export function captureCounts(c: Cap | undefined, t = now()): { time: string; laser: number; target: number; clicks: number; comments: number; pictures: number; notes: number } {
+  if (!c) return { time: '0:00', laser: 0, target: 0, clicks: 0, comments: 0, pictures: 0, notes: 0 }
   const sec = Math.max(0, Math.floor((t - c.t0) / 1000))
-  const steps = c.steps.filter((x) => ['select', 'device', 'theme', 'copied', 'interact'].includes(x.event)).length
-  const frames = new Set([...(c.inherited ?? []), ...touchedFrames(c.resumes ? c.steps.filter((x) => x.at >= c.resumes!.at) : c.steps, undefined, !c.resumes)]).size
-  const plural = (n: number, w: string) => (n ? `${n} ${w}${n === 1 ? '' : 's'}` : '')
+  const n = (event: string) => c.steps.filter((x) => (x.event as string) === event).length
   return {
     time: `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`,
-    counts: [plural(c.points.length, 'point'), plural(c.pictures.length, 'picture'), plural(frames, 'frame'), plural(steps, 'step')].filter(Boolean).join(' · '),
-    notes: c.steps.filter((x) => x.event === 'note').length,
+    // the laser and comment steps come with their own parts of spec 40 (5b, 10.13): counted once they are recorded
+    laser: n('laser'), target: n('pick'), clicks: n('click'), comments: n('comment'), pictures: c.pictures.length,
+    notes: n('note'),
   }
 }
 
