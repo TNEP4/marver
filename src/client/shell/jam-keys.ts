@@ -3,9 +3,11 @@
  * first state below that is on AND handles that key takes it; a key no state lists falls through to
  * the shell's own keys, unchanged (`J` during a capture, `S` during a review still work):
  *
+ *   the Target on         T the Target · ⌥T inspect · Esc turns it off (the one row of a published canvas)
  *   a read-back open      ⏎ confirm · K keep · R resume (it ended too soon) · Esc drop
  *   the notes card open   Esc closes the card · N puts the focus back in its field
- *   a capture open        E end (queued at once) · ⇧E end to review · S says to end it first · N notes card · I picture · Esc drop
+ *   a capture open        E end (queued at once) · ⇧E end to review · S says to end it first · T Target · ⌥T inspect ·
+ *                         N notes card · I picture · Esc drop
  *   a review open         ⏎ looks good · ⇧⏎ more work · → later / next · ← back · B before/after ·
  *                         ⌥← ⌥→ frame tabs · Esc leave
  *   a thread panel open   Esc close it
@@ -399,14 +401,15 @@ export const startCapture = (session?: string) => useJamCapture.getState().start
 /** `jam-capture`, once it asked for one: a capture recording now, or refused - the canvas stopped, a wrap-up, no board. */
 export const endOnRecording = (h: CmdHandle) => { if (useJamCapture.getState().current) endAfterFrames(h); else h.fail('refused') }
 
-/** A laser on (pointer or inspect): its keys come first - Esc turns it off before it closes, drops or leaves anything -
- *  and are owned, so they work from inside a frame too (a laser click puts the focus there). The one row a published
- *  canvas has (where its source is revealed - the only place a laser exists there). */
+/** The Target on (spec 40: today's "laser", renamed - `laser` stays its plumbing name; pointer or inspect): its keys
+ *  come first - Esc turns it off before it closes, drops or leaves anything - and are owned, so they work from inside a
+ *  frame too (a Target click puts the focus there). T the Target, ⌥T inspect. The one row a published canvas has (where
+ *  its source is revealed - the only place a Target exists there). */
 const laserRow: Row = {
   on: () => useStore.getState().laser,
   keys: {
-    l: (o) => { cmd('laser', o); useStore.getState().toggleLaser(false) },
-    'Alt+l': (o) => { cmd('inspect', o); useStore.getState().toggleLaser(true) },
+    t: (o) => { cmd('laser', o); useStore.getState().toggleLaser(false) },
+    'Alt+t': (o) => { cmd('inspect', o); useStore.getState().toggleLaser(true) },
     Escape: (o) => { const h = cmd('escape', o); h.step('laser-off'); sync(h, () => useStore.getState().setLaser(false)) },
   },
 }
@@ -459,10 +462,10 @@ const rows = (): Row[] => {
         e: (o) => sync(cmd('jam-end', o), () => cap.end()),                  // straight to the queue
         'Shift+e': (o) => sync(cmd('jam-end-review', o), () => cap.end(true)),      // stop to review: its read-back opens
         s: (o) => { const h = cmd('jam-capture', o); cap.start(); h.fail('refused') },   // one at a time: it says to end this one first
-        // L: laser picks - a pick inside a capture is its pick (frames forward it while interacting)
-        // L: the pointer laser; ⌥L: inspect - a laser click inside a capture is its pick either way
-        l: (o) => { cmd('laser', o); void import('./comments-store.ts').then(({ useComments }) => useComments.getState().setMode(false)); useStore.getState().toggleLaser(false) },
-        'Alt+l': (o) => { cmd('inspect', o); void import('./comments-store.ts').then(({ useComments }) => useComments.getState().setMode(false)); useStore.getState().toggleLaser(true) },
+        // T: the Target; ⌥T: inspect - a Target click inside a capture is its pick either way (frames forward it while
+        // interacting). Neither exists where the source is not revealed (spec 40 10.2: every Target entry keeps that check)
+        t: (o) => { const h = cmd('laser', o); if (!SOURCE_REVEALED) { h.noop('stripped'); return } void import('./comments-store.ts').then(({ useComments }) => useComments.getState().setMode(false)); useStore.getState().toggleLaser(false) },
+        'Alt+t': (o) => { const h = cmd('inspect', o); if (!SOURCE_REVEALED) { h.noop('stripped'); return } void import('./comments-store.ts').then(({ useComments }) => useComments.getState().setMode(false)); useStore.getState().toggleLaser(true) },
         n: (o) => sync(cmd('jam-notes', o), () => { cap.setNoteOpen(true); window.dispatchEvent(new CustomEvent('mv-jam-note-focus')) }),
         // no frame to picture, or at its limit: nothing was asked for (a picture asked for moves the capture's tick)
         i: (o) => { const h = cmd('jam-picture', o); const was = useJamCapture.getState().tick; cap.picture(); if (useJamCapture.getState().tick === was) h.fail('refused'); else endAfterFrames(h) },

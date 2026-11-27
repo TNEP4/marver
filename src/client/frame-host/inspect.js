@@ -332,10 +332,10 @@ const provider = () => (typeof window !== 'undefined' ? window.__mvAnchorProvide
 
 export function createInspect({ post, getId, getBoot, onModeChange, onLaserPick }) {
   let laserOn = false, pickOn = false
-  // the laser as inspect (⌥L): every element outlined. Off, the laser is a pointer - the element under the cursor lit,
+  // the Target (spec 40: the plumbing still says laser) as inspect (⌥T): every element outlined. Off, the Target is a pointer - the element under the cursor lit,
   // as comment mode lights it
   let inspectOn = false
-  // quiet pick (⇧L laser comment off): clicks still anchor comments, but NO hover outline,
+  // quiet pick (⇧T comment outlines off): clicks still anchor comments, but NO hover outline,
   // label, or lock lighting inside the artwork - the shell decides, the frame obeys
   let pickQuiet = false
   let hoverEl = null, labelEl = null
@@ -537,7 +537,7 @@ body [data-mv-hover] { outline: 2px solid hsl(var(--mv-hue) 95% 45%); outline-of
     if (pickOn) {
       // #4: lock the chosen element the instant it is picked - no round-trip flicker.
       // The shell re-confirms via sh:highlight-anchor once the draft is staged.
-      // Quiet pick (⇧L off) anchors WITHOUT lighting the element.
+      // Quiet pick (⇧T off) anchors WITHOUT lighting the element.
       if (!pickQuiet) applyLock(el, hueOf(el))
       clearHover()
       post({ type: 'sh:picked', id: getId(), anchor: anchorBundle(el, e) })

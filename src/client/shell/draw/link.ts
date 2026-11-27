@@ -93,9 +93,10 @@ export function drawMessage(key: string, data: any): boolean {
   if (drawMenuMessage(key, data)) return true
   // ⌥⇧D inside a drawing on the canvas: the drawing frame's theme (D alone stays the diamond in a drawing - Nic, 26 Nov)
   if (data?.type === 'sh:draw-key' && data.key === 'theme') { toggleDrawingTheme(key, 'key'); return true }
-  // C, ⇧C, ⇧L from inside a drawing (spec 39 B4): the shell's comment keys, the same rules as everywhere
+  // C, ⇧C, ⇧T from inside a drawing (spec 39 B4; ⇧T comment outlines, spec 40): the shell's comment keys, the same
+  // rules as everywhere
   if (data?.type === 'sh:draw-key' && (data.key === 'comments' || data.key === 'pins' || data.key === 'laser-comment')) {
-    const how = { via: 'key' as const, in: 'frame' as const, keys: data.key === 'comments' ? 'c' : data.key === 'pins' ? '⇧c' : '⇧l' }
+    const how = { via: 'key' as const, in: 'frame' as const, keys: data.key === 'comments' ? 'c' : data.key === 'pins' ? '⇧c' : '⇧t' }
     if (data.key === 'comments') toggleCommentMode(how); else if (data.key === 'pins') togglePins(how); else toggleLaserComment(how)
     return true
   }

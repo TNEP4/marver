@@ -117,7 +117,7 @@ describe('the File menu carries a canvas\'s file items (spec 31)', () => {
   const token = { tab: 't1', commit: 1, trusted: true }
   const model = (kind: 'local' | 'remote'): MenuModel => ({
     active: { id: 't1', kind, name: 'Aperture', token, trusted: true, canClose: true, canReload: true },
-    canvas: kind === 'local' ? { token, items: [{ id: 'export-pdf', group: 'file', label: 'Export PDF…' }, { id: 'tidy', group: 'view', label: 'Tidy', hint: 'T' }] } : null,
+    canvas: kind === 'local' ? { token, items: [{ id: 'export-pdf', group: 'file', label: 'Export PDF…' }, { id: 'tidy', group: 'view', label: 'Tidy', hint: 'U' }] } : null,
     tabs: [], header: true, update: null,
   })
   const file = (m: MenuModel) => (menuTemplate(m, acts).find((x) => x.label === 'File')!.submenu as MenuItemConstructorOptions[])

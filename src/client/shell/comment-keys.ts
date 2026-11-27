@@ -1,5 +1,5 @@
 /**
- * The comment keys, one implementation (spec 39 B4/B5): C (comment mode), ⇧C (pins), ⇧L (laser comment) and the
+ * The comment keys, one implementation (spec 39 B4/B5): C (comment mode), ⇧C (pins), ⇧T (comment outlines - ⇧L until spec 40) and the
  * comments-first Escape - shared by the shell's key handler, the comment button, drawing play and the keys a drawing
  * forwards from inside its frame, so the unplaced, stopped, locked, laser and toast rules can never drift apart.
  */
@@ -41,12 +41,12 @@ export function togglePins(how: CmdOpts): void {
   c.setShow(!c.show)
 }
 
-/** ⇧L: the lighting on the element a comment tags. */
+/** ⇧T, comment outlines: the lighting on the element a comment tags (the command id stays `laser-comment`). */
 export function toggleLaserComment(how: CmdOpts): void {
   const c = comments()
   cmd('laser-comment', how)
   c.setShowAnchor(!c.showAnchor)
-  useStore.getState().toast(c.showAnchor ? 'laser comment off' : 'laser comment on')
+  useStore.getState().toast(c.showAnchor ? 'comment outlines off' : 'comment outlines on')
 }
 
 /** Escape, comments first (every surface): comment mode, an open thread or a draft close before anything else does.

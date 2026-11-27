@@ -6,7 +6,7 @@
  * "End without a record" just ends it. The record comes back as the run's last tile, reviewed in the focus
  * panel like a capture.
  *
- * The Jam button (between Laser and Tidy): the waveform at rest; the session's minutes while one runs (a
+ * The Jam button (between the Target and Tidy): the waveform at rest; the session's minutes while one runs (a
  * crossed microphone without one); a teal dot only while a capture records. Blue only on hover and press.
  */
 import { useEffect, useRef, useState, type CSSProperties } from 'react'

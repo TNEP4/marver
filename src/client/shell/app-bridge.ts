@@ -123,13 +123,14 @@ const ITEMS: readonly Item[] = [
   { id: 'actual-size', group: 'view', label: 'Actual Size', hint: '⇧0', key: { key: ')', code: 'Digit0', shiftKey: true } },
   { id: 'play', group: 'view', label: 'Play', hint: 'P', key: { key: 'p', code: 'KeyP' } },
   { id: 'hide-ui', group: 'view', label: 'Hide UI', hint: 'H', key: { key: 'h', code: 'KeyH' }, checked: () => document.body.classList.contains('sh-hide-ui') },
-  { id: 'tidy', group: 'view', label: 'Tidy', hint: 'T', key: { key: 't', code: 'KeyT' } },
+  { id: 'tidy', group: 'view', label: 'Tidy', hint: 'U', key: { key: 'u', code: 'KeyU' } },
   { id: 'comments', group: 'view', label: 'Comments', hint: 'C', key: { key: 'c', code: 'KeyC' }, checked: () => useComments.getState().commentMode },
   { id: 'pins', group: 'view', label: 'Pins', hint: '⇧C', key: { key: 'C', code: 'KeyC', shiftKey: true }, checked: () => useComments.getState().show },
   { id: 'notes', group: 'view', label: 'Notes', hint: 'N', key: { key: 'n', code: 'KeyN' }, checked: () => useNotes.getState().all },
-  { id: 'laser', group: 'view', label: 'Laser', hint: 'L', key: { key: 'l', code: 'KeyL' }, checked: laser(false), when: () => SOURCE_REVEALED },
-  // with Option a Mac types a symbol (⌥L is "¬"): the shell names an Alt shortcut by the key pressed
-  { id: 'inspect', group: 'view', label: 'Inspect', hint: '⌥L', key: { key: '¬', code: 'KeyL', altKey: true }, checked: laser(true), when: () => SOURCE_REVEALED },
+  // the Target (spec 40: today's "laser", renamed - the item id `laser` is its plumbing name)
+  { id: 'laser', group: 'view', label: 'Target', hint: 'T', key: { key: 't', code: 'KeyT' }, checked: laser(false), when: () => SOURCE_REVEALED },
+  // with Option a Mac types a symbol (⌥T is "†"): the shell names an Alt shortcut by the key pressed
+  { id: 'inspect', group: 'view', label: 'Inspect', hint: '⌥T', key: { key: '†', code: 'KeyT', altKey: true }, checked: laser(true), when: () => SOURCE_REVEALED },
   // D cycles the themes: a plain item, no mark (A2.14 #19)
   { id: 'theme', group: 'view', label: 'Theme', hint: 'D', key: { key: 'd', code: 'KeyD' }, when: () => CONFIG.themes.length > 1 },
   { id: 'session', group: 'jam', label: 'Session', hint: 'J', key: { key: 'j', code: 'KeyJ' }, checked: () => !!useJamQueue.getState().session, when: jamOn },

@@ -804,8 +804,9 @@ export function App() {
           typeof data.settled === 'boolean' ? data.settled : undefined)
         recorder.measured(nodeKey, data, took)
       } else if (data.type === 'sh:laser-copy') {
-        // laser click = copy the element's full address for the agent: WHERE it lives on
-        // the canvas ([board ▸ scene]) + frame source file + css path (+ jsx source loc)
+        // a Target click (`sh:laser-copy`: the Target's plumbing name, kept for frames built before spec 40) = copy the
+        // element's full address for the agent: WHERE it lives on the canvas ([board ▸ scene]) + frame source file + css
+        // path (+ jsx source loc)
         const n = s.nodes.find((x) => x.key === nodeKey)
         const f = n && s.frameFor(n)
         // drop a stale post that outran a frame swap (the sender echoes its frame id)
@@ -864,7 +865,7 @@ export function App() {
     return () => window.removeEventListener('message', onMsg)
   }, [])
 
-  // keyboard: t tidy · d theme · ⌘\ panel · Escape exit · shift+0/1/2 zoom
+  // keyboard: u tidy · t Target · d theme · ⌘\ panel · Escape exit · shift+0/1/2 zoom
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // ⌘K (spec 35): search, from anywhere but play - also from a text field (as in every app); not mid-composition
@@ -881,7 +882,7 @@ export function App() {
       const s = useStore.getState()
       if (s.play) return                       // play mode owns the keyboard (Play.tsx)
       // Jam's keys first (spec 27): the first state that takes the key; the rest falls through
-      // with Option a Mac types a symbol (⌥L is "¬"): an Alt shortcut is named by the key pressed
+      // with Option a Mac types a symbol (⌥T is "†"): an Alt shortcut is named by the key pressed
       const key = e.altKey && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key
       if (!e.repeat && jamKey({ key, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey, ctrl: e.ctrlKey })) { e.preventDefault(); return }
       // how this input arrived, for each command below (#50); a relayed menu item (#51) is told apart by cmd() itself
@@ -919,11 +920,13 @@ export function App() {
       // H hides all chrome (shared binary Hide-UI); press again to reveal. Not persisted,
       // so a refresh always restores it (the safety net for a forgotten toggle).
       if (e.key === 'h') { cmd('hide-ui', how()); toggleHideUI(); return }
-      if (e.key === 't') tidyFrom(how())
-      // laser and comment mode are one-at-a-time: comment mode already highlights
-      // what you'd click, so stacking the full rainbow on top only adds noise
-      // L: the pointer laser (the element under the cursor); ⌥L: inspect (every element outlined)
-      if (key === 'l' && !e.shiftKey) {
+      // U: tidy layout ("tidy Up", spec 40 - T is the Target's now)
+      if (key === 'u' && !e.shiftKey && !e.altKey) tidyFrom(how())
+      // the Target (spec 40: today's "laser", renamed - `s.laser` and the `laser` command id are its plumbing names) and
+      // comment mode are one-at-a-time: comment mode already highlights what you'd click, so stacking the full rainbow on
+      // top only adds noise. T: the Target (the element under the cursor); ⌥T: inspect (every element outlined) - ⌥T is
+      // named by its key position (e.code KeyT), as every Alt letter is above. L is the laser's (spec 40 part B)
+      if (key === 't' && !e.shiftKey) {
         const h = cmd(e.altKey ? 'inspect' : 'laser', how(key))
         if (!SOURCE_REVEALED) h.noop('stripped')
         else {
@@ -937,8 +940,8 @@ export function App() {
       if (e.key === 'c' && !e.shiftKey) toggleCommentMode(how())
       if (e.key === 'C' && e.shiftKey) togglePins(how())
       // sticky notes (spec 18): any note visible -> hide all; none -> show all
-      // U: the next frame that needs you, else the next new one (spec 25)
-      if (e.key === 'u' && !e.shiftKey && !PUBLISHED) {
+      // G ("go"): the next frame that needs you, else the next new one (spec 25; was U until spec 40 gave U to tidy)
+      if (key === 'g' && !e.shiftKey && !e.altKey && !PUBLISHED) {
         const h = cmd('next-new', how())
         const live = s.nodes.filter((n) => !n.missing).sort((a, b) => a.y - b.y || a.x - b.x)
         const from = s.selection.length ? s.nodes.find((n) => n.key === s.selection[s.selection.length - 1])?.frame ?? null : null
@@ -949,10 +952,10 @@ export function App() {
         return
       }
       if (e.key === 'n' && !e.shiftKey) { cmd('notes', how()); const visible = document.querySelectorAll('.sh-notes:not(.off)').length > 0; useNotes.getState().toggleAll(visible); toast(visible ? 'notes hidden' : 'notes shown'); return }
-      // Shift+L = laser comment: the laser-sharp lighting on the element a comment tags
+      // Shift+T = comment outlines: the Target-sharp lighting on the element a comment tags
       // (pick hover, compose lock, open-thread highlight). Pins and cards stay - this
-      // only dims the lighting inside the artwork.
-      if (e.key === 'L' && e.shiftKey) toggleLaserComment(how())
+      // only dims the lighting inside the artwork. (Was ⇧L until spec 40.)
+      if (e.key === 'T' && e.shiftKey && !e.altKey) toggleLaserComment(how())
       // I = copy the selected frame as a 2x PNG · Shift+I = 4x (dev only; one frame at a time)
       if ((e.key === 'i' || e.key === 'I') && !PUBLISHED && !e.altKey && !e.repeat) { s.copyFrameImage(e.shiftKey ? 4 : 2, how()); return }
       if (e.key === 'P' && e.shiftKey) {
@@ -1235,9 +1238,9 @@ export function App() {
         {/* far-left section: actions - comment mode, laser, tidy */}
         <CommentButton />
         <LaserButton />
-        {/* Jam V2 (spec 27 Part 5): the session - between Laser and Tidy */}
+        {/* Jam V2 (spec 27 Part 5): the session - between the Target and Tidy */}
         {!PUBLISHED && CONFIG.jam && <JamButton />}
-        <Tip side="bottom" label={<><b>Tidy layout</b><span>T</span></>}>
+        <Tip side="bottom" label={<><b>Tidy layout</b><span>U</span></>}>
           <button className="sh-pill-btn" onClick={() => tidyFrom({ via: 'click', in: 'pill' })}><ColumnsIcon size={16} /></button>
         </Tip>
         <i className="sep" />

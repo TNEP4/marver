@@ -693,8 +693,8 @@ interface State {
   gesture: boolean                    // a frame drag/resize is in progress - canvas panning is disabled
   /** the node a person resized last (a new object each time) - a measurement never sets it */
   resized: { key: string } | null
-  laser: boolean                      // laser mode: a pointer - the element under the cursor lit, a click copies its path
-  laserInspect: boolean               // the laser as inspect (⌥L): every element outlined, as the laser was before 0.26.1
+  laser: boolean                      // the Target (spec 40; `laser` is its plumbing name): a pointer - the element under the cursor lit, a click copies its path
+  laserInspect: boolean               // the Target as inspect (⌥T): every element outlined, as the laser was before 0.26.1
   board: string                       // active board name; UNPLACED is the Not on a board view
   boardAuto: boolean                  // auto boards gain new frames on arrival; curated boards never do
   deviceView: string | null           // board-wide device preview (viewport name), null = free-form layout

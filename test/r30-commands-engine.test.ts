@@ -530,6 +530,7 @@ describe('provenance (#50, #51)', () => {
     expect(C.keysOf({ key: 'P', shiftKey: true })).toBe('Shift+p')
     expect(C.keysOf({ key: '\\', metaKey: true })).toBe('Meta+\\')
     expect(C.keysOf({ key: '¬', altKey: true }, 'l')).toBe('Alt+l')
+    expect(C.keysOf({ key: '†', altKey: true }, 't')).toBe('Alt+t')   // ⌥T, inspect (spec 40)
     expect(C.keysOf({ key: ')', shiftKey: true }, '0')).toBe('Shift+0')
     expect(C.keysOf({ key: 'Escape' })).toBe('Escape')
     expect(C.keysOf({ key: ' ' })).toBe('Space')

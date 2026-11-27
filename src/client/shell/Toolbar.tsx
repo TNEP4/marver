@@ -90,18 +90,18 @@ function TipRows({ rows }: { rows: [string, string][] }) {
   )
 }
 
-/** Laser toggle - store-level, identical on canvas and prototype. The per-surface code
+/** The Target toggle (spec 40: today's "laser", renamed where a person reads it - `LaserButton`, `s.laser` and
+ *  `sh:laser` are its plumbing names) - store-level, identical on canvas and prototype. The per-surface code
  *  broadcasts sh:laser to its frame(s); this only flips the flag (and drops comment mode,
  *  since the two are one-at-a-time). */
 export function LaserButton() {
   const laser = useStore((s) => s.laser)
   const laserInspect = useStore((s) => s.laserInspect)
-  const showAnchor = useComments((s) => s.showAnchor)
   // stripped build: the paths are not in the bundle, so the button that would
   // copy them has nothing honest to offer
   if (!SOURCE_REVEALED) return null
   return (
-    <Tip side="bottom" label={<TipRows rows={[['Laser', 'L'], ['Inspect', '⌥L'], [showAnchor ? 'Hide laser comment' : 'Show laser comment', '⇧L']]} />}>
+    <Tip side="bottom" label={<TipRows rows={[['Target', 'T'], ['Inspect', '⌥T'], ['Comment outlines', '⇧T']]} />}>
       <button className={`sh-pill-btn${laser ? ' on' : ''}`} data-laser={laser ? (laserInspect ? 'inspect' : 'pointer') : 'off'} onClick={(e) => {
         cmd(e.altKey ? 'inspect' : 'laser', { via: 'click', in: 'pill' })
         commentsStore().setMode(false)

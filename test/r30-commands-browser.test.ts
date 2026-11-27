@@ -167,13 +167,15 @@ describe('keys: the lifecycle each declares, and how it arrived', () => {
     const t = await open()
     await expectDone(t, 'pins', () => key(t, 'C', { mods: M.shift, code: 'KeyC' }), { keys: 'Shift+c' })
     await expectDone(t, 'pins', () => key(t, 'C', { mods: M.shift, code: 'KeyC' }))
-    await expectDone(t, 'laser-comment', () => key(t, 'L', { mods: M.shift, code: 'KeyL' }), { keys: 'Shift+l' })
-    await expectDone(t, 'laser-comment', () => key(t, 'L', { mods: M.shift, code: 'KeyL' }))
+    // ⇧T: comment outlines (spec 40; the command id stays `laser-comment`)
+    await expectDone(t, 'laser-comment', () => key(t, 'T', { mods: M.shift, code: 'KeyT' }), { keys: 'Shift+t' })
+    await expectDone(t, 'laser-comment', () => key(t, 'T', { mods: M.shift, code: 'KeyT' }))
     await expectDone(t, 'hide-ui', () => key(t, 'h'), { keys: 'h' })
     await expectDone(t, 'hide-ui', () => key(t, 'h'))
     await expectDone(t, 'notes', () => key(t, 'n'), { keys: 'n' })
-    await expectDone(t, 'tidy', async () => { await ev(t, `__mvStore.getState().moveNode('n-two', 700, 300), 1`); await key(t, 't') }, { keys: 't' })
-    await expectOnceNoop(t, 'tidy', 'nothing-moved', () => key(t, 't'))
+    // U: tidy (spec 40 - T is the Target's)
+    await expectDone(t, 'tidy', async () => { await ev(t, `__mvStore.getState().moveNode('n-two', 700, 300), 1`); await key(t, 'u') }, { keys: 'u' })
+    await expectOnceNoop(t, 'tidy', 'nothing-moved', () => key(t, 'u'))
     await expectDone(t, 'panel', () => key(t, '\\', { mods: M.meta, code: 'Backslash', text: false }), { keys: 'Meta+\\' })
     await expectDone(t, 'panel', () => key(t, '\\', { mods: M.meta, code: 'Backslash', text: false }))
     await expectDone(t, 'toolbar', () => key(t, '/', { mods: M.meta, code: 'Slash', text: false }), { keys: 'Meta+/' })
@@ -188,24 +190,29 @@ describe('keys: the lifecycle each declares, and how it arrived', () => {
     await expectDone(t, 'fit-selection', () => key(t, '@', { mods: M.shift, code: 'Digit2' }), { keys: 'Shift+2' })
     await expectDone(t, 'device', () => key(t, '1', { code: 'Digit1' }), { keys: '1' })
     await expectOnceNoop(t, 'device', 'unknown-device', () => key(t, '9', { code: 'Digit9' }))
-    // U: every frame seen (whatever the fixture's first scan left new), nothing to go to
+    // G (was U until spec 40): every frame seen (whatever the fixture's first scan left new), nothing to go to
     await browser.until(t.s, `(() => { const s = __mvStore.getState(), m = s.marks; if (!m) return false; s.markSeen(Object.keys(m.changed)); const n = __mvStore.getState().marks; return Object.keys(n.changed).every((id) => (n.seen[id] ?? 0) >= n.changed[id]) })()`, 5_000)
-    await expectOnceNoop(t, 'next-new', 'nothing-new', () => key(t, 'u'))
+    await expectOnceNoop(t, 'next-new', 'nothing-new', () => key(t, 'g'))
     // and a frame new again: a start, and its end when the camera lands on that frame
     await ev(t, `(() => { const s = __mvStore.getState(), m = s.marks; __mvStore.setState({ marks: { ...m, changed: { ...m.changed, 'demo/three': (m.seen['demo/three'] ?? 0) + 1 } } }); return 1 })()`)
-    await expectDone(t, 'next-new', () => key(t, 'u'), { keys: 'u' })
+    await expectDone(t, 'next-new', () => key(t, 'g'), { keys: 'g' })
     expect(await ev(t, `__mvStore.getState().selection`)).toEqual(['n-three'])
     await expectDone(t, 'theme', () => key(t, 'd'), { keys: 'd' })
   }, 180_000)
 
-  it('L and ⌥L, and Esc out of the laser: `escape`\'s step names the exit it made', async (ctx) => {
+  it('T and ⌥T (the Target, spec 40 - its command ids stay `laser`/`inspect`), and Esc out of it: `escape`\'s step names the exit it made', async (ctx) => {
     if (!browser) return ctx.skip()
     const t = await open()
-    await expectDone(t, 'laser', () => key(t, 'l'), { keys: 'l' })
+    await expectDone(t, 'laser', () => key(t, 't'), { keys: 't' })
     const rs = await expectDone(t, 'escape', () => key(t, 'Escape'))
     expect(rs[1].steps.map((s: { name: string }) => s.name)).toEqual(['laser-off'])
-    await expectDone(t, 'inspect', () => key(t, '¬', { mods: M.alt, code: 'KeyL', text: false }), { keys: 'Alt+l' })
+    // ⌥T as a Mac types it: †, the physical key T
+    await expectDone(t, 'inspect', () => key(t, '†', { mods: M.alt, code: 'KeyT', text: false }), { keys: 'Alt+t' })
     await key(t, 'Escape')
+    // plain L is no Target any more (the laser's key, spec 40 part B): nothing turns on
+    await key(t, 'l')
+    await new Promise((r) => setTimeout(r, 300))
+    expect(await ev(t, `__mvStore.getState().laser`)).toBe(false)
   }, 90_000)
 
   it('⇧P: nothing selected is one noop; with the clipboard denied it fails clipboard-blocked; granted it is done', async (ctx) => {
@@ -252,7 +259,7 @@ describe('keys: the lifecycle each declares, and how it arrived', () => {
     await expectDone(t, 'hide-ui', () => key(t, 'h'))
     await expectDone(t, 'hide-ui', () => key(t, 'h'))
     await expectDone(t, 'toolbar', () => key(t, '/', { mods: M.meta, code: 'Slash', text: false }))
-    await expectDone(t, 'laser', () => key(t, 'l'))
+    await expectDone(t, 'laser', () => key(t, 't'))
     const rs = await expectDone(t, 'escape', () => key(t, 'Escape'))
     expect(rs[1].steps.map((s: { name: string }) => s.name)).toEqual(['laser-off'])
     expect(await ev(t, `!!__mvStore.getState().play`), 'the first Esc cancels, it does not exit').toBe(true)

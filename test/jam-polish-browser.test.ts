@@ -9,7 +9,7 @@ import { Browser } from './browser.ts'
 /**
  * Jam, from the owner's first real session (0.26.1, spec 27b): the review shows before and after at once, laid out by
  * the frame's shape and as wide as that needs; the lane's tiles keep their blur when the lane is full; two or more done
- * tiles fold into one; the laser points (one element lit), inspect (⌥L) outlines everything. A REAL dev server with
+ * tiles fold into one; the Target (T, the laser before spec 40) points (one element lit), inspect (⌥T) outlines everything. A REAL dev server with
  * jam on, a fake `claude`, a REAL browser. Skips without Chrome.
  */
 
@@ -96,8 +96,8 @@ const keyEvent = async (base: Record<string, unknown>) => {
 }
 const enter = () => keyEvent({ key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
 const escape = () => keyEvent({ key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
-/** ⌥L as a Mac sends it: the key is "¬", the physical key L */
-const optL = () => keyEvent({ key: '¬', code: 'KeyL', modifiers: 1, windowsVirtualKeyCode: 76, text: '¬' })
+/** ⌥T (inspect, spec 40 - was ⌥L) as a Mac sends it: the key is "†", the physical key T */
+const optT = () => keyEvent({ key: '†', code: 'KeyT', modifiers: 1, windowsVirtualKeyCode: 84, text: '†' })
 const cards = () => ev(`window.__mvJamQueue.getState().cards ?? []`)
 const mouse = async (x: number, y: number, click = false) => {
   await browser!.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, s)
@@ -308,9 +308,9 @@ describe('the laser points; inspect is its own mode (0.26.1)', () => {
   }
   const outline = (frameId: string, sel: string) => inFrame(frameId, `(d) => getComputedStyle(d.querySelector(${JSON.stringify(sel)})).outlineStyle`)
 
-  skippable('L: only the element under the cursor is lit; ⌥L: every element outlined; L from inspect goes back to the pointer; Esc turns it off', async () => {
+  skippable('T (the Target, spec 40): only the element under the cursor is lit; ⌥T: every element outlined; T from inspect goes back to the pointer; Esc turns it off', async () => {
     await phoneInView()
-    await key('l')
+    await key('t')
     await until(`window.__mvStore.getState().laser && !window.__mvStore.getState().laserInspect`, 3000)
     await sleep(200)
     await hoverIn('spec/phone', '#h')
@@ -322,13 +322,13 @@ describe('the laser points; inspect is its own mode (0.26.1)', () => {
     const at = await hoverIn('spec/phone', '#h')
     await mouse(at.x, at.y, true)
     await until(`window.__copies.length === 1 && window.__copies[0] === '#h'`, 5000)
-    await optL()
+    await optT()
     await sleep(300)
     await until(`window.__mvStore.getState().laser && window.__mvStore.getState().laserInspect`, 3000)
     await sleep(200)
     expect(await outline('spec/phone', '#p')).toBe('solid')         // inspect: everything outlined
     await pic('laser-inspect')
-    await key('l')
+    await key('t')
     await sleep(200)
     await until(`window.__mvStore.getState().laser && !window.__mvStore.getState().laserInspect`, 3000)
     await sleep(200)
@@ -337,11 +337,11 @@ describe('the laser points; inspect is its own mode (0.26.1)', () => {
     await until(`!window.__mvStore.getState().laser`, 3000)
   })
 
-  skippable('in a capture: the pointer laser\'s click is the capture\'s pick, and Esc turns the laser off before it ever drops the capture', async () => {
+  skippable('in a capture: the Target\'s click is the capture\'s pick, and Esc turns the Target off before it ever drops the capture', async () => {
     await phoneInView()
     await key('s'); await until(`!!window.__mvJamCapture.getState().current`)
     const id = await ev(`window.__mvJamCapture.getState().current`)
-    await key('l')
+    await key('t')
     await until(`window.__mvStore.getState().laser && !window.__mvStore.getState().laserInspect`, 3000)
     await sleep(200)
     const at = await hoverIn('spec/phone', '#b')
@@ -362,12 +362,12 @@ describe('the laser points; inspect is its own mode (0.26.1)', () => {
     await ev(`(() => { const st = window.__mvStore.getState(); const k = st.nodes.find((n) => n.frame === 'spec/phone').key; document.querySelector('.sh-node[data-node="' + k + '"] iframe').contentWindow.postMessage({ type: 'sh:laser', on: false }, location.origin); return 1 })()`)
   })
 
-  skippable('Esc turns a laser off first - an open review stays open until the next Esc', async () => {
+  skippable('Esc turns the Target off first - an open review stays open until the next Esc', async () => {
     await phoneInView()
     const anyCard = await ev(`(window.__mvJamQueue.getState().cards ?? []).find((c) => c.state === 'done' || c.state === 'review')?.id`)
     await ev(`window.__mvJamUi.getState().open({ kind: 'review', id: ${JSON.stringify(anyCard)} }), 1`)
     await until(`!!window.__mvJamUi.getState().panel`, 3000)
-    await key('l')
+    await key('t')
     await until(`window.__mvStore.getState().laser`, 3000)
     await escape()
     await until(`!window.__mvStore.getState().laser`, 3000)
@@ -376,23 +376,33 @@ describe('the laser points; inspect is its own mode (0.26.1)', () => {
     await until(`!window.__mvJamUi.getState().panel`, 3000)
   })
 
-  skippable('in play: ⌥L is inspect and L the pointer - from the shell and from inside the stage', async () => {
+  skippable('in play: ⌥T is inspect and T the Target - from the shell and from inside the stage; ⇧T (comment outlines) reaches the shell from the stage', async () => {
     await phoneInView()
     await ev(`window.__mvStore.getState().setPlay({ at: 'spec/phone', device: 'mobile', theme: 'light' }), 1`)
     await until(`window.__mvStore.getState().stageShown?.at === 'spec/phone'`, 20_000)
-    await optL()
+    await optT()
     await until(`window.__mvStore.getState().laser && window.__mvStore.getState().laserInspect`, 3000)
-    await key('l')
+    await key('t')
     await until(`window.__mvStore.getState().laser && !window.__mvStore.getState().laserInspect`, 3000)
-    await key('l')
+    await key('t')
     await until(`!window.__mvStore.getState().laser`, 3000)
-    // the stage has the focus: its ⌥L reaches the shell as inspect
+    // the stage has the focus: its ⌥T reaches the shell as inspect, its T as the Target
     await ev(`(document.querySelector('iframe[title="play"]').contentWindow.focus(), 1)`)
     await sleep(100)
-    await optL()
+    await optT()
     await until(`window.__mvStore.getState().laser && window.__mvStore.getState().laserInspect`, 3000)
     await escape()
     await until(`!window.__mvStore.getState().laser`, 3000)
+    await key('t')
+    await until(`window.__mvStore.getState().laser && !window.__mvStore.getState().laserInspect`, 3000)
+    await key('t')
+    await until(`!window.__mvStore.getState().laser`, 3000)
+    // ⇧T from inside the stage: comment outlines (⇧L was dead there - the stage never forwarded it)
+    const anchor = await ev(`window.__mvComments.getState().showAnchor`)
+    await key('T', { shift: true })
+    await until(`window.__mvComments.getState().showAnchor === ${!anchor}`, 3000)
+    await key('T', { shift: true })
+    await until(`window.__mvComments.getState().showAnchor === ${anchor}`, 3000)
     await ev(`window.__mvStore.getState().setPlay(null), 1`)
     await until(`!document.querySelector('iframe[title="play"]')`, 5000)
   })

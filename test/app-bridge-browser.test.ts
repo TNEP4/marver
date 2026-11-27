@@ -166,8 +166,8 @@ const busyRight = (b: { busy: boolean; unsaved: boolean; why: string[] }) =>
 
 const MENU = [
   ['fit-all', 'view', 'Fit All', '⇧1'], ['fit-selection', 'view', 'Fit Selection', '⇧2'], ['actual-size', 'view', 'Actual Size', '⇧0'],
-  ['play', 'view', 'Play', 'P'], ['hide-ui', 'view', 'Hide UI', 'H'], ['tidy', 'view', 'Tidy', 'T'], ['comments', 'view', 'Comments', 'C'],
-  ['pins', 'view', 'Pins', '⇧C'], ['notes', 'view', 'Notes', 'N'], ['laser', 'view', 'Laser', 'L'], ['inspect', 'view', 'Inspect', '⌥L'],
+  ['play', 'view', 'Play', 'P'], ['hide-ui', 'view', 'Hide UI', 'H'], ['tidy', 'view', 'Tidy', 'U'], ['comments', 'view', 'Comments', 'C'],
+  ['pins', 'view', 'Pins', '⇧C'], ['notes', 'view', 'Notes', 'N'], ['laser', 'view', 'Target', 'T'], ['inspect', 'view', 'Inspect', '⌥T'],
   ['theme', 'view', 'Theme', 'D'], ['session', 'jam', 'Session', 'J'], ['capture', 'jam', 'Capture', 'S'], ['lane', 'jam', 'The Lane', 'Q'],
   ['next-review', 'jam', 'Next to Review', 'V'],
 ] as const
@@ -337,7 +337,11 @@ describe('with the app\'s bridge (A2.9)', () => {
     await until(s, `__mvComments.getState().commentMode && ${checked('comments')} === true`)
     await ev(s, `__fake.click('comments')`)
     await until(s, `!__mvComments.getState().commentMode && ${checked('comments')} === false`)
-    // ⌥L: inspect, the laser's other mode
+    // Tidy replays U (spec 40): never the Target, whose key T was Tidy's
+    await ev(s, `__fake.click('tidy')`)
+    await wait(300)
+    expect(await ev(s, `__mvStore.getState().laser`)).toBe(false)
+    // ⌥T: inspect, the Target's other mode (the item replays †/KeyT, as a Mac types it)
     await ev(s, `__fake.click('inspect')`)
     await until(s, `__mvStore.getState().laser && __mvStore.getState().laserInspect && ${checked('inspect')} === true && ${checked('laser')} === false`)
     await ev(s, `__fake.click('laser')`)

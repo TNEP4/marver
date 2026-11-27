@@ -284,10 +284,10 @@ describe('R4: modes', () => {
     expect(e).toMatchObject({ frames: 3, outcome: 'timeout' })
   }, 90_000)
 
-  it('L and ⌥L: one out, the other in, each shown by the cohort; `by` names the command', async () => {
+  it('T and ⌥T (the Target, spec 40): one out, the other in, each shown by the cohort; `by` names the command', async () => {
     if (!browser) return
     const { s, page } = await open('three')
-    await key(s, 'l', 'KeyL')
+    await key(s, 't', 'KeyT')
     const laser = await until(() => modeRec(page, 'laser', 'enter')[0], 15_000, 'laser')
     expect(laser).toMatchObject({ frames: 3, outcome: 'done' })
     const id = await browser.eval(s, `${shellModule('commands')}.then((m) => { const h = m.cmd('inspect', { via: 'key', in: 'shell' }); window.__mvStore.getState().toggleLaser(true); return h.id })`)

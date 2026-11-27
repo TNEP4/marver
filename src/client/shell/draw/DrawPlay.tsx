@@ -119,7 +119,7 @@ export function DrawPlay() {
         else if (d.key === 'hide') { cmd('hide-ui', { via: 'key', in: 'stage' }); setHidden(true) }
         else if (d.key === 'comments') toggleCommentMode({ via: 'key', in: 'stage', keys: 'c' })
         else if (d.key === 'pins') togglePins({ via: 'key', in: 'stage', keys: '⇧c' })
-        else if (d.key === 'laser-comment') toggleLaserComment({ via: 'key', in: 'stage', keys: '⇧l' })
+        else if (d.key === 'laser-comment') toggleLaserComment({ via: 'key', in: 'stage', keys: '⇧t' })
         else if (d.key === 'theme') switchTheme('key')
         else if (d.key === 'panel') setPanelOpen((o) => !o)
         else if (d.key === 'toolbar') setBarOpen((o) => !o)
@@ -315,7 +315,7 @@ const DrawPlayComments = memo(function DrawPlayComments({ iframe, frameId, ready
     return () => { clearInterval(iv); removeEventListener('message', onMsg); if (!list.length) ask() }
   }, [frameId, threads.map((t) => `${t.id}:${JSON.stringify(t.anchor)}`).join(','), JSON.stringify(draftHere), iframe, ready, hiddenUI])
 
-  // the open thread's or the draft's element lit (⇧L), and a thread opened on purpose brought into view once
+  // the open thread's or the draft's element lit (⇧T, comment outlines), and a thread opened on purpose brought into view once
   useEffect(() => {
     const win = iframe.current?.contentWindow
     if (!win) return

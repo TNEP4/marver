@@ -92,9 +92,9 @@ async function underPreload(perfInfo: string, title: string) {
   const flush = () => browser!.eval(s, 'window.__mvRecorder.send(), 1').catch(() => 0)
   await key('d')
   await until(() => { void flush(); return read('page.jsonl').some((r) => r.page === page && r.kind === 'theme') }, 20_000, 'the theme record')
-  await key('l')
+  await key('t')   // the Target (spec 40; its recorder mode is still `laser`)
   await until(() => { void flush(); return read('page.jsonl').some((r) => r.page === page && r.kind === 'mode' && r.mode === 'laser' && r.phase === 'enter') }, 20_000, 'the laser\'s enter')
-  await key('l')
+  await key('t')
   edit('one', title)
   await browser!.until(s, `document.querySelector('[data-node="n-one"] iframe').contentDocument.querySelector('h1')?.textContent === ${JSON.stringify(title)}`, 30_000)
   return { s, page, flush, perf: () => browser!.eval(s, 'window.__fake.log.perf') as Promise<{ kind: string; why?: string }[]> }

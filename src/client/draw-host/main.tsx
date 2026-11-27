@@ -245,10 +245,11 @@ function Host({ data, DrawEngine }: { data: Loaded; DrawEngine: typeof import('.
         post({ type: 'sh:draw-key', key: e.key === 'ArrowUp' ? 'menu-up' : e.key === 'ArrowDown' ? 'menu-down' : e.key === 'Enter' ? 'menu-enter' : 'menu-close' })
         return
       }
-      // C, ⇧C, ⇧L are the shell's inside a drawing (spec 39 B4, amends spec 38 decisions 19-20): comment mode, pins,
-      // laser comment - Excalidraw uses C only with Alt
+      // C, ⇧C, ⇧T are the shell's inside a drawing (spec 39 B4, amends spec 38 decisions 19-20; ⇧T was ⇧L until spec
+      // 40): comment mode, pins, comment outlines - Excalidraw uses C only with Alt, and its T (text) matches the exact
+      // case, so ⇧T is free. The message keeps its plumbing name, 'laser-comment'
       if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && e.code === 'KeyC') { e.preventDefault(); e.stopPropagation(); post({ type: 'sh:draw-key', key: e.shiftKey ? 'pins' : 'comments' }); return }
-      if (!typing && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && e.code === 'KeyL') { e.preventDefault(); e.stopPropagation(); post({ type: 'sh:draw-key', key: 'laser-comment' }); return }
+      if (!typing && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && e.code === 'KeyT') { e.preventDefault(); e.stopPropagation(); post({ type: 'sh:draw-key', key: 'laser-comment' }); return }
       if ((e.metaKey || e.ctrlKey) && (e.key === '\\' || e.key === '/') && !typing) { e.preventDefault(); e.stopPropagation(); post({ type: 'sh:draw-key', key: e.key === '/' ? 'toolbar' : 'panel' }); return }
       // ⌥⇧D - the theme (Excalidraw's own key for it): D alone stays the diamond inside a drawing (Nic, 26 Nov)
       if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyD' && !typing) { e.preventDefault(); e.stopPropagation(); post({ type: 'sh:draw-key', key: 'theme' }); return }

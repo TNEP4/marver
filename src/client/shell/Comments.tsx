@@ -359,7 +359,7 @@ export function CommentLayer({ node, frameId, iframe }: { node: Node; frameId: s
     const win = iframe.current?.contentWindow
     if (!win || node.status !== 'ready') return
     // ONLY light an element while its thread is the active one (or a draft is composing on
-    // it) AND pins are shown AND element focus is on (⇧L) - closing the thread, hiding
+    // it) AND pins are shown AND element focus is on (⇧T) - closing the thread, hiding
     // comments (⇧C), or dimming focus clears it, so a stray outline never lingers.
     const draftHere = draft?.nodeKey === node.key ? (draft.anchor as any) : null
     const activeHere = active ? open.find((t) => t.id === active && (t.anchor as any)?.el) : undefined

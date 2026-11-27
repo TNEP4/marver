@@ -49,7 +49,7 @@ interface CommentsState {
   connected: boolean                  // dev only: a connect account provides name/email (read-only here)
   commentMode: boolean                // C - picking + composing
   show: boolean                       // Shift+C - pins visible at all
-  showAnchor: boolean                 // Shift+L - light the tagged ELEMENT while its thread is open
+  showAnchor: boolean                 // Shift+T (comment outlines) - light the tagged ELEMENT while its thread is open
   active: string | null               // open thread id
   /** threadId -> when I last opened it; feeds the mention-alert pulse. This
    *  browser only (localStorage) - a per-person server mark is v1.2 territory. */

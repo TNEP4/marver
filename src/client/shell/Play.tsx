@@ -25,6 +25,7 @@ import { boardOrder, presentDevice } from '../../shared/export-plan.ts'
 import { exportPdf } from './pdf-export.tsx'
 import { NO_COMMENTS_HERE, useComments } from './comments-store.ts'
 import { UNPLACED } from './hash.ts'
+import { toggleLaserComment } from './comment-keys.ts'
 import { isNoteAnchor } from './notes.ts'
 import { ROUTE, slideSize } from '../const.ts'
 import { stranded, withWs } from './api.ts'
@@ -260,7 +261,7 @@ function PlayComments({ iframe, frameId, vp, dw, dh, ready }: {
     const win = iframe.current?.contentWindow
     if (!win) return
     // only while the thread is active (or composing) AND pins are shown AND element focus is
-    // on (⇧L) - closing, ⇧C, or dimming focus clears it
+    // on (⇧T) - closing, ⇧C, or dimming focus clears it
     const at = !show || !showAnchor ? null : (draft?.frame === frameId && !isNoteAnchor(draft.anchor) ? draft.anchor
       : (active ? (threads.find((t) => t.id === active && (t.anchor as any)?.el)?.anchor ?? null) : null))
     win.postMessage({ type: 'sh:highlight-anchor', frame: frameId, anchor: at ?? null }, location.origin)
@@ -554,8 +555,8 @@ function PlayInner() {
         if (c.active) { cmd('thread-close', { via: 'click', in: 'stage' }); c.setActive(null) }
         letGoOfTile({ via: 'click', in: 'stage' })   // a click in the prototype closes the review open over it, as on the canvas
       } else if (data.type === 'sh:laser-copy') {
-        // laser click in the prototype: copy the element's address ([board ▸ scene] +
-        // frame file + css path) and confirm in the frame's own hover label, like the canvas
+        // a Target click in the prototype (`sh:laser-copy`, its plumbing name): copy the element's address ([board ▸
+        // scene] + frame file + css path) and confirm in the frame's own hover label and a toast, like the canvas
         const at = s.play?.at
         const f = at ? s.manifest?.frames.find((x) => x.id === at) : undefined
         // drop a stale post that outran a stage swap (the sender echoes its frame id)
@@ -598,15 +599,15 @@ function PlayInner() {
     if (key === ']') { switchVariant(1, how); return }
     if (key === 'r') { restart(how); return }
     if (key === 'h') { cmd('hide-ui', how); toggleHideUI(); return }
-    // L: the pointer laser; ⌥L: inspect
-    if (key === 'l') {
+    // T: the Target (spec 40: today's "laser" renamed - `laser` is its plumbing name); ⌥T: inspect. L is the laser's
+    if (key === 't') {
       const h = cmd(alt ? 'inspect' : 'laser', how)
       if (!SOURCE_REVEALED) h.noop('stripped')
       else { commentsStore().setMode(false); useStore.getState().toggleLaser(alt); return }
     }
     if (key === 'c') { const c = commentsStore(); const h = cmd('comments', how); if (!c.commentMode && useStore.getState().board === UNPLACED) { h.noop('unplaced'); return useStore.getState().toast(NO_COMMENTS_HERE) } if (!c.commentMode && stoppedFor('Comments need the canvas running')) { h.noop('stopped'); return } if (!c.commentMode) useStore.getState().setLaser(false); c.setMode(!c.commentMode); return }
     if (key === 'C') { const c = commentsStore(); cmd('pins', how); c.setShow(!c.show); return }   // ⇧C hides/shows pins
-    if (key === 'L') { const c = commentsStore(); cmd('laser-comment', how); c.setShowAnchor(!c.showAnchor); return }   // ⇧L element focus
+    if (key === 'T' && !alt) { toggleLaserComment(how); return }   // ⇧T comment outlines (was ⇧L), the shell's one implementation
 
     if (/^Digit[1-9]$/.test(code)) {
       const names = Object.keys(CONFIG.viewports)
@@ -629,7 +630,7 @@ function PlayInner() {
     const onKey = (e: KeyboardEvent) => {
       if (!keyAllowed(e)) return   // the one key guard (frame-host/keys.js): never from a field, an editable, an IME composition
       // Jam's keys first - a review open takes the arrows before they step screens
-      // with Option a Mac types a symbol (⌥L is "¬"): an Alt shortcut is named by the key pressed
+      // with Option a Mac types a symbol (⌥T is "†"): an Alt shortcut is named by the key pressed
       const key = e.altKey && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key
       if (!e.repeat && jamKey({ key, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey, ctrl: e.ctrlKey })) { e.preventDefault(); return }
       if ((e.metaKey || e.ctrlKey) && e.key === '/') { e.preventDefault(); cmd('toolbar', { via: 'key', in: 'shell', keys: keysOf(e) }); toggleCollapse(); return }

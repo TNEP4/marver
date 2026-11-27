@@ -23,7 +23,7 @@ export const composing = (e) => !!e.isComposing || e.keyCode === 229
 export const keyAllowed = (e) => !composing(e) && !inField(e.target)
 
 /** A key's name: a single character lowercased, else its name - and with Alt, a letter named by the key pressed
- *  (Option on a Mac types a symbol: ⌥L is "¬"). */
+ *  (Option on a Mac types a symbol: ⌥T is "†"). */
 export const keyName = (e) => (e.altKey && /^Key[A-Z]$/.test(e.code ?? '') ? e.code.slice(3).toLowerCase() : e.key && e.key.length === 1 ? e.key.toLowerCase() : e.key)
 
 /** The descriptor `sh:keys` speaks. */
