@@ -931,7 +931,7 @@ describe('boards place|pin --at x,y (spec 40 10.16): a frame at a canvas point -
     const { tidy, parseLayout } = await import('../src/client/shell/tidy.ts')
     const b = read('deck')
     const laid = b.nodes.filter((n: any) => !n.placed).map((n: any) => ({ key: n.key, frame: n.frame, scene: 'deck', w: n.w, h: n.h }))
-    const moved = tidy(laid, parseLayout(b.layout, () => {}))
+    const moved = tidy(laid, parseLayout(b.layout, () => {}) ?? undefined)
     expect(moved.map((p) => p.key)).not.toContain('02-slide')
     expect(at('deck', 'deck/02-slide')).toMatchObject({ x: 2800, y: 120, placed: true })
     // --after takes it back into the row (and the layout): no longer held at the point
