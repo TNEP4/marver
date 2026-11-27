@@ -858,7 +858,8 @@ function shoot(id: string, frame: string, why: PictureWhy, key?: string, stroke?
     trySeal(id)
     answer(pid)
   }
-  const render = (withStroke = stroke) => {
+  // `null`: a plain render with no overlay - say so explicitly (an `undefined` argument would take the default, the stroke)
+  const render = (withStroke: StrokeShot | null = stroke ?? null) => {
     const ctl = new AbortController()
     const timer = setTimeout(() => ctl.abort(), PICTURE_MS)
     // settled exactly once - a picture, or a missing one - whatever fails: the request, its body, the abort
@@ -890,7 +891,9 @@ function shoot(id: string, frame: string, why: PictureWhy, key?: string, stroke?
         clearTimeout(timer)
         if (!capOf(id)) return answer(null)
         if (pid) done(pid, false, 'drawing-export')
-        else if (why === 'end') render(undefined)
+        // its drawing could not draw it: the plain render of the frame - never the stroke's overlay, whose runs are the
+        // drawing's scene units, drawn over a render in document px (code review r2 #8)
+        else if (why === 'end') render(null)
         else done(null, ctl.signal.aborted)
       })
     return result
