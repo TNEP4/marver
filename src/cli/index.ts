@@ -307,7 +307,7 @@ cli
         const where = `${p.rel} ${p.anchor}`
         if (p.already) console.log(`  already there: ${p.frame} is ${where} on ${name}`)
         else if (!p.laidOut) console.log(`  + ${p.frame} on ${name}, ${where} in its list - the canvas lays the board out when it opens it`)
-        else console.log(`  ${p.added ? '+' : '~'} ${p.frame} on ${name}, ${where}${p.shifted ? ` (${p.shifted} moved right to make room)` : ''}`)
+        else console.log(`  ${p.added ? '+' : '~'} ${p.frame} on ${name}, ${where}${p.shifted ? ` (${p.shifted} moved right to make room)` : ''}${p.held ? ` - held there with ${p.anchor}, which --at put by hand: the layout keeps both` : ''}`)
       } else if (action === 'new') {
         if (!name) throw new Error('name the board: `boards new <name>`')
         const made = boardsNew(resolve(opts.root), name, opts)
