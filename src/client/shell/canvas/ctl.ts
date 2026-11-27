@@ -32,12 +32,6 @@ let bootCancelledFlag = false
 export function cancelBoot(): void { bootCancelledFlag = true }
 export const bootCancelled = (): boolean => bootCancelledFlag
 
-/** How many camera moves the canvas has aimed (a fit, a zoom, a pan by): a move scheduled for later (play's exit fit)
- *  goes only if none was aimed since it was scheduled - never over a newer one (code review r3 #5). */
-let aims = 0
-export function markAimed(): void { aims++ }
-export const cameraAims = (): number => aims
-
 export const canvasCtl = {
   fitNode(_key: string) {},
   fitNodes(_keys: string[]) {},

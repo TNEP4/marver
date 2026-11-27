@@ -65,7 +65,7 @@ let keepTimer: ReturnType<typeof setTimeout> | undefined
 let keepPending: (() => void) | undefined
 /** Where the camera's flight lands (a fit, a zoom), for canvasCtl.landing: read only while rzpp animates. */
 let flight: Camera | null = null
-/** Each flight's number: a flight's frames move the camera only while it is still the newest (code review r3 #5) */
+/** Each flight's number: a background tab's landing re-applies itself only while it is still the newest */
 let flyGen = 0
 function keepCamera(x: number, y: number, scale: number) {
   if (!WS) return
@@ -196,7 +196,7 @@ export function animateLayout(ms = 360) {
 // the control channel lives in ctl.ts so play/focus can import it without
 // dragging the canvas into a locked-shell bundle; Canvas assigns the real
 // implementations below when it mounts
-import { bootCancelled, canvasCtl, markAimed, markBootLanded, type CanvasWheelInput } from './ctl.ts'
+import { bootCancelled, canvasCtl, markBootLanded, type CanvasWheelInput } from './ctl.ts'
 import { cmd, type CmdHandle } from '../commands.ts'
 export { canvasCtl, type CanvasWheelInput }
 import { anchorNode, anchoredCamera, type Held } from './anchor.ts'
@@ -253,29 +253,13 @@ export function Canvas() {
     const hidden = document.visibilityState === 'hidden'
     const ms = hidden ? 0 : msAsked
     const gen = ++flyGen
-    markAimed()
     flight = ms ? { x, y, scale } : null
-    const inst = ref.current
-    if (inst) {
-      // the flight is flown here, not by rzpp's animate (code review r3 #5): rzpp cannot cancel the animation frame it
-      // queued, so an older flight's frame that ran out of time while a newer one began landed the OLDER end and cleared
-      // the newer one (asked for x 1000, the camera stayed at x 100). Each frame of this one checks it is still the
-      // flight: a newer one (its number), or a pan or pinch the person began (rzpp clears `animation`), ends it there
-      const from = inst.instance.transformState
-      const fx = from.positionX, fy = from.positionY, fs = from.scale
-      const t0 = performance.now()
-      const tick = () => {
-        const i = ref.current
-        if (!i || gen !== flyGen || i.instance.animation !== tick) return
-        const p = Math.min(1, (performance.now() - t0) / ms)
-        const k = -Math.cos(p * Math.PI) / 2 + 0.5   // rzpp's easeOut
-        i.setTransform(fx + (x - fx) * k, fy + (y - fy) * k, fs + (scale - fs) * k, 0)
-        if (p >= 1) { i.instance.animation = null; return }
-        requestAnimationFrame(tick)
-      }
-      if (!ms) { inst.instance.animation = null; inst.setTransform(x, y, scale, 0) }
-      else { inst.instance.animation = tick; requestAnimationFrame(tick) }
-    }
+    // an older flight still in the air no longer counts: the camera is landed now
+    if (hidden && ref.current) ref.current.instance.animation = null
+    ref.current?.setTransform(x, y, scale, ms, 'easeOut')
+    // ...but its frame queued before the tab went to the background still lands its own end when frames resume (the
+    // library cannot cancel it): this landing goes again right after it, unless a newer flight came since
+    if (hidden) requestAnimationFrame(() => { if (gen === flyGen) ref.current?.setTransform(x, y, scale, 0) })
     aimed()
   }
   const scaleTimer = useRef(0)

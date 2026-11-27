@@ -30,7 +30,7 @@ import { isNoteAnchor } from './notes.ts'
 import { ROUTE, slideSize } from '../const.ts'
 import { stranded, withWs } from './api.ts'
 import { poweredByUrl } from '../../shared/utm.ts'
-import { cameraAims, canvasCtl } from './canvas/ctl.ts'
+import { canvasCtl } from './canvas/ctl.ts'
 import { recorder } from './recorder.ts'
 import { perfSeams } from './recorder-seams.ts'
 import { cmd, endAfterFrames, endOnStage, keysOf, type CmdHandle, type CmdOpts, type CmdName } from './commands.ts'
@@ -60,9 +60,6 @@ function playList(): string[] {
  *  (y, then x) over slide frames - frozen at entry, so what you see arranged
  *  is what plays, and a mid-show board edit never yanks the presenter. */
 let frozenDeck: string[] | null = null
-/** Leaving play's fit onto the frame you ended on, waiting its 30 ms: one at a time, and only while nothing newer took the
- *  camera (code review r3 #5) - play entered again, or another fit or zoom aimed since, makes it obsolete. */
-let exitFit: ReturnType<typeof setTimeout> | undefined
 function currentDeck(): string[] {
   if (frozenDeck) return frozenDeck
   const s = useStore.getState()
@@ -398,12 +395,7 @@ function PlayInner() {
     if (!leave()) return
     // land back on the canvas at the frame you ended on
     const n = useStore.getState().nodes.find((x) => x.frame === at && !x.missing)
-    clearTimeout(exitFit)
-    if (n) {
-      useStore.getState().select(n.key)
-      const since = cameraAims()
-      exitFit = setTimeout(() => { exitFit = undefined; if (!useStore.getState().play && cameraAims() === since) canvasCtl.fitNode(n.key) }, 30)
-    }
+    if (n) { useStore.getState().select(n.key); setTimeout(() => canvasCtl.fitNode(n.key), 30) }
     else if (at) void revealFrame(at)          // a deep link's frame need not be on the board that booted
   }
 
