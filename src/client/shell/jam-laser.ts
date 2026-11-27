@@ -96,9 +96,9 @@ export function laserStepOf(w: LaserWork, n: number, clean: (b: unknown) => Bund
   const s = w.stroke
   const frames: LaserFrame[] = w.frames.map((f) => {
     const r = w.noPath ? {} : runsOf(f, w.thin)
-    const flat = [...(r.runs ?? []), ...(r.scene ?? [])].flat()
-    // the box stays when the path is dropped: it is in the same space the runs were
-    const box = boxOf(flat.length ? flat : runsOf(f).runs?.flat() ?? runsOf(f).scene?.flat() ?? [])
+    // the box is the whole path's, in the space of its runs - thinned or dropped, it stays as it was
+    const whole = runsOf(f)
+    const box = boxOf([...(whole.runs ?? []), ...(whole.scene ?? [])].flat())
     return { frame: f.frame, ...r, ...(box ? { box } : {}) }
   })
   // what it went over, ranked across its frames: enclosed, under, pointed-at, then crossed (the longest first)
