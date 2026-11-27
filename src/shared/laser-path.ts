@@ -222,3 +222,7 @@ export function saidBetween(words: readonly { w: string; at: number }[], from: n
   const out = words.filter((w) => w.at >= from && w.at <= to).sort((a, b) => a.at - b.at).map((w) => w.w).join(' ').replace(/\s+/g, ' ').trim()
   return out.length > cap ? out.slice(0, cap - 1) + '…' : out
 }
+
+/** The six style properties a laser step keeps of its top element (spec 40 5b) - shared, because the shell sends them
+ *  and the server bounds them (the published package ships src/client and src/shared, never src/server). */
+export const LASER_STYLE = ['fontSize', 'padding', 'width', 'height', 'color', 'background'] as const

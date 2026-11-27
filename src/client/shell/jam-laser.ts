@@ -13,7 +13,8 @@
  *                             (what it went over, the words and the picture stay)
  */
 import { boxOf, dwellsOf, shapeOf, simplifyRun, type LaserPoint } from '../../shared/laser-path.ts'
-import { LASER_STYLE, type Bundle, type DrawRef, type LaserDwell, type LaserFrame, type LaserOver, type LaserStyle, type Step } from '../../server/jam/types.ts'
+import type { Bundle, DrawRef, LaserDwell, LaserFrame, LaserOver, LaserStyle, Step } from '../../server/jam/types.ts'
+import { LASER_STYLE } from '../../shared/laser-path.ts'
 import type { LaserStroke } from './laser-strokes.ts'
 
 /** What a frame's path probe answered (trail.js `sh:probe-path-reply`), as admitted. */

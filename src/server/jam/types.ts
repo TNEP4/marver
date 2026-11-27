@@ -9,6 +9,7 @@
 import type { CommentEvent } from '../../shared/events.ts'
 import type { JamAgent } from './agent.ts'
 import type { AnchorLook, AnchorTarget } from '../../shared/anchor.ts'
+import { LASER_STYLE } from '../../shared/laser-path.ts'
 
 /** A re-pin: the agent moved the commented element, so the whole thread follows. It names the
  *  element the way `comments move` does; the daemon turns that into the shared anchor. */
@@ -105,7 +106,7 @@ export interface LaserOver { mark: number; frame?: string; rel: LaserRel; cover:
 /** Where the pointer held still 250 ms or more: frame document px (scene on a drawing) with its frame, else world px. */
 export interface LaserDwell { x: number; y: number; ms: number; frame?: string }
 /** The six computed properties a stroke's top element carries (spec 40 5b: "bigger" or "more air" starts from numbers). */
-export const LASER_STYLE = ['fontSize', 'padding', 'width', 'height', 'color', 'background'] as const
+export { LASER_STYLE }
 export type LaserStyle = Partial<Record<typeof LASER_STYLE[number], string>>
 export interface View { board?: string; frames?: string[]; theme?: string; viewport?: string; width?: number; height?: number; variant?: string; zoom?: number; mode?: string }
 export type Step = { at: number; frame?: string } & (
