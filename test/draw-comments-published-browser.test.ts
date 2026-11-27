@@ -95,7 +95,24 @@ describe('comments on a published drawing (spec 39 A5), in a real browser', () =
     if (k.length === 1) await b!.send('Input.dispatchKeyEvent', { type: 'char', text: k, ...base }, tab)
     await b!.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base }, tab)
   }
-  const page = (frameSel: string, x: number, y: number) => ev(`(() => { const f = document.querySelector(${JSON.stringify(frameSel)}); const r = f.getBoundingClientRect(); const p = f.contentWindow.__mvDraw.engine.toView(${x}, ${y}); const k = r.width / f.offsetWidth; return { x: r.x + p.x * k, y: r.y + p.y * k } })()`)
+  // a point in the drawing on screen, read once the drawing stands still: the board's camera can still be gliding to its
+  // first fit when the drawing is ready (measured: the frame 350 px from where it comes to rest, and still moving a
+  // second on under load) - a point read then is clicked on the paper. Still = the same box for 10 frames in a row (a
+  // camera that moves, moves it every frame); a published canvas has no camera hook to ask
+  const still = (frameSel: string) => ev(`new Promise((done, fail) => {
+    let last = '', same = 0
+    const t0 = performance.now()
+    const tick = () => {
+      const f = document.querySelector(${JSON.stringify(frameSel)}); const r = f?.getBoundingClientRect()
+      const k = r ? [r.x, r.y, r.width, r.height].map((v) => v.toFixed(1)).join() : ''
+      same = k && k === last ? same + 1 : 0; last = k
+      if (same >= 10) return done(true)
+      if (performance.now() - t0 > 20000) return fail(new Error('the drawing kept moving: ' + k))
+      requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  })`)
+  const page = async (frameSel: string, x: number, y: number) => { await still(frameSel); return ev(`(() => { const f = document.querySelector(${JSON.stringify(frameSel)}); const r = f.getBoundingClientRect(); const p = f.contentWindow.__mvDraw.engine.toView(${x}, ${y}); const k = r.width / f.offsetWidth; return { x: r.x + p.x * k, y: r.y + p.y * k } })()`) }
   const send = async (words: string) => {
     await until(`!!document.querySelector('.cm-draft textarea, .cm-draft [contenteditable]')`)
     await b!.send('Input.insertText', { text: words }, tab)
