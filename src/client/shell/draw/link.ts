@@ -11,7 +11,7 @@ import { cmd } from '../commands.ts'
 import { useStore, PUBLISHED, drawAsk } from '../store.ts'
 import { iframeOf } from '../canvas/frame-registry.ts'
 import { api } from '../api.ts'
-import { toggleLaser } from '../laser.ts'
+import { laserKeyDown, toggleLaser } from '../laser.ts'
 
 type Cmd = DrawCmd extends infer C ? C extends { type: 'sh:draw-cmd' } ? Omit<C, 'type'> : never : never
 
@@ -95,7 +95,12 @@ export function drawMessage(key: string, data: any): boolean {
   // ⌥⇧D inside a drawing on the canvas: the drawing frame's theme (D alone stays the diamond in a drawing - Nic, 26 Nov)
   if (data?.type === 'sh:draw-key' && data.key === 'theme') { toggleDrawingTheme(key, 'key'); return true }
   // K inside a drawing being edited (spec 40 10.2): the shell's laser, on or off - Excalidraw's own laser never runs
-  if (data?.type === 'sh:draw-key' && data.key === 'laser') { toggleLaser({ via: 'key', in: 'frame', keys: data.code === 'KeyL' ? 'l' : 'k' }); return true }
+  // L where the drawing is not being edited (spec 40 10.1): the press/release machine - its release comes as sh:keyup
+  if (data?.type === 'sh:draw-key' && data.key === 'laser') {
+    if (data.press === true) laserKeyDown({ repeat: !!data.repeat }, { via: 'key', in: 'frame', keys: 'l' })
+    else toggleLaser({ via: 'key', in: 'frame', keys: data.code === 'KeyL' ? 'l' : 'k' })
+    return true
+  }
   // C, ⇧C, ⇧T from inside a drawing (spec 39 B4; ⇧T comment outlines, spec 40): the shell's comment keys, the same
   // rules as everywhere
   if (data?.type === 'sh:draw-key' && (data.key === 'comments' || data.key === 'pins' || data.key === 'laser-comment')) {

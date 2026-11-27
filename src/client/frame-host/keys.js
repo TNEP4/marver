@@ -6,7 +6,8 @@
 // (`sh:keys { owned }`); a frame consumes an owned key itself - preventDefault() before the browser
 // presses a focused button on Enter, and no handler of the frame sees it - and forwards it up as
 // `sh:key { key, shift, alt, meta, ctrl, code, repeat }`, and its release as `sh:keyup { key, code }` (spec 40 10.1: the
-// laser's hold ends on it). A key not owned behaves as it always did.
+// laser's hold ends on it) - or, when this frame loses the keyboard (blur, pagehide) with the press still down, as
+// `sh:keyup { key, code, cancel: true }`. A key not owned behaves as it always did.
 //
 // A frame may yield its own letters (spec 40 10.2): while `window.__mvYieldLetters()` answers true - a drawing being
 // edited, whose plain letters are Excalidraw's tools - an owned plain letter is not taken unless it is in `on`, the
@@ -77,11 +78,24 @@ export function createKeys({ post, trusted }) {
     latched.delete(e.code)
     post({ type: 'sh:keyup', key: keyName(e), code: e.code })
   }
+  // this frame loses the keyboard with a press still down (the focus moved to another frame, the page went away): its
+  // keyup will land elsewhere, or nowhere, so the press is let go of here - `cancel: true` (a hold lost with its focus,
+  // as a window blur loses one in the shell: the laser turns off)
+  const onBlur = () => {
+    for (const code of latched) post({ type: 'sh:keyup', key: code === 'Space' ? ' ' : /^Key[A-Z]$/.test(code) ? code.slice(3).toLowerCase() : code, code, cancel: true })
+    latched.clear()
+  }
   window.addEventListener('message', onMessage)
   window.addEventListener('keydown', onKey, true)
   window.addEventListener('keyup', onUp, true)
+  window.addEventListener('blur', onBlur)
+  window.addEventListener('pagehide', onBlur)
   return {
     owns,
-    dispose() { window.removeEventListener('message', onMessage); window.removeEventListener('keydown', onKey, true); window.removeEventListener('keyup', onUp, true) },
+    dispose() {
+      onBlur()
+      window.removeEventListener('message', onMessage); window.removeEventListener('keydown', onKey, true); window.removeEventListener('keyup', onUp, true)
+      window.removeEventListener('blur', onBlur); window.removeEventListener('pagehide', onBlur)
+    },
   }
 }
