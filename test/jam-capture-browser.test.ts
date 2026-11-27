@@ -174,6 +174,79 @@ const cardsNow = () => browser!.eval(s, `window.__mvJamQueue.getState().cards ??
 const decide = async (id: string, action: string) => { await browser!.eval(s, `(() => { const q = window.__mvJamQueue.getState(); const c = (q.cards ?? []).find((x) => x.id === ${JSON.stringify(id)}); return c ? q.act(c, ${JSON.stringify(action)}) : 1 })()`); await browser!.eval(s, `window.__mvJamUi.getState().close(), 1`) }
 
 describe('captures in the browser', () => {
+  skippable('a capture refused for its size that is the only work left keeps its tile: the lane stays up, Q reaches the tile (in play too), and Discard removes every copy of it - the outbox\'s too, when keeping it apart had failed - so a reload never sends it again (code review r3 #1, #2)', async () => {
+    // nothing else on the lane (first in the file: no run lasts yet, whose settled captures would keep it up)
+    for (const c of await cardsNow()) if ((c.kind === 'capture' || c.kind === 'wrapup') && !['dropped', 'done', 'kept'].includes(c.state)) await decide(c.id, 'drop')
+    await until(`!document.querySelector('.jm-lane')`, 10_000)
+    // keeping it under its own key fails (the storage is full): the outbox's sealed copy is the one left
+    await browser!.eval(s, `(() => { const set = Storage.prototype.setItem; window.__setItemR3 = set; Storage.prototype.setItem = function (k, v) { if (String(k).startsWith('mv-jam-refused:')) throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v) }; return 1 })()`)
+    const escR3 = async () => { const b = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }; await browser!.send('Input.dispatchKeyEvent', { type: 'keyDown', ...b }, s); await browser!.send('Input.dispatchKeyEvent', { type: 'keyUp', ...b }, s) }
+    const outboxHas = (id: string) => browser!.eval(s, `(() => { const k = Object.keys(localStorage).find((x) => x.startsWith('mv-jam-sealed:')); return !!k && !!JSON.parse(localStorage.getItem(k) || '{}')[${JSON.stringify(id)}] })()`)
+    try {
+      await key('s'); await until(`!!window.__mvJamCapture.getState().current`)
+      const id = await browser!.eval(s, `window.__mvJamCapture.getState().current`)
+      await browser!.eval(s, `(() => { const c = window.__mvJamCapture.getState(); for (let i = 0; i < 110; i++) c.note(i + ' ' + 'x'.repeat(19000)); return 1 })()`)
+      await key('e')
+      await until(`window.__mvJamCapture.getState().refused.includes(${JSON.stringify(id)})`, 30_000)
+      // the only work left: its tile, on a lane still up
+      await until(`/Too large to send/.test(document.querySelector('.jm-lane [data-tile="${id}"]')?.textContent ?? '')`, 5000)
+      expect(await outboxHas(id)).toBe(true)
+      // Q: the lane's keys, on its tile; Enter opens its menu
+      await key('q')
+      await until(`window.__mvJamUi.getState().laneKeys && window.__mvJamUi.getState().selected === ${JSON.stringify(id)}`, 3000)
+      await enter()
+      await until(`document.querySelector('.sh-ctxmenu')?.getAttribute('data-menu') === ${JSON.stringify(`tile:${id}`)}`, 3000)
+      expect(await browser!.eval(s, `[...document.querySelectorAll('.sh-ctxmenu button')].map((b) => b.textContent)`)).toEqual(['Save the record', 'Discard'])
+      await escR3(); await until(`!document.querySelector('.sh-ctxmenu')`, 3000)
+      if (await browser!.eval(s, `window.__mvJamUi.getState().laneKeys`)) { await escR3(); await until(`!window.__mvJamUi.getState().laneKeys`, 3000) }
+      // in play the lane folds to its counter, which counts it; Q unfolds the lane on its tile
+      await browser!.eval(s, `(window.__mvStore.getState().select(window.__mvStore.getState().nodes[0].key), 1)`)
+      await key('p')
+      await until(`!!window.__mvStore.getState().play`, 15_000)
+      await until(`!!document.querySelector('[data-jam-counter]') && !document.querySelector('.jm-lane [data-tile="${id}"]')`, 5000)
+      await key('q')
+      await until(`window.__mvJamUi.getState().laneKeys && window.__mvJamUi.getState().selected === ${JSON.stringify(id)} && !!document.querySelector('.jm-lane [data-tile="${id}"]')`, 3000)
+      await escR3(); await until(`!window.__mvJamUi.getState().laneKeys`, 3000)
+      await escR3(); await until(`!window.__mvStore.getState().play`, 8000)
+      // ⌫ on its tile: Discard - and its outbox copy goes with it
+      await key('q')
+      await until(`window.__mvJamUi.getState().laneKeys && window.__mvJamUi.getState().selected === ${JSON.stringify(id)}`, 3000)
+      const bs = { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 }
+      const backspace = async () => { await browser!.send('Input.dispatchKeyEvent', { type: 'keyDown', ...bs }, s); await browser!.send('Input.dispatchKeyEvent', { type: 'keyUp', ...bs }, s) }
+      // its outbox copy cannot be removed now: nothing is discarded - its tile and its menu stay
+      await browser!.eval(s, `(() => { const set = window.__setItemR3; Storage.prototype.setItem = function (k, v) { if (String(k).startsWith('mv-jam-refused:') || String(k).startsWith('mv-jam-sealed:')) throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v) }; return 1 })()`)
+      await backspace()
+      await sleep(300)
+      expect(await browser!.eval(s, `window.__mvJamCapture.getState().refused.includes(${JSON.stringify(id)}) && !!document.querySelector('.jm-lane [data-tile="${id}"]')`)).toBe(true)
+      expect(await outboxHas(id)).toBe(true)
+      await browser!.eval(s, `(() => { const set = window.__setItemR3; Storage.prototype.setItem = function (k, v) { if (String(k).startsWith('mv-jam-refused:')) throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v) }; return 1 })()`)
+      await backspace()
+      await until(`!window.__mvJamCapture.getState().refused.length && !document.querySelector('.jm-lane [data-tile="${id}"]')`, 5000)
+      expect(await outboxHas(id)).toBe(false)
+      await browser!.eval(s, `(window.__mvJamUi.getState().setLaneKeys(false), 1)`)
+      // a reload sends nothing again, and shows no tile
+      await browser!.eval(s, `(Storage.prototype.setItem = window.__setItemR3, 1)`)
+      const counting = await browser!.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => { const f = window.fetch; window.__postsR3 = 0; window.fetch = (u, o) => { if (String(u).includes('/api/jam/capture') && o && o.method === 'POST') window.__postsR3++; return f(u, o) } })()` }, s)
+      const reloadR3 = async () => {
+        const off = browser!.on((m) => { if (m.method === 'Page.javascriptDialogOpening' && m.sessionId === s) void browser!.send('Page.handleJavaScriptDialog', { accept: true }, s) })
+        try {
+          await browser!.send('Page.reload', {}, s)
+          await until(`(window.__mvStore?.getState().nodes.length ?? 0) >= 4 && window.__mvStore.getState().nodes.every((n) => n.status === 'ready') && !!window.__mvJamQueue && !!window.__mvJamCanvas && !window.__mvJamCanvas.cameraBusy()`, 45_000)
+        } finally { off() }
+      }
+      try { await reloadR3(); await sleep(2000) } finally { await browser!.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: counting.identifier }, s) }
+      expect(await browser!.eval(s, `window.__postsR3`)).toBe(0)
+      expect(await browser!.eval(s, `JSON.stringify([window.__mvJamCapture.getState().refused, window.__mvJamCapture.getState().unsent])`)).toBe('[[],[]]')
+      expect((await cardsNow()).some((c: any) => c.id === id)).toBe(false)
+    } finally {
+      await browser!.eval(s, `(window.__setItemR3 && (Storage.prototype.setItem = window.__setItemR3), 1)`)
+      // the board as the tests after it expect it: nothing selected, the whole board in view
+      await browser!.eval(s, `(window.__mvStore.getState().select(null), window.__mvJamCanvas.fitAll(), 1)`)
+      await sleep(100)
+      await until(`!window.__mvJamCanvas.cameraBusy()`, 5000)
+    }
+  }, 150_000)
+
   skippable('S, a canvas click on a button (recorded, not clicked), a note, E - a draft whose record holds them in time order', async () => {
     await key('s')
     await until(`!!window.__mvJamCapture.getState().current`)

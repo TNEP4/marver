@@ -11,7 +11,7 @@ import { captureCounts, discardRefused, endedToReview, saveRefused, useJamCaptur
 import { useJamVoice, voiceSession, voiceSessionEnd, voiceSessionId, type Heard } from './jam-voice.ts'
 import { holdsSessionMic, PlayCounter, RecordDetail, StartSheet, WrapSheet } from './jam-session.tsx'
 import { AsksAnswer, FocusPanel, Marver, VoiceAsk } from './jam-panel.tsx'
-import { addNote, decideDraft, endOnRecording, laneCards, openThread, openTile, pendingEdit, resumeDraft, reveal, saveEdit, shownLane, startCapture } from './jam-keys.ts'
+import { addNote, decideDraft, endOnRecording, laneCards, openThread, openTile, pendingEdit, refusedTiles, resumeDraft, reveal, saveEdit, shownLane, startCapture } from './jam-keys.ts'
 import { ContextMenu, useContextMenu, type MenuItem } from './ContextMenu.tsx'
 import { ArrowBendUpLeftIcon, ArrowLineUpIcon, ArrowUpIcon, CheckSquareOffsetIcon, CommentIcon, ExportIcon, EyeIcon, NotebookIcon, PencilSimpleIcon, PlayIcon, ReloadIcon, XIcon } from './icons.tsx'
 import { laneLine, laneTip, pictureCaption, timelineLines } from './jam-lines.ts'
@@ -81,8 +81,9 @@ function recordMoves(c: JamCard) {
 export function useLaneShown(): boolean {
   const cards = useJamQueue((s) => s.cards)
   const run = useJamQueue((s) => s.run)
-  // a capture recording, sealing or waiting to send keeps the lane up until its server card arrives
-  const busy = useJamCapture((s) => !!s.current || Object.keys(s.caps).length > 0 || s.unsent.length > 0)
+  // a capture recording, sealing or waiting to send keeps the lane up until its server card arrives - and one refused for
+  // its size, kept here, keeps it up while its tile is there to save or discard it (code review r3 #1)
+  const busy = useJamCapture((s) => !!s.current || Object.keys(s.caps).length > 0 || s.unsent.length > 0 || s.refused.length > 0)
   // a session keeps it up from start to end: between captures its own tile says it is still on
   const session = useJamQueue((s) => !!s.session)
   return !PUBLISHED && (busy || session || laneCards(cards, run).length > 0)
@@ -180,9 +181,11 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
     jamSurface.tileMenu = (id) => {
       const c = useJamQueue.getState().cards?.find((x) => x.id === id)
       const el = document.querySelector(`.jm-lane [data-tile="${CSS.escape(id)}"]`)
-      if (!c || !el) return false
+      // a refused capture's tile has no card: its own menu
+      const items = c ? tileMenu(c) : useJamCapture.getState().refused.includes(id) ? refusedMenu(id) : null
+      if (!items || !el) return false
       const r = el.getBoundingClientRect()
-      cm.open({ preventDefault() {}, clientX: r.left + 8, clientY: r.top - 8 }, tileMenu(c), `tile:${id}`)
+      cm.open({ preventDefault() {}, clientX: r.left + 8, clientY: r.top - 8 }, items, `tile:${id}`)
       return true
     }
     return () => { jamSurface.tileMenu = () => false }
@@ -206,7 +209,8 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
   for (const id of cap.unsent) if (!known.has(id) && !cap.caps[id]) withMade.push({ made: made(id), tile: { id, state: 'confirming', title: 'Capture', line: cap.away ? 'Waiting to send' : endedToReview(id) ? 'Finishing' : 'Sending' } })
   // refused for its size (spec 40 10.18, code review r2 #2): kept in this browser - its tile says so, and its menu saves it
   // as a file or discards it
-  for (const id of cap.refused) if (!known.has(id) && !cap.caps[id] && !cap.unsent.includes(id)) withMade.push({ made: made(id), tile: { id, state: 'failed', title: 'Capture', line: 'Too large to send · kept here' } })
+  const kept = refusedTiles(cards, cap.caps, cap.unsent, cap.refused).filter((t) => !known.has(t.id))
+  for (const t of kept) withMade.push({ made: t.made, tile: { id: t.id, state: 'failed', title: 'Capture', line: 'Too large to send · kept here' } })
   const tiles = withMade.sort((a, b) => a.made - b.made).map((x) => x.tile)
   // a selected tile that became done while the Done group is folded: the group holds the selection now
   const doneNow = doneFold(tiles, ui.doneOpen)
@@ -273,7 +277,7 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
       {ui.sheet === 'start' && <div className="jm-sheet-at"><StartSheet /></div>}
       {ui.sheet === 'wrap' && <div className="jm-sheet-at"><WrapSheet /></div>}
       {askAlone && !sheetOpen && <div className="jm-sheet-at"><VoiceAsk {...voiceAsk(voice)} /></div>}
-      {folded && shown && <PlayCounter cards={list} style={{ left: playNavRight(), bottom: 'var(--edge)' }} />}
+      {folded && shown && <PlayCounter cards={[...list, ...kept]} style={{ left: playNavRight(), bottom: 'var(--edge)' }} />}
       {shown && (
         <CaptureLaneRow
           tiles={folded ? [] : tiles} recording={recording} between={between} selected={ui.selected ?? undefined} keyboard={ui.laneKeys} followEnd={ui.followEnd}
