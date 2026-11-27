@@ -28,6 +28,7 @@ import { DrawView } from './DrawView.tsx'
 import { HoverTip, MAIN_TOOLS, MI, Ph } from './kit.tsx'
 import { drawMessage, exportDrawing, sendQuiet, useDraw, type DrawLink } from './link.ts'
 import { cmd } from '../commands.ts'
+import { frameAddress } from '../../../shared/where.ts'
 
 /** Play follows the canvas's theme: the switch turns it (⋯, the name menu, ⌥⇧D - D alone stays the diamond in a drawing). */
 function switchTheme(via: 'click' | 'key'): void {
@@ -94,6 +95,7 @@ export function DrawPlay() {
         if (link) sendQuiet(link, { op: 'ui', hidden: hiddenRef.current })
         // comment mode too (spec 39 B5), and the keys the shell owns mirrored into it (⌘K, the laser's, Jam's)
         pickNow()
+        targetNow()
         frameReady('draw-play')
         // the comments re-drive what they told it (subscriptions, the highlight, a pending reveal) - review r1 #7
         setReadyTick((n) => n + 1)
@@ -109,6 +111,17 @@ export function DrawPlay() {
         if (c.active) c.setActive(null)
         cmd('comment-pick', { via: 'click', in: 'stage', frame: at })
         c.setDraft({ nodeKey: useDrawPlay.getState().node ?? `play:${at}`, frame: at, anchor: d.anchor })
+        return
+      }
+      // spec 40 10.7: a Target click in the played drawing - its element's address, confirmed in the drawing's own card
+      if (d?.type === 'sh:laser-copy') {
+        const s = useStore.getState()
+        const f = s.manifest?.frames.find((x) => x.id === at)
+        if (!f || String(d.id ?? '') !== at) return
+        const h = cmd('laser-copy', { via: 'click', in: 'stage', frame: at })
+        navigator.clipboard.writeText(frameAddress(s.board, f, d)).then(
+          () => { h.done(); try { iframe.current?.contentWindow?.postMessage({ type: 'sh:copy-ok', seq: d.seq }, location.origin) } catch { /* gone */ } s.toast('address copied') },
+          () => { h.fail('clipboard-blocked'); s.toast("couldn't copy - click once more") })
         return
       }
       // a press in the drawing closes an open card (the shell's own listeners never see it)
@@ -135,6 +148,11 @@ export function DrawPlay() {
   const showAnchor = useComments((s) => s.showAnchor)
   const pickNow = () => { try { iframe.current?.contentWindow?.postMessage({ type: 'sh:pick', on: useComments.getState().commentMode, quiet: !useComments.getState().showAnchor }, location.origin) } catch { /* not yet */ } }
   useEffect(() => { if (at) pickNow() }, [at, commentMode, showAnchor])
+  // the Target (spec 40 10.7: `sh:laser`, its plumbing name) works in a played drawing as on the canvas
+  const laser = useStore((s) => s.laser)
+  const laserInspect = useStore((s) => s.laserInspect)
+  const targetNow = () => { const s = useStore.getState(); try { iframe.current?.contentWindow?.postMessage({ type: 'sh:laser', on: s.laser, inspect: s.laserInspect }, location.origin) } catch { /* not yet */ } }
+  useEffect(() => { if (at) targetNow() }, [at, laser, laserInspect])
   useEffect(() => () => frameGone('draw-play'), [at])
   // theme follows the canvas's
   useEffect(() => { try { iframe.current?.contentWindow?.postMessage({ type: 'sh:set-theme', theme }, location.origin) } catch { /* not yet */ } }, [theme])
