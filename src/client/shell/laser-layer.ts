@@ -53,8 +53,9 @@ let seq = 0
 const rid = () => `ls-${Date.now().toString(36)}-${(++seq).toString(36)}`
 
 /** Where a frame point is as the record keeps it, now (code review r2 #5): a drawing's scene point through its camera
- *  (its provider's `toScene`), else the frame's document px (`y + scrollY`) - read straight from the same-origin frame.
- *  Null when the frame cannot say (gone, not ready). */
+ *  (its provider's `toScene`), else the frame's document px (`x + scrollX`, `y + scrollY` - a frame scrolled sideways
+ *  moves its points across, code review r5) - read straight from the same-origin frame. Null when the frame cannot say
+ *  (gone, not ready). */
 export function storedAt(iframe: HTMLIFrameElement, vx: number, vy: number): { space: 'doc' | 'scene'; x: number; y: number } | null {
   try {
     const w = iframe.contentWindow as (Window & { __mvAnchorProvider?: { ready?: () => boolean; toScene?: (x: number, y: number) => { x: number; y: number } | null } }) | null
@@ -64,8 +65,8 @@ export function storedAt(iframe: HTMLIFrameElement, vx: number, vy: number): { s
       const sc = typeof P.ready !== 'function' || P.ready() ? P.toScene(vx, vy) : null
       return sc && Number.isFinite(sc.x) && Number.isFinite(sc.y) ? { space: 'scene', x: sc.x, y: sc.y } : null
     }
-    const sy = w.scrollY
-    return Number.isFinite(sy) ? { space: 'doc', x: vx, y: vy + sy } : null
+    const sx = w.scrollX, sy = w.scrollY
+    return Number.isFinite(sx) && Number.isFinite(sy) ? { space: 'doc', x: vx + sx, y: vy + sy } : null
   } catch { return null }
 }
 /** A point's stored twin (StrokeFrame `stored`), kept point for point with `runs`. The space is the frame's first point's;

@@ -8,7 +8,7 @@
 //   frame -> shell : sh:capture-hello { nonce, captureDoc } · sh:probe { id, req, captureDoc, bundle, field }
 //                    sh:trail { id, captureDoc, frame, seq, at, event, mode, ...payload }
 //                    sh:capture-flushed { id, captureDoc, seq }
-//                    sh:probe-path-reply { id, requestId, key, captureDoc, doc, showing, seq, frame, hits, scrollY, style?,
+//                    sh:probe-path-reply { id, requestId, key, captureDoc, doc, showing, seq, frame, hits, scrollX, scrollY, style?,
 //                    scene?, closed } (the request's identity echoed - the shell drops a reply that no longer matches)
 //
 // On a drawing (spec 40 section 7) a click, a hover, a probe and a Target pick ask the drawing first
@@ -222,8 +222,8 @@ export function createRecorder({ post, getFrame, mode, trusted, showing }) {
       // visit of its own (r2 #4)
       const points = m.points.slice(0, 64)
       const lens = Array.isArray(m.lens) ? m.lens : undefined
-      const sy = window.scrollY
-      const view = m.space === 'doc' ? points.map((p) => (Array.isArray(p) ? [p[0], p[1] - sy, p[2]] : p)) : points
+      const sx = window.scrollX || 0, sy = window.scrollY
+      const view = m.space === 'doc' ? points.map((p) => (Array.isArray(p) ? [p[0] - sx, p[1] - sy, p[2]] : p)) : points
       const P = drawing()
       let out = { hits: [], closed: false }
       try {
@@ -233,7 +233,7 @@ export function createRecorder({ post, getFrame, mode, trusted, showing }) {
         } else if (m.space !== 'scene') out = probeDom(view, document, window, lens)
       } catch { /* answered with nothing: the shell records the stroke without what it went over */ }
       post({ type: 'sh:probe-path-reply', id: m.id, requestId: m.requestId, key: m.key, doc: m.doc, seq: m.seq, captureDoc, frame: getFrame(),
-        ...(typeof showing === 'function' ? { showing: showing() } : {}), scrollY: Math.round(sy), ...out })
+        ...(typeof showing === 'function' ? { showing: showing() } : {}), scrollX: Math.round(sx), scrollY: Math.round(sy), ...out })
     }
     else if (m.type === 'sh:focus-at' && Number.isFinite(m.x) && Number.isFinite(m.y)) {
       const el = document.elementFromPoint(m.x, m.y)

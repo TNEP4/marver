@@ -94,7 +94,7 @@ export type LaserPoint = [number, number, number]
 export type LaserShape = import('../../shared/laser-path.ts').LaserShapeKind
 export type LaserRel = import('../../shared/laser-path.ts').LaserRel
 /** A frame a stroke went over (spec 40 10.8, 10.18): its runs in the frame's document px (a code frame, a slide, a doc -
- *  `vy + scrollY`), or on a drawing in its scene coordinates (`scene`); `box` in the same space; one run per time the
+ *  `vx + scrollX`, `vy + scrollY`), or on a drawing in its scene coordinates (`scene`); `box` in the same space; one run per time the
  *  stroke entered it. */
 export interface LaserFrame { frame: string; runs?: LaserPoint[][]; scene?: LaserPoint[][]; box?: Box }
 /** What a stroke went over, ranked (`mark` is the number drawn on its picture): a DOM element (`bundle`, through

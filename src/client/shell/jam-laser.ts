@@ -19,6 +19,8 @@ import type { LaserStroke } from './laser-strokes.ts'
 /** What a frame's path probe answered (trail.js `sh:probe-path-reply`), as admitted. */
 export interface ProbeReply {
   hits: { rel: LaserOver['rel']; cover: number; ms: number; bundle?: unknown; draw?: unknown }[]
+  /** the frame's scroll when it answered, both ways (a frame scrolled sideways moves its points across, code review r5) */
+  scrollX: number
   scrollY: number
   style?: Record<string, unknown>
   /** a drawing's scene point for each point asked about, in order */
@@ -88,7 +90,7 @@ export function strokeWork(stroke: LaserStroke): LaserWork {
 }
 
 /** A frame's runs as stored: a drawing's scene runs (its probe sent a scene point for each point asked about), else the
- *  viewport runs moved down by the frame's scroll - document px (10.5: `dy = vy + scrollY`). */
+ *  viewport runs moved by the frame's scroll - document px (10.5: `dx = vx + scrollX`, `dy = vy + scrollY`). */
 function runsOf(f: WorkFrame, thin?: number): { runs?: LaserPoint[][]; scene?: LaserPoint[][] } {
   const cut = (rs: LaserPoint[][]) => (thin ? rs.map((r) => simplifyRun(r, thin)) : rs)
   // kept at each pointer event (code review r2 #5): a drawing's scene points through its camera then
@@ -102,8 +104,8 @@ function runsOf(f: WorkFrame, thin?: number): { runs?: LaserPoint[][]; scene?: L
   }
   // document px kept at each pointer event (the scroll then); else the viewport runs moved by the scroll its probe saw
   if (f.sruns) return { runs: cut(f.sruns) }
-  const dy = f.reply?.scrollY ?? 0
-  return { runs: cut(f.vruns.map((r) => r.map(([x, y, t]) => [r1(x), r1(y + dy), t] as LaserPoint))) }
+  const dx = f.reply?.scrollX ?? 0, dy = f.reply?.scrollY ?? 0
+  return { runs: cut(f.vruns.map((r) => r.map(([x, y, t]) => [r1(x + dx), r1(y + dy), t] as LaserPoint))) }
 }
 
 /** A drawing element as the record keeps it. */
@@ -138,7 +140,7 @@ export function laserStepOf(w: LaserWork, n: number, clean: (b: unknown) => Bund
       if (!draw && h.bundle) {
         bundle = clean(h.bundle)
         // the element's box in the same space as the runs: document px
-        if (bundle.rect) bundle.rect = { ...bundle.rect, y: r1(bundle.rect.y + rep.scrollY), x: r1(bundle.rect.x), w: r1(bundle.rect.w), h: r1(bundle.rect.h) }
+        if (bundle.rect) bundle.rect = { ...bundle.rect, x: r1(bundle.rect.x + rep.scrollX), y: r1(bundle.rect.y + rep.scrollY), w: r1(bundle.rect.w), h: r1(bundle.rect.h) }
       }
       all.push({ frame: f.frame, rel: h.rel, cover: h.cover, ms: h.ms, ...(draw ? { draw } : bundle ? { bundle } : {}), ...(i === 0 && rep.style ? { style: rep.style } : {}) })
     })
@@ -204,7 +206,7 @@ function dwellOf(w: LaserWork): LaserDwell[] {
         let best = 0
         for (let i = 1; i < f.points.length; i++) if (Math.abs(f.points[i][2] - p[2]) < Math.abs(f.points[best][2] - p[2])) best = i
         out.push({ x: r1(scene[best][0]), y: r1(scene[best][1]), ms: d.ms, frame: f.frame })
-      } else out.push({ x: r1(p[0]), y: r1(p[1] + (f.reply?.scrollY ?? 0)), ms: d.ms, frame: f.frame })
+      } else out.push({ x: r1(p[0] + (f.reply?.scrollX ?? 0)), y: r1(p[1] + (f.reply?.scrollY ?? 0)), ms: d.ms, frame: f.frame })
       placed = true
       break
     }
@@ -224,7 +226,8 @@ export const dropPath = (w: LaserWork): void => { w.noPath = true }
 export function admitReply(d: Record<string, unknown>): ProbeReply {
   const hits = (Array.isArray(d.hits) ? d.hits : []).slice(0, 4).flatMap((h: any) => (h && typeof h === 'object' && h.rel in REL_ORDER
     ? [{ rel: h.rel, cover: Math.max(0, Math.min(1, Number(h.cover) || 0)), ms: Math.max(0, Math.round(Number(h.ms) || 0)), ...(h.bundle ? { bundle: h.bundle } : {}), ...(h.draw ? { draw: h.draw } : {}) }] : []))
+  const scrollX = Number.isFinite(Number(d.scrollX)) ? Number(d.scrollX) : 0
   const scrollY = Number.isFinite(Number(d.scrollY)) ? Number(d.scrollY) : 0
   const scene = Array.isArray(d.scene) ? (d.scene as unknown[]).flatMap((p) => (Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [[Number(p[0]), Number(p[1]), Number(p[2]) || 0] as LaserPoint] : [])) : undefined
-  return { hits, scrollY, ...(d.style && typeof d.style === 'object' ? { style: d.style as Record<string, unknown> } : {}), ...(scene?.length ? { scene } : {}) }
+  return { hits, scrollX, scrollY, ...(d.style && typeof d.style === 'object' ? { style: d.style as Record<string, unknown> } : {}), ...(scene?.length ? { scene } : {}) }
 }

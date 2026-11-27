@@ -45,7 +45,9 @@ const CART = `export const meta = { title: 'Cart', viewport: 'laptop' }
 export default () => <main style={{ padding: 120, minHeight: '100vh', boxSizing: 'border-box' }}><p id="total" style={{ fontSize: 30 }}>Total $153.60</p></main>
 `
 const LONG = `export const meta = { title: 'Long', viewport: 'laptop' }
-export default () => <main style={{ padding: 120, height: 3000, boxSizing: 'border-box' }}><p id="top" style={{ fontSize: 30 }}>A long page</p></main>
+export default () => <main style={{ padding: 120, height: 3000, boxSizing: 'border-box' }}><p id="top" style={{ fontSize: 30 }}>A long page</p>
+  <div style={{ width: 3000, height: 120 }}><button id="far" style={{ marginLeft: 1100, width: 200, height: 80 }}>Far</button></div>
+</main>
 `
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -562,6 +564,45 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
     expect(Math.abs(run.at(-1)[0] - 600)).toBeLessThan(3)
     expect(Math.abs(run.at(-1)[1] - 900)).toBeLessThan(3)
     await ev(`document.querySelector('.sh-node[data-node="n_long"] iframe.sh-live').contentWindow.scrollTo(0, 0), 1`)
+  }, 60_000)
+
+  it('a frame scrolled sideways: a stroke on it is kept in its document px both ways - its runs, its probe and its mark\'s box (Codex r5)', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await showNode('n_long')
+    await ev(`(() => { window.__mvStore.getState().select('n_long'); return 1 })()`)
+    await until(`!!document.querySelector('.sh-node[data-node="n_long"] iframe.sh-live')?.contentDocument?.querySelector('#far')`, 30_000)
+    const win = `document.querySelector('.sh-node[data-node="n_long"] iframe.sh-live').contentWindow`
+    await ev(`${win}.scrollTo(800, 0), 1`)
+    await until(`${win}.scrollX === 800`, 3000)
+    await sleep(200)
+    // the button's box in the frame's document px (its viewport box + the scroll)
+    const doc = await ev(`(() => { const w = ${win}; const e = w.document.querySelector('#far').getBoundingClientRect(); return { x: e.x + w.scrollX, y: e.y + w.scrollY, w: e.width, h: e.height } })()`)
+    expect(doc.x).toBeGreaterThan(1000)
+    await focusShell()
+    await startCapture()
+    const id = await ev(`window.__mvJamCapture.getState().current`)
+    await until(`!!window.__mvJamInstances.get('n_long')?.captureDoc`, 5000)
+    await laserOn(true)
+    const far = await inFrame('n_long', '#far')
+    await loop(far.x, far.y, far.rx * 1.6, far.ry * 2.2)
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps.some((x) => x.event === 'laser' && x.over.length)`, 5000)
+    await laserOn(false)
+    await ev(`window.__mvJamCapture.getState().end(), 1`)
+    const r = await sealedRecord(id)
+    const [st] = strokes(r)
+    // what it went over: the button the probe found at the document points moved back by both scrolls
+    expect(st.over[0]).toMatchObject({ rel: 'enclosed', frame: 'app/long' })
+    expect(st.over[0].bundle.tag).toBe('button')
+    // its box in document px: x 1220, never the viewport's 420
+    expect(Math.abs(st.over[0].bundle.rect.x - doc.x)).toBeLessThan(2)
+    expect(Math.abs(st.over[0].bundle.rect.y - doc.y)).toBeLessThan(2)
+    // its runs around the button, in the same space
+    const run = st.frames.find((f: any) => f.frame === 'app/long').runs.flat()
+    const xs = run.map((p: number[]) => p[0])
+    expect(Math.min(...xs)).toBeLessThan(doc.x)
+    expect(Math.max(...xs)).toBeGreaterThan(doc.x + doc.w)
+    expect(Math.min(...xs)).toBeGreaterThan(doc.x - doc.w)
+    await ev(`${win}.scrollTo(0, 0), 1`)
   }, 60_000)
 
   it('a resumed capture sealed as the page goes, past the 60 kB a going page can send: its inherited strokes go whole, only the new ones lose their paths, and it lands as the continuation (code review r2 #1)', async (ctx) => {

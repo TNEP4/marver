@@ -136,6 +136,20 @@ describe('a stroke\'s step (spec 40 5b, 10.18)', () => {
     expect(laserStepOf(old, 1, clean).frames[0].runs![0][0]).toEqual([200, 1000, 0])
   })
 
+  it('a frame scrolled sideways (Codex r5): its runs, its marks\' boxes and its dwells move across by its scrollX as well as down by its scrollY', () => {
+    const still: [number, number, number][] = [[100, 100, 0], [140, 100, 30], [141, 101, 80], [141, 100, 500], [200, 100, 540], [260, 100, 580]]
+    const w = strokeWork(stroke({ screen: still, frames: [{ key: 'n_pay', frame: 'app/pay', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [still] }] }))
+    w.frames[0].reply = admitReply({ scrollX: 800, scrollY: 50, hits: [{ rel: 'crossed', cover: 1, ms: 500, bundle: { el: { semantics: { tag: 'button' } }, rect: { x: 100, y: 80, w: 200, h: 40 } } }] })
+    expect(w.frames[0].reply.scrollX).toBe(800)
+    const st = laserStepOf(w, 1, clean)
+    expect(st.frames[0].runs![0][0]).toEqual([900, 150, 0])
+    expect(st.over[0].bundle!.rect).toEqual({ x: 900, y: 130, w: 200, h: 40 })
+    expect(st.dwell).toEqual([{ x: 940, y: 150, ms: 510, frame: 'app/pay' }])
+    expect(strokeAskOf(w.frames[0], st, false)!.marks[0].rect).toEqual({ x: 900, y: 130, w: 200, h: 40 })
+    // a reply without scrollX (an older frame) moves nothing across
+    expect(admitReply({ scrollY: 0, hits: [] }).scrollX).toBe(0)
+  })
+
   it('a dwell is placed in the frame it was over (document px), else on the canvas', () => {
     const still: [number, number, number][] = [[100, 100, 0], [140, 100, 30], [141, 101, 80], [141, 100, 500], [200, 100, 540], [260, 100, 580]]
     const w = strokeWork(stroke({ screen: still, world: still.map(([x, y, t]) => [x + 1000, y, t]), frames: [{ key: 'n_pay', frame: 'app/pay', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [still.map(([x, y, t]) => [x - 50, y - 50, t])] }] }))
