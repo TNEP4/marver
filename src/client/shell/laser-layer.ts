@@ -52,6 +52,44 @@ const SVG_NS = 'http://www.w3.org/2000/svg'
 let seq = 0
 const rid = () => `ls-${Date.now().toString(36)}-${(++seq).toString(36)}`
 
+/** Where a frame point is as the record keeps it, now (code review r2 #5): a drawing's scene point through its camera
+ *  (its provider's `toScene`), else the frame's document px (`y + scrollY`) - read straight from the same-origin frame.
+ *  Null when the frame cannot say (gone, not ready). */
+export function storedAt(iframe: HTMLIFrameElement, vx: number, vy: number): { space: 'doc' | 'scene'; x: number; y: number } | null {
+  try {
+    const w = iframe.contentWindow as (Window & { __mvAnchorProvider?: { ready?: () => boolean; toScene?: (x: number, y: number) => { x: number; y: number } | null } }) | null
+    if (!w) return null
+    const P = w.__mvAnchorProvider
+    if (P && typeof P.toScene === 'function') {
+      const sc = typeof P.ready !== 'function' || P.ready() ? P.toScene(vx, vy) : null
+      return sc && Number.isFinite(sc.x) && Number.isFinite(sc.y) ? { space: 'scene', x: sc.x, y: sc.y } : null
+    }
+    const sy = w.scrollY
+    return Number.isFinite(sy) ? { space: 'doc', x: vx, y: vy + sy } : null
+  } catch { return null }
+}
+/** A point's stored twin (StrokeFrame `stored`), kept point for point with `runs`. The space is the frame's first point's;
+ *  a point that cannot be read (or reads in another space) takes the last one's offset - and a frame whose first point
+ *  could not be read keeps none (its probe's answer places it, as before). */
+function storePoint(f: StrokeFrame, iframe: HTMLIFrameElement, vx: number, vy: number, t: number, run: boolean) {
+  if (f.runs.length === 1 && f.runs[0].length === 1) {
+    const at = storedAt(iframe, vx, vy)
+    if (!at) return
+    f.space = at.space
+    f.stored = [[[at.x, at.y, t]]]
+    return
+  }
+  if (!f.stored || !f.space) return
+  if (run) f.stored.push([])
+  const at = storedAt(iframe, vx, vy)
+  if (at && at.space === f.space) { f.stored[f.stored.length - 1].push([at.x, at.y, t]); return }
+  // the last point read, and where it was on the frame
+  const ri = f.runs.length - 1, pi = f.runs[ri].length - 1
+  const lastV = pi > 0 ? f.runs[ri][pi - 1] : f.runs[ri - 1]?.[f.runs[ri - 1].length - 1]
+  const lastS = pi > 0 ? f.stored[ri][pi - 1] : f.stored[ri - 1]?.[f.stored[ri - 1].length - 1]
+  f.stored[f.stored.length - 1].push(lastV && lastS ? [lastS[0] + (vx - lastV[0]), lastS[1] + (vy - lastV[1]), t] : [vx, vy, t])
+}
+
 /** Mount the layer as the last child of `parent`; returns the unmount. */
 export function mountLaserLayer(parent: HTMLElement, host: LayerHost): () => void {
   const layer = document.createElement('div')
@@ -82,8 +120,11 @@ export function mountLaserLayer(parent: HTMLElement, host: LayerHost): () => voi
       const scale = w > 0 ? r.width / w : 1
       let f = s.frames.get(inst.key)
       if (!f) { f = { key: inst.key, frame: inst.frame, rect: { x: r.left, y: r.top, w: r.width, h: r.height }, scale, runs: [] }; s.frames.set(inst.key, f) }
-      if (s.last !== inst.key || !f.runs.length) f.runs.push([])
-      f.runs[f.runs.length - 1].push([(cx - r.left) / scale, (cy - r.top) / scale, t])
+      const vx = (cx - r.left) / scale, vy = (cy - r.top) / scale
+      const run = s.last !== inst.key || !f.runs.length
+      if (run) f.runs.push([])
+      f.runs[f.runs.length - 1].push([vx, vy, t])
+      storePoint(f, inst.iframe, vx, vy, t, run)
     }
     s.last = inst?.key ?? null
     return [wx, wy] as const

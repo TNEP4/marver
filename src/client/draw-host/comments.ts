@@ -291,12 +291,19 @@ export function installCommentProvider(host: CommentHost) {
       inspecting = !!on
       return drawAll()
     },
-    /** spec 40 5b: what a pointer path (client px, [x, y, t]) went over - hits, enclosure and cover, exact from the
-     *  element boxes; each hit carries the drawing's rev */
-    probePath(points: PathPoint[]): ProbeResult & { hits: (ProbeResult['hits'][number] & { draw: { rev: number } })[] } | null {
+    /** spec 40 10.18, code review r2 #5: a point of this frame (client px) in the drawing's scene now - the laser keeps
+     *  each stroke point so as it is drawn (cheap: the camera's arithmetic, no hit test) */
+    toScene(cx: number, cy: number): { x: number; y: number } | null {
+      const eng = host.engine()
+      return eng ? eng.toScene(cx, cy) : null
+    },
+    /** spec 40 5b: what a pointer path went over - hits, enclosure and cover, exact from the element boxes; each hit
+     *  carries the drawing's rev. Its points are client px, or (`scene`) the drawing's scene units as they were taken
+     *  (placed through the camera as it is now); `lens`: its runs - each a visit of its own (code review r2 #4) */
+    probePath(points: PathPoint[], o: { scene?: boolean; lens?: number[] } = {}): ProbeResult & { hits: (ProbeResult['hits'][number] & { draw: { rev: number } })[] } | null {
       const eng = host.engine()
       if (!eng) return null
-      const r = probePath(eng, points)
+      const r = probePath(eng, points, o)
       const rev = host.rev()
       return { ...r, hits: r.hits.map((h) => ({ ...h, draw: { ...h.draw, rev } })) }
     },

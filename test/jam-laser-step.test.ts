@@ -107,11 +107,44 @@ describe('a stroke\'s step (spec 40 5b, 10.18)', () => {
     expect(laserStepOf(w, 1, clean).shape.kind).toBe('underline')
   })
 
+  it('kept at each pointer event (code review r2 #5): a scroll mid-stroke, or before its probe answers, moves nothing - document px as taken; the probe asks about them, run by run', () => {
+    // a line drawn down the frame at x 200, the frame scrolled by 400 halfway through: viewport y 100..300 then 100..300
+    const down: [number, number, number][] = Array.from({ length: 11 }, (_, i) => [200, 100 + i * 20, i * 50])
+    const again: [number, number, number][] = down.map(([x, y, t]) => [x + 300, y, t + 600])
+    const stored = [down.map(([x, y, t]) => [x, y, t] as [number, number, number]), again.map(([x, y, t]) => [x, y + 400, t] as [number, number, number])]
+    const w = strokeWork(stroke({ frames: [{ key: 'n_pay', frame: 'app/pay', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [down, again], space: 'doc', stored }] }))
+    expect(w.frames[0].space).toBe('doc')
+    expect(w.frames[0].lens).toEqual([w.frames[0].sruns![0].length, w.frames[0].sruns![1].length])
+    expect(w.frames[0].points[0]).toEqual([200, 100, 0])
+    // the probe answers with the scroll as it is then (900): the runs stay as they were taken
+    w.frames[0].reply = admitReply({ scrollY: 900, hits: [] })
+    const st = laserStepOf(w, 1, clean)
+    expect(st.frames[0].runs![0][0]).toEqual([200, 100, 0])
+    expect(st.frames[0].runs![0].at(-1)).toEqual([200, 300, 500])
+    expect(st.frames[0].runs![1][0]).toEqual([500, 500, 600])
+    expect(st.frames[0].box).toMatchObject({ y: 100, h: 600 })
+    // a drawing's scene points as its camera placed them then - whatever its probe sends back
+    const d = strokeWork(stroke({ frames: [{ key: 'n_flow', frame: 'sketches/flow', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [down], space: 'scene', stored: [down.map(([x, y, t]) => [x / 2 - 40, y / 2, t] as [number, number, number])] }] }))
+    d.frames[0].reply = admitReply({ scrollY: 0, hits: [], scene: d.frames[0].points.map(([x, y, t]) => [x + 999, y, t]) })
+    const sd = laserStepOf(d, 1, clean)
+    expect(sd.frames[0].runs).toBeUndefined()
+    expect(sd.frames[0].scene![0][0]).toEqual([60, 50, 0])
+    expect(strokeAskOf(d.frames[0], sd, true)!.runs[0][0]).toEqual([60, 50, 0])
+    // a frame that kept no stored points (it could not say at its first point): placed by its probe's answer, as before
+    const old = strokeWork(stroke({ frames: [{ key: 'n_pay', frame: 'app/pay', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [down] }] }))
+    old.frames[0].reply = admitReply({ scrollY: 900, hits: [] })
+    expect(laserStepOf(old, 1, clean).frames[0].runs![0][0]).toEqual([200, 1000, 0])
+  })
+
   it('a dwell is placed in the frame it was over (document px), else on the canvas', () => {
     const still: [number, number, number][] = [[100, 100, 0], [140, 100, 30], [141, 101, 80], [141, 100, 500], [200, 100, 540], [260, 100, 580]]
     const w = strokeWork(stroke({ screen: still, world: still.map(([x, y, t]) => [x + 1000, y, t]), frames: [{ key: 'n_pay', frame: 'app/pay', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [still.map(([x, y, t]) => [x - 50, y - 50, t])] }] }))
     w.frames[0].reply = admitReply({ scrollY: 100, hits: [] })
     expect(laserStepOf(w, 1, clean).dwell).toEqual([{ x: 90, y: 150, ms: 510, frame: 'app/pay' }])
+    // kept at the event: where it was then, not where the probe's scroll puts it
+    const kept = strokeWork(stroke({ screen: still, world: still.map(([x, y, t]) => [x + 1000, y, t]), frames: [{ key: 'n_pay', frame: 'app/pay', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [still.map(([x, y, t]) => [x - 50, y - 50, t])], space: 'doc', stored: [still.map(([x, y, t]) => [x - 50, y + 150, t])] }] }))
+    kept.frames[0].reply = admitReply({ scrollY: 900, hits: [] })
+    expect(laserStepOf(kept, 1, clean).dwell).toEqual([{ x: 90, y: 250, ms: 510, frame: 'app/pay' }])
     const off = strokeWork(stroke({ screen: still, world: still.map(([x, y, t]) => [x + 1000, y, t]), frames: [] }))
     expect(laserStepOf(off, 1, clean).dwell).toEqual([{ x: 1140, y: 100, ms: 510 }])
   })

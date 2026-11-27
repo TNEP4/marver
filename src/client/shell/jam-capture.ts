@@ -669,7 +669,8 @@ function pictureStroke(id: string, n: number) {
   }
 }
 
-/** One frame's path probe: the points it crossed (64 at most), with the request's whole identity (10.18). */
+/** One frame's path probe: the points it crossed (64 at most) - as kept at each pointer event, in `space` (code review r2
+ *  #5), and split into their runs (`lens`: each run a visit of its own, r2 #4) - with the request's whole identity (10.18). */
 function askPath(id: string, n: number, f: WorkFrame, showing?: number) {
   const inst = instances.get(f.key)
   if (!inst || !current(inst) || !inst.captureDoc || !f.points.length) { f.done = true; return }
@@ -690,7 +691,7 @@ function askPath(id: string, n: number, f: WorkFrame, showing?: number) {
   }, PATH_MS)
   pathProbes.set(requestId, { cap: id, key: f.key, doc, ...(showing !== undefined ? { showing } : {}), frame: f.frame, n, wf: f, timer })
   mutate((st) => { const x = st.caps[id]; if (x) x.probes += 1 })
-  post(inst, { type: 'sh:probe-path', id, requestId, key: f.key, doc, ...(showing !== undefined ? { showing } : {}), seq: ++pathSeq, points: f.points })
+  post(inst, { type: 'sh:probe-path', id, requestId, key: f.key, doc, ...(showing !== undefined ? { showing } : {}), seq: ++pathSeq, points: f.points, lens: f.lens, ...(f.space ? { space: f.space } : {}) })
 }
 
 /** A path probe answered. Dropped unless it is the answer to a request still out, from the same instance and document,

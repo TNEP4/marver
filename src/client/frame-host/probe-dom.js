@@ -97,12 +97,20 @@ export function styleOf(el, win = window) {
   } catch { return undefined }
 }
 
-/** What the path went over in this document - see the header. `{ hits: [{ rel, cover, ms, bundle }], style?, closed }`. */
-export function probeDom(points, doc = document, win = window) {
-  const pts = normPoints(points)
-  if (!pts.length) return { hits: [], closed: false }
+/** A path's runs (`lens`: each run's length, in order - they must add up to the path's), else the path as one run. */
+export function splitRuns(pts, lens) {
+  const ok = Array.isArray(lens) && lens.length > 0 && lens.every((n) => Number.isInteger(n) && n > 0) && lens.reduce((a, b) => a + b, 0) === pts.length
+  if (!ok) return pts.length ? [pts.slice()] : []
+  const out = []
+  let i = 0
+  for (const n of lens) { out.push(pts.slice(i, i + n)); i += n }
+  return out
+}
+
+/** One run read on its own: what its shape names (enclosed, under, pointed-at), what each of its samples is over and for
+ *  how long, whether it closes. */
+function readRun(pts, at, doc) {
   const f = pathFacts(pts)
-  const at = (x, y) => sourced(doc.elementFromPoint(x, y), doc)
   const last = pts[pts.length - 1]
   const ms = Math.round(last.t - pts[0].t)
   const hits = []
@@ -167,14 +175,49 @@ export function probeDom(points, doc = document, win = window) {
       push(end, 'pointed-at', 1, end ? crossed.get(end)?.ms ?? 0 : 0)
     }
   }
+  return { hits, crossed, samples: samples.length, closed: f.closed }
+}
+
+const RANK = { enclosed: 0, under: 1, 'pointed-at': 2, crossed: 3 }
+
+/** What the path went over in this document - see the header. `{ hits: [{ rel, cover, ms, bundle }], style?, closed }`.
+ *  `lens` splits it into its runs (code review r2 #4): each run a visit of its own - read for its shape and sampled apart,
+ *  never joined to the next across the time the stroke spent outside the frame. */
+export function probeDom(points, doc = document, win = window, lens) {
+  const pts = normPoints(points)
+  if (!pts.length) return { hits: [], closed: false }
+  const at = (x, y) => sourced(doc.elementFromPoint(x, y), doc)
+  const runs = splitRuns(pts, Array.isArray(points) && pts.length === points.length ? lens : undefined)
+  const crossed = new Map()
+  const shaped = []
+  let total = 0, closed = false
+  for (const run of runs) {
+    const r = readRun(run, at, doc)
+    for (const [el, a] of r.crossed) { const b = crossed.get(el) ?? { ms: 0, n: 0 }; b.ms += a.ms; b.n += a.n; crossed.set(el, b) }
+    shaped.push(...r.hits)
+    total += r.samples
+    closed ||= r.closed
+  }
+  // ranked across the runs: enclosed, under, pointed-at - each element once, its first reading kept; its time the whole
+  // path's on it (a tap's is its own)
+  const hits = []
+  const taken = new Set()
+  for (const h of shaped.map((h, i) => ({ h, i })).sort((a, b) => RANK[a.h.rel] - RANK[b.h.rel] || a.i - b.i).map((x) => x.h)) {
+    if (taken.has(h.el)) continue
+    taken.add(h.el)
+    hits.push(runs.length > 1 && crossed.has(h.el) ? { ...h, ms: Math.round(crossed.get(h.el).ms) } : h)
+  }
   // what it ran over, the longest first
-  const total = samples.length || 1
-  for (const [el, a] of [...crossed.entries()].sort((p, q) => q[1].ms - p[1].ms || q[1].n - p[1].n)) push(el, 'crossed', a.n / total, a.ms)
+  for (const [el, a] of [...crossed.entries()].sort((p, q) => q[1].ms - p[1].ms || q[1].n - p[1].n)) {
+    if (taken.has(el)) continue
+    taken.add(el)
+    hits.push({ el, rel: 'crossed', cover: r3(a.n / (total || 1)), ms: Math.round(a.ms) })
+  }
 
   const top = hits.slice(0, 4)
   return {
     hits: top.map((h) => ({ rel: h.rel, cover: h.cover, ms: h.ms, bundle: safeBundle(h.el) })),
     ...(top[0] ? { style: styleOf(top[0].el, win) } : {}),
-    closed: f.closed,
+    closed,
   }
 }

@@ -30,7 +30,12 @@ export interface WorkFrame {
   frame: string
   /** its runs simplified, the frame's viewport px */
   vruns: LaserPoint[][]
-  /** the points its probe asks about (the runs, flat) and each run's length */
+  /** its runs as the record keeps them, taken at each pointer event (code review r2 #5) and simplified with `vruns`
+   *  point for point: document px (`doc`) or a drawing's scene units (`scene`); absent, its probe's answer places them */
+  sruns?: LaserPoint[][]
+  space?: 'doc' | 'scene'
+  /** the points its probe asks about (the runs, flat - stored ones when it has them, in `space`) and each run's length:
+   *  the probe reads each run on its own (code review r2 #4) */
   points: LaserPoint[]
   lens: number[]
   reply?: ProbeReply
@@ -62,10 +67,22 @@ const r1 = (v: number) => Math.round(v * 10) / 10
  *  fewer - and fewer still with several runs, so a frame's probe asks about 64 points at most (10.10). */
 export function strokeWork(stroke: LaserStroke): LaserWork {
   const frames = stroke.frames.slice(0, MAX_FRAMES).map((f): WorkFrame => {
-    const raw = f.runs.filter((r) => r.length).slice(0, MAX_RUNS)
-    const per = Math.max(2, Math.min(32, Math.floor(PROBE_POINTS / Math.max(1, raw.length))))
-    const vruns = raw.map((r) => simplifyRun(r, per))
-    return { key: f.key, frame: f.frame, vruns, points: vruns.flat(), lens: vruns.map((r) => r.length), done: false }
+    // each run with its stored twin (when the frame kept one, point for point)
+    const stored = f.space && Array.isArray(f.stored) && f.stored.length === f.runs.length && f.stored.every((r, i) => r.length === f.runs[i].length) ? f.stored : undefined
+    const pairs = f.runs.map((r, i) => ({ v: r, s: stored?.[i] })).filter((x) => x.v.length).slice(0, MAX_RUNS)
+    const per = Math.max(2, Math.min(32, Math.floor(PROBE_POINTS / Math.max(1, pairs.length))))
+    // simplified in the space it is kept in (a scroll mid-stroke moves the viewport points, never the stored ones); the
+    // viewport run keeps the same points, so the two stay point for point
+    const runs = pairs.map(({ v, s: sr }) => {
+      if (!sr) return { v: simplifyRun(v, per) }
+      const kept = simplifyRun(sr.map((p, i) => [p[0], p[1], i] as LaserPoint), per, 1.5)
+      // (`t` carried the index through the simplification - each kept point is an original one, or a resampled one)
+      return { v: kept.map(([, , i]) => v[Math.min(v.length - 1, Math.round(i))]).map(([x, y, t]) => [r1(x), r1(y), Math.round(t)] as LaserPoint),
+        s: kept.map(([x, y, i]) => [r1(x), r1(y), Math.round(sr[Math.min(sr.length - 1, Math.round(i))][2])] as LaserPoint) }
+    })
+    const vruns = runs.map((r) => r.v)
+    const sruns = stored ? runs.map((r) => r.s!) : undefined
+    return { key: f.key, frame: f.frame, vruns, ...(sruns ? { sruns, space: f.space } : {}), points: (sruns ?? vruns).flat(), lens: vruns.map((r) => r.length), done: false }
   })
   return { stroke, frames }
 }
@@ -74,6 +91,8 @@ export function strokeWork(stroke: LaserStroke): LaserWork {
  *  viewport runs moved down by the frame's scroll - document px (10.5: `dy = vy + scrollY`). */
 function runsOf(f: WorkFrame, thin?: number): { runs?: LaserPoint[][]; scene?: LaserPoint[][] } {
   const cut = (rs: LaserPoint[][]) => (thin ? rs.map((r) => simplifyRun(r, thin)) : rs)
+  // kept at each pointer event (code review r2 #5): a drawing's scene points through its camera then
+  if (f.sruns && f.space === 'scene') return { scene: cut(f.sruns) }
   const scene = f.reply?.scene
   if (scene && scene.length === f.points.length && scene.length) {
     const out: LaserPoint[][] = []
@@ -81,6 +100,8 @@ function runsOf(f: WorkFrame, thin?: number): { runs?: LaserPoint[][]; scene?: L
     for (const n of f.lens) { out.push(scene.slice(i, i + n).map(([x, y, t]) => [r1(x), r1(y), t] as LaserPoint)); i += n }
     return { scene: cut(out) }
   }
+  // document px kept at each pointer event (the scroll then); else the viewport runs moved by the scroll its probe saw
+  if (f.sruns) return { runs: cut(f.sruns) }
   const dy = f.reply?.scrollY ?? 0
   return { runs: cut(f.vruns.map((r) => r.map(([x, y, t]) => [r1(x), r1(y + dy), t] as LaserPoint))) }
 }
@@ -170,10 +191,15 @@ function dwellOf(w: LaserWork): LaserDwell[] {
     let placed = false
     for (const f of w.frames) {
       const sf = s.frames.find((x) => x.key === f.key)
-      const p = sf?.runs.flat().find((q) => within(q[2]))
+      const flat = sf?.runs.flat() ?? []
+      const at = flat.findIndex((q) => within(q[2]))
+      const p = at >= 0 ? flat[at] : undefined
       if (!p) continue
+      // where it was kept at that event (code review r2 #5): its stored twin
+      const kept = f.sruns && sf?.stored && sf.space === f.space ? sf.stored.flat()[at] : undefined
       const scene = f.reply?.scene
-      if (scene && scene.length === f.points.length && scene.length) {
+      if (kept) out.push({ x: r1(kept[0]), y: r1(kept[1]), ms: d.ms, frame: f.frame })
+      else if (scene && scene.length === f.points.length && scene.length) {
         // the scene point asked about nearest in time
         let best = 0
         for (let i = 1; i < f.points.length; i++) if (Math.abs(f.points[i][2] - p[2]) < Math.abs(f.points[best][2] - p[2])) best = i

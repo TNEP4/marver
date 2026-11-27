@@ -6,4 +6,5 @@ export function enclosedShare(r: { x: number; y: number; w: number; h: number },
 export function pathFacts(pts: P[]): { len: number; closed: boolean; straight: number; flat: boolean; box: { x: number; y: number; w: number; h: number } }
 export function samplePath(pts: P[]): (P & { dt: number })[]
 export function styleOf(el: Element, win?: Window): Record<string, string> | undefined
-export function probeDom(points: unknown, doc?: Document, win?: Window): { hits: { rel: 'enclosed' | 'under' | 'pointed-at' | 'crossed'; cover: number; ms: number; bundle: unknown }[]; style?: Record<string, string>; closed: boolean }
+export function splitRuns<T>(pts: readonly T[], lens?: readonly number[]): T[][]
+export function probeDom(points: unknown, doc?: Document, win?: Window, lens?: readonly number[]): { hits: { rel: 'enclosed' | 'under' | 'pointed-at' | 'crossed'; cover: number; ms: number; bundle: unknown }[]; style?: Record<string, string>; closed: boolean }

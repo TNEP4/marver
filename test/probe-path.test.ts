@@ -7,11 +7,12 @@ import { describe, expect, it } from 'vitest'
 import { enclosedShare, inPolygon, normPoints, probePath, type ProbeEngine } from '../src/client/draw-host/probe-path.ts'
 
 type El = { id: string; type: string; x: number; y: number; w: number; h: number; label?: string; containerId?: string; isDeleted?: boolean }
-const engine = (els: El[], zoom = 1): ProbeEngine => {
-  const toScene = (cx: number, cy: number) => ({ x: cx / zoom, y: cy / zoom })
+const engine = (els: El[], zoom = 1, pan = 0): ProbeEngine => {
+  const toScene = (cx: number, cy: number) => ({ x: cx / zoom - pan, y: cy / zoom })
   const live = () => els.filter((e) => !e.isDeleted && !(e.type === 'text' && e.containerId))
   return {
     toScene,
+    toView: (x, y) => ({ x: (x + pan) * zoom, y: y * zoom }),
     elements: () => els,
     geo: (id) => { const e = els.find((x) => x.id === id); return e ? { type: e.type, x: e.x, y: e.y, w: e.w, h: e.h, angle: 0, label: e.label ?? '' } : null },
     // the topmost (last) element whose box holds the point; a label is its shape
@@ -117,5 +118,36 @@ describe('probePath on a drawing (spec 40 10.6)', () => {
     expect(inPolygon(15, 5, sq)).toBe(false)
     expect(enclosedShare({ x: 0, y: 0, w: 10, h: 10, angle: 0 }, sq)).toBe(1)
     expect(enclosedShare({ x: 4, y: 0, w: 10, h: 10, angle: 0 }, sq)).toBeCloseTo(0.6, 5)   // 3 of its 5 grid columns
+  })
+})
+
+describe('a path in runs, and in scene units (code review r2 #4, #5)', () => {
+  // two visits to the drawing, either side of Login: the pointer left between them (its time outside is not a path)
+  const A: [number, number, number][] = [[200, 346, 0], [260, 346, 80]]
+  const B: [number, number, number][] = [[490, 346, 900], [560, 346, 980]]
+  it('each run is read on its own: nothing between two visits is crossed; joined, the gap ran over Login', () => {
+    const joined = probePath(engine([LOGIN]), [...A, ...B])
+    expect(joined.hits.map((h) => h.draw.id)).toContain('rect-login')
+    const apart = probePath(engine([LOGIN]), [...A, ...B], { lens: [2, 2] })
+    expect(apart.hits).toEqual([])
+    expect(apart.scene).toHaveLength(4)
+    // lens that do not add up: the path as one run
+    expect(probePath(engine([LOGIN]), [...A, ...B], { lens: [3, 3] }).hits.map((h) => h.draw.id)).toContain('rect-login')
+  })
+  it('a loop in one run and a line in another: the loop still encloses, the line still points - ranked across the runs', () => {
+    const r = probePath(engine([CART, LOGIN, PAY]), [...loop(375, 346, 130, 70), [560, 150, 1500], [660, 150, 1600]], { lens: [32, 2] })
+    expect(r.closed).toBe(true)
+    expect(r.hits[0]).toMatchObject({ rel: 'enclosed', draw: { id: 'rect-login' } })
+    expect(r.hits.find((h) => h.draw.id === 'rect-pay')?.rel).toBe('pointed-at')
+    expect(r.ms).toBe(900 + 100)
+  })
+  it('scene points are placed through the camera as it is now - a pan since the stroke changes nothing', () => {
+    const scene = loop(375, 346, 130, 70)
+    // the same scene loop, asked of a drawing panned 300 units since: still Login, and the scene kept as it was taken
+    const r = probePath(engine([LOGIN], 1, 300), scene, { scene: true })
+    expect(r.hits[0]).toMatchObject({ rel: 'enclosed', draw: { id: 'rect-login' } })
+    expect(r.scene[0].slice(0, 2)).toEqual([Math.round(scene[0][0] * 10) / 10, Math.round(scene[0][1] * 10) / 10])
+    // the same points read as client px of the panned drawing: somewhere else
+    expect(probePath(engine([LOGIN], 1, 300), scene).hits).toEqual([])
   })
 })
