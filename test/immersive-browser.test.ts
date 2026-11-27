@@ -341,13 +341,24 @@ describe('the shell\'s motion (C5)', () => {
     const starts = await ev(s, `__flipW`) as number[]
     expect(starts).toHaveLength(1)
     expect(starts[0]).toBeCloseTo(SHOWN, 0)
-    // reversal: H off and its answer, and 80 ms into the FLIP back, H on and its grant in one task - the new FLIP
-    // starts from the rendered size of that moment (between the two sizes), never from either end
+    // reversal: H off and its answer, and once the FLIP back shows on screen, H on and its grant in one task - the new
+    // FLIP starts from the rendered size of that moment (between the two sizes), never from either end. "Shows" is read
+    // per frame, never as a wall-clock wait: the FLIP back takes a render and a frame to start (its transition's clock
+    // starts at the frame), and under load 80 ms can hold no frame at all - the stage still at its tight size
     await key(s, 'h')
     await until(s, `__fake.wishes().at(-1).on === false`)
     await answer(s, { on: false })
-    await wait(80)
-    const mid = await ev(s, `(() => { const w = document.querySelector('.sh-play-stage').getBoundingClientRect().width; window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', code: 'KeyH', bubbles: true })); __fake.answer({ on: true }); return w })()`) as number
+    const mid = await ev(s, `new Promise((done) => {
+      const t0 = performance.now()
+      const tick = () => {
+        const w = document.querySelector('.sh-play-stage').getBoundingClientRect().width
+        const moving = !!document.querySelector('.sh-play.flip') && w < ${TIGHT} - 3
+        if (!moving && performance.now() - t0 < 3000) return requestAnimationFrame(tick)
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', code: 'KeyH', bubbles: true })); __fake.answer({ on: true })
+        done(w)
+      }
+      requestAnimationFrame(tick)
+    })`) as number
     expect(await ev(s, `__fake.wishes().at(-1).on`)).toBe(true)
     expect(mid).toBeGreaterThan(SHOWN + 3)
     expect(mid).toBeLessThan(TIGHT - 3)
