@@ -64,14 +64,16 @@ describe("a drawing's right-click in Marver's design (spec 39), in a real browse
   const inner = (x: string) => ev(`(() => { const f = document.querySelector('${FRAME}'); const w = f.contentWindow, d = f.contentDocument; return (${x}) })()`)
   const page = (x: number, y: number) => ev(`(() => { const f = document.querySelector('${FRAME}'); const r = f.getBoundingClientRect(); const p = f.contentWindow.__mvDraw.engine.toView(${x}, ${y}); const k = r.width / f.offsetWidth; return { x: r.x + p.x * k, y: r.y + p.y * k } })()`)
   const rows = () => ev(`[...document.querySelectorAll('.dk-ctxmenu button')].map((b) => b.textContent)`)
-  // a real click on the row (a trusted gesture: the clipboard rows write only inside one)
+  // a real click on the row (a trusted gesture: the clipboard rows write only inside one), measured once the menu has
+  // finished opening: its pop (scale .95 and 4 px up, from the top left) can still run when it shows, and a row's box
+  // read mid-pop sits up to ~20 px above where the row ends up - the click then lands on the row above or a divider
   const row = async (label: string) => {
-    await until(`document.querySelector('.dk-ctxmenu')?.style.visibility !== 'hidden'`, 3000)
+    await until(`(() => { const m = document.querySelector('.dk-ctxmenu'); return !!m && m.style.visibility !== 'hidden' && m.getAnimations().length === 0 })()`, 3000)
     const r = await ev(`(() => { const b = [...document.querySelectorAll('.dk-ctxmenu button')].find((b) => b.querySelector('span')?.textContent === ${JSON.stringify(label)}); if (!b) return null; const q = b.getBoundingClientRect(); return { x: q.x + q.width / 2, y: q.y + q.height / 2 } })()`)
     if (!r) return false
     await click(r.x, r.y)
-    // a row's click closes the menu: still open means the press missed under load - once more
-    try { await until(`!document.querySelector('.dk-ctxmenu')`, 1500) } catch { await click(r.x, r.y); await until(`!document.querySelector('.dk-ctxmenu')`, 3000) }
+    // a row's click closes the menu
+    await until(`!document.querySelector('.dk-ctxmenu')`, 3000)
     const why = await ev(`window.__mvDrawMenu?.getState().why`)
     if (why !== 'row') throw new Error(`the menu closed by itself before the click (${why})`)
     return true
