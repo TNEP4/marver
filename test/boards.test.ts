@@ -806,7 +806,7 @@ describe('boards place (F1): a frame next to another, through Marver - "put this
     await expect(place('device', 'deck/01b-variant', { after: 'deck/01-slide' })).rejects.toThrow(/device view \(mobile\) - switch it back to Default/)
     expect(read('device').nodes.length).toBe(1)
     await expect(place('deck', 'deck', { after: 'deck/01-slide' })).rejects.toThrow(/"deck" is not one frame/)
-    await expect(place('deck', 'deck/01b-variant', {})).rejects.toThrow(/--after <scene\/frame> or --before/)
+    await expect(place('deck', 'deck/01b-variant', {})).rejects.toThrow(/--after <scene\/frame>, --before <scene\/frame> or --at x,y/)
     await expect(place('deck', 'deck/01b-variant', { after: 'deck/01-slide', before: 'deck/02-slide' })).rejects.toThrow(/one of them/)
     await expect(place('deck', 'deck/01-slide', { after: 'deck/01-slide' })).rejects.toThrow(/two different frames/)
     await expect(place('nope', 'deck/01b-variant', { after: 'deck/01-slide' })).rejects.toThrow(/no board "nope"/)
@@ -879,5 +879,109 @@ describe('boards place (F1): a frame next to another, through Marver - "put this
     expect(again.status, JSON.stringify(again.json)).toBe(200)
     expect(read('deck').folder).toBe('decks')
     expect(existsSync(lock)).toBe(false)
+  }, 30_000)
+})
+
+describe('boards place|pin --at x,y (spec 40 10.16): a frame at a canvas point - what a Target click on the empty canvas copies', () => {
+  let root = ''
+  const dir = () => join(root, 'design', 'boards')
+  const w = (n: string, o: unknown) => writeFileSync(join(dir(), `${n}.json`), JSON.stringify(o, null, 2))
+  const raw = (n: string) => readFileSync(join(dir(), `${n}.json`), 'utf8')
+  const read = (n: string) => JSON.parse(raw(n))
+  const slide = (n: string) => `export const meta = { title: '${n}', slide: true }\nexport default () => <main>${n}</main>\n`
+  const S = (x: number, frame: string, y = 0, key = frame.split('/')[1]) => ({ key, frame, x, y, w: 1280, h: 720 })
+  const at = (b: string, f: string) => read(b).nodes.find((n: any) => n.frame === f)
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'mv-place-at-'))
+    mkdirSync(dir(), { recursive: true })
+    mkdirSync(join(root, 'design', 'scenes', 'deck'), { recursive: true })
+    for (const f of ['01-slide', '02-slide', '03-slide', '01b-variant', '01c-variant']) writeFileSync(join(root, 'design', 'scenes', 'deck', `${f}.tsx`), slide(f))
+    mkdirSync(join(root, 'design', 'scenes', 'notes'), { recursive: true })
+    writeFileSync(join(root, 'design', 'scenes', 'notes', 'idea.tsx'), `import { Doc } from '@marver-design/marver/content'\nexport default () => <Doc><p>notes</p></Doc>\n`)
+    // a board the canvas lays out itself (a recipe): the hard case - its layout re-runs whenever a Doc measures
+    w('deck', { version: 1, name: 'deck', layout: { rows: [['deck']] }, nodes: [S(0, 'deck/01-slide'), S(1500, 'deck/02-slide'), S(3000, 'deck/03-slide')] })
+  })
+  afterEach(() => { if (root) rmSync(root, { recursive: true, force: true }) })
+  const boards = () => import('../src/cli/boards.ts')
+
+  it('place --at: the node\'s top-left at the point, rounded, marked user-placed; a node on the board moves and keeps its key and size; asked again, nothing is written', async () => {
+    const { boardsPlaceAt } = await boards()
+    const p = await boardsPlaceAt(root, 'deck', ['deck/01b-variant'], { at: '2800.4,119.6' }, false)
+    expect(p).toMatchObject({ already: false, at: { x: 2800, y: 120 }, frames: [{ frame: 'deck/01b-variant', x: 2800, y: 120, added: true }] })
+    expect(at('deck', 'deck/01b-variant')).toEqual({ frame: 'deck/01b-variant', x: 2800, y: 120, placed: true, w: 1280, h: 720 })
+    // the rest of the board is untouched
+    expect(at('deck', 'deck/02-slide')).toEqual(S(1500, 'deck/02-slide'))
+    expect(read('deck').layout).toEqual({ rows: [['deck']] })
+    // a move
+    await boardsPlaceAt(root, 'deck', ['deck/03-slide'], { at: '-40,900' }, false)
+    expect(at('deck', 'deck/03-slide')).toEqual({ ...S(-40, 'deck/03-slide', 900), placed: true })
+    expect(read('deck').nodes.length).toBe(4)
+    const was = raw('deck')
+    expect(await boardsPlaceAt(root, 'deck', ['deck/03-slide'], { at: '(-40, 900)' }, false)).toMatchObject({ already: true })
+    expect(raw('deck')).toBe(was)
+    // a content (Doc) node is written with no size, as the canvas saves one
+    await boardsPlaceAt(root, 'deck', ['notes/idea'], { at: '0,2000' }, false)
+    expect(at('deck', 'notes/idea')).toEqual({ frame: 'notes/idea', x: 0, y: 2000, placed: true })
+  })
+
+  it('the board\'s layout keeps it: tidy and a recipe lay the board out without a user-placed node; placed beside a frame again, it is back in the layout', async () => {
+    const { boardsPlaceAt, boardsPlace } = await boards()
+    await boardsPlaceAt(root, 'deck', ['deck/02-slide'], { at: '2800,120' }, false)
+    // the canvas's own reflow input (store.ts tidyInput): every node but the user-placed one
+    const { tidy, parseLayout } = await import('../src/client/shell/tidy.ts')
+    const b = read('deck')
+    const laid = b.nodes.filter((n: any) => !n.placed).map((n: any) => ({ key: n.key, frame: n.frame, scene: 'deck', w: n.w, h: n.h }))
+    const moved = tidy(laid, parseLayout(b.layout, () => {}) ?? undefined)
+    expect(moved.map((p) => p.key)).not.toContain('02-slide')
+    expect(at('deck', 'deck/02-slide')).toMatchObject({ x: 2800, y: 120, placed: true })
+    // --after takes it back into the row (and the layout): no longer held at the point
+    await boardsPlace(root, 'deck', ['deck/02-slide'], { after: 'deck/03-slide' })
+    expect(at('deck', 'deck/02-slide').placed).toBeUndefined()
+  })
+
+  it('pin --at with several frames: the first at the point, the next ones to its right with the board\'s gap (max(140, 12% of the wider))', async () => {
+    const { boardsPlaceAt } = await boards()
+    const p = await boardsPlaceAt(root, 'deck', ['deck/01b-variant', 'deck/01c-variant', 'deck/01-slide'], { at: '2800,120' }, true)
+    expect(p.frames.map((f) => [f.frame, f.x, f.y, f.added])).toEqual([
+      ['deck/01b-variant', 2800, 120, true],
+      ['deck/01c-variant', 2800 + 1280 + 154, 120, true],
+      ['deck/01-slide', 2800 + 2 * (1280 + 154), 120, false],
+    ])
+    expect(at('deck', 'deck/01-slide')).toEqual({ ...S(2800 + 2 * 1434, 'deck/01-slide', 120), placed: true })
+    // a scene expands to its frames, in order
+    w('fresh', { version: 1, nodes: [] })
+    expect((await boardsPlaceAt(root, 'fresh', ['notes'], { at: '10,20' }, true)).frames).toEqual([{ frame: 'notes/idea', x: 10, y: 20, added: true }])
+  })
+
+  it('a device view: the coordinates are the node\'s, and its free-form snapshot moves with it, so Default keeps the point', async () => {
+    const { boardsPlaceAt } = await boards()
+    w('device', { version: 1, deviceView: 'mobile', baseLayout: { '01-slide': { x: 0, y: 0, w: 1280, h: 720 } }, nodes: [{ ...S(0, 'deck/01-slide'), w: 390, h: 844 }] })
+    await boardsPlaceAt(root, 'device', ['deck/01-slide'], { at: '500,600' }, false)
+    expect(at('device', 'deck/01-slide')).toMatchObject({ x: 500, y: 600, placed: true, w: 390 })
+    expect(read('device').baseLayout['01-slide']).toEqual({ x: 500, y: 600, w: 1280, h: 720 })
+  })
+
+  it('refused, never guessed: --at with --after or --before, a point that is not x,y, a frame on the board twice, one frame for place, no board', async () => {
+    const { boardsPlaceAt, boardsPlace } = await boards()
+    await expect(boardsPlaceAt(root, 'deck', ['deck/01b-variant'], { at: '1,2', after: 'deck/01-slide' }, false)).rejects.toThrow(/--at takes the place of --after\/--before/)
+    await expect(boardsPlace(root, 'deck', ['deck/01b-variant'], { at: '1,2' })).rejects.toThrow(/boardsPlaceAt/)
+    for (const bad of ['', '12', 'x,y', '1,2,3', 'NaN,1', '1e9,0']) await expect(boardsPlaceAt(root, 'deck', ['deck/01b-variant'], { at: bad }, false)).rejects.toThrow(/--at takes a canvas point as x,y/)
+    await expect(boardsPlaceAt(root, 'deck', ['deck/01b-variant'], { at: 120 }, false)).rejects.toThrow(/canvas point/)
+    await expect(boardsPlaceAt(root, 'deck', ['deck'], { at: '1,2' }, false)).rejects.toThrow(/"deck" is not one frame/)
+    await expect(boardsPlaceAt(root, 'deck', ['deck/01-slide', 'deck/02-slide'], { at: '1,2' }, false)).rejects.toThrow(/name one frame/)
+    w('dup', { version: 1, nodes: [S(0, 'deck/02-slide', 0, 'x'), S(1500, 'deck/02-slide', 0, 'y')] })
+    await expect(boardsPlaceAt(root, 'dup', ['deck/02-slide'], { at: '1,2' }, false)).rejects.toThrow(/more than once - move it by hand/)
+    await expect(boardsPlaceAt(root, 'nope', ['deck/02-slide'], { at: '1,2' }, false)).rejects.toThrow(/no board "nope"/)
+    expect(read('dup').nodes.length).toBe(2)
+  })
+
+  it('the CLI: boards place and boards pin take --at, and print where each frame went', async () => {
+    const CLI = join(import.meta.dirname, '..', 'dist', 'cli.mjs')
+    const run = (args: string[]) => new Promise<string>((res) => execFile(process.execPath, [CLI, 'boards', ...args, '--root', root], (err, out, errOut) => res(err ? `ERR ${errOut}` : out)))
+    expect(await run(['place', 'deck', 'deck/01b-variant', '--at', '2800,120'])).toMatch(/\+ deck\/01b-variant on deck at 2800,120/)
+    expect(await run(['pin', 'deck', 'deck/01c-variant', 'deck/01b-variant', '--at=-40,900'])).toMatch(/\+ deck\/01c-variant on deck at -40,900\n\s+~ deck\/01b-variant on deck at 1394,900/)
+    expect(await run(['place', 'deck', 'deck/01c-variant', '--at=-40,900'])).toMatch(/already there/)
+    expect(await run(['place', 'deck', 'deck/01c-variant', '--at', '1,2', '--after', 'deck/01-slide'])).toMatch(/^ERR .*--at takes the place of --after/)
+    expect(at('deck', 'deck/01b-variant')).toMatchObject({ x: 1394, y: 900, placed: true })
   }, 30_000)
 })

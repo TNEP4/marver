@@ -93,6 +93,8 @@ export interface Node {
    *  overwrite; 'device' = a preset's. UI frames never carry it. Only manual/device
    *  persist, so a reload can tell an authored size from a measured one. */
   sizeMode?: 'auto' | 'manual' | 'device'
+  /** User-placed (spec 40 10.16, `boards place|pin --at x,y`): tidy, a recipe and the auto board keep its x, y. Persists. */
+  placed?: true
   /** Transient (never serialized): this node was sized by the 390x844 GUESS because its
    *  frame was not in the manifest yet AND its file carried no w/h (the create-first
    *  choreography's append-before-scan race). applyManifest corrects ONLY these when the
@@ -323,7 +325,8 @@ const HEADER = 28
  *  tidy keeps the scene reserve on the first node it places), and the measured height of the
  *  column standing there, so a note longer than its frame gets its room below as well. */
 export function tidyInput(nodes: readonly Node[], manifest: Manifest | null): TidyNode[] {
-  return tidyNodes(nodes, manifest)   // notes.ts: the deck PDF's plan lays boards out with the same input
+  // a user-placed node (spec 40 10.16) stays where it was put: the layout runs without it
+  return tidyNodes(nodes.filter((n) => !n.placed), manifest)   // notes.ts: the deck PDF's plan lays boards out with the same input
 }
 let toastSeq = 0
 const nodeKey = () => 'n_' + Math.random().toString(36).slice(2, 8)
@@ -1205,6 +1208,7 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
               w: !own && typeof n.w === 'number' ? n.w : d.w, h: !own && typeof n.h === 'number' ? n.h : d.h,
               ...(!f && typeof n.w !== 'number' && typeof n.h !== 'number' ? { sizeFallback: true } : {}),
               ...sizeMode,
+              ...(n.placed === true ? { placed: true as const } : {}),
               // pins persist as their own field (exact round-trip). Legacy boards stored a
               // theme on EVERY node: only values differing from the frame's static default
               // were deliberate - the rest follow viewTheme
@@ -2324,8 +2328,8 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
           // Guessed sizes (sizeFallback: the frame was not in the manifest yet) stay
           // transient too - persisting the 390x844 guess would make it look authored
           // and immortalize it across reloads.
-          nodes: nodes.map(({ key, frame, x, y, w, h, themeUser, sizeMode, sizeFallback }) => ({
-            key, frame, x: Math.round(x), y: Math.round(y),
+          nodes: nodes.map(({ key, frame, x, y, w, h, themeUser, sizeMode, sizeFallback, placed }) => ({
+            key, frame, x: Math.round(x), y: Math.round(y), ...(placed ? { placed } : {}),
             ...(sizeMode === 'auto' || sizeFallback ? {} : { w: Math.round(w), h: Math.round(h) }),
             ...(sizeMode === 'manual' || sizeMode === 'device' ? { sizeMode } : {}),
             ...(themeUser ? { themeUser } : {}),

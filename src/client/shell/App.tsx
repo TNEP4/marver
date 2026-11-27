@@ -45,6 +45,8 @@ import { isNew, nextToLook } from '../../shared/marks.ts'
 import { asksNow, Bubble, MarkedRow, markSeenFrom, resolveAllFrom, useRollup, useSeenOnScreen } from './marks-ui.tsx'
 import { CommentButton, DevicePicker, HideUIButton, LaserButton, Popover, ThemePicker, toggleHideUI, usePopover } from './Toolbar.tsx'
 import { DrawCanvasChrome, newDrawingAtPointer } from './draw/DrawChrome.tsx'
+import { startTargetCard } from './canvas/target-card.ts'
+import { frameAddress } from '../../shared/where.ts'
 import { Ph } from './draw/kit.tsx'
 import { DrawPlay, playDrawingIfSelected, useDrawPlay } from './draw/DrawPlay.tsx'
 import { DrawContextMenu } from './draw/DrawMenu.tsx'
@@ -436,6 +438,8 @@ export function App() {
   // Laser/comment paint live outlines + do element-picking INSIDE the live frame; a scriptless
   // lean cover would hide them, so a body class suppresses the cover while either mode is active.
   useEffect(() => { document.body.classList.toggle('sh-laser', laser) }, [laser])
+  // the Target on the empty canvas (spec 40 section 2): its card and black crosshair, listening only while it is on
+  useEffect(() => (laser ? startTargetCard() : undefined), [laser])
   useEffect(() => { document.body.classList.toggle('sh-commenting', commentMode) }, [commentMode])
   const { boot, applyManifest, togglePanel, select, setInteract, toast, spawn } = useStore.getState()
   const [pillOpen, setPillOpen] = useState(true)
@@ -811,7 +815,8 @@ export function App() {
         const f = n && s.frameFor(n)
         // drop a stale post that outran a frame swap (the sender echoes its frame id)
         if (f && String(data.id ?? '') === f.id) {
-          const addr = `[${s.board} ▸ ${f.scene || '(root)'}]  ${f.file} · ${String(data.path ?? '')}${data.source ? ` (${String(data.source)})` : ''}`
+          // (a drawing's element, or a DOM element's path; then the frame-local point - shared/where.ts)
+          const addr = frameAddress(s.board, f, data)
           const h = cmd('laser-copy', { via: 'click', in: 'frame', frame: f.id })
           // success confirms IN the frame's hover label (right where the eyes are), and a Target copy always says
           // what it copied (spec 40 section 11) - the label is gone once the pointer has moved on

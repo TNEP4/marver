@@ -98,7 +98,14 @@ Two channels carry element-precise feedback - honor both:
   - A TARGET-COPIED element pointer like `[shipper-flow ▸ flow-00-scope]  design/scenes/flow-00-scope/01-orientation.tsx · #root > div > h1 (01-orientation.tsx:5:3)`.
     They pressed T (the Target - called the laser before 0.40), hovered, and clicked. Read it left to right: `[board ▸ scene]`
     is WHERE it sits on the canvas, then the frame file, then the exact css path to the element
-    inside it, then the source location when present. Open that file and go straight to that element.
+    inside it, then the source location when present, then (0.40+) the point clicked in the frame's
+    own px (`· 412, 658`). Open that file and go straight to that element.
+  - A TARGET copy on a DRAWING names one element: `[checkout ▸ sketches]  checkout-flow.excalidraw · rectangle "Login" (el rect-login) · 430, 330`
+    - its id (`rect-login`) goes straight into `npx marver draw set|move|rm`; the point is in the
+    drawing's coordinates (`paper · 640, 300` is a point on its paper).
+  - A TARGET copy on the EMPTY CANVAS is a place: `[checkout] canvas (2800, 120) · between checkout/02-cart and checkout/03-pay`
+    - world px, with the frames around it. "Put it here" means `npx marver boards place <board> <scene/frame> --at 2800,120`
+    (`boards pin <board> <frames...> --at x,y` for several, left to right).
   - A SIDEBAR copy (right-click a board, scene, or frame in the panel) names a SCOPE, not one
     element, and leads with the board the human was viewing: `board: shipper-flow` (a whole board),
     `board: shipper-flow · scene: flow-00-scope  (design/scenes/flow-00-scope/)` (a scene folder),

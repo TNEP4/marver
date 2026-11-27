@@ -181,7 +181,7 @@ agent touches them while you work - and you touch nothing else:
   on an empty board - so it is that run's.
 - **Placing frames is Marver's job, through one command.** "Put it next to slide 01", "add it
   to the board": `npx marver boards place <board> <scene/frame> --after <scene/frame>` (or
-  `--before`) puts the frame there and makes room in its row, safe with the canvas open, and it
+  `--before`; `--at x,y` at a point a Target copy named) puts the frame there and makes room in its row, safe with the canvas open, and it
   stays there when the canvas lays the board out again (make it in the other frame's scene);
   `npx marver boards pin <board> <scene/frame>` adds it at the end. A run your session took
   adds `--run <handle>`: the new frame is that run's from then on (no other runner gets it,
@@ -207,8 +207,11 @@ agent touches them while you work - and you touch nothing else:
 - Otherwise locate the element by its anchor: the quoted visible text, the `data-testid`, or
   the css selector. Search the repo for those.
 - The comment may PASTE a canvas address that is already exact. A Target copy (T; the laser before 0.40) like
-  `[board ▸ scene]  design/scenes/<scene>/<frame>.tsx · <css path> (loc)` names the frame file
-  and the element inside it - go straight there. A sidebar copy (`board: <n>`,
+  `[board ▸ scene]  design/scenes/<scene>/<frame>.tsx · <css path> (loc) · 412, 658` names the frame file
+  and the element inside it (and the point clicked, frame px) - go straight there. On a drawing it names one
+  element by id (`· rectangle "Login" (el rect-login) · 430, 330`: `npx marver draw set|move|rm` takes the id).
+  On the empty canvas it is a place (`[board] canvas (2800, 120) · between <frame> and <frame>`): a new frame
+  "here" goes there with `npx marver boards place <board> <scene/frame> --at 2800,120 --run <handle>`. A sidebar copy (`board: <n>`,
   `board: <n> · scene: <s>  (design/scenes/<s>/)`, `board: <n> · frame: <id>  (<file>)`) names a
   scope, not one element.
 - **Look sideways, then name what you saw.** The pin marks where the owner noticed it, not the

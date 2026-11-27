@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { NAME } from './name.ts'
-import { addFolders, checkBoardsDir, checkRealDirs, boardFields, listBoardFiles, pinFrames, placeFrame, readMembership, readRegistry, type Placed } from '../server/boards.ts'
+import { addFolders, checkBoardsDir, checkRealDirs, boardFields, listBoardFiles, parseAt, pinFrames, placeFrame, placeFramesAt, readMembership, readRegistry, type Placed, type PlacedAt } from '../server/boards.ts'
 import { annotateBoards } from '../server/board-status.ts'
 import { scanFrames } from '../server/manifest.ts'
 import { resolveTargets } from './link.ts'
@@ -186,10 +186,11 @@ export async function boardsPinRun(root: string, board: string, targets: string[
  *  another, the frames after it moved right to make room - what "put this next to slide 01" needs, with no board file
  *  edited by hand. `--run`: a Live Jam run's new frame (a variant) is given to that run first, so no other runner gets it
  *  while it works (the canvas refuses when another run or your chat agent has it). */
-export async function boardsPlace(root: string, board: string, targets: string[], opts: { after?: unknown; before?: unknown; run?: unknown; as?: unknown }): Promise<Placed> {
+export async function boardsPlace(root: string, board: string, targets: string[], opts: { after?: unknown; before?: unknown; at?: unknown; run?: unknown; as?: unknown }): Promise<Placed> {
   const after = typeof opts.after === 'string' ? opts.after : undefined, before = typeof opts.before === 'string' ? opts.before : undefined
   if (targets.length !== 1) throw new Error('name one frame to place: boards place <board> <scene/frame> --after <scene/frame>')
-  if (!!after === !!before) throw new Error('say where: --after <scene/frame> or --before <scene/frame> (one of them)')
+  if (opts.at !== undefined) throw new Error('--at places through boardsPlaceAt')
+  if (!!after === !!before) throw new Error('say where: --after <scene/frame>, --before <scene/frame> or --at x,y (one of them)')
   const manifest = scanFrames(root)
   const live = manifest.frames.map((f) => f.id)
   const one = (raw: string) => {
@@ -203,6 +204,33 @@ export async function boardsPlace(root: string, board: string, targets: string[]
   const viewports = await loadConfig(root).then((c) => c.viewports, () => ({}))
   const { readSizes } = await import('../server/sizes.ts')
   return placeFrame(root, board, frame, after ? 'after' : 'before', anchor, manifest.frames, viewports, readSizes(root))
+}
+
+/** `marver boards place <board> <scene/frame> --at x,y` and `boards pin <board> <scene/frame ...> --at x,y` (spec 40
+ *  10.16): the frame's node with its top-left at that canvas point - what a Target click on the empty canvas copies -
+ *  and, for several frames, the next ones to its right with the board's gap. `--at` excludes `--after`/`--before`;
+ *  `--run` gives each frame to that Live Jam run first, as for place and pin. The node is user-placed: tidy and the
+ *  board's layout keep it there. */
+export async function boardsPlaceAt(root: string, board: string, targets: string[], opts: { after?: unknown; before?: unknown; at?: unknown; run?: unknown; as?: unknown }, many: boolean): Promise<PlacedAt> {
+  if (opts.after !== undefined || opts.before !== undefined) throw new Error('--at takes the place of --after/--before - name one of them')
+  const usage = many ? 'boards pin <board> <scene/frame ...> --at x,y' : 'boards place <board> <scene/frame> --at x,y'
+  if (!targets.length || (!many && targets.length !== 1)) throw new Error(`name ${many ? 'the frames' : 'one frame'} to place: ${usage}`)
+  const at = parseAt(opts.at)
+  const manifest = scanFrames(root)
+  const live = manifest.frames.map((f) => f.id)
+  let frames: string[]
+  if (many) frames = resolveTargets(live, targets).all
+  else {
+    const r = resolveTargets(live, [targets[0]])
+    if (r.exact.length !== 1 || r.all.length !== 1) throw new Error(`"${targets[0]}" is not one frame - name a frame (<scene>/<name>), not a scene`)
+    frames = r.exact
+  }
+  if (!frames.length) throw new Error(`no frame named by ${targets.join(' ')}`)
+  if (opts.run !== undefined) await toRun(root, frames, opts)
+  const { loadConfig } = await import('../server/config.ts')
+  const viewports = await loadConfig(root).then((c) => c.viewports, () => ({}))
+  const { readSizes } = await import('../server/sizes.ts')
+  return placeFramesAt(root, board, frames, at, manifest.frames, viewports, readSizes(root))
 }
 
 /** `marver folders add <module...>` - the shared sidebar's typed folders (spec 20): start, features,

@@ -64,6 +64,23 @@ paper.
   through the comments (`npx marver comments list --open` names each drawing comment's element). The elements Marver
   works on shimmer in blue while it works; you can keep drawing elsewhere.
 
+## Target
+
+The Target (**T**, from the toolbar or the canvas - inside a drawing being edited T is Excalidraw's text tool) works on
+a drawing's elements, not on the drawing as one picture:
+
+- **Hover:** the shape, arrow, line, text or stroke under the black crosshair is outlined in its own hue and named in
+  the drawing's words, with the point in the drawing's coordinates: `rectangle · “Login” · 430, 330`. A shape's label
+  counts as its shape. Empty paper reads `paper · 640, 300`.
+- **Click:** copies its address for your agent -
+  `[checkout ▸ sketches]  checkout-flow.excalidraw · rectangle "Login" (el rect-login) · 430, 330`. The element id goes
+  straight into `npx marver draw set|move|rm`. The card says "Address copied".
+- **Inspect (⌥T)** outlines every element in its kind's hue - shapes, arrows and lines, text and strokes read apart -
+  and still names the one under the pointer.
+- While the Target is on, a drawing being edited pauses its tool, as for a comment: a Target click never draws, and
+  the tool comes back when the Target goes off.
+- A drawing opened in play (P) works the same.
+
 ## Export
 
 - **Export as PNG** and **Copy as image** give the drawing at 3x - sharp on a retina screen, in a slide or a doc.
@@ -124,7 +141,8 @@ there keeps Comment, Copy selection as image and Copy as text. Who drew what sta
 
 - Excalidraw 0.18.1's tools: no sticky note, lasso, draw-to-shape, bucket fill or pen pressure setting.
 - **History** shows in the ⋯, greyed: it arrives with a later release.
-- The Target and Jam captures treat a drawing as one frame; a comment goes on one element, never a whole group.
+- Jam captures treat a drawing as one frame (a pick records the frame, not the element); a comment goes on one element,
+  never a whole group.
 - Pasted images are stored inside the drawing file for now.
 - In the Mac app, the right-click menu's **Paste** cannot read the clipboard (the app grants a canvas no clipboard read):
   press ⌘V in the drawing. In a browser it asks once, then pastes where you right-clicked.

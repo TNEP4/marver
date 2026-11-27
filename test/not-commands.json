@@ -411,5 +411,12 @@
     "prop": "addEventListener:pointerdown",
     "label": "",
     "reason": "a press outside the drawing's right-click closes it - the press itself is what records (as the sidebar's context menu)"
+  },
+  {
+    "file": "src/client/shell/canvas/target-card.ts",
+    "fn": "startTargetCard",
+    "prop": "addEventListener:pointerdown",
+    "label": "",
+    "reason": "the Target on the empty canvas notes where a press began, so a press that panned is no click; the click records laser-copy"
   }
 ]

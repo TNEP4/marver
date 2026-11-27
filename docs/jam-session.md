@@ -17,7 +17,11 @@ dot. While it records, everything you do is part of it:
 - **what you say**, transcribed on this Mac (see [Words](#words-on-this-mac));
 - **what you point at**: a click on an element numbers it on the frame, and holding the
   pointer still over one notes it too. `T` picks with the Target (`⌥T` to inspect, every
-  element outlined);
+  element outlined). Outside a capture the Target copies an address instead: an element with the
+  point in its frame (`… · button (pay.tsx:42:7) · 412, 658`), a drawing's element
+  (`rectangle "Login" (el rect-login) · 430, 330`), or, on the empty canvas, the coordinates and the
+  frames around them (`[checkout] canvas (2800, 120) · between checkout/02-cart and checkout/03-pay`),
+  which `npx marver boards place <board> <frame> --at 2800,120` turns into a frame right there;
 - **what you do in the prototype**: interactive mode on and off, every click and field, the
   screens you went to in play, the device and theme you switched to, what you copied;
 - **notes** you type (`N` opens the notes card) - a note often names what your words point at;

@@ -394,6 +394,8 @@ export function placeFrame(root: string, board: string, frame: string, rel: 'aft
     const size = (n: N) => { const d = sizeOf(info(n.frame), viewports, heights); return { w: num(n.w) ? n.w : d.w, h: num(n.h) ? n.h : d.h } }
     const laidOut = num(A.x) && num(A.y)
     const node: N = M ?? { frame }
+    // placed beside a frame, it is in the layout again: no longer where `--at` held it (spec 40 10.16)
+    delete node.placed
     let shifted = 0
     if (laidOut) {
       const a = size(A)
@@ -424,7 +426,7 @@ export function placeFrame(root: string, board: string, frame: string, rel: 'aft
     // a board the canvas lays out (itself, or when it opens one not laid out yet): its layout must keep it there
     const { composed, flow } = boardLayoutOf(b)
     if (composed || !laidOut) {
-      const placed = rest.filter((n): n is N => !!n && typeof (n as N).frame === 'string')
+      const placed = rest.filter((n): n is N => !!n && typeof (n as N).frame === 'string' && (n === node || n === A || (n as N).placed !== true))
       const tn = placed.map((n, i) => { const fi = info(n.frame); const s = size(n); return { key: String(i), frame: n.frame, scene: sceneOf(n.frame), group: fi?.variantGroup, variant: fi?.variant, w: s.w, h: s.h } })
       const at = new Map(tidy(tn, flow).map((p) => [p.key, p]))
       const pf = at.get(String(placed.indexOf(node))), pa = at.get(String(placed.indexOf(A)))
@@ -444,6 +446,84 @@ export function placeFrame(root: string, board: string, frame: string, rel: 'aft
     if (readFileSync(file, 'utf8') !== content) { rmSync(tmp, { force: true }); throw new Error(`design/boards/${board}.json changed while placing - try again`) }
     renameSync(tmp, file)
     return { ...base, added: !M, shifted, laidOut }
+  })
+  if (!out) throw new Error(`design/boards/${board}.json is being written by another writer - try again`)
+  return out
+}
+
+// ---- boards place / pin --at (spec 40 10.16): a frame at a point of the canvas ----------------------------------------
+
+export interface PlacedAt { board: string; at: { x: number; y: number }
+  frames: { frame: string; x: number; y: number; added: boolean }[]
+  /** every node already where it was asked to be: nothing written */
+  already: boolean }
+
+/** `x,y` (world px; what a Target click on the empty canvas copies) to a point, rounded - or why not. */
+export function parseAt(raw: unknown): { x: number; y: number } {
+  const m = typeof raw === 'string' ? /^\s*\(?\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*\)?\s*$/.exec(raw) : null
+  const x = m ? Number(m[1]) : NaN, y = m ? Number(m[2]) : NaN
+  if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 1e7 || Math.abs(y) > 1e7) throw new Error(`--at takes a canvas point as x,y (world px, as a Target click copies it) - "${String(raw)}" is not one`)
+  return { x: Math.round(x), y: Math.round(y) }
+}
+
+/** `boards place <board> <frame> --at x,y` and `boards pin <board> <frames...> --at x,y` (spec 40 10.16): the first
+ *  frame's node goes with its top-left at world (x, y), each next one to the right of the one before with the board's
+ *  gap. A frame already on the board is moved (refused when it is there more than once), else a node is added (a
+ *  content (Doc) node with no size, as the canvas saves it). Each node is marked user-placed (`placed: true`): tidy, a
+ *  scene recipe and the auto board keep it where it was put, in every device view (its coordinates are the node's; a
+ *  device view's free-form snapshot moves with it). Under the board's write lock, over the file as read; asked again
+ *  once it is there, nothing is written. */
+export function placeFramesAt(root: string, board: string, frames: readonly string[], at: { x: number; y: number },
+  infos: readonly PlaceFrameInfo[], viewports: Record<string, { width: number; height: number }> = {}, heights: Record<string, number> = {}): PlacedAt {
+  if (!isBoardName(board) || board === ALL_SCENES) throw new Error(`"${board}" is not a board name - lowercase letters, numbers and dashes`)
+  if (!frames.length) throw new Error('name the frames to place')
+  if (new Set(frames).size !== frames.length) throw new Error('name each frame once')
+  const dir = join(root, 'design', 'boards')
+  const de = checkBoardsDir(root, dir)
+  if (de) throw new Error(de)
+  const file = join(dir, `${board}.json`)
+  if (!isRegularFile(file)) throw new Error(`no board "${board}" in design/boards/ - make it first (npx marver boards new ${board})`)
+  const out = withFileLock(boardLock(dir, board), 5_000, () => {
+    const content = readFileSync(file, 'utf8')
+    const { json, error } = parseBoard(content)
+    if (error || !json || typeof json !== 'object' || Array.isArray(json)) throw new Error(`design/boards/${board}.json is not a board object - fix the file${error ? ` (${error})` : ''}`)
+    const b = json as { nodes?: unknown; baseLayout?: unknown }
+    type N = { frame: string; key?: string; x?: number; y?: number; w?: number; h?: number; placed?: boolean; [k: string]: unknown }
+    const all: unknown[] = Array.isArray(b.nodes) ? [...b.nodes] : []
+    const nodes = all.filter((n): n is N => !!n && typeof (n as N).frame === 'string')
+    const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+    const info = (id: string) => infos.find((f) => f.id === id)
+    const was = JSON.stringify(b)
+    const base = b.baseLayout && typeof b.baseLayout === 'object' && !Array.isArray(b.baseLayout) ? b.baseLayout as Record<string, { x?: number; y?: number }> : null
+    const done: PlacedAt['frames'] = []
+    let x = at.x, prevW = 0
+    for (const frame of frames) {
+      const mine = nodes.filter((n) => n.frame === frame)
+      if (mine.length > 1) throw new Error(`${frame} is on ${board} more than once - move it by hand on the canvas`)
+      const d = sizeOf(info(frame), viewports, heights)
+      const M = mine[0]
+      const w = M && num(M.w) ? M.w : d.w
+      // the next frame to the right of the one before, with the board's gap (boards place's own)
+      if (done.length) x = Math.round(x + prevW + Math.max(140, Math.max(prevW, w) * 0.12))
+      const node: N = M ?? { frame }
+      node.x = x; node.y = at.y; node.placed = true
+      if (!M) {
+        if (!d.auto) { node.w = Math.round(d.w); node.h = Math.round(d.h) }
+        all.push(node); nodes.push(node)
+      }
+      // a device view's free-form snapshot holds the node too: Default puts it back at the same point
+      if (M && base && typeof M.key === 'string' && base[M.key] && typeof base[M.key] === 'object') { base[M.key].x = x; base[M.key].y = at.y }
+      done.push({ frame, x, y: at.y, added: !M })
+      prevW = w
+    }
+    b.nodes = all
+    if (JSON.stringify(b) === was) return { board, at, frames: done, already: true }
+    const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
+    writeFileSync(tmp, JSON.stringify(b, null, 2) + '\n', { flag: 'wx' })
+    // a writer that does not take the lock (git, an editor) wrote it meanwhile: never overwritten
+    if (readFileSync(file, 'utf8') !== content) { rmSync(tmp, { force: true }); throw new Error(`design/boards/${board}.json changed while placing - try again`) }
+    renameSync(tmp, file)
+    return { board, at, frames: done, already: false }
   })
   if (!out) throw new Error(`design/boards/${board}.json is being written by another writer - try again`)
   return out

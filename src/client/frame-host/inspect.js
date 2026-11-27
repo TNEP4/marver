@@ -17,8 +17,9 @@
 //     getBoot?()       this document's boot id, echoed in sh:mode-applied (spec 30 #26)
 //     onModeChange?()  called after any laser/pick flip (the canvas bridge uses it
 //                      to report its interaction lease; the stage ignores it)
-//     onLaserPick?(el, e)  a laser click; returning true means a capture took it as its pick
-//                      (trail.js) - no sh:laser-copy then
+//     onLaserPick?(el, e, draw?)  a Target click; returning true means a capture took it as its pick
+//                      (trail.js) - no sh:laser-copy then. On a drawing `draw` is the element the drawing
+//                      named (describeAt: {id?, type, label?, x, y}), for a capture to record (spec 40 section 7)
 //
 //   shell -> frame : sh:laser · sh:pick · sh:copy-ok · sh:resolve-anchors · sh:highlight-anchor
 //   frame -> shell : sh:frame-down · sh:picked · sh:laser-copy · sh:anchor-rects · sh:mode-applied
@@ -30,9 +31,10 @@
 // comment-mode cursor: the pin's teardrop in the comment green, duotone (dark rim,
 // lighter inner) with a white halo ring so it pops on any content; hotspot at the tail
 const PICK_CURSOR = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 256 256'%3E%3Cpath d='M132,24A100.11,100.11,0,0,0,32,124v84a16,16,0,0,0,16,16h84a100,100,0,0,0,0-200Z' fill='none' stroke='%23fff' stroke-width='40'/%3E%3Cpath d='M132,24A100.11,100.11,0,0,0,32,124v84a16,16,0,0,0,16,16h84a100,100,0,0,0,0-200Z' fill='%230088ff' stroke='%230069c9' stroke-width='12'/%3E%3Ccircle cx='138' cy='118' r='46' fill='%23fff' opacity='.32'/%3E%3C/svg%3E") 4 21, crosshair`
-// laser-mode cursor: the crosshair reticle in accent blue with a white halo ring,
-// hotspot dead center
-const LASER_CURSOR = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 256 256'%3E%3Cg stroke='%23fff' stroke-width='46' fill='none'%3E%3Ccircle cx='128' cy='128' r='56'/%3E%3Cpath d='M128 24 V56 M128 200 V232 M24 128 H56 M200 128 H232' stroke-linecap='round'/%3E%3C/g%3E%3Cg stroke='%230088ff' stroke-width='20' fill='none'%3E%3Ccircle cx='128' cy='128' r='56'/%3E%3Cpath d='M128 24 V56 M128 200 V232 M24 128 H56 M200 128 H232' stroke-linecap='round'/%3E%3C/g%3E%3Ccircle cx='128' cy='128' r='16' fill='%230088ff' stroke='%23fff' stroke-width='8'/%3E%3C/svg%3E") 12 12, crosshair`
+// the Target's cursor (spec 40: `laser` is its plumbing name): the crosshair reticle in black with a white halo ring,
+// hotspot dead center - the same one the shell draws over the empty canvas (shell/canvas/target-card.ts), so the
+// Target has one look
+const LASER_CURSOR = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 256 256'%3E%3Cg stroke='%23fff' stroke-width='46' fill='none'%3E%3Ccircle cx='128' cy='128' r='56'/%3E%3Cpath d='M128 24 V56 M128 200 V232 M24 128 H56 M200 128 H232' stroke-linecap='round'/%3E%3C/g%3E%3Cg stroke='%23141418' stroke-width='20' fill='none'%3E%3Ccircle cx='128' cy='128' r='56'/%3E%3Cpath d='M128 24 V56 M128 200 V232 M24 128 H56 M200 128 H232' stroke-linecap='round'/%3E%3C/g%3E%3Ccircle cx='128' cy='128' r='16' fill='%23141418' stroke='%23fff' stroke-width='8'/%3E%3C/svg%3E") 12 12, crosshair`
 
 // filled clipboard with a check inside (Phosphor clipboard-fill + check): the label
 // wears this while confirming a copy
@@ -353,7 +355,8 @@ export function createInspect({ post, getId, getBoot, onModeChange, onLaserPick 
   // Both colour by the element's depth hue (--mv-hue lives in the always-on base sheet).
   const laserCss = () => {
     let rules = DEPTH_HUE               // depth hues live only while a mode is active
-    if (laserOn && inspectOn)
+    // a page that answers for itself (a drawing) outlines its own elements (provider.outlineAll) - never its DOM
+    if (laserOn && inspectOn && !provider())
       rules += 'body *:not(script):not(style):not(#mv-laser-label):not(#mv-laser-label *) { outline: 1px solid hsl(var(--mv-hue) 85% 55% / .75); outline-offset: -1px }\n'
     if (pickOn || laserOn)
       rules += `body, body * { cursor: ${pickOn ? PICK_CURSOR : LASER_CURSOR} !important }\n`
@@ -371,6 +374,7 @@ body [data-mv-hover] { outline: 2px solid hsl(var(--mv-hue) 95% 45%); outline-of
   padding: 3px 7px; border-radius: 5px; max-width: 340px; white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; letter-spacing: .01em }
 #mv-laser-label svg { flex: none; display: block; outline: none !important }
+#mv-laser-label .c { color: rgba(255, 255, 255, .78); font-variant-numeric: tabular-nums }
 #mv-laser-label.mv-copied { animation: mv-pop .22s cubic-bezier(.32, .72, .35, 1) }
 @keyframes mv-pop { from { transform: scale(.85); opacity: .5 } }
 `
@@ -393,6 +397,8 @@ body [data-mv-hover] { outline: 2px solid hsl(var(--mv-hue) 95% 45%); outline-of
     // one mode flag for the whole frame: the capture recorder records no click while it is set,
     // so a pick is recorded once (trail.js)
     window.__mvPick = modeActive()
+    // Inspect (⌥T) on a drawing: every element outlined in its depth hue, by the drawing itself (spec 40 10.6)
+    provider()?.outlineAll?.(laserOn && inspectOn && !pickOn)
     const cur = document.getElementById(LASER_ID)
     if (!modeActive()) { if (cur) cur.remove(); clearHover(); return }
     const s = cur ?? document.createElement('style')
@@ -437,15 +443,46 @@ body [data-mv-hover] { outline: 2px solid hsl(var(--mv-hue) 95% 45%); outline-of
     if (providerLocked) { providerLocked = false; provider()?.lock?.(null) }
   }
 
+  // the Target's card (spec 40 section 2): the element's words, then the frame-local point in a lighter span -
+  // `button · “Pay $153.60” · 412, 658`; written in place (no node churn per move), never over "Address copied"
+  let lastWords = '', lastCoords = ''
+  const writeLabel = (words, coords = '') => {
+    lastWords = words; lastCoords = coords
+    if (!labelEl || labelEl.classList.contains('mv-copied')) return
+    let a = labelEl.firstChild, c = labelEl.lastChild
+    if (labelEl.childNodes.length !== 2 || a?.nodeName !== 'SPAN' || c?.className !== 'c') {
+      labelEl.textContent = ''
+      a = document.createElement('span'); c = document.createElement('span'); c.className = 'c'
+      labelEl.append(a, c)
+    }
+    if (a.textContent !== words) a.textContent = words
+    const tail = coords ? ` · ${coords}` : ''
+    if (c.textContent !== tail) c.textContent = tail
+  }
+  const newLabel = () => {
+    if (labelEl) return labelEl
+    labelEl = document.createElement('div')
+    labelEl.id = 'mv-laser-label'
+    document.body.appendChild(labelEl)
+    return labelEl
+  }
+  /** The pointer in this frame: its viewport px (vx, vy) and its document px (dx, dy - plus the scroll), rounded. */
+  const frameAt = (e) => {
+    const vx = Math.round(e.clientX), vy = Math.round(e.clientY)
+    return { vx, vy, dx: Math.round(vx + (window.scrollX || 0)), dy: Math.round(vy + (window.scrollY || 0)) }
+  }
+  // a drawing's Target copy: its card follows no DOM element (the copied look holds while the pointer moves)
+  const DRAWN = {}
+
   const showCopied = (seq) => {
-    if (seq !== copySeq || hoverEl !== copyEl || !labelEl) return
+    if (seq !== copySeq || !labelEl || (copyEl !== DRAWN && hoverEl !== copyEl)) return
     labelEl.classList.add('mv-copied')
     labelEl.innerHTML = COPIED_HTML
     clearTimeout(copiedTimer)
     copiedTimer = setTimeout(() => {
       if (!labelEl) return
       labelEl.classList.remove('mv-copied')
-      if (hoverEl) labelEl.textContent = describe(hoverEl)
+      if (copyEl === DRAWN || hoverEl) writeLabel(lastWords, lastCoords)
       else { labelEl.remove(); labelEl = null }
     }, 2000)
   }
@@ -490,15 +527,27 @@ body [data-mv-hover] { outline: 2px solid hsl(var(--mv-hue) 95% 45%); outline-of
       place(labelEl, e)
       return
     }
+    // the Target on a drawing (spec 40 section 3): the drawing names the element (or paper) under the pointer and
+    // outlines it - `rectangle · “Login” · 430, 330`; the comment branch above is unchanged
+    const D = laserOn && !pickOn && provider()
+    if (D?.describeAt) {
+      const d = D.ready?.() === false ? null : D.describeAt(e.clientX, e.clientY)
+      if (!d) { clearHover(); return }
+      newLabel()
+      writeLabel(d.label, d.coords ?? '')
+      place(labelEl, e)
+      return
+    }
     const el = e.target instanceof Element && e.target.closest('body *:not(#mv-laser-label)')
-    if (!el || el === hoverEl) { if (labelEl && hoverEl) place(labelEl, e); return }
+    // the Target's card carries the frame-local point (spec 40 section 2); comment mode's names the element only
+    const at = laserOn && !pickOn ? frameAt(e) : null
+    const coords = at ? `${at.dx}, ${at.dy}` : ''
+    if (!el || el === hoverEl) { if (labelEl && hoverEl) { if (at) writeLabel(lastWords, coords); place(labelEl, e) } return }
     clearHover()
     hoverEl = el
     el.dataset.mvHover = '1'
-    labelEl = document.createElement('div')
-    labelEl.id = 'mv-laser-label'
-    labelEl.textContent = describe(el)
-    document.body.appendChild(labelEl)
+    newLabel()
+    writeLabel(describe(el), coords)
     place(labelEl, e)
   }, true)
 
@@ -532,6 +581,19 @@ body [data-mv-hover] { outline: 2px solid hsl(var(--mv-hue) 95% 45%); outline-of
       post({ type: 'sh:picked', id: getId(), anchor })
       return
     }
+    // the Target on a drawing: the drawing's element, copied through sh:laser-copy with a `draw` payload the shell formats
+    // (spec 40 10.6) - a press that panned the drawing is no click on it
+    const D = laserOn && !pickOn && provider()
+    if (D?.describeAt) {
+      if (D.panned?.() || D.ready?.() === false) return
+      const d = D.describeAt(e.clientX, e.clientY)
+      if (!d) return
+      const target = e.target instanceof Element ? e.target : document.body
+      if (onLaserPick?.(target, e, d.draw)) return   // a capture's pick (its drawing element: spec 40 section 7)
+      copyEl = DRAWN
+      post({ type: 'sh:laser-copy', id: getId(), seq: ++copySeq, draw: d.draw, at: frameAt(e) })
+      return
+    }
     const el = e.target instanceof Element && e.target.closest('body *:not(#mv-laser-label)')
     if (!el) return
     if (pickOn) {
@@ -544,7 +606,7 @@ body [data-mv-hover] { outline: 2px solid hsl(var(--mv-hue) 95% 45%); outline-of
     } else if (!onLaserPick?.(el, e)) {
       // outside a capture a laser click copies the element's path; inside one it is the capture's pick
       copyEl = el
-      post({ type: 'sh:laser-copy', id: getId(), seq: ++copySeq, path: cssPath(el), source: el.dataset.mvLoc ?? null })
+      post({ type: 'sh:laser-copy', id: getId(), seq: ++copySeq, path: cssPath(el), source: el.dataset.mvLoc ?? null, at: frameAt(e) })
     }
   }, true)
 

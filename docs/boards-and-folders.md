@@ -30,6 +30,16 @@ goes on both.** A board shows the frames its nodes hold, or every frame when it 
 
 - `npx marver boards pin <board> <scene/frame | scene ...>` puts frames on a board (appended as
   nodes, the ones it already shows skipped).
+- `npx marver boards place <board> <scene/frame> --after <scene/frame>` (or `--before`) puts one
+  next to another in its row, making room.
+- `--at x,y` puts a frame at a point of the canvas instead: `npx marver boards place checkout
+  sketches/sketch-02 --at 2800,120` - its top-left at world (2800, 120), the point a Target click on
+  the empty canvas copies (`[checkout] canvas (2800, 120) · between checkout/02-cart and
+  checkout/03-pay`). `boards pin <board> <frames...> --at x,y` puts the first there and the next ones
+  to its right with the board's gap. A frame already on the board moves there. Such a frame is
+  **placed by hand**: Tidy (`U`), a scene recipe and the auto board lay the rest out around it and
+  leave it where it is, in every device view, after a reload too; `boards place --after|--before`
+  puts it back in the layout. `--at` takes the place of `--after`/`--before`; `--run` works with it.
 - A frame on no board is never lost: the sidebar shows **Not on a board** when there are some - a
   temporary view of just those frames, never saved, where right-click a frame's row, **Add to
   board…**, puts it on one. Comments need a board to live on, so new ones are off there. The dev log

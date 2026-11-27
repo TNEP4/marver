@@ -41,6 +41,7 @@ import { CommentButton, DevicePicker, HideUIButton, isHideUI, LaserButton, Popov
 import { cardSelectAll, DraftComposer, Pins, placePins, ThreadCard } from './Comments.tsx'
 import { ArrowLeftIcon, ArrowRightIcon, BrowsersIcon, CaretIcon, CheckIcon, ExportIcon, GridIcon, PanelFilledIcon, MarverMark, PanelHollowIcon, ReloadIcon, SpecDocIcon } from './icons.tsx'
 import { deviceLabel } from './devices.tsx'
+import { frameAddress } from '../../shared/where.ts'
 
 const commentsStore = () => useComments.getState()
 
@@ -561,7 +562,7 @@ function PlayInner() {
         const f = at ? s.manifest?.frames.find((x) => x.id === at) : undefined
         // drop a stale post that outran a stage swap (the sender echoes its frame id)
         if (f && String(data.id ?? '') === at) {
-          const addr = `[${s.board} ▸ ${f.scene || '(root)'}]  ${f.file} · ${String(data.path ?? '')}${data.source ? ` (${String(data.source)})` : ''}`
+          const addr = frameAddress(s.board, f, data)
           const h = cmd('laser-copy', { via: 'click', in: 'stage', frame: at })
           navigator.clipboard.writeText(addr).then(
             () => { h.done(); postStage({ type: 'sh:copy-ok', seq: data.seq }); s.toast('address copied') },

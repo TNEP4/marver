@@ -85,6 +85,9 @@ function Host({ data, DrawEngine }: { data: Loaded; DrawEngine: typeof import('.
   const [picking, setPicking] = useState(false)
   const pickingRef = useRef(false)
   pickingRef.current = picking
+  // spec 40: the Target over this drawing (`sh:laser`, its plumbing name) - it names and copies elements, so the tool
+  // pauses as for a comment pick (a Target click never draws); the letters stay as they are (10.2's `on`)
+  const [targeting, setTargeting] = useState(false)
   /** a shell menu is open over the drawing: arrows, Enter and Escape are the menu's (spec 39 B4) */
   const menuOpen = useRef(false)
   // where the last right-click was (the frame's viewport): Paste from the menu lands there, as Excalidraw's own does
@@ -212,6 +215,7 @@ function Host({ data, DrawEngine }: { data: Loaded; DrawEngine: typeof import('.
       else if (m?.type === 'sh:set-theme') { theme = m.theme === 'dark' ? 'dark' : 'light'; setTh(theme) }
       // comment mode (the inspector takes the clicks; the drawing pauses its tool while it is on)
       else if (m?.type === 'sh:pick') setPicking(!!m.on)
+      else if (m?.type === 'sh:laser') setTargeting(!!m.on)
       else if (m?.type === 'sh:draw-crisp') crisp(m.scale)
       else if (m?.type === 'sh:draw-cmd') run(m as DrawCmd)
     }
@@ -342,7 +346,7 @@ function Host({ data, DrawEngine }: { data: Loaded; DrawEngine: typeof import('.
 
   return createElement(DrawEngine, {
     initial: { elements: data.elements, files: data.files, view: data.header.view ?? null, background: data.background },
-    theme: th, edit, editable, picking,
+    theme: th, edit, editable, picking: picking || targeting,
     onReady: (eng: Engine) => {
       engine.current = eng
       live.engine = eng

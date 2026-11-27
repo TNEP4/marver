@@ -272,7 +272,7 @@ cli
   })
 
 cli
-  .command('boards [action] [...args]', 'The sidebar as files: every folder and board in reading order, with types and statuses, and the frames on no board · new <name>: a board in its type\'s starting layout · pin <board> <scene/frame ...>: put frames on a board · place <board> <scene/frame> --after|--before <scene/frame>: put a frame next to another, making room')
+  .command('boards [action] [...args]', 'The sidebar as files: every folder and board in reading order, with types and statuses, and the frames on no board · new <name>: a board in its type\'s starting layout · pin <board> <scene/frame ...>: put frames on a board · place <board> <scene/frame> --after|--before <scene/frame>: put a frame next to another, making room · place|pin ... --at x,y: at a canvas point (a Target copy)')
   .option('--root <dir>', 'Host repo root', { default: '.' })
   .option('--json', 'The tree as JSON ({ tree, boards, landing, unplaced, registry })')
   .option('--type <type>', 'new: start | feature | surface | project | feedback | context | deck | archive (default: the folder\'s)')
@@ -282,14 +282,21 @@ cli
   .option('--capability <slug>', 'new: the capability it shows, when not its own name')
   .option('--after <frame>', 'place: right after this frame, in its row')
   .option('--before <frame>', 'place: right before this frame, in its row')
+  .option('--at <x,y>', 'place, pin: the node\'s top-left at this canvas point (world px, as a Target click on the empty canvas copies it); several frames go left to right from it')
   .option('--run <handle>', 'place, pin: a Live Jam run\'s new frame - given to that run first (r-xxxxxxxx.N)')
   .option('--as <conn>', 'place --run, pin --run: the session connection to speak for (as `jam` does)')
   .action(async (action: string | undefined, args: string[] | undefined, opts) => {
-    const { boardsCommand, boardsNew, boardsPin, boardsPinRun, boardsPlace } = await import('./boards.ts')
+    const { boardsCommand, boardsNew, boardsPin, boardsPinRun, boardsPlace, boardsPlaceAt } = await import('./boards.ts')
     const [name, ...frames] = args ?? []
     try {
       if (action === undefined) boardsCommand(resolve(opts.root), opts)
-      else if (action === 'pin') {
+      else if ((action === 'pin' || action === 'place') && opts.at !== undefined) {
+        // --at (spec 40 10.16): at a canvas point - a Target click on the empty canvas copies one
+        if (!name) throw new Error(`name the board: \`boards ${action} <board> <scene/frame${action === 'pin' ? ' ...' : ''}> --at x,y\``)
+        const p = await boardsPlaceAt(resolve(opts.root), name, frames, opts, action === 'pin')
+        if (p.already) console.log(`  already there: ${p.frames.map((f) => f.frame).join(', ')} at ${p.at.x},${p.at.y} on ${name}`)
+        else for (const f of p.frames) console.log(`  ${f.added ? '+' : '~'} ${f.frame} on ${name} at ${f.x},${f.y}`)
+      } else if (action === 'pin') {
         if (!name) throw new Error('name the board: `boards pin <board> <scene/frame ...>`')
         const { added, already } = opts.run !== undefined ? await boardsPinRun(resolve(opts.root), name, frames, opts) : boardsPin(resolve(opts.root), name, frames)
         for (const f of added) console.log(`  + ${f} on ${name}`)
