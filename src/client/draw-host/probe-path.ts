@@ -6,7 +6,9 @@
  *   rel 'under'       an open, flat stroke runs just below the element, along half its width or more and about as wide
  *                     as it (an underline)
  *   rel 'pointed-at'  a tap on it, or an open, straight stroke that ends at it (an arrow)
- *   rel 'crossed'     the stroke ran over it (`cover`: the share of the stroke's samples on it)
+ *   rel 'crossed'     the stroke ran over it (`cover`: the share of the stroke's samples on it; `along`: where it first
+ *                     met it, a fractional index into the points asked - 3.5 is halfway from the 4th to the 5th - so
+ *                     its number goes there on the picture, never on a corner of the box a diagonal arrow spans)
  *   ms                the time the pointer spent on it (samples every 14 px, each weighted by its time)
  *
  * At most 4 hits, ranked enclosed (the smallest first), under, pointed-at, then crossed (the longest first). A shape's
@@ -25,7 +27,7 @@ export interface ProbeEngine {
 }
 export type PathPoint = [number, number, number] | { x: number; y: number; t?: number }
 export type ProbeRel = 'enclosed' | 'under' | 'pointed-at' | 'crossed'
-export interface ProbeHit { draw: { id: string; type: string; label?: string }; rel: ProbeRel; cover: number; ms: number }
+export interface ProbeHit { draw: { id: string; type: string; label?: string }; rel: ProbeRel; cover: number; ms: number; along?: number }
 export interface ProbeResult {
   hits: ProbeHit[]
   /** the stroke read as a closed loop */
@@ -85,18 +87,19 @@ export function enclosedShare(g: { x: number; y: number; w: number; h: number; a
   return n ? inside / n : 0
 }
 
-/** Samples along the path every STEP px (each vertex kept), each with its time and how long until the next one. */
-function sample(pts: { x: number; y: number; t: number }[]): { x: number; y: number; t: number; dt: number }[] {
-  const out: { x: number; y: number; t: number; dt: number }[] = []
+/** Samples along the path every STEP px (each vertex kept), each with its time, how long until the next one, and where
+ *  it is along the points (`i`: a fractional index). */
+function sample(pts: { x: number; y: number; t: number }[]): { x: number; y: number; t: number; dt: number; i: number }[] {
+  const out: { x: number; y: number; t: number; dt: number; i: number }[] = []
   for (let i = 0; i < pts.length; i++) {
     const a = pts[i]
-    out.push({ ...a, dt: 0 })
+    out.push({ ...a, dt: 0, i })
     const b = pts[i + 1]
     if (!b) break
     const d = Math.hypot(b.x - a.x, b.y - a.y)
     for (let k = 1; k * STEP < d; k++) {
       const f = (k * STEP) / d
-      out.push({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, t: a.t + (b.t - a.t) * f, dt: 0 })
+      out.push({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, t: a.t + (b.t - a.t) * f, dt: 0, i: i + f })
     }
   }
   for (let i = 0; i < out.length - 1; i++) out[i].dt = out[i + 1].t - out[i].t
@@ -137,12 +140,15 @@ export function probePath(eng: ProbeEngine, points: readonly PathPoint[], o: { s
     .map((e) => e.id as string)
   const draw = (id: string, type: string, label: string) => ({ id, type, ...(label ? { label } : {}) })
 
-  type Acc = { id: string; type: string; label: string; ms: number; n: number }
+  // a crossed element's `along` indexes the points asked: only when every one was kept (none dropped, none cut)
+  const exact = given.length === points.length
+  type Acc = { id: string; type: string; label: string; ms: number; n: number; along: number }
   const crossed = new Map<string, Acc>()
   const shaped: ProbeHit[] = []
-  let total = 0, closedAny = false, ms = 0
+  let total = 0, closedAny = false, ms = 0, base = 0
   for (const run of runs) {
-    const r = readRun(eng, run, ids, unit, draw)
+    const r = readRun(eng, run, ids, unit, draw, base)
+    base += run.length
     for (const [id, a] of r.crossed) { const b = crossed.get(id) ?? { ...a, ms: 0, n: 0 }; b.ms += a.ms; b.n += a.n; crossed.set(id, b) }
     shaped.push(...r.hits)
     total += r.samples
@@ -162,16 +168,17 @@ export function probePath(eng: ProbeEngine, points: readonly PathPoint[], o: { s
   // what it ran over, the longest first
   for (const a of [...crossed.values()].sort((p, q) => q.ms - p.ms || q.n - p.n)) {
     if (taken.has(a.id)) continue
-    hits.push({ draw: draw(a.id, a.type, a.label), rel: 'crossed', cover: round3(a.n / (total || 1)), ms: Math.round(a.ms) })
+    hits.push({ draw: draw(a.id, a.type, a.label), rel: 'crossed', cover: round3(a.n / (total || 1)), ms: Math.round(a.ms), ...(exact ? { along: a.along } : {}) })
     taken.add(a.id)
   }
   return { hits: hits.slice(0, 4), closed: closedAny, ms, scene }
 }
 
-/** One run read on its own: what its shape names (enclosed, under, pointed-at), what each of its samples is over (and for
- *  how long), whether it closes, its time. */
-function readRun(eng: ProbeEngine, pts: { x: number; y: number; t: number }[], ids: string[], unit: number, draw: (id: string, type: string, label: string) => ProbeHit['draw']):
-  { hits: ProbeHit[]; crossed: Map<string, { id: string; type: string; label: string; ms: number; n: number }>; samples: number; closed: boolean; ms: number } {
+/** One run read on its own: what its shape names (enclosed, under, pointed-at), what each of its samples is over (for
+ *  how long, and where the run first met it - `along`, from `base`: the run's first point's index in the path), whether
+ *  it closes, its time. */
+function readRun(eng: ProbeEngine, pts: { x: number; y: number; t: number }[], ids: string[], unit: number, draw: (id: string, type: string, label: string) => ProbeHit['draw'], base: number):
+  { hits: ProbeHit[]; crossed: Map<string, { id: string; type: string; label: string; ms: number; n: number; along: number }>; samples: number; closed: boolean; ms: number } {
   const ms = Math.round(pts[pts.length - 1].t - pts[0].t)
   let len = 0
   for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
@@ -182,13 +189,13 @@ function readRun(eng: ProbeEngine, pts: { x: number; y: number; t: number }[], i
   const closed = len >= 60 && gap <= Math.max(24, 0.25 * len) && Math.min(bw, bh) >= 16
   const straight = len > 0 ? gap / len : 1
 
-  type Acc = { id: string; type: string; label: string; ms: number; n: number }
+  type Acc = { id: string; type: string; label: string; ms: number; n: number; along: number }
   const crossed = new Map<string, Acc>()
   const samples = sample(pts)
   for (const sp of samples) {
     const h = eng.hit(sp.x, sp.y)
     if (!h) continue
-    const a = crossed.get(h.id) ?? { id: h.id, type: h.type, label: h.label, ms: 0, n: 0 }
+    const a = crossed.get(h.id) ?? { id: h.id, type: h.type, label: h.label, ms: 0, n: 0, along: round3(base + sp.i) }
     a.ms += sp.dt; a.n++
     crossed.set(h.id, a)
   }

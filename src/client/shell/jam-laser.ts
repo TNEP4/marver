@@ -18,7 +18,8 @@ import type { LaserStroke } from './laser-strokes.ts'
 
 /** What a frame's path probe answered (trail.js `sh:probe-path-reply`), as admitted. */
 export interface ProbeReply {
-  hits: { rel: LaserOver['rel']; cover: number; ms: number; bundle?: unknown; draw?: unknown }[]
+  /** `along`: where the stroke first met a crossed element - a fractional index into the points asked */
+  hits: { rel: LaserOver['rel']; cover: number; ms: number; bundle?: unknown; draw?: unknown; along?: number }[]
   /** the frame's scroll when it answered, both ways (a frame scrolled sideways moves its points across, code review r5) */
   scrollX: number
   scrollY: number
@@ -108,6 +109,21 @@ function runsOf(f: WorkFrame, thin?: number): { runs?: LaserPoint[][]; scene?: L
   return { runs: cut(f.vruns.map((r) => r.map(([x, y, t]) => [r1(x + dx), r1(y + dy), t] as LaserPoint))) }
 }
 
+/** Where the stroke first met an element (a probe's `along`: a fractional index into the points it asked about), in the
+ *  space of the frame's runs - document px, or a drawing's scene units; undefined when the runs no longer match the
+ *  points point for point (they always do; a probe that dropped some sends no `along`). */
+function posOf(f: WorkFrame, along: number | undefined): { x: number; y: number } | undefined {
+  if (along === undefined || !Number.isFinite(along) || along < 0) return undefined
+  const r = runsOf(f)
+  const flat = (r.scene ?? r.runs ?? []).flat()
+  if (!flat.length || flat.length !== f.points.length) return undefined
+  const i = Math.min(flat.length - 1, Math.floor(along)), k = along - i
+  const a = flat[i], b = flat[i + 1]
+  // (a sample lies between two points of one run: never past a run's end, where `k` is 0)
+  const x = b && k > 0 ? a[0] + (b[0] - a[0]) * k : a[0], y = b && k > 0 ? a[1] + (b[1] - a[1]) * k : a[1]
+  return { x: r1(x), y: r1(y) }
+}
+
 /** A drawing element as the record keeps it. */
 export function drawRefOf(v: unknown): DrawRef | undefined {
   const d = (v && typeof v === 'object' ? v : null) as Record<string, unknown> | null
@@ -143,7 +159,9 @@ export function laserStepOf(w: LaserWork, n: number, clean: (b: unknown) => Bund
         // the element's box in the same space as the runs: document px
         if (bundle.rect) bundle.rect = { ...bundle.rect, x: r1(bundle.rect.x + rep.scrollX), y: r1(bundle.rect.y + rep.scrollY), w: r1(bundle.rect.w), h: r1(bundle.rect.h) }
       }
-      all.push({ frame: f.frame, rel: h.rel, cover: h.cover, ms: h.ms, ...(draw ? { draw } : bundle ? { bundle } : {}), ...(i === 0 && rep.style ? { style: rep.style } : {}) })
+      // a crossed one: where the stroke met it (its number goes there on the picture - code review r6)
+      const pos = h.rel === 'crossed' ? posOf(f, h.along) : undefined
+      all.push({ frame: f.frame, rel: h.rel, cover: h.cover, ms: h.ms, ...(draw ? { draw } : bundle ? { bundle } : {}), ...(pos ? { pos } : {}), ...(i === 0 && rep.style ? { style: rep.style } : {}) })
     })
   }
   const ranked = all.map((o, i) => ({ o, i })).sort((a, b) => (REL_ORDER[a.o.rel] - REL_ORDER[b.o.rel]) || (a.o.rel === 'crossed' ? b.o.ms - a.o.ms : 0) || a.i - b.i).map((x) => x.o).slice(0, 4)
@@ -172,15 +190,15 @@ export function laserStepOf(w: LaserWork, n: number, clean: (b: unknown) => Bund
  *  settled: the runs whole (never thinned - the picture shows the stroke as drawn), in the space the picture is drawn
  *  in - document px (code frames, slides, docs), or the drawing's scene units (none without the drawing's scene points:
  *  viewport px would be drawn in the wrong place) - and its marks, numbered as `over[].mark`: a box on a code frame, an
- *  element id on a drawing (the drawing boxes it by its own geometry); a crossed one says so (its number goes where the
- *  stroke crosses it). */
-export function strokeAskOf(f: WorkFrame, step: { over: LaserOver[] }, drawing: boolean): { runs: LaserPoint[][]; marks: { n: number; rect?: { x: number; y: number; w: number; h: number }; id?: string; crossed?: true }[] } | null {
+ *  element id on a drawing (the drawing boxes it by its own geometry); a crossed one says so, with where the stroke met
+ *  it when its probe said (`pos`: its number goes there). */
+export function strokeAskOf(f: WorkFrame, step: { over: LaserOver[] }, drawing: boolean): { runs: LaserPoint[][]; marks: { n: number; rect?: { x: number; y: number; w: number; h: number }; id?: string; crossed?: true; pos?: { x: number; y: number } }[] } | null {
   const r = runsOf(f)
   const runs = drawing ? r.scene : r.runs
   if (!runs?.length || !runs.some((x) => x.length)) return null
-  type Mark = { n: number; rect?: { x: number; y: number; w: number; h: number }; id?: string; crossed?: true }
-  // a crossed element's number goes where the stroke crosses it (the picture places it), an enclosed one's on it
-  const marks = step.over.filter((o) => o.frame === f.frame).flatMap((o): Mark[] => { const x = o.rel === 'crossed' ? { crossed: true as const } : {}; return drawing
+  type Mark = { n: number; rect?: { x: number; y: number; w: number; h: number }; id?: string; crossed?: true; pos?: { x: number; y: number } }
+  // a crossed element's number goes where the stroke met it (the picture places it), an enclosed one's on it
+  const marks = step.over.filter((o) => o.frame === f.frame).flatMap((o): Mark[] => { const x = o.rel === 'crossed' ? { crossed: true as const, ...(o.pos ? { pos: { ...o.pos } } : {}) } : {}; return drawing
     ? (o.draw?.id ? [{ n: o.mark, id: o.draw.id, ...x }] : [])
     : (o.bundle?.rect && [o.bundle.rect.x, o.bundle.rect.y, o.bundle.rect.w, o.bundle.rect.h].every(Number.isFinite) ? [{ n: o.mark, rect: { x: o.bundle.rect.x, y: o.bundle.rect.y, w: o.bundle.rect.w, h: o.bundle.rect.h }, ...x }] : []) })
   return { runs, marks }
@@ -228,7 +246,8 @@ export const dropPath = (w: LaserWork): void => { w.noPath = true }
 /** What a probe reply may carry, admitted: hits (4 at most, known rels), a finite scroll, the style, a drawing's scene. */
 export function admitReply(d: Record<string, unknown>): ProbeReply {
   const hits = (Array.isArray(d.hits) ? d.hits : []).slice(0, 4).flatMap((h: any) => (h && typeof h === 'object' && h.rel in REL_ORDER
-    ? [{ rel: h.rel, cover: Math.max(0, Math.min(1, Number(h.cover) || 0)), ms: Math.max(0, Math.round(Number(h.ms) || 0)), ...(h.bundle ? { bundle: h.bundle } : {}), ...(h.draw ? { draw: h.draw } : {}) }] : []))
+    ? [{ rel: h.rel, cover: Math.max(0, Math.min(1, Number(h.cover) || 0)), ms: Math.max(0, Math.round(Number(h.ms) || 0)), ...(h.bundle ? { bundle: h.bundle } : {}), ...(h.draw ? { draw: h.draw } : {}),
+      ...(typeof h.along === 'number' && Number.isFinite(h.along) && h.along >= 0 && h.along <= PROBE_POINTS ? { along: h.along } : {}) }] : []))
   const scrollX = Number.isFinite(Number(d.scrollX)) ? Number(d.scrollX) : 0
   const scrollY = Number.isFinite(Number(d.scrollY)) ? Number(d.scrollY) : 0
   const scene = Array.isArray(d.scene) ? (d.scene as unknown[]).flatMap((p) => (Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [[Number(p[0]), Number(p[1]), Number(p[2]) || 0] as LaserPoint] : [])) : undefined

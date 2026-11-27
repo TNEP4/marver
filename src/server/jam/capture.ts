@@ -115,9 +115,11 @@ function laserOf(o: Record<string, any>, base: { at: number; frame?: string }): 
     const mark = num(x.mark), frame = str(x.frame, 300)
     const draw = drawOf(x.draw)
     const bundle = x.bundle !== undefined ? bundleOf(x.bundle) : undefined
+    // where the stroke met a crossed one (its frame's runs' space)
+    const p = x.rel === 'crossed' ? obj(x.pos) : undefined, px = coord(p?.x), py = coord(p?.y)
     return [{ mark: mark !== undefined && Number.isInteger(mark) && mark >= 1 && mark <= 4 ? mark : i + 1, ...(frame ? { frame } : {}), rel: x.rel,
       cover: Math.round((clampN(x.cover, 0, 1) ?? 0) * 1000) / 1000, ms: Math.round(clampN(x.ms, 0, MAX_DUR) ?? 0),
-      ...(draw ? { draw } : bundle && Object.keys(bundle).length ? { bundle } : {}) }]
+      ...(draw ? { draw } : bundle && Object.keys(bundle).length ? { bundle } : {}), ...(px !== undefined && py !== undefined ? { pos: { x: px, y: py } } : {}) }]
   })
   const st = obj(o.style)
   const style: LaserStyle = {}

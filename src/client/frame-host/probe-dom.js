@@ -9,8 +9,10 @@
 //   - a tap, or a straight stroke ending on (or right at) an element: `pointed-at`.
 //
 // At most 4, ranked enclosed, under, pointed-at, then crossed (the longest first). Each goes out through safeBundle, so
-// what it masks stays masked; the top one also says its style (six whitelisted computed properties). Points are the
-// frame's own viewport CSS px, `[x, y, t]`. On a drawing the draw host answers instead (its provider's probePath, exact
+// what it masks stays masked; the top one also says its style (six whitelisted computed properties); a crossed one says
+// where the stroke first met it (`along`: a fractional index into the points asked - 3.5 is halfway from the 4th to the
+// 5th - so the shell places it in the space it keeps the runs in: its number goes there on the picture, never on a
+// corner of a box a diagonal arrow only spans). Points are the frame's own viewport CSS px, `[x, y, t]`. On a drawing the draw host answers instead (its provider's probePath, exact
 // from the element boxes): trail.js asks it first.
 import { safeBundle } from './inspect.js'
 
@@ -64,16 +66,17 @@ export function pathFacts(pts) {
     box: { x: pts.length ? Math.min(...xs) : 0, y: pts.length ? Math.min(...ys) : 0, w: bw, h: bh } }
 }
 
-/** Samples along the path every STEP px (each vertex kept), each with its time and how long until the next. */
+/** Samples along the path every STEP px (each vertex kept), each with its time, how long until the next, and where it
+ *  is along the points (`i`: a fractional index). */
 export function samplePath(pts) {
   const out = []
   for (let i = 0; i < pts.length; i++) {
     const a = pts[i]
-    out.push({ ...a, dt: 0 })
+    out.push({ ...a, dt: 0, i })
     const b = pts[i + 1]
     if (!b) break
     const d = Math.hypot(b.x - a.x, b.y - a.y)
-    for (let k = 1; k * STEP < d; k++) { const f = (k * STEP) / d; out.push({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, t: a.t + (b.t - a.t) * f, dt: 0 }) }
+    for (let k = 1; k * STEP < d; k++) { const f = (k * STEP) / d; out.push({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, t: a.t + (b.t - a.t) * f, dt: 0, i: i + f }) }
   }
   for (let i = 0; i < out.length - 1; i++) out[i].dt = out[i + 1].t - out[i].t
   return out
@@ -107,9 +110,10 @@ export function splitRuns(pts, lens) {
   return out
 }
 
-/** One run read on its own: what its shape names (enclosed, under, pointed-at), what each of its samples is over and for
- *  how long, whether it closes. */
-function readRun(pts, at, doc) {
+/** One run read on its own: what its shape names (enclosed, under, pointed-at), what each of its samples is over, for
+ *  how long and where the run first met it (`along`, from `base`: the run's first point's index in the path), whether
+ *  it closes. */
+function readRun(pts, at, doc, base = 0) {
   const f = pathFacts(pts)
   const last = pts[pts.length - 1]
   const ms = Math.round(last.t - pts[0].t)
@@ -123,7 +127,7 @@ function readRun(pts, at, doc) {
   for (const s of samples) {
     const el = at(s.x, s.y)
     if (!el) continue
-    const a = crossed.get(el) ?? { ms: 0, n: 0 }
+    const a = crossed.get(el) ?? { ms: 0, n: 0, along: r3(base + s.i) }
     a.ms += s.dt; a.n++
     crossed.set(el, a)
   }
@@ -188,12 +192,15 @@ export function probeDom(points, doc = document, win = window, lens) {
   if (!pts.length) return { hits: [], closed: false }
   const at = (x, y) => sourced(doc.elementFromPoint(x, y), doc)
   const runs = splitRuns(pts, Array.isArray(points) && pts.length === points.length ? lens : undefined)
+  // a crossed element's `along` indexes the points asked: only when every one was kept (none dropped, none cut)
+  const exact = Array.isArray(points) && pts.length === points.length
   const crossed = new Map()
   const shaped = []
-  let total = 0, closed = false
+  let total = 0, closed = false, base = 0
   for (const run of runs) {
-    const r = readRun(run, at, doc)
-    for (const [el, a] of r.crossed) { const b = crossed.get(el) ?? { ms: 0, n: 0 }; b.ms += a.ms; b.n += a.n; crossed.set(el, b) }
+    const r = readRun(run, at, doc, base)
+    base += run.length
+    for (const [el, a] of r.crossed) { const b = crossed.get(el) ?? { ms: 0, n: 0, along: a.along }; b.ms += a.ms; b.n += a.n; crossed.set(el, b) }
     shaped.push(...r.hits)
     total += r.samples
     closed ||= r.closed
@@ -211,12 +218,12 @@ export function probeDom(points, doc = document, win = window, lens) {
   for (const [el, a] of [...crossed.entries()].sort((p, q) => q[1].ms - p[1].ms || q[1].n - p[1].n)) {
     if (taken.has(el)) continue
     taken.add(el)
-    hits.push({ el, rel: 'crossed', cover: r3(a.n / (total || 1)), ms: Math.round(a.ms) })
+    hits.push({ el, rel: 'crossed', cover: r3(a.n / (total || 1)), ms: Math.round(a.ms), ...(exact ? { along: a.along } : {}) })
   }
 
   const top = hits.slice(0, 4)
   return {
-    hits: top.map((h) => ({ rel: h.rel, cover: h.cover, ms: h.ms, bundle: safeBundle(h.el) })),
+    hits: top.map((h) => ({ rel: h.rel, cover: h.cover, ms: h.ms, bundle: safeBundle(h.el), ...(h.along !== undefined ? { along: h.along } : {}) })),
     ...(top[0] ? { style: styleOf(top[0].el, win) } : {}),
     closed,
   }

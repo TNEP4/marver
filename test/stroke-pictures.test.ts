@@ -127,6 +127,35 @@ describe('a crossed element\'s number where the stroke crosses it (the 0.40 real
   })
 })
 
+describe('a crossed element\'s number where its path probe found the stroke met it (Codex r6: diagonal arrows)', () => {
+  // an arrow (100, 100) -> (400, 400): its box is mostly paper; a stroke down x 300 meets it at (300, 300)
+  const down: [number, number][][] = [[[300, 0], [300, 500]]]
+  const arrow = { x: 100, y: 100, w: 300, h: 300 }
+  it('a diagonal arrow: at the point it was met, never where the stroke entered the box (that read as a neighbour marked)', () => {
+    // without the point: the stroke's entry into the box - (300, 100), up by the arrow's top edge, 200 px from it
+    expect(markAnchor({ n: 1, rect: arrow, crossed: true }, down)).toEqual({ x: 287, y: 87 })
+    expect(markAnchor({ n: 1, rect: arrow, crossed: true, pos: { x: 300, y: 300 } }, down)).toEqual({ x: 287, y: 287 })
+    // at 2 output px a unit: the offsets in output px
+    expect(markAnchor({ n: 1, rect: arrow, crossed: true, pos: { x: 300, y: 300 } }, down, 2)).toEqual({ x: 293.5, y: 293.5 })
+    // only a crossed one: an enclosed one stays on its corner
+    expect(markAnchor({ n: 1, rect: arrow, pos: { x: 300, y: 300 } }, down)).toEqual({ x: 100, y: 100 })
+  })
+  it('a rotated bar: its unrotated box never meets the stroke - at the point it was met, not the nearest end of the box', () => {
+    // 300 x 20 centred on (250, 300), turned 45 degrees: a stroke along y 400 meets it at (350, 400)
+    const bar = { x: 100, y: 290, w: 300, h: 20 }
+    const across: [number, number][][] = [[[0, 400], [500, 400]]]
+    expect(markAnchor({ n: 2, rect: bar, crossed: true }, across)).toEqual({ x: 87, y: 387 })
+    expect(markAnchor({ n: 2, rect: bar, crossed: true, pos: { x: 350, y: 400 } }, across)).toEqual({ x: 337, y: 387 })
+  })
+  it('the contract keeps a crossed mark\'s finite pos (else drops it), clamps it to the page, and the server draws the number there', () => {
+    const ok = checkStroke({ runs: down, marks: [{ n: 1, rect: arrow, crossed: true, pos: { x: 300, y: 300 } }, { n: 2, rect: arrow, crossed: true, pos: { x: 'a', y: 1 } }, { n: 3, rect: arrow, pos: { x: 1, y: 1 } }] }) as { marks: unknown[] }
+    expect(ok.marks).toEqual([{ n: 1, rect: arrow, crossed: true, pos: { x: 300, y: 300 } }, { n: 2, rect: arrow, crossed: true }, { n: 3, rect: arrow }])
+    expect(fitStroke({ runs: down, marks: [{ n: 1, rect: arrow, crossed: true, pos: { x: 900, y: -5 } }] }, { w: 400, h: 400 }).marks[0].pos).toEqual({ x: 400, y: 0 })
+    const svg = strokeSvg({ runs: down, marks: [{ n: 1, rect: arrow, crossed: true, pos: { x: 300, y: 300 } }] }, { w: 500, h: 500 })
+    expect(svg).toMatch(/<text x="287" y="287"[^>]*>1<\/text>/)
+  })
+})
+
 describe('an end picture\'s strokes fit one overlay (code review r2 #7)', () => {
   // 200 strokes on one frame (the most a capture keeps), 4 runs each: 800 runs and 200 numbers - past the contract
   const noted = Array.from({ length: 200 }, (_, i) => ({ frame: 'app/pay', n: i + 1, runs: Array.from({ length: 4 }, (_, k) => [[i, k * 10], [i + 5, k * 10 + 5]] as [number, number][]) }))

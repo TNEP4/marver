@@ -141,6 +141,27 @@ describe('a path in runs, and in scene units (code review r2 #4, #5)', () => {
     expect(r.hits.find((h) => h.draw.id === 'rect-pay')?.rel).toBe('pointed-at')
     expect(r.ms).toBe(900 + 100)
   })
+  it('a crossed element says where the stroke first met it (`along`, an index into the points asked) - a diagonal arrow\'s and a rotated bar\'s, never their unrotated box\'s (Codex r6)', () => {
+    // an arrow (100, 100) -> (400, 400) hit by its line (5 units either side); a 300 x 20 bar centred on (250, 550)
+    // turned 45 degrees, hit by its turned box
+    const els: El[] = [{ id: 'arrow-d', type: 'arrow', x: 100, y: 100, w: 300, h: 300 }, { id: 'bar', type: 'rectangle', x: 100, y: 540, w: 300, h: 20 }]
+    const onBar = (x: number, y: number) => { const dx = x - 250, dy = y - 550, c = Math.SQRT1_2; const u = dx * c + dy * c, v = -dx * c + dy * c; return Math.abs(u) <= 150 && Math.abs(v) <= 10 }
+    const eng: ProbeEngine = { ...engine(els), hit: (x, y) => (x >= 100 && x <= 400 && Math.abs(x - y) / Math.SQRT2 <= 5 ? { id: 'arrow-d', type: 'arrow', label: '' } : onBar(x, y) ? { id: 'bar', type: 'rectangle', label: '' } : null) }
+    // down x 300: met at (300, 300) - 0.6 of the way from (300, 0) to (300, 500)
+    const down = probePath(eng, [[300, 0, 0], [300, 500, 500]])
+    const a = down.hits.find((h) => h.draw.id === 'arrow-d')!
+    expect(a.rel).toBe('crossed')
+    expect(Math.abs(a.along! * 500 - 300)).toBeLessThan(15)
+    // along y 650 (right to left, so it points at nothing): the bar is met near (350, 650), its box (y 540..560) never
+    const left = probePath(eng, [[600, 650, 0], [0, 650, 600]])
+    const bar = left.hits.find((h) => h.draw.id === 'bar')!
+    expect(bar.rel).toBe('crossed')
+    expect(Math.abs(600 - bar.along! * 600 - 350)).toBeLessThan(20)
+    // in a second run its index counts the first run's points; a probe that dropped a point sends none
+    const two = probePath(eng, [[900, 900, 0], [950, 900, 50], [300, 0, 100], [300, 500, 600]], { lens: [2, 2] })
+    expect(Math.abs((two.hits.find((h) => h.draw.id === 'arrow-d')!.along! - 2) * 500 - 300)).toBeLessThan(15)
+    expect(probePath(eng, [[300, 0, 0], [NaN, 1, 1], [300, 500, 500]]).hits.find((h) => h.draw.id === 'arrow-d')!.along).toBeUndefined()
+  })
   it('scene points are placed through the camera as it is now - a pan since the stroke changes nothing', () => {
     const scene = loop(375, 346, 130, 70)
     // the same scene loop, asked of a drawing panned 300 units since: still Login, and the scene kept as it was taken

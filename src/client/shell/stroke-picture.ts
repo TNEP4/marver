@@ -22,8 +22,9 @@ import { api } from './api.ts'
 import type { StrokeBox } from '../../shared/stroke.ts'
 
 /** A mark on a stroke's picture: its number (the laser step's `over[].mark`) on the box of what it went over, in the
- *  runs' space; on a drawing, the element's id is enough (the drawing boxes it by its own geometry). */
-export interface StrokeMarkAsk { n: number; rect?: StrokeBox; id?: string; crossed?: true }
+ *  runs' space; on a drawing, the element's id is enough (the drawing boxes it by its own geometry). A crossed one's
+ *  `pos` is where the stroke met it (`over[].pos`, the runs' space): its number goes there. */
+export interface StrokeMarkAsk { n: number; rect?: StrokeBox; id?: string; crossed?: true; pos?: { x: number; y: number } }
 /** What a stroke picture is asked for - one stroke on one frame instance. */
 export interface StrokeAsk {
   captureId: string
@@ -65,7 +66,7 @@ export function cleanRuns(runs: readonly (readonly number[])[][]): [number, numb
 }
 
 /** The server's render with the stroke on it (a code frame): the picture's id, or null. */
-export async function renderStroke(body: { capture: string; frame: string; theme: string; w?: number; h?: number; stroke: { runs: [number, number][][]; marks: { n: number; rect: StrokeBox; crossed?: true }[]; crop?: StrokeBox; starts?: number[] } }, signal: AbortSignal): Promise<string | null> {
+export async function renderStroke(body: { capture: string; frame: string; theme: string; w?: number; h?: number; stroke: { runs: [number, number][][]; marks: { n: number; rect: StrokeBox; crossed?: true; pos?: { x: number; y: number } }[]; crop?: StrokeBox; starts?: number[] } }, signal: AbortSignal): Promise<string | null> {
   try {
     const r = await api('jam/picture', { method: 'POST', signal, headers: { 'content-type': 'application/json', 'x-mv-c': csrf() }, body: JSON.stringify(body) })
     if (!r.ok) return null
