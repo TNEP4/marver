@@ -227,6 +227,28 @@ describe('the capture tile (spec 40 5c)', () => {
     expect(await browser!.eval(s, `getComputedStyle(document.querySelector('.jm-chip.rec .stop.review .sq')).backgroundColor`)).toBe('rgb(0, 210, 224)')
   })
 
+  skippable('between captures: one line like the recording tile - 44 px, fully round, the same glass, short dividers; its words, its clock and Capture S kept', async () => {
+    for (const theme of ['light', 'dark']) {
+      await open(`scene=between&theme=${theme}`)
+      await shot(`between-${theme}`)
+      const look = (sel: string) => browser!.eval(s, `(() => { const e = document.querySelector(${JSON.stringify(sel)}); const c = getComputedStyle(e); return { h: e.getBoundingClientRect().height, r: c.borderRadius, bg: c.backgroundColor, img: c.backgroundImage, shadow: c.boxShadow, blur: c.backdropFilter } })()`)
+      const rec = await look('[data-compare] .jm-chip.rec')
+      expect(await look('.jm-chip.between')).toEqual(rec)
+      expect(rec).toMatchObject({ h: 44, r: '22px' })
+    }
+    // its content: the dot, "Jam on" and the clock, what it hears, Capture with its key
+    expect(await browser!.eval(s, `document.querySelector('.jm-chip.between').textContent`)).toBe('Jam on1mListening between capturesCaptureS')
+    expect(await browser!.eval(s, `!!document.querySelector('.jm-chip.between .live .jm-live-dot')`)).toBe(true)
+    // one line: every part on the tile's middle
+    const mids = await browser!.eval(s, `[...document.querySelector('.jm-chip.between').children].map((e) => { const r = e.getBoundingClientRect(); return Math.round(r.y + r.height / 2) })`)
+    expect(new Set(mids).size).toBe(1)
+    expect(await browser!.eval(s, `[...document.querySelectorAll('.jm-chip.between .sep')].map((e) => e.getBoundingClientRect().height)`)).toEqual([24, 24])
+    await clickOn('.jm-chip.between .go')
+    expect(await browser!.eval(s, `window.__ended.capture`)).toBe(1)
+    await open('scene=between&mic=off')
+    expect(await browser!.eval(s, `document.querySelector('.jm-chip.between .stats').textContent`)).toBe('Between captures')
+  })
+
   skippable('counts appear only once they are not zero, each in its fixed place - laser, target, clicks, comments, pictures - and "12 · max" at the cap', async () => {
     await open('scene=tile')
     await tile({ clicks: 1 })
@@ -243,6 +265,10 @@ describe('the capture tile (spec 40 5c)', () => {
     await browser!.until(s, `document.querySelectorAll('.jm-chip.rec .counts .stat').length === 5`, 3000)
     expect(await counts()).toEqual([['laser', '1'], ['target', '3'], ['clicks', '1'], ['comments', '1'], ['pictures', '2']])
     expect(await browser!.eval(s, `document.querySelector('.jm-chip.rec .notebtn b').textContent`)).toBe('2')
+    // the 9/3 rule (spec 40 10.18): at 9 picks and I take no more, 3 are kept for the end pictures
+    await tile({ pictures: 9, picturesMax: true })
+    await browser!.until(s, `document.querySelector('.jm-chip.rec [data-count="pictures"] .is')?.textContent === '9 · max'`, 3000)
+    expect(await hoverOn('.jm-chip.rec [data-count="pictures"]')).toEqual(['9 pictures - no more from picks or I; 3 kept for the end'])
     await tile({ pictures: 12, picturesMax: true })
     await browser!.until(s, `document.querySelector('.jm-chip.rec [data-count="pictures"]').classList.contains('warn')`, 3000)
     await sleep(700)
@@ -251,6 +277,7 @@ describe('the capture tile (spec 40 5c)', () => {
     // every count says what it counts on hover
     expect(await hoverOn('.jm-chip.rec [data-count="laser"]')).toEqual(['1 laser stroke'])
     expect(await hoverOn('.jm-chip.rec [data-count="target"]')).toEqual(['3 Target picks'])
+    expect(await hoverOn('.jm-chip.rec [data-count="pictures"]')).toEqual(['12 pictures - the most a capture takes'])
     await shot('tile-busy')
     expect(await browser!.eval(s, `document.querySelectorAll('.jm-chip.rec kbd').length`)).toBe(0)
   })

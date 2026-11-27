@@ -1696,7 +1696,13 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
 .jm-chip .stat svg { color: var(--glass-ink-3) }
 .jm-chip .stat.warn { color: var(--glass-warn) }
 .jm-chip .stat.warn svg { color: var(--glass-warn) }
-/* a session between captures (trial 2): still on - the same dot - and Capture (S) starts the next */
+/* a session between captures (trial 2): still on - the same dot - and Capture (S) starts the next. One line, as the
+   recording tile it turns into (spec 40 5c): fully round, the same glass, short dividers */
+.jm-chip.between { gap: 10px; padding: 0 7px 0 18px; border-radius: 22px }
+.jm-chip.between .live { display: inline-flex; align-items: center; gap: 8px; flex: none }
+.jm-chip.between .lead { gap: 0 }
+.jm-chip.between .time { font: 600 12.5px/16px -apple-system, system-ui, sans-serif; font-variant-numeric: tabular-nums }
+.jm-chip.between .sep { margin: 0 }
 .jm-chip.between .stats { gap: 5px }
 .jm-chip .go { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 9px; flex: none; border: 0;
   border-radius: 7px; background: none; font: 600 12px -apple-system, system-ui, sans-serif; color: var(--glass-ink); cursor: pointer }

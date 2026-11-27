@@ -1,5 +1,7 @@
 // The Jam V2 gallery (test/jam-ui-browser.test.ts): each presentational component in a real `.sh-app`
-// over the canvas ground, in light or dark - `?scene=lane|readback|review|notes|thread|marks|tile&theme=dark`.
+// over the canvas ground, in light or dark - `?scene=lane|readback|review|notes|thread|marks|tile|between&theme=dark`.
+// `scene=between`: a session between captures - its tile beside a recording tile (`mic=off`: not hearing); Capture counts
+// into `window.__ended.capture`.
 // `scene=tile`: the capture tile alone, its props from the query (laser, target, clicks, comments, pictures, max, notes,
 // mic, stage, finishing) and live from `window.__tile(props)`; its buttons count into `window.__ended`.
 import { useEffect, useState } from 'react'
@@ -98,6 +100,7 @@ function Scene() {
         </div>
       )}
       {scene === 'tile' && <TileScene />}
+      {scene === 'between' && <BetweenScene />}
       {(scene === 'lane' || scene === 'readback' || scene === 'review' || scene === 'notes' || scene === 'marks') && (
         <Lane tiles={scene === 'notes' || scene === 'marks' ? TILES.slice(0, 3) : tiles} recording={recording} selected={sel} onOpen={setSel} followEnd={tiles.length} doneOpen={doneOpen} onDoneOpen={(o) => setDoneOpen(o)} />
       )}
@@ -125,6 +128,19 @@ function TileScene() {
     <div style={p.stage ? { position: 'absolute', inset: 0, background: '#0a0a0b' } : undefined}>
       <Lane tiles={[]} recording={rec} onOpen={() => {}} />
     </div>
+  )
+}
+
+function BetweenScene() {
+  const ended = ((window as any).__ended ??= { send: 0, review: 0, note: 0, mic: 0, capture: 0 })
+  const [since] = useState(() => Date.now() - 65_000)
+  return (
+    <>
+      <Lane tiles={TILES.slice(0, 2)} between={{ since, mic: q.get('mic') !== 'off', onCapture: (h) => { ended.capture = (ended.capture ?? 0) + 1; h.done() } }} onOpen={() => {}} />
+      <div style={{ position: 'absolute', left: 0, right: 0, top: 120 }} data-compare="">
+        <Lane tiles={[]} recording={{ time: '0:02', notes: 0, noteOn: false, onNote() {}, onStop() {}, onStopReview() {} }} onOpen={() => {}} />
+      </div>
+    </>
   )
 }
 
