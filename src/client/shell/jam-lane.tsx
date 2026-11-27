@@ -15,7 +15,7 @@ import { JamStateIcon, type JamGlyph } from './jam-ui.tsx'
 import { Tip } from './Tip.tsx'
 import { DONE_CLOSE, DONE_GROUP, doneFold, doneLine } from './jam-state.ts'
 import { cmd, endAfterFrames, type CmdHandle, type CmdOpts } from './commands.ts'
-import { ArrowUpIcon, ArrowsInLineHorizontalIcon, CommentIcon, CursorClickIcon, FileCodeIcon, ImagesSquareIcon, LaserIcon, MicrophoneIcon, MicrophoneSlashIcon, PencilSimpleIcon } from './icons.tsx'
+import { ArrowUpIcon, ArrowsInLineHorizontalIcon, CommentIcon, CursorClickIcon, ExLaserIcon, FileCodeIcon, ImagesSquareIcon, LaserIcon, MicrophoneIcon, MicrophoneSlashIcon, PencilSimpleIcon } from './icons.tsx'
 
 /** The lane's height with its air: the 44 px tile + 12 px. While the lane shows, the sidebar stops
  *  above it and everything else on the bottom edge (the Update pill, toasts, notices) rises this much. */
@@ -234,19 +234,11 @@ export function BetweenTile({ since, mic, onCapture }: LaneBetween) {
 
 /** Excalidraw's laser-pointer tool icon (laserPointerToolIcon, 0.18.1), path for path: a wand with sparks - what
  *  a laser stroke is counted with on the capture tile. */
-export const LaserWandIcon = ({ size = 16 }: { size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 20 20" aria-hidden="true">
-    <g fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" transform="rotate(90 10 10)">
-      <path clipRule="evenodd" d="m9.644 13.69 7.774-7.773a2.357 2.357 0 0 0-3.334-3.334l-7.773 7.774L8 12l1.643 1.69Z" />
-      <path d="m13.25 3.417 3.333 3.333M10 10l2-2M5 15l3-3M2.156 17.894l1-1M5.453 19.029l-.144-1.407M2.377 11.887l.866 1.118M8.354 17.273l-1.194-.758M.953 14.652l1.408.13" />
-    </g>
-  </svg>
-)
 
 type CountKey = 'laser' | 'target' | 'clicks' | 'comments' | 'pictures'
 /** The tile's counts, in their fixed order: laser first (spec 40 5c). */
 export const COUNT_ORDER: { k: CountKey; icon: ReactNode; one: string; many: string }[] = [
-  { k: 'laser', icon: <LaserWandIcon size={12} />, one: 'laser stroke', many: 'laser strokes' },
+  { k: 'laser', icon: <ExLaserIcon size={12} />, one: 'laser stroke', many: 'laser strokes' },
   { k: 'target', icon: <LaserIcon size={12} />, one: 'Target pick', many: 'Target picks' },
   { k: 'clicks', icon: <CursorClickIcon size={11} />, one: 'click', many: 'clicks' },
   { k: 'comments', icon: <CommentIcon size={12} />, one: 'comment', many: 'comments' },
