@@ -17,11 +17,12 @@ import { TOP } from './inset.ts'
 export function OutboxBanner({ stage = false }: { stage?: boolean }) {
   const signedOut = useComments((s) => s.signedOut)
   const pending = useComments((s) => s.pending)
+  const threadsRead = useComments((s) => s.threadsRead)
   const play = useStore((s) => !!s.play)
   const ref = useRef<HTMLDivElement>(null)
   const waiting = pending.length
   const refused = pending.filter((p) => p.refused)
-  usePlacedBanner(ref, [signedOut, waiting, refused.length, play])
+  usePlacedBanner(ref, [signedOut, waiting, refused.length, play, threadsRead])
   // the thread a refused write belongs to - Show opens it, wherever it is on the canvas
   const threadOf = (p: (typeof pending)[number]) => {
     const e = p.events[0]
@@ -44,6 +45,9 @@ export function OutboxBanner({ stage = false }: { stage?: boolean }) {
           choices here */}
       {!stage && shown(refused[0])
         ? <button className="sh-banner-act" onClick={() => { cmd('thread-open', { via: 'click', in: 'shell' }); navigatedByHand(); revealThread(threadOf(refused[0])!) }}>Show</button>
+        // its thread may still arrive with the first read of the logs: no choice yet, rather than Retry and Discard
+        // here that turn into Show under the pointer a moment later
+        : !stage && !threadsRead ? null
         : <>
           <span className="kept"> - {refused[0].refused}</span>
           <button className="sh-banner-act" onClick={() => { cmd('comment-retry', { via: 'click', in: 'shell' }); useComments.getState().retry(refused[0].key) }}>Retry</button>

@@ -70,6 +70,9 @@ interface CommentsState {
   signedOut: boolean
   /** How this canvas lets a person back in, as the server says: Marver ID or a password (null: dev, or not told yet). */
   signInMode: 'marver-id' | 'password' | null
+  /** The comment logs have been read once this visit (or could not be): until then a thread a waiting write belongs to
+   *  may still arrive, so nothing may yet call it gone (the outbox bar waits before offering its in-place choices). */
+  threadsRead: boolean
   /** Take the signed-out viewer back in: Marver ID through its own pages (nothing is lost - the outbox is on disk), a
    *  password canvas through the dialog, a guest through the gate. */
   signInAgain(): void
@@ -466,7 +469,7 @@ export const useComments = create<CommentsState>((set, get) => {
   const restored = outbox.list()
   return {
     // what waits from an earlier visit shows at once - before any server answer (a pending-only thread included)
-    pending: restored, ...derive([], restored), signedOut: false, signInMode: null,
+    pending: restored, ...derive([], restored), signedOut: false, signInMode: null, threadsRead: false,
     board: null, me: null, myBoards: null, owner: false, local: false, connected: false,
     mentionSeen: loadMentionSeen(),
     commentMode: false, show: true, showAnchor: true, active: null, draft: null, needsIdentity: false, inviteToken: null,
@@ -505,9 +508,8 @@ export const useComments = create<CommentsState>((set, get) => {
         await identify()
         if (known) break
       }
-      if (apiOff) return
-      await readCaps()
-      await fetchAll()
+      if (apiOff) { set({ threadsRead: true }); return }
+      try { await readCaps(); await fetchAll() } finally { set({ threadsRead: true }) }
       void flush()
       // mark-seen: the board was actually PRESENTED (load runs on open, never
       // from the background poll), so the viewer's unread mark advances - the
