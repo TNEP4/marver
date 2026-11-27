@@ -3,18 +3,22 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { createHmac, scryptSync } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { syncOnce } from '../src/server/sync.ts'
 
 /**
- * Spec 36 on the server, over HTTP against a real `marver serve` (password mode with a data dir, port 4815): the API
+ * Spec 36 on the server, over HTTP against a real `marver serve` (password mode with a data dir, on a free port): the API
  * is told it is signed out and never handed the sign-in page; a redeploy signs no guest out; a guest cookie near its
  * end is renewed; a store the gate cannot read answers 500 and the canvas stays up; `comments sync` names an ended
  * session instead of failing on the page's HTML.
  */
 
 const CLI = join(import.meta.dirname, '..', 'dist', 'cli.mjs')
-const PORT = 4815
+/** A free port, not a fixed one: a fixed 4815 met another canvas's dev server on a busy Mac and the gate answered for it. */
+const PORT = await new Promise<number>((resolve, reject) => {
+  const srv = createServer().once('error', reject).listen(0, '127.0.0.1', () => { const p = (srv.address() as { port: number }).port; srv.close(() => resolve(p)) })
+})
 const ORIGIN = `http://localhost:${PORT}`
 let root = ''
 let data = ''
