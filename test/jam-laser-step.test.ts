@@ -62,7 +62,7 @@ describe('a stroke\'s step (spec 40 5b, 10.18)', () => {
       { key: 'n_pay', frame: 'app/pay', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [loop(500, 400, 100)] },
       { key: 'n_flow', frame: 'sketches/flow', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [loop(100, 100, 40, 10)] },
     ] }))
-    w.frames[0].reply = admitReply({ scrollY: 100, hits: [{ rel: 'enclosed', cover: 0.9, ms: 600, bundle: { el: { semantics: { tag: 'button' } }, rect: { x: 400, y: 380, w: 200, h: 40 } } }, { rel: 'crossed', cover: 0.3, ms: 200, bundle: { el: { semantics: { tag: 'main' } } } }] })
+    w.frames[0].reply = admitReply({ scrollY: 100, hits: [{ rel: 'enclosed', cover: 0.9, ms: 600, bundle: { el: { semantics: { tag: 'button' } }, rect: { x: 400, y: 380, w: 200, h: 40 } } }, { rel: 'crossed', cover: 0.3, ms: 200, bundle: { el: { semantics: { tag: 'hr' } }, rect: { x: 0, y: 300, w: 1000, h: 2 } } }] })
     w.frames[1].reply = admitReply({ scrollY: 0, scene: w.frames[1].points.map(([x, y, t]) => [x / 2, y / 2, t]), hits: [{ rel: 'crossed', cover: 0.5, ms: 100, draw: { id: 'cart', type: 'rectangle' } }, { rel: 'under', cover: 1, ms: 50, draw: { type: 'paper' } }] })
     thin(w)
     const st = laserStepOf(w, 2, clean)
@@ -70,12 +70,13 @@ describe('a stroke\'s step (spec 40 5b, 10.18)', () => {
     // never thinned: the picture shows the stroke as drawn; document px
     expect(code.runs[0].length).toBe(w.frames[0].vruns[0].length)
     expect(code.runs[0][0]).toEqual([600, 500, 0])
-    // the button's box is a mark; the page (no box) is not
-    expect(code.marks).toEqual([{ n: 1, rect: { x: 400, y: 480, w: 200, h: 40 } }])
+    // the button's box is a mark; a crossed one says so (its number goes where the stroke crosses it)
+    const hr = st.over.find((o) => o.bundle?.tag === 'hr')!.mark
+    expect(code.marks).toEqual([{ n: 1, rect: { x: 400, y: 480, w: 200, h: 40 } }, { n: hr, rect: { x: 0, y: 400, w: 1000, h: 2 }, crossed: true }])
     const draw = strokeAskOf(w.frames[1], st, true)!
     expect(draw.runs[0][0][0]).toBeCloseTo(w.frames[1].points[0][0] / 2, 0)
     // the element by its id; the paper has none
-    expect(draw.marks).toEqual([{ n: st.over.find((o) => o.draw?.id === 'cart')!.mark, id: 'cart' }])
+    expect(draw.marks).toEqual([{ n: st.over.find((o) => o.draw?.id === 'cart')!.mark, id: 'cart', crossed: true }])
     // a drawing whose probe never sent its scene points: no picture (viewport px would be drawn in the wrong place)
     const w2 = strokeWork(stroke({ frames: [{ key: 'n_flow', frame: 'sketches/flow', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [loop(100, 100, 40, 10)] }] }))
     expect(strokeAskOf(w2.frames[0], laserStepOf(w2, 1, clean), true)).toBeNull()
@@ -89,14 +90,14 @@ describe('a stroke\'s step (spec 40 5b, 10.18)', () => {
   it('a drawing: its scene runs, split back into runs, and its elements as marks', () => {
     const w = strokeWork(stroke({ world: null, surface: 'draw-play', frames: [{ key: 'draw-play', frame: 'sk/flow', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [loop(500, 400, 100, 20), loop(300, 300, 20, 10)] }] }))
     const f = w.frames[0]
-    f.reply = admitReply({ scrollY: 0, scene: f.points.map(([x, y, t]) => [x / 2, y / 2, t]), hits: [{ rel: 'enclosed', cover: 1, ms: 400, draw: { id: 'cart', type: 'rectangle', label: 'Cart', rev: 2 } }] })
+    f.reply = admitReply({ scrollY: 0, scene: f.points.map(([x, y, t]) => [x / 2, y / 2, t]), hits: [{ rel: 'enclosed', cover: 1, ms: 400, draw: { id: 'cart', type: 'rectangle', label: 'Cart', labelId: 'label-cart', rev: 2 } }] })
     const st = laserStepOf(w, 1, clean)
     expect(st.world).toBeUndefined()
     expect(st.frames[0].runs).toBeUndefined()
     expect(st.frames[0].scene).toHaveLength(2)
     expect(st.frames[0].scene![1].length).toBe(f.lens[1])
     expect(st.frames[0].scene![0][0]).toEqual([f.points[0][0] / 2, f.points[0][1] / 2, 0])
-    expect(st.over).toEqual([{ mark: 1, frame: 'sk/flow', rel: 'enclosed', cover: 1, ms: 400, draw: { id: 'cart', type: 'rectangle', label: 'Cart', rev: 2 } }])
+    expect(st.over).toEqual([{ mark: 1, frame: 'sk/flow', rel: 'enclosed', cover: 1, ms: 400, draw: { id: 'cart', type: 'rectangle', label: 'Cart', labelId: 'label-cart', rev: 2 } }])
   })
 
   it('the shape is read with the element under it: a straight stroke just under one is an underline', () => {
@@ -134,6 +135,20 @@ describe('a stroke\'s step (spec 40 5b, 10.18)', () => {
     const old = strokeWork(stroke({ frames: [{ key: 'n_pay', frame: 'app/pay', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [down] }] }))
     old.frames[0].reply = admitReply({ scrollY: 900, hits: [] })
     expect(laserStepOf(old, 1, clean).frames[0].runs![0][0]).toEqual([200, 1000, 0])
+  })
+
+  it('a frame scrolled sideways (Codex r5): its runs, its marks\' boxes and its dwells move across by its scrollX as well as down by its scrollY', () => {
+    const still: [number, number, number][] = [[100, 100, 0], [140, 100, 30], [141, 101, 80], [141, 100, 500], [200, 100, 540], [260, 100, 580]]
+    const w = strokeWork(stroke({ screen: still, frames: [{ key: 'n_pay', frame: 'app/pay', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [still] }] }))
+    w.frames[0].reply = admitReply({ scrollX: 800, scrollY: 50, hits: [{ rel: 'crossed', cover: 1, ms: 500, bundle: { el: { semantics: { tag: 'button' } }, rect: { x: 100, y: 80, w: 200, h: 40 } } }] })
+    expect(w.frames[0].reply.scrollX).toBe(800)
+    const st = laserStepOf(w, 1, clean)
+    expect(st.frames[0].runs![0][0]).toEqual([900, 150, 0])
+    expect(st.over[0].bundle!.rect).toEqual({ x: 900, y: 130, w: 200, h: 40 })
+    expect(st.dwell).toEqual([{ x: 940, y: 150, ms: 510, frame: 'app/pay' }])
+    expect(strokeAskOf(w.frames[0], st, false)!.marks[0].rect).toEqual({ x: 900, y: 130, w: 200, h: 40 })
+    // a reply without scrollX (an older frame) moves nothing across
+    expect(admitReply({ scrollY: 0, hits: [] }).scrollX).toBe(0)
   })
 
   it('a dwell is placed in the frame it was over (document px), else on the canvas', () => {

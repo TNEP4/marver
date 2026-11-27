@@ -216,7 +216,7 @@ export function installCommentProvider(host: CommentHost) {
   }
 
   // ---- the Target (spec 40 10.6): naming and outlining, no lock, no comment rules (an unusual id is still named) ----
-  type Described = { label: string; coords: string; draw: { id?: string; type: string; label?: string; x: number; y: number } }
+  type Described = { label: string; coords: string; draw: { id?: string; type: string; label?: string; labelId?: string; x: number; y: number } }
   let lastDescAt = 0
   let lastDesc: Described | null | undefined
   let inspecting = false
@@ -235,7 +235,8 @@ export function installCommentProvider(host: CommentHost) {
     box.classList.toggle('insp', inspecting)
     if (!hit) return { label: 'paper', coords, draw: { type: 'paper', x, y } }
     const words = hit.label ? String(hit.label).replace(/\s+/g, ' ').trim() : ''
-    return { label: words ? `${hit.type} · “${words.slice(0, 40)}”` : hit.type, coords, draw: { id: hit.id, type: hit.type, ...(words ? { label: words.slice(0, 80) } : {}), x, y } }
+    const lid = eng.geo(hit.id)?.labelId
+    return { label: words ? `${hit.type} · “${words.slice(0, 40)}”` : hit.type, coords, draw: { id: hit.id, type: hit.type, ...(words ? { label: words.slice(0, 80) } : {}), ...(lid ? { labelId: lid } : {}), x, y } }
   }
 
   /** Inspect's outlines: every element's on-screen box, in its depth hue (bound text counts as its shape) */
@@ -305,7 +306,13 @@ export function installCommentProvider(host: CommentHost) {
       if (!eng) return null
       const r = probePath(eng, points, o)
       const rev = host.rev()
-      return { ...r, hits: r.hits.map((h) => ({ ...h, draw: { ...h.draw, rev } })) }
+      // a shape's words are its bound text element: its id goes with the shape's (an agent changes what it says there)
+      return { ...r, hits: r.hits.map((h) => { const lid = eng.geo(h.draw.id)?.labelId; return { ...h, draw: { ...h.draw, rev, ...(lid ? { labelId: lid } : {}) } } }) }
+    },
+    /** a shape's bound text element's id (its words live there), null when it has none */
+    labelIdOf(id: string): string | null {
+      const eng = host.engine()
+      return (eng && typeof id === 'string' ? eng.geo(id)?.labelId : null) ?? null
     },
     /** true once the engine is up: before that a pick is refused, never a canvas-wide comment */
     ready: () => !!host.engine(),

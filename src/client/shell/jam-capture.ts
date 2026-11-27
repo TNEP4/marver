@@ -898,7 +898,7 @@ function shoot(id: string, frame: string, why: PictureWhy, key?: string, stroke?
     const body = { capture: id, frame, theme, ...(size ? { w: Math.round(size.width), h: Math.round(size.height) } : {}) }
     if (withStroke) {
       // the numeric overlay contract: marks need their box here (a code frame has no element geometry to look up)
-      const marks = withStroke.marks.flatMap((m) => (m.rect ? [{ n: m.n, rect: m.rect }] : []))
+      const marks = withStroke.marks.flatMap((m) => (m.rect ? [{ n: m.n, rect: m.rect, ...(m.crossed ? { crossed: true as const } : {}) }] : []))
       void renderStroke({ ...body, stroke: { runs: withStroke.runs, marks, ...(withStroke.crop ? { crop: withStroke.crop } : {}), ...(withStroke.starts ? { starts: withStroke.starts } : {}) } }, ctl.signal).then(finish)
       return
     }

@@ -92,6 +92,10 @@ export interface Runner {
   as?: string
   /** what the sandbox around a spawned run's shell holds (said as it is, per tool) */
   sandbox?: string
+  /** false: a spawned run that cannot reach \`marver dev\` at all (Claude Code's sandbox: no network, localhost too, and
+   *  design/.local - the shot inbox - closed to it), so neither \`npx marver shot\` nor \`npx marver draw\` works in it, and
+   *  its prompt never promises them. Absent: as the tool's sandbox allows. */
+  canvas?: boolean
 }
 
 export function goalText(packet: JobPacket, subagents = true, runner?: Runner): string {
@@ -146,13 +150,15 @@ export function goalText(packet: JobPacket, subagents = true, runner?: Runner): 
       'what to change: then leave that frame as it is and make the new one - Marver moves the capture\'s thread onto it.',
       '`added` are notes they wrote after the capture ended, in its read-back: read them after the timeline.',
       'A `laser` step is a stroke of their red pointer - THE STRONGEST POINTER IN A CAPTURE: `over[0]` (its `bundle.source`',
-      '= file:line:col, or on a drawing its `draw` element id) is what they meant; `said` is the words they said around the',
+      '= file:line:col, or on a drawing its `draw` element id) is what they meant - on a drawing a shape\'s words are its bound',
+      'text element (`draw.labelId`; its `containerId` is the shape\'s id): to change what a shape says, set that text element,',
+      'not the shape; `said` is the words they said around the',
       'stroke - the ask for that element (when `edited` is present `said` is gone: the edited words are the ask);',
       '`shape.kind` (circle, arrow, underline, cross, line, scribble) is how they marked it; `frames[].runs` is the path in',
       'the frame\'s document px (`scene` on a drawing; `world` on the canvas), `t` ms from `at`; `dwell` where they held',
       'still; `style` the top element\'s size, padding and colours, so "bigger" or "more air" starts from numbers. A',
       'stroke\'s picture numbers its marks as `over[].mark`. Picks and clicks carry `pos` (frame px) and the element\'s',
-      '`bundle.rect`; on a drawing their `bundle.draw` names the element (id, type, label). A `place` step is where they',
+      '`bundle.rect`; on a drawing their `bundle.draw` names the element (id, type, label, labelId). A `place` step is where they',
       'pointed on the empty canvas (`where.world`, with the frames `near` it) - put new work there with',
       '`npx marver boards place <board> <scene/frame> --at x,y`. A `comment` step is a comment they wrote meanwhile: context;',
       'one with `queued` tagged @marver and is its own job - never do it twice here.',
@@ -178,7 +184,9 @@ export function goalText(packet: JobPacket, subagents = true, runner?: Runner): 
     ] : []),
     ...(packet.members.some((m) => m.draw) ? [
       ...packet.members.filter((m) => m.draw).map((m) => `${m.id}: ${drawingSubject(m.draw!)}. Read its draw block for the current document, neighbours, open threads and revisions.`),
-      `For drawings use npx marver draw when the canvas is reachable${run ? `, passing ${run.trim()}` : ''}; otherwise edit the .excalidraw file directly, keeping ids and its revision header (design/instructions/draw.md). Keep the commented element id: set/move, never rm + add. Polish in place, no scene snapshot. Check with npx marver shot <drawing>.`,
+      !session && runner?.canvas === false
+        ? 'For drawings edit the .excalidraw file directly - this run cannot reach marver dev, so npx marver draw and npx marver shot do not work here; the canvas merges your edit, its ids kept - keeping ids and its revision header (design/instructions/draw.md). Keep the commented element id: change it in place, never remove and re-add it. Polish in place, no scene snapshot.'
+        : `For drawings use npx marver draw when the canvas is reachable${run ? `, passing ${run.trim()}` : ''}; otherwise edit the .excalidraw file directly, keeping ids and its revision header (design/instructions/draw.md). Keep the commented element id: set/move, never rm + add. Polish in place, no scene snapshot. Check with npx marver shot <drawing>.`,
       'Across different epochs do not use --since. Within the same epoch draw.since is the comment revision. Siblings are the same kind of element in this drawing: change them only when asked; otherwise ask.',
       'Re-pin a drawing with a marver-reanchor block: [{"thread":"...","element":"box-cart"}] or [{"thread":"...","paper":[412,96]}]. Names resolve by exact id in the file.',
     ] : []),
@@ -190,7 +198,7 @@ export function goalText(packet: JobPacket, subagents = true, runner?: Runner): 
     '- Use REAL brand logos and icons, never approximations: fetch the official SVG and inline its',
     '  paths directly in the frame. Never invent a lookalike mark.',
     ...(runner && (session || runner.shell || runner.mcp || runner.skills) ? [
-      `USE WHAT YOU HAVE: ${[session || runner.shell ? `the shell${session ? '' : ` (inside a sandbox: ${runner.sandbox ?? 'the repo is writable'})`} - run the project's checks, \`npx marver shot <scene/frame>\` to see a frame` : '', session || runner.mcp ? 'your MCP servers (design files, brand assets, docs)' : '', session || runner.skills ? 'your skills' : ''].filter(Boolean).join('; ')}.`,
+      `USE WHAT YOU HAVE: ${[session || runner.shell ? `the shell${session ? '' : ` (inside a sandbox: ${runner.sandbox ?? 'the repo is writable'})`} - run the project's checks${!session && runner.canvas === false ? ' (it cannot reach marver dev: npx marver shot and npx marver draw do not work in this run, so you cannot look at a frame - say in your reply that you did not)' : ', \`npx marver shot <scene/frame>\` to see a frame'}` : '', session || runner.mcp ? 'your MCP servers (design files, brand assets, docs)' : '', session || runner.skills ? 'your skills' : ''].filter(Boolean).join('; ')}.`,
     ] : []),
     '',
     subagents

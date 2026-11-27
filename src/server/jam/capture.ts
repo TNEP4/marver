@@ -66,13 +66,14 @@ function runOf(v: unknown, max = 32): LaserPoint[] {
   })
 }
 const runsOf = (v: unknown): LaserPoint[][] => (Array.isArray(v) ? v.slice(0, 4).map((r) => runOf(r)).filter((r) => r.length) : [])
-/** A drawing's element (spec 40 section 7): id, type, label, revision - or the paper's scene point. */
+/** A drawing's element (spec 40 section 7): id, type, label, its bound text element's id (a shape's words), revision -
+ *  or the paper's scene point. */
 function drawOf(v: unknown): DrawRef | undefined {
   const o = obj(v)
   const type = str(o?.type, 40)
   if (!o || !type) return undefined
-  const id = str(o.id, 256), label = str(o.label, 200), rev = num(o.rev), x = coord(o.x), y = coord(o.y)
-  return { ...(id ? { id } : {}), type, ...(label ? { label } : {}), ...(rev !== undefined && Number.isInteger(rev) && rev >= 0 ? { rev } : {}), ...(x !== undefined && y !== undefined ? { x, y } : {}) }
+  const id = str(o.id, 256), label = str(o.label, 200), labelId = id ? str(o.labelId, 256) : undefined, rev = num(o.rev), x = coord(o.x), y = coord(o.y)
+  return { ...(id ? { id } : {}), type, ...(label ? { label } : {}), ...(labelId ? { labelId } : {}), ...(rev !== undefined && Number.isInteger(rev) && rev >= 0 ? { rev } : {}), ...(x !== undefined && y !== undefined ? { x, y } : {}) }
 }
 
 function bundleOf(v: unknown): Bundle {

@@ -13,7 +13,7 @@ import { Excalidraw, CaptureUpdateAction, FONT_FAMILY, reconcileElements, restor
 import '@excalidraw/excalidraw/index.css'
 import type { DrawAction, DrawElement, DrawTool, DrawViewOp, Box } from '../../shared/draw-protocol.ts'
 import { DRAW_ACTIONS } from '../../shared/draw-protocol.ts'
-import { strokesOf } from '../../shared/stroke.ts'
+import { markAnchor, strokesOf } from '../../shared/stroke.ts'
 
 type Api = any   // ExcalidrawImperativeAPI - typed loosely on purpose: the adapter is the type boundary
 type App = any   // Excalidraw's App instance, as an action's perform receives it
@@ -86,12 +86,13 @@ export interface Engine {
 
 /** A stroke to draw on a drawing's export (spec 40 10.14), in drawing units: its runs, the marks' numbered boxes, the
  *  crop (none: the whole drawing) and the export's scale. */
-export interface StrokeDrawing { runs: [number, number][][]; marks: { n: number; rect: Box }[]; crop?: Box; scale: number; starts?: number[] }
+export interface StrokeDrawing { runs: [number, number][][]; marks: { n: number; rect: Box; crossed?: true }[]; crop?: Box; scale: number; starts?: number[] }
 
 /** spec 39: a hit element, as a comment needs it */
 export interface Hit { id: string; type: string; label: string }
 /** spec 39: an element's unrotated box, its angle, and where a pin with no click point attaches (drawing units) */
-export interface Geo { type: string; x: number; y: number; w: number; h: number; angle: number; label: string; attach: { x: number; y: number } }
+/** `labelId`: a shape's bound text element (its words live there - its `containerId` is the shape's id), when it has one */
+export interface Geo { type: string; x: number; y: number; w: number; h: number; angle: number; label: string; attach: { x: number; y: number }; labelId?: string }
 
 /** shapes whose inside takes a comment even with no fill (spec 39 A1); a frame's inside only when nothing else is hit */
 const CLOSED = new Set(['rectangle', 'diamond', 'ellipse', 'text', 'image', 'frame', 'magicframe', 'embeddable', 'iframe'])
@@ -342,7 +343,8 @@ export function DrawEngine({ initial, theme, edit, editable, picking = false, on
       const el = byId.get(id)
       if (!el) return null
       const b = boxOf(el)
-      return { type: el.type, x: b.x, y: b.y, w: b.width, h: b.height, angle: b.angle, label: labelOf(el, byId), attach: attachOf(el, byId) }
+      const lid = labelIdOf(el, byId)
+      return { type: el.type, x: b.x, y: b.y, w: b.width, h: b.height, angle: b.angle, label: labelOf(el, byId), attach: attachOf(el, byId), ...(lid ? { labelId: lid } : {}) }
     },
     toView(x, y) {
       const s = apiRef.current?.getAppState()
@@ -610,6 +612,14 @@ function labelPosition(box: DrawElement, t: DrawElement): { x: number; y: number
 }
 
 /** An element's words: a text's own, a shape's label (its bound text), else none. */
+/** A shape's bound text element's id (its words): the text its `boundElements` names that names it back as its container. */
+function labelIdOf(el: any, byId: Map<string, any>): string | null {
+  if (el.type === 'text') return null
+  const t = (el.boundElements ?? []).find((b: any) => b?.type === 'text')
+  const te = t && byId.get(t.id)
+  return te && te.type === 'text' && te.containerId === el.id && !te.isDeleted && typeof te.id === 'string' ? te.id : null
+}
+
 function labelOf(el: any, byId: Map<string, any>): string {
   if (el.type === 'text') return String(el.originalText ?? el.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
   const t = (el.boundElements ?? []).find((b: any) => b?.type === 'text')
@@ -662,7 +672,7 @@ const STROKE_COLOR = '#ff0000'
 
 /** The stroke as elements, in drawing units sized for `scale` output px each: each run a red freedraw 4 px wide, a dot
  *  where it started, an arrowhead where it ended, each mark's box dashed with its number in a round label at its
- *  top-left corner. */
+ *  top-left corner (a crossed element's where the stroke crosses it). */
 export function strokeElements(s: StrokeDrawing): any[] {
   const u = 1 / Math.max(0.05, s.scale)   // one output px, in drawing units
   const out: any[] = []
@@ -681,8 +691,8 @@ export function strokeElements(s: StrokeDrawing): any[] {
   })
   strokesOf(s.runs, s.starts).forEach((runs, j) => strokeEnds(runs, j, u, out))
   for (const m of s.marks) {
-    const point = m.rect.w * s.scale < 2 || m.rect.h * s.scale < 2
-    const cx = m.rect.x - (point ? 13 * u : 0), cy = m.rect.y - (point ? 13 * u : 0)
+    // on its box's corner - a crossed element's where the stroke crosses it (stroke.ts markAnchor, as the server's)
+    const { x: cx, y: cy } = markAnchor(m, s.runs, s.scale)
     out.push({ ...tempBase(`mv-stroke-mark-${m.n}`), type: 'ellipse', x: cx - 10 * u, y: cy - 10 * u, width: 20 * u, height: 20 * u, strokeColor: '#ffffff', backgroundColor: STROKE_COLOR, strokeWidth: 1.5 * u })
     const text = String(m.n), size = 12 * u, w = size * 0.62 * text.length, h = size * 1.25
     out.push({ ...tempBase(`mv-stroke-num-${m.n}`), type: 'text', x: cx - w / 2, y: cy - h / 2, width: w, height: h, strokeColor: '#ffffff', text, originalText: text, fontSize: size,

@@ -87,14 +87,15 @@ export interface Bundle { tag?: string; quote?: string; testId?: string; ariaLab
   rect?: Box; pos?: { fx: number; fy: number }; draw?: DrawRef }
 export interface Box { x: number; y: number; w: number; h: number }
 /** A drawing's element as a capture records it: its id (none on the paper), its kind, its words, the drawing's revision;
- *  on the paper the scene point instead (spec 40 section 7). */
-export interface DrawRef { id?: string; type: string; label?: string; rev?: number; x?: number; y?: number }
+ *  on the paper the scene point instead (spec 40 section 7). `labelId`: a shape's bound text element - its words live
+ *  there (its containerId is the shape's id), so changing what the shape says is setting that element. */
+export interface DrawRef { id?: string; type: string; label?: string; labelId?: string; rev?: number; x?: number; y?: number }
 /** `[x, y, t]`: `t` ms from the step's `at`. */
 export type LaserPoint = [number, number, number]
 export type LaserShape = import('../../shared/laser-path.ts').LaserShapeKind
 export type LaserRel = import('../../shared/laser-path.ts').LaserRel
 /** A frame a stroke went over (spec 40 10.8, 10.18): its runs in the frame's document px (a code frame, a slide, a doc -
- *  `vy + scrollY`), or on a drawing in its scene coordinates (`scene`); `box` in the same space; one run per time the
+ *  `vx + scrollX`, `vy + scrollY`), or on a drawing in its scene coordinates (`scene`); `box` in the same space; one run per time the
  *  stroke entered it. */
 export interface LaserFrame { frame: string; runs?: LaserPoint[][]; scene?: LaserPoint[][]; box?: Box }
 /** What a stroke went over, ranked (`mark` is the number drawn on its picture): a DOM element (`bundle`, through

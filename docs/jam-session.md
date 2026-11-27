@@ -250,7 +250,10 @@ A bad value says so at boot and takes the default; nothing here turns Jam off.
 The keys work inside frames too, in interactive mode and in play. Inside a drawing being edited, its
 letters stay Excalidraw's tools (`V` select, `Q` lock, `S` stroke, `T` text, `L` line...): there the Jam letters
 wait until you leave the drawing (`Esc`), only `T` turns a Target that is on off and `L` a laser that is on, and `K`
-turns the laser on.
+turns the laser on. The exception is a capture recording: its own letters win over the drawing's tools - `E` sends,
+`⇧E` reviews, `N` note, `I` picture, `T` Target, `L` the laser - and Excalidraw's `E` (eraser) and `I` (eyedropper)
+wait until it ends. The always-on letters (`S`, `J`, `Q`, `V`) are never taken there, so Excalidraw's `V` (select),
+`Q` (lock) and `S` (stroke) still work (see [drawings.md](drawings.md#in-a-jam-capture)).
 
 ## The laser (`L`)
 
@@ -272,8 +275,10 @@ first count, the wand, goes up. Send (`E`) or Review (`⇧E`) as usual; a stroke
 Each stroke is one **laser** step:
 
 - **What it went over**, up to four elements, ranked: on a screen the element itself with its source line - for a
-  loop, the element it encloses, not the text inside it - and on a drawing the element's id. How the stroke stood to
-  each (enclosed, under, pointed at, crossed), how much of it, and for how long.
+  loop, the element it encloses, not the text inside it - and on a drawing the element's id, with its bound text's id
+  for a shape with words (renaming a box is setting its label; how each agent edits a drawing is in
+  [drawings.md](drawings.md#in-a-jam-capture)). How the stroke stood to each (enclosed, under, pointed at, crossed),
+  how much of it, and for how long.
 - **What you said**: the words from a second before the stroke to a second and a half after it, joined for the
   agent. Edit the words in the read-back and your edit is the ask instead.
 - **How you marked it**: circle, arrow, underline, cross, line or scribble; the path in each frame it crossed (in the
