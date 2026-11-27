@@ -253,6 +253,12 @@ function Host({ data, DrawEngine }: { data: Loaded; DrawEngine: typeof import('.
       // case, so ⇧T is free. The message keeps its plumbing name, 'laser-comment'
       if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && e.code === 'KeyC') { e.preventDefault(); e.stopPropagation(); post({ type: 'sh:draw-key', key: e.shiftKey ? 'pins' : 'comments' }); return }
       if (!typing && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && e.code === 'KeyT') { e.preventDefault(); e.stopPropagation(); post({ type: 'sh:draw-key', key: 'laser-comment' }); return }
+      // the laser (spec 40 10.2): K, Excalidraw's own laser key, turns on the shell's laser - one laser, the same trail on
+      // every frame - and Excalidraw's own tool never runs. L too where L is not Excalidraw's line: a drawing not being
+      // edited (a published one in play). With the laser on, L and Esc are the shell's owned keys (keys.js, above)
+      if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === 'KeyK' || (e.code === 'KeyL' && !editRef.current))) {
+        e.preventDefault(); e.stopPropagation(); post({ type: 'sh:draw-key', key: 'laser', code: e.code }); return
+      }
       if ((e.metaKey || e.ctrlKey) && (e.key === '\\' || e.key === '/') && !typing) { e.preventDefault(); e.stopPropagation(); post({ type: 'sh:draw-key', key: e.key === '/' ? 'toolbar' : 'panel' }); return }
       // ⌥⇧D - the theme (Excalidraw's own key for it): D alone stays the diamond inside a drawing (Nic, 26 Nov)
       if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyD' && !typing) { e.preventDefault(); e.stopPropagation(); post({ type: 'sh:draw-key', key: 'theme' }); return }

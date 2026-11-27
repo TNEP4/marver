@@ -411,5 +411,33 @@
     "prop": "addEventListener:pointerdown",
     "label": "",
     "reason": "a press outside the drawing's right-click closes it - the press itself is what records (as the sidebar's context menu)"
+  },
+  {
+    "file": "src/client/shell/laser-layer.ts",
+    "fn": "mountLaserLayer",
+    "prop": "addEventListener:pointerdown",
+    "label": "",
+    "reason": "a laser stroke (spec 40 10.3): drawn by the layer alone, it changes no state - a capture records it as its laser step (laser-strokes.ts); turning the laser on and off records laser-pen"
+  },
+  {
+    "file": "src/client/shell/laser-layer.ts",
+    "fn": "mountLaserLayer",
+    "prop": "addEventListener:click",
+    "label": "",
+    "reason": "swallows the click a laser stroke's release makes (spec 40 10.3): nothing happens"
+  },
+  {
+    "file": "src/client/stage/main.tsx",
+    "fn": "Stage",
+    "prop": "addEventListener:keyup",
+    "label": "",
+    "reason": "forwards L's release as sh:keyup (spec 40 10.1); laser.ts records the hold's end as laser-pen"
+  },
+  {
+    "file": "src/client/frame-host/keys.js",
+    "fn": "createKeys",
+    "prop": "addEventListener:keyup",
+    "label": "",
+    "reason": "forwards an owned key's release as sh:keyup (spec 40 10.1); laser.ts records the hold's end as laser-pen"
   }
 ]

@@ -5,7 +5,8 @@
 // element, or an IME composition. The shell mirrors which keys it owns right now into every frame
 // (`sh:keys { owned }`); a frame consumes an owned key itself - preventDefault() before the browser
 // presses a focused button on Enter, and no handler of the frame sees it - and forwards it up as
-// `sh:key { key, shift, alt, meta, ctrl, code }`. A key not owned behaves as it always did.
+// `sh:key { key, shift, alt, meta, ctrl, code, repeat }`, and its release as `sh:keyup { key, code }` (spec 40 10.1: the
+// laser's hold ends on it). A key not owned behaves as it always did.
 //
 // A frame may yield its own letters (spec 40 10.2): while `window.__mvYieldLetters()` answers true - a drawing being
 // edited, whose plain letters are Excalidraw's tools - an owned plain letter is not taken unless it is in `on`, the
@@ -60,17 +61,27 @@ export function createKeys({ post, trusted }) {
     const d = keyDescriptor(e)
     return owned.has(d) && (keyAllowed(e) || always(e)) && !yields(d)
   }
+  // a press forwarded here keeps a latch until its keyup (spec 40 10.18): the release goes up as `sh:keyup` whatever the
+  // ownership or the focus became meanwhile - the laser's hold (L held while drawing) ends on it
+  const latched = new Set()
   const onKey = (e) => {
     if (!owns(e)) return
     e.preventDefault()
     e.stopImmediatePropagation()
     const key = keyName(e)
-    post({ type: 'sh:key', key, code: e.code, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey, ctrl: e.ctrlKey })
+    if (e.code) latched.add(e.code)
+    post({ type: 'sh:key', key, code: e.code, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey, ctrl: e.ctrlKey, repeat: !!e.repeat })
+  }
+  const onUp = (e) => {
+    if (!e.code || !latched.has(e.code)) return
+    latched.delete(e.code)
+    post({ type: 'sh:keyup', key: keyName(e), code: e.code })
   }
   window.addEventListener('message', onMessage)
   window.addEventListener('keydown', onKey, true)
+  window.addEventListener('keyup', onUp, true)
   return {
     owns,
-    dispose() { window.removeEventListener('message', onMessage); window.removeEventListener('keydown', onKey, true) },
+    dispose() { window.removeEventListener('message', onMessage); window.removeEventListener('keydown', onKey, true); window.removeEventListener('keyup', onUp, true) },
   }
 }

@@ -3,11 +3,13 @@
  * first state below that is on AND handles that key takes it; a key no state lists falls through to
  * the shell's own keys, unchanged (`J` during a capture, `S` during a review still work):
  *
- *   the Target on         T the Target · ⌥T inspect · Esc turns it off (the one row of a published canvas)
+ *   the laser on          L the laser (off - or a hold's press) · Esc turns it off, after an open comment (a published
+ *                         canvas has this row, with or without its source)
+ *   the Target on         T the Target · ⌥T inspect · Esc turns it off (with the laser's, the rows of a published canvas)
  *   a read-back open      ⏎ confirm · K keep · R resume (it ended too soon) · Esc drop
  *   the notes card open   Esc closes the card · N puts the focus back in its field
  *   a capture open        E end (queued at once) · ⇧E end to review · S says to end it first · T Target · ⌥T inspect ·
- *                         N notes card · I picture · Esc drop
+ *                         L the laser · N notes card · I picture · Esc drop
  *   a review open         ⏎ looks good · ⇧⏎ more work · → later / next · ← back · B before/after ·
  *                         ⌥← ⌥→ frame tabs · Esc leave
  *   a thread panel open   Esc close it
@@ -19,7 +21,8 @@
  * frame consumes an owned key - before a focused button sees ⏎ - and forwards it). `Tab` is never
  * owned. A tag's card never reaches `Q`, `V`, `K` or `⌘⏎`: it lives in its thread. A drawing being edited keeps its
  * plain letters (Excalidraw's tools: V select, Q lock, S stroke, T text...) unless that letter's mode is on - the
- * mirror says which (`on`: 't' while the Target is on; spec 40 10.2), and the draw host drops the rest.
+ * mirror says which (`on`: 't' while the Target is on, 'l' while the laser is; spec 40 10.2), and the draw host drops
+ * the rest. L, T and ⌥T never act on a key's auto-repeat (10.1): a held L is the laser's hold, not a stutter.
  *
  * A key the table takes is a command (spec 30 R12), named in its row and started before what it does; one no state takes
  * records nothing here (the shell's own handler has it). State set in the key's turn ends two frames on (`sync`); work
@@ -36,9 +39,16 @@ import { holdsReload } from './api.ts'
 import { navigated, switchFor } from './goto.ts'
 import { unsavedWhen, workChanged } from './unsaved.ts'
 import { cmd, endAfterFrames, type CmdHandle, type CmdOpts } from './commands.ts'
+import { laserKeyDown, laserOffBy, laserOn, useLaser } from './laser.ts'
+import { commentsEscape } from './comment-keys.ts'
 import type { CmdIn } from '../../shared/perf-records.ts'
 
-export interface KeyIn { key: string; shift?: boolean; alt?: boolean; meta?: boolean; ctrl?: boolean }
+export interface KeyIn { key: string; shift?: boolean; alt?: boolean; meta?: boolean; ctrl?: boolean
+  /** the key's auto-repeat (a frame's `sh:key` says it): L, T and ⌥T ignore it (spec 40 10.1) */
+  repeat?: boolean
+  /** the Mac app's View menu replayed it: the laser toggles directly, never a hold */
+  menu?: boolean
+}
 /** `[Ctrl+][Meta+][Alt+][Shift+]key`, a letter lowercase - the frames' descriptor (keys.js). */
 export const descriptor = (k: KeyIn): string =>
   `${k.ctrl ? 'Ctrl+' : ''}${k.meta ? 'Meta+' : ''}${k.alt ? 'Alt+' : ''}${k.shift ? 'Shift+' : ''}${k.key.length === 1 ? k.key.toLowerCase() : k.key}`
@@ -412,10 +422,24 @@ const laserRow: Row = {
   keys: {
     t: (o) => { cmd('laser', o); useStore.getState().toggleLaser(false) },
     'Alt+t': (o) => { cmd('inspect', o); useStore.getState().toggleLaser(true) },
-    Escape: (o) => { const h = cmd('escape', o); h.step('laser-off'); sync(h, () => useStore.getState().setLaser(false)) },
+    // an open comment card or draft closes first (spec 40 10.3), then the Target turns off
+    Escape: (o) => { const h = cmd('escape', o); if (commentsEscape(h)) { endAfterFrames(h); return } h.step('laser-off'); sync(h, () => useStore.getState().setLaser(false)) },
   },
 }
-const rowsNow = (): Row[] => (PUBLISHED ? (SOURCE_REVEALED ? [laserRow] : []) : rows())
+/** The key the row's handler runs for - its repeat and menu flags (jamKey sets it). */
+let keyNow: KeyIn | null = null
+/** The laser on (spec 40 sections 4 and 6): L and Esc are owned, so they work from inside a frame, the stage and a
+ *  drawing being edited (`on` gives them up there) - L turns it off, or ends the hold that turned it on (its keyup);
+ *  Esc closes an open comment card or draft first, then turns it off. Ungated by the source: a published canvas has
+ *  this row with or without it (10.2). */
+const penRow: Row = {
+  on: laserOn,
+  keys: {
+    l: (o) => laserKeyDown({ menu: keyNow?.menu }, o),
+    Escape: (o) => { const h = cmd('escape', o); if (!commentsEscape(h)) laserOffBy(h); endAfterFrames(h) },
+  },
+}
+const rowsNow = (): Row[] => (PUBLISHED ? (SOURCE_REVEALED ? [penRow, laserRow] : [penRow]) : rows())
 
 const rows = (): Row[] => {
   const cap = useJamCapture.getState()
@@ -427,6 +451,7 @@ const rows = (): Row[] => {
     if (to === ui.tab) h.noop('end'); else sync(h, () => ui.setTab(to))
   }
   return [
+    penRow,
     laserRow,
     { // a session sheet open: the start sheet's ⏎ starts; Esc closes either (the wrap-up's field keeps its own keys)
       on: () => ui.sheet === 'start' || ui.sheet === 'wrap',
@@ -468,6 +493,9 @@ const rows = (): Row[] => {
         // interacting). Neither exists where the source is not revealed (spec 40 10.2: every Target entry keeps that check)
         t: (o) => { const h = cmd('laser', o); if (!SOURCE_REVEALED) { h.noop('stripped'); return } void import('./comments-store.ts').then(({ useComments }) => useComments.getState().setMode(false)); useStore.getState().toggleLaser(false) },
         'Alt+t': (o) => { const h = cmd('inspect', o); if (!SOURCE_REVEALED) { h.noop('stripped'); return } void import('./comments-store.ts').then(({ useComments }) => useComments.getState().setMode(false)); useStore.getState().toggleLaser(true) },
+        // L: the laser (spec 40 10.2) - owned here so a capture turns it on from inside a frame too; a stroke drawn
+        // while a capture records is the capture's (section 5)
+        l: (o) => laserKeyDown({ menu: keyNow?.menu }, o),
         n: (o) => sync(cmd('jam-notes', o), () => { cap.setNoteOpen(true); window.dispatchEvent(new CustomEvent('mv-jam-note-focus')) }),
         // no frame to picture, or at its limit: nothing was asked for (a picture asked for moves the capture's tick)
         i: (o) => { const h = cmd('jam-picture', o); const was = useJamCapture.getState().tick; cap.picture(); if (useJamCapture.getState().tick === was) h.fail('refused'); else endAfterFrames(h) },
@@ -565,10 +593,12 @@ const rows = (): Row[] => {
  *  false records nothing. `from`: where the key arrived (#50): the shell, a frame's `sh:key`, the stage's. */
 export function jamKey(k: KeyIn, from: CmdIn = 'shell'): boolean {
   const d = descriptor(k)
+  // L, T and ⌥T never act on an auto-repeat (spec 40 10.1): taken, and nothing happens
+  if (k.repeat && (d === 'l' || d === 't' || d === 'Alt+t')) return rowsNow().some((r) => r.on() && !!r.keys[d])
   for (const row of rowsNow()) {
     if (!row.on()) continue
     const f = row.keys[d] ?? (d.length === 1 ? row.keys[d] : undefined)
-    if (f) { f({ via: 'key', in: from, keys: d }); syncOwned(); return true }
+    if (f) { keyNow = k; try { f({ via: 'key', in: from, keys: d }) } finally { keyNow = null } syncOwned(); return true }
   }
   return false
 }
@@ -585,7 +615,7 @@ export function syncOwned() {
  *  always-on S J Q V, a capture's E N I...) stays Excalidraw's while it edits. */
 export function modeLetters(): string[] {
   const s = useStore.getState()
-  return s.laser ? ['t'] : []
+  return [...(s.laser ? ['t'] : []), ...(laserOn() ? ['l'] : [])]
 }
 
 if (typeof window !== 'undefined' && (import.meta as any).env?.DEV) void import('./canvas/ctl.ts').then(({ canvasCtl }) => { (window as any).__mvJamCanvas = canvasCtl })
@@ -599,4 +629,6 @@ if (typeof window !== 'undefined') {
   }
   // and the laser (its keys are owned while it is on - on a published canvas too)
   useStore.subscribe((s, p) => { if (s.laser !== p.laser || s.laserInspect !== p.laserInspect) syncOwned() })
+  // and the laser's (spec 40: L and Esc owned while it is on - everywhere, a published canvas too)
+  useLaser.subscribe((s, p) => { if (s.on !== p.on) syncOwned() })
 }

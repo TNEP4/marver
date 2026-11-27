@@ -284,6 +284,7 @@ function Stage() {
     }
     document.addEventListener('click', onClick, true)
 
+    let lPressed = false
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === '/') { e.preventDefault(); post({ type: 'sh:stage-key', key: '/', code: e.code, meta: true }); return }
       if (e.metaKey || e.ctrlKey) return       // ⌘D is the browser's bookmark, not our theme
@@ -296,8 +297,11 @@ function Stage() {
       // every play shortcut belongs to the shell (it owns walk order + chrome) - forward.
       // t/c toggle the Target/comment mode, T (shift+t) comment outlines, C (shift+c) hides pins, l the laser (spec 40);
       // the shell acts and broadcasts back.
-      if (/^Digit[0-9]$/.test(e.code) || ['d', 'h', 'r', 't', 'T', 'l', 'c', 'C', '[', ']', 'ArrowRight', 'ArrowLeft'].includes(e.key))
-        post({ type: 'sh:stage-key', key: e.key, code: e.code })
+      if (/^Digit[0-9]$/.test(e.code) || ['d', 'h', 'r', 't', 'T', 'l', 'c', 'C', '[', ']', 'ArrowRight', 'ArrowLeft'].includes(e.key)) {
+        // L is the laser's press: its repeat says it is held, and its release follows as sh:keyup (spec 40 10.1)
+        if (e.key === 'l') lPressed = true
+        post({ type: 'sh:stage-key', key: e.key, code: e.code, repeat: e.repeat })
+      }
       // slides: Space advances - but never stolen from anything interactive
       if (slidesMode && e.key === ' ' && !(e.target instanceof Element && e.target.closest('button, input, textarea, select, video, .mv-video, a, [contenteditable]'))) {
         e.preventDefault()
@@ -305,6 +309,9 @@ function Stage() {
       }
     }
     window.addEventListener('keydown', onKey)
+    // the release of an L forwarded above - latched, so it goes up whatever the focus became (the laser's hold ends on it)
+    const onKeyUp = (e: KeyboardEvent) => { if (lPressed && e.code === 'KeyL') { lPressed = false; post({ type: 'sh:keyup', key: 'l', code: e.code }) } }
+    window.addEventListener('keyup', onKeyUp)
 
     const onMsg = (e: MessageEvent) => {
       if (e.source !== window.parent || (e.origin && e.origin !== location.origin)) return
@@ -322,6 +329,7 @@ function Stage() {
     return () => {
       document.removeEventListener('click', onClick, true)
       window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('message', onMsg)
       inspect.dispose()
       keys.dispose()

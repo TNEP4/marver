@@ -43,7 +43,8 @@ import { useNotes } from './notes.ts'
 import { contentOnly } from '../../shared/frames.ts'
 import { isNew, nextToLook } from '../../shared/marks.ts'
 import { asksNow, Bubble, MarkedRow, markSeenFrom, resolveAllFrom, useRollup, useSeenOnScreen } from './marks-ui.tsx'
-import { CommentButton, DevicePicker, HideUIButton, LaserButton, Popover, ThemePicker, toggleHideUI, usePopover } from './Toolbar.tsx'
+import { CommentButton, DevicePicker, HideUIButton, LaserButton, LaserPenButton, Popover, ThemePicker, toggleHideUI, usePopover } from './Toolbar.tsx'
+import { isLaserKey, laserKeyDown } from './laser.ts'
 import { DrawCanvasChrome, newDrawingAtPointer } from './draw/DrawChrome.tsx'
 import { Ph } from './draw/kit.tsx'
 import { DrawPlay, playDrawingIfSelected, useDrawPlay } from './draw/DrawPlay.tsx'
@@ -754,7 +755,7 @@ export function App() {
       // a key the frame forwards: the person's, so a show or link still loading gives way (spec 31 D3)
       // ⌘K forwarded by a focused frame (spec 35): search, never Jam's
       if (SEARCH_ON && data.type === 'sh:key' && (data.meta || data.ctrl) && !data.alt && !data.shift && data.key === 'k') { if (!s.play) toggleSearch(); return }
-      if (data.type === 'sh:key') { if (typeof data.key === 'string') { navigatedByHand(); jamKey({ key: data.key, shift: !!data.shift, alt: !!data.alt, meta: !!data.meta, ctrl: !!data.ctrl }, 'frame') } return }
+      if (data.type === 'sh:key') { if (typeof data.key === 'string') { navigatedByHand(); jamKey({ key: data.key, shift: !!data.shift, alt: !!data.alt, meta: !!data.meta, ctrl: !!data.ctrl, repeat: !!data.repeat }, 'frame') } return }
 
       if (data.type === 'sh:ready') {
         // a WindowProxy survives navigation, so a ready queued by a SUPERSEDED document (one the
@@ -884,7 +885,9 @@ export function App() {
       // Jam's keys first (spec 27): the first state that takes the key; the rest falls through
       // with Option a Mac types a symbol (⌥T is "†"): an Alt shortcut is named by the key pressed
       const key = e.altKey && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key
-      if (!e.repeat && jamKey({ key, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey, ctrl: e.ctrlKey })) { e.preventDefault(); return }
+      // a Mac app menu item's replayed key says so (`menu`): the laser toggles directly then (spec 40 10.1)
+      const menu = !!(e as KeyboardEvent & { menu?: boolean }).menu
+      if (!e.repeat && jamKey({ key, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey, ctrl: e.ctrlKey, menu })) { e.preventDefault(); return }
       // how this input arrived, for each command below (#50); a relayed menu item (#51) is told apart by cmd() itself
       const how = (k = e.key): CmdOpts => ({ via: 'key', in: 'shell', keys: keysOf(e, k) })
       if ((e.metaKey || e.ctrlKey) && e.key === '\\') { e.preventDefault(); cmd('panel', how()); togglePanel(); return }
@@ -926,7 +929,7 @@ export function App() {
       // comment mode are one-at-a-time: comment mode already highlights what you'd click, so stacking the full rainbow on
       // top only adds noise. T: the Target (the element under the cursor); ⌥T: inspect (every element outlined) - ⌥T is
       // named by its key position (e.code KeyT), as every Alt letter is above. L is the laser's (spec 40 part B)
-      if (key === 't' && !e.shiftKey) {
+      if (key === 't' && !e.shiftKey && !e.repeat) {
         const h = cmd(e.altKey ? 'inspect' : 'laser', how(key))
         if (!SOURCE_REVEALED) h.noop('stripped')
         else {
@@ -935,6 +938,9 @@ export function App() {
           s.toggleLaser(e.altKey)
         }
       }
+      // L: the laser (spec 40 section 4) - a tap toggles it, a hold draws and lets go with the key (laser.ts); no source
+      // needed, so a published canvas has it too. A repeat is the hold going on
+      if (isLaserKey({ key, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey, ctrl: e.ctrlKey })) { e.preventDefault(); laserKeyDown({ repeat: e.repeat, menu }, how(key)); return }
       // C = comment mode (the Figma/Miro convention) · Shift+C = hide/show
       // pins · Shift+P = copy file path(s) (P alone is play; D6, changelog 0.4.0)
       if (e.key === 'c' && !e.shiftKey) toggleCommentMode(how())
@@ -1238,6 +1244,8 @@ export function App() {
         {/* far-left section: actions - comment mode, laser, tidy */}
         <CommentButton />
         <LaserButton />
+        {/* the laser (spec 40 section 4): beside the Target, on a published canvas too */}
+        <LaserPenButton />
         {/* Jam V2 (spec 27 Part 5): the session - between the Target and Tidy */}
         {!PUBLISHED && CONFIG.jam && <JamButton />}
         <Tip side="bottom" label={<><b>Tidy layout</b><span>U</span></>}>
