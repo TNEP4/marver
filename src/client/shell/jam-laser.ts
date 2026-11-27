@@ -115,6 +115,7 @@ export function drawRefOf(v: unknown): DrawRef | undefined {
   const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : undefined)
   const x = num(d.x), y = num(d.y), rev = num(d.rev)
   return { ...(typeof d.id === 'string' && d.id ? { id: d.id } : {}), type: d.type, ...(typeof d.label === 'string' && d.label ? { label: d.label } : {}),
+    ...(typeof d.id === 'string' && d.id && typeof d.labelId === 'string' && d.labelId ? { labelId: d.labelId } : {}),
     ...(rev !== undefined && Number.isInteger(rev) ? { rev } : {}), ...(x !== undefined && y !== undefined ? { x: Math.round(x), y: Math.round(y) } : {}) }
 }
 

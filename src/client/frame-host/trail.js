@@ -68,9 +68,12 @@ function drawBundle(x, y) {
   try { a = P.anchorFor(x, y) } catch { a = null }
   const d = a?.el?.draw
   if (!d) return null
+  // a shape's words are its bound text element (its containerId the shape's id): its id goes along, `labelId`
+  let lid = null
+  if (!d.at && typeof P.labelIdOf === 'function') { try { lid = P.labelIdOf(d.id) } catch { lid = null } }
   const draw = d.at
     ? { type: 'paper', x: Math.round(d.at.x), y: Math.round(d.at.y), ...(Number.isInteger(d.rev) ? { rev: d.rev } : {}) }
-    : { id: d.id, type: d.type, ...(d.label ? { label: d.label } : {}), ...(Number.isInteger(d.rev) ? { rev: d.rev } : {}) }
+    : { id: d.id, type: d.type, ...(d.label ? { label: d.label } : {}), ...(typeof lid === 'string' && lid ? { labelId: lid } : {}), ...(Number.isInteger(d.rev) ? { rev: d.rev } : {}) }
   return { el: { semantics: { tag: a.el.semantics?.tag ?? `excalidraw:${draw.type}`, ...(a.el.semantics?.quote ? { quote: a.el.semantics.quote } : {}) } }, draw,
     ...(a.rect ? { rect: a.rect } : {}), ...(a.pos ? { pos: a.pos } : {}) }
 }
@@ -264,7 +267,7 @@ export function createRecorder({ post, getFrame, mode, trusted, showing }) {
         // the revision is the drawing's, whichever element the lookup found
         const rev = Number.isInteger(near?.draw?.rev) ? { rev: near.draw.rev } : {}
         named = same ? near : { el: { semantics: { tag: `excalidraw:${draw.type}`, ...(draw.label ? { quote: draw.label } : {}) } },
-          draw: draw.id ? { id: draw.id, type: draw.type, ...(draw.label ? { label: draw.label } : {}), ...rev } : { type: 'paper', x: Math.round(draw.x), y: Math.round(draw.y), ...rev } }
+          draw: draw.id ? { id: draw.id, type: draw.type, ...(draw.label ? { label: draw.label } : {}), ...(typeof draw.labelId === 'string' && draw.labelId ? { labelId: draw.labelId } : {}), ...rev } : { type: 'paper', x: Math.round(draw.x), y: Math.round(draw.y), ...rev } }
       }
       record('pick', { bundle: named ?? safeBundle(el, { x: e.clientX, y: e.clientY }), point: { x: e.clientX, y: e.clientY } })
       return true

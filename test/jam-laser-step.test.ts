@@ -89,14 +89,14 @@ describe('a stroke\'s step (spec 40 5b, 10.18)', () => {
   it('a drawing: its scene runs, split back into runs, and its elements as marks', () => {
     const w = strokeWork(stroke({ world: null, surface: 'draw-play', frames: [{ key: 'draw-play', frame: 'sk/flow', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [loop(500, 400, 100, 20), loop(300, 300, 20, 10)] }] }))
     const f = w.frames[0]
-    f.reply = admitReply({ scrollY: 0, scene: f.points.map(([x, y, t]) => [x / 2, y / 2, t]), hits: [{ rel: 'enclosed', cover: 1, ms: 400, draw: { id: 'cart', type: 'rectangle', label: 'Cart', rev: 2 } }] })
+    f.reply = admitReply({ scrollY: 0, scene: f.points.map(([x, y, t]) => [x / 2, y / 2, t]), hits: [{ rel: 'enclosed', cover: 1, ms: 400, draw: { id: 'cart', type: 'rectangle', label: 'Cart', labelId: 'label-cart', rev: 2 } }] })
     const st = laserStepOf(w, 1, clean)
     expect(st.world).toBeUndefined()
     expect(st.frames[0].runs).toBeUndefined()
     expect(st.frames[0].scene).toHaveLength(2)
     expect(st.frames[0].scene![1].length).toBe(f.lens[1])
     expect(st.frames[0].scene![0][0]).toEqual([f.points[0][0] / 2, f.points[0][1] / 2, 0])
-    expect(st.over).toEqual([{ mark: 1, frame: 'sk/flow', rel: 'enclosed', cover: 1, ms: 400, draw: { id: 'cart', type: 'rectangle', label: 'Cart', rev: 2 } }])
+    expect(st.over).toEqual([{ mark: 1, frame: 'sk/flow', rel: 'enclosed', cover: 1, ms: 400, draw: { id: 'cart', type: 'rectangle', label: 'Cart', labelId: 'label-cart', rev: 2 } }])
   })
 
   it('the shape is read with the element under it: a straight stroke just under one is an underline', () => {

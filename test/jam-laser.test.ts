@@ -78,9 +78,10 @@ describe('a laser step as the server keeps it (spec 40 10.8)', () => {
   it('refused or dropped: no number, a bad rel, a point that is not finite, a picture that is not an id', () => {
     expect(checked([laser({ n: undefined })]).timeline).toEqual([])
     expect(checked([laser({ n: 1.5 })]).timeline).toEqual([])
-    const r = checked([laser({ over: [{ mark: 1, rel: 'stabbed', cover: 1, ms: 1 }, { mark: 2, rel: 'under', cover: 0.5, ms: 3, draw: { id: 'rect-a', type: 'rectangle', label: 'A', rev: 4 } }],
+    const r = checked([laser({ over: [{ mark: 1, rel: 'stabbed', cover: 1, ms: 1 }, { mark: 2, rel: 'under', cover: 0.5, ms: 3, draw: { id: 'rect-a', type: 'rectangle', label: 'A', labelId: 'txt-a', rev: 4 } }],
       frames: [{ frame: 'a/b', runs: [[[NaN, 1, 0], [1, 2, 3]]] }], picture: '../../etc' })]).timeline[0] as Extract<Step, { event: 'laser' }>
-    expect(r.over).toEqual([{ mark: 2, rel: 'under', cover: 0.5, ms: 3, draw: { id: 'rect-a', type: 'rectangle', label: 'A', rev: 4 } }])
+    // a shape's words are its bound text element: its id is kept with the shape's
+    expect(r.over).toEqual([{ mark: 2, rel: 'under', cover: 0.5, ms: 3, draw: { id: 'rect-a', type: 'rectangle', label: 'A', labelId: 'txt-a', rev: 4 } }])
     expect(r.frames[0].runs).toEqual([[[1, 2, 3]]])
     expect(r.picture).toBeUndefined()
     // a drawing's frame keeps its scene runs, a code frame's its document px
@@ -92,9 +93,14 @@ describe('a laser step as the server keeps it (spec 40 10.8)', () => {
 describe('picks, clicks, comments and places (spec 40 5b, 7, 10.13, 10.18)', () => {
   it('a pick keeps pos (frame px) beside its marker number; its bundle keeps rect, pos and a drawing element', () => {
     const r = checked([{ at: T0, frame: 'sk/flow', event: 'pick', point: 3, pos: { x: 430.25, y: 330 }, mode: 'interact',
-      bundle: { tag: 'excalidraw:rectangle', rect: { x: 1, y: 2, w: 3, h: 4 }, pos: { fx: 0.5, fy: 2 }, draw: { id: 'rect-login', type: 'rectangle', label: 'Login', rev: 2, evil: 1 } } }])
+      bundle: { tag: 'excalidraw:rectangle', rect: { x: 1, y: 2, w: 3, h: 4 }, pos: { fx: 0.5, fy: 2 }, draw: { id: 'rect-login', type: 'rectangle', label: 'Login', labelId: 'txt-login', rev: 2, evil: 1 } } }])
     expect(r.timeline[0]).toEqual({ at: T0, frame: 'sk/flow', event: 'pick', point: 3, pos: { x: 430.3, y: 330 }, mode: 'interact',
-      bundle: { tag: 'excalidraw:rectangle', rect: { x: 1, y: 2, w: 3, h: 4 }, pos: { fx: 0.5, fy: 1 }, draw: { id: 'rect-login', type: 'rectangle', label: 'Login', rev: 2 } } })
+      bundle: { tag: 'excalidraw:rectangle', rect: { x: 1, y: 2, w: 3, h: 4 }, pos: { fx: 0.5, fy: 1 }, draw: { id: 'rect-login', type: 'rectangle', label: 'Login', labelId: 'txt-login', rev: 2 } } })
+    // the paper has no label, and a label id is a string of 256 at most
+    const p = checked([{ at: T0, frame: 'sk/flow', event: 'pick', mode: 'interact', bundle: { draw: { type: 'paper', x: 1, y: 2, labelId: 'txt' } } },
+      { at: T0 + 1, frame: 'sk/flow', event: 'pick', mode: 'interact', bundle: { draw: { id: 'r', type: 'rectangle', labelId: 7 } } }])
+    expect((p.timeline[0] as any).bundle.draw).toEqual({ type: 'paper', x: 1, y: 2 })
+    expect((p.timeline[1] as any).bundle.draw).toEqual({ id: 'r', type: 'rectangle' })
   })
   it('a comment step: thread, event, anchor, an excerpt of 280, queued when it tagged @marver; without ids it is dropped', () => {
     const r = checked([

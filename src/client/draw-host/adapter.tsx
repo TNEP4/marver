@@ -91,7 +91,8 @@ export interface StrokeDrawing { runs: [number, number][][]; marks: { n: number;
 /** spec 39: a hit element, as a comment needs it */
 export interface Hit { id: string; type: string; label: string }
 /** spec 39: an element's unrotated box, its angle, and where a pin with no click point attaches (drawing units) */
-export interface Geo { type: string; x: number; y: number; w: number; h: number; angle: number; label: string; attach: { x: number; y: number } }
+/** `labelId`: a shape's bound text element (its words live there - its `containerId` is the shape's id), when it has one */
+export interface Geo { type: string; x: number; y: number; w: number; h: number; angle: number; label: string; attach: { x: number; y: number }; labelId?: string }
 
 /** shapes whose inside takes a comment even with no fill (spec 39 A1); a frame's inside only when nothing else is hit */
 const CLOSED = new Set(['rectangle', 'diamond', 'ellipse', 'text', 'image', 'frame', 'magicframe', 'embeddable', 'iframe'])
@@ -342,7 +343,8 @@ export function DrawEngine({ initial, theme, edit, editable, picking = false, on
       const el = byId.get(id)
       if (!el) return null
       const b = boxOf(el)
-      return { type: el.type, x: b.x, y: b.y, w: b.width, h: b.height, angle: b.angle, label: labelOf(el, byId), attach: attachOf(el, byId) }
+      const lid = labelIdOf(el, byId)
+      return { type: el.type, x: b.x, y: b.y, w: b.width, h: b.height, angle: b.angle, label: labelOf(el, byId), attach: attachOf(el, byId), ...(lid ? { labelId: lid } : {}) }
     },
     toView(x, y) {
       const s = apiRef.current?.getAppState()
@@ -610,6 +612,14 @@ function labelPosition(box: DrawElement, t: DrawElement): { x: number; y: number
 }
 
 /** An element's words: a text's own, a shape's label (its bound text), else none. */
+/** A shape's bound text element's id (its words): the text its `boundElements` names that names it back as its container. */
+function labelIdOf(el: any, byId: Map<string, any>): string | null {
+  if (el.type === 'text') return null
+  const t = (el.boundElements ?? []).find((b: any) => b?.type === 'text')
+  const te = t && byId.get(t.id)
+  return te && te.type === 'text' && te.containerId === el.id && !te.isDeleted && typeof te.id === 'string' ? te.id : null
+}
+
 function labelOf(el: any, byId: Map<string, any>): string {
   if (el.type === 'text') return String(el.originalText ?? el.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
   const t = (el.boundElements ?? []).find((b: any) => b?.type === 'text')

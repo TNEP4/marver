@@ -32,7 +32,10 @@ const el = (id: string, x: number, y: number, extra: Record<string, unknown> = {
 })
 const DRAWING = {
   type: 'excalidraw', version: 2, source: 'marver', marver: { rev: 0, epoch: 'e1', title: 'Flow', size: { w: 960, h: 640 }, view: { x: 0, y: 0, zoom: 1 } },
-  elements: [el('cart', 80, 200, { index: 'a0' }), el('pay', 520, 200, { index: 'a1', seed: 2, versionNonce: 2 })],
+  elements: [el('cart', 80, 200, { index: 'a0' }), el('pay', 520, 200, { index: 'a1', seed: 2, versionNonce: 2, boundElements: [{ id: 'label-pay', type: 'text' }] }),
+    // 'pay' says its words through its bound text element
+    el('label-pay', 580, 232, { index: 'a2', type: 'text', width: 60, height: 25, seed: 3, versionNonce: 3, text: 'Pay', originalText: 'Pay', fontSize: 20,
+      fontFamily: 5, textAlign: 'center', verticalAlign: 'middle', containerId: 'pay', lineHeight: 1.25, autoResize: true, roundness: null })],
   appState: { viewBackgroundColor: '#ffffff', gridSize: null }, files: {},
 }
 const PAY = `export const meta = { title: 'Pay', viewport: 'laptop' }
@@ -365,6 +368,8 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
     expect(st.frame).toBe('sketches/flow')
     expect(st.over[0]).toMatchObject({ mark: 1, frame: 'sketches/flow', rel: 'enclosed', draw: { id: 'cart', type: 'rectangle', rev: 0 } })
     expect(st.over[0].bundle).toBeUndefined()
+    // a shape with no words has no label to name
+    expect(st.over[0].draw.labelId).toBeUndefined()
     expect(st.frames[0].scene[0].length).toBeGreaterThan(6)
     expect(st.frames[0].runs).toBeUndefined()
     // scene px around the element
@@ -377,7 +382,7 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
     expect(p.file).toBe(true)
     expect(p.red).toBeGreaterThan(200)
     // the stroke never joined the drawing
-    expect(JSON.parse(readFileSync(join(root, 'design/scenes/sketches/flow.excalidraw'), 'utf8')).elements.map((e: any) => e.id)).toEqual(['cart', 'pay'])
+    expect(JSON.parse(readFileSync(join(root, 'design/scenes/sketches/flow.excalidraw'), 'utf8')).elements.map((e: any) => e.id)).toEqual(['cart', 'pay', 'label-pay'])
   }, 90_000)
 
   it('a capture in a drawing opened in play: its Target pick and its strokes name the drawing\'s elements, the view is play', async (ctx) => {
@@ -408,7 +413,8 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
     await ev(`window.__mvJamCapture.getState().end(), 1`)
     const r = await sealedRecord(id)
     expect(r.timeline.find((x: any) => x.event === 'view').view).toMatchObject({ frames: ['sketches/flow'], mode: 'play' })
-    expect(r.timeline.find((x: any) => x.event === 'pick')).toMatchObject({ frame: 'sketches/flow', bundle: { draw: { id: 'pay', type: 'rectangle' } } })
+    // a shape's words are its bound text element: the pick names it with the shape (spec 40, the real-agent trial)
+    expect(r.timeline.find((x: any) => x.event === 'pick')).toMatchObject({ frame: 'sketches/flow', bundle: { draw: { id: 'pay', type: 'rectangle', label: 'Pay', labelId: 'label-pay' } } })
     expect(strokes(r)[0].over[0]).toMatchObject({ frame: 'sketches/flow', draw: { id: 'cart' } })
     // its picture is the drawing's own export, from the drawing in play
     expect(pictureSteps(r).find((x: any) => x.id === strokes(r)[0].picture)).toMatchObject({ frame: 'sketches/flow', why: 'stroke', source: 'drawing-export' })
@@ -523,6 +529,8 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
     const scene = [[440, 245, 0], [480, 245, 100], [740, 245, 900], [780, 245, 1000]]
     const dj = await askPath('.sh-node[data-node="n_flow"] iframe', { points: scene, space: 'scene' })
     expect((dj?.hits ?? []).map((h: any) => h.draw?.id)).toContain('pay')
+    // a shape's words are its bound text element: its id goes with the shape's
+    expect((dj?.hits ?? []).find((h: any) => h.draw?.id === 'pay')?.draw.labelId).toBe('label-pay')
     const da = await askPath('.sh-node[data-node="n_flow"] iframe', { points: scene, space: 'scene', lens: [2, 2] })
     expect(da).not.toBeNull()
     expect((da.hits ?? []).map((h: any) => h.draw?.id)).not.toContain('pay')
