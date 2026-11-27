@@ -172,6 +172,50 @@ describe('the drawing frame (spec 38), in a real browser', () => {
     expect(await inner(`w.__mvDraw.engine.elements().some((x) => x.id === 'agent-note' && !x.isDeleted)`)).toBe(true)
   }, 30_000)
 
+  it('a drawing being edited keeps its letters: owned plain letters stay Excalidraw\'s (V, S, Q), but T turns a Target that is on off (spec 40 10.2)', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    const tool = () => inner(`w.__mvDraw.engine.appState().activeTool.type`)
+    const keyIn = async (k: string, code: string, modifiers = 0, text: string | false = k) => {
+      const base = { key: k, code, modifiers, windowsVirtualKeyCode: code.startsWith('Key') ? code.charCodeAt(3) : undefined }
+      await b!.send('Input.dispatchKeyEvent', { type: 'keyDown', ...base, ...(text === false ? {} : { text }) }, s)
+      await b!.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base }, s)
+    }
+    const focusDrawing = () => ev(`(document.querySelector('iframe[data-kind="draw"]').contentWindow.postMessage({ type: 'sh:draw-cmd', op: 'focus' }, location.origin), 1)`)
+    await ev(`(window.__drawKeys = [], window.addEventListener('message', (e) => { if (e.data && e.data.type === 'sh:key') window.__drawKeys.push(e.data.key) }), 1)`)
+    expect(await inner(`w.__mvYieldLetters()`)).toBe(true)        // drawing mode: Excalidraw edits
+    // what a shell with Jam on mirrors (the always row: S J Q V), no mode on - posted as the shell posts it
+    await ev(`(document.querySelector('iframe[data-kind="draw"]').contentWindow.postMessage({ type: 'sh:keys', owned: ['Escape', 'Meta+k', 'j', 'q', 's', 'v'], on: [] }, location.origin), 1)`)
+    await press('.dk-tools button[aria-label="Rectangle"]')
+    await until(`document.querySelector('iframe[data-kind="draw"]').contentWindow.__mvDraw.engine.appState().activeTool.type === 'rectangle'`, 5000)
+    await focusDrawing()
+    await sleep(150)
+    await keyIn('v', 'KeyV')                                         // Excalidraw's select, never Jam's next review
+    await until(`document.querySelector('iframe[data-kind="draw"]').contentWindow.__mvDraw.engine.appState().activeTool.type === 'selection'`, 5000)
+    await keyIn('s', 'KeyS')                                         // its stroke popup, never a capture
+    await sleep(200)
+    expect(await ev(`window.__drawKeys`)).toEqual([])
+    if (await inner(`!!w.__mvDraw.engine.appState().openPopup`)) await escape()   // close the popup S opened (Excalidraw keeps that Esc)
+    expect(await ev(`document.querySelector('.sh-app').classList.contains('drawing')`)).toBe(true)
+    // the Target on (from the toolbar, or before the drawing was opened): the shell owns t and says its mode is on
+    await ev(`(window.__mvStore.getState().setLaser(true), 1)`)
+    await until(`window.__mvStore.getState().laser`)
+    await focusDrawing()
+    await sleep(200)
+    await keyIn('t', 'KeyT')                                         // T turns it off from inside the drawing - no text tool
+    await until(`!window.__mvStore.getState().laser`, 5000)
+    expect(await ev(`window.__drawKeys`)).toEqual(['t'])
+    expect(await tool()).not.toBe('text')
+    // the Target off: T is Excalidraw's text tool again
+    await sleep(200)
+    await focusDrawing()
+    await sleep(150)
+    await keyIn('t', 'KeyT')
+    await until(`document.querySelector('iframe[data-kind="draw"]').contentWindow.__mvDraw.engine.appState().activeTool.type === 'text'`, 5000)
+    expect(await ev(`window.__drawKeys`)).toEqual(['t'])
+    await keyIn('v', 'KeyV')
+    await until(`document.querySelector('iframe[data-kind="draw"]').contentWindow.__mvDraw.engine.appState().activeTool.type === 'selection'`, 5000)
+  }, 40_000)
+
   it('Escape leaves drawing mode; the frame rests in view mode again', async (ctx) => {
     if (!b) return ctx.skip('no Chrome')
     await escape()

@@ -194,6 +194,35 @@ describe('the keys the shell owns (keys.js)', () => {
   })
 })
 
+describe('a frame that yields its letters (keys.js, spec 40 10.2 - a drawing being edited)', () => {
+  skippable('while it yields, an owned plain letter stays the frame\'s unless its mode is `on`; Esc, Alt and Shift keys are still taken; not yielding, all are', async () => {
+    await loadFrame()
+    await send({ type: 'sh:keys', owned: ['v', 's', 't', 'Alt+t', 'Shift+e', 'Escape'], on: ['t'] })
+    await sleep(50)
+    await ev(`(window.__f.contentWindow.__mvYieldLetters = () => true, 1)`)
+    await clear()
+    expect(await synth('h1', { key: 'v', code: 'KeyV' })).toBe(false)     // Excalidraw's select
+    expect(await synth('h1', { key: 's', code: 'KeyS' })).toBe(false)     // its stroke
+    expect(await synth('h1', { key: 't', code: 'KeyT' })).toBe(true)      // the Target is on: T turns it off
+    expect(await synth('h1', { key: '†', code: 'KeyT', altKey: true })).toBe(true)
+    expect(await synth('h1', { key: 'E', code: 'KeyE', shiftKey: true })).toBe(true)
+    expect(await synth('h1', { key: 'Escape', code: 'Escape' })).toBe(true)
+    await sleep(100)
+    expect((await of('sh:key')).map((k: any) => k.key)).toEqual(['t', 't', 'e', 'Escape'])
+    // a shell from before spec 40 sends no `on`: every plain letter stays the drawing's
+    await send({ type: 'sh:keys', owned: ['v', 't'] })
+    await sleep(50)
+    expect(await synth('h1', { key: 't', code: 'KeyT' })).toBe(false)
+    // not yielding (at rest, or comment mode): owned letters are taken as always
+    await ev(`(window.__f.contentWindow.__mvYieldLetters = () => false, 1)`)
+    await clear()
+    expect(await synth('h1', { key: 'v', code: 'KeyV' })).toBe(true)
+    expect(await synth('h1', { key: 't', code: 'KeyT' })).toBe(true)
+    await ev(`(delete window.__f.contentWindow.__mvYieldLetters, 1)`)
+    await send({ type: 'sh:keys', owned: [] })
+  })
+})
+
 describe('the capture recorder (trail.js)', () => {
   skippable('the handshake answers only with its nonce, and a reloaded document has a new captureDoc', async () => {
     await loadFrame()

@@ -104,6 +104,9 @@ function Host({ data, DrawEngine }: { data: Loaded; DrawEngine: typeof import('.
   const editable = !PUBLISHED
   const editRef = useRef(edit)
   editRef.current = edit
+  // spec 40 10.2: while Excalidraw edits, its plain letters are its tools (V select, Q lock, S stroke, T text...) - the
+  // shell's owned keys (keys.js, from the bridge) take only Esc, modified keys and the letters of a shell mode on now
+  w.__mvYieldLetters = () => editRef.current && !pickingRef.current
   /** play's Hide all UI: null outside play (H is Excalidraw's hand there), else whether the UI is hidden */
   const uiHidden = useRef<boolean | null>(null)
 

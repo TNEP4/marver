@@ -66,7 +66,7 @@ export function frameReady(key: string) {
   if (inst.nonce && current(inst)) post(inst, { type: 'sh:capture-hello', nonce: inst.nonce })
   const cur = useJamCapture.getState().current
   if (cur) post(inst, { type: 'sh:capture', id: cur, on: true })
-  post(inst, { type: 'sh:keys', owned: ownedNow })
+  post(inst, { type: 'sh:keys', owned: ownedNow, on: onNow })
 }
 
 // ---- owned keys, mirrored into every frame ------------------------------------------------------------
@@ -75,13 +75,18 @@ export function frameReady(key: string) {
  *  published canvas, which has no search: there the key stays the browser's. */
 const ALWAYS = PUBLISHED ? [] : ['Ctrl+k', 'Meta+k']
 let ownedNow: string[] = [...ALWAYS]
+let onNow: string[] = []
 /** The keys the shell owns right now (`[Ctrl+][Meta+][Alt+][Shift+]key`), posted to every instance on
- *  change: a frame consumes them itself (before a focused button sees ⏎) and forwards them. */
-export function setOwnedKeys(keys: string[]) {
+ *  change: a frame consumes them itself (before a focused button sees ⏎) and forwards them. `on`: the letters of the
+ *  shell modes on now ('t' while the Target is on) - the only plain letters a drawing being edited gives up (spec 40
+ *  10.2; keys.js). */
+export function setOwnedKeys(keys: string[], on: string[] = []) {
   const next = [...new Set([...keys, ...ALWAYS])].sort()
-  if (next.join() === ownedNow.join()) return
+  const nextOn = [...new Set(on)].sort()
+  if (next.join() === ownedNow.join() && nextOn.join() === onNow.join()) return
   ownedNow = next
-  for (const inst of instances.values()) post(inst, { type: 'sh:keys', owned: ownedNow })
+  onNow = nextOn
+  for (const inst of instances.values()) post(inst, { type: 'sh:keys', owned: ownedNow, on: onNow })
 }
 
 // ---- the captures -------------------------------------------------------------------------------------

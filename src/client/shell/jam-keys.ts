@@ -17,7 +17,9 @@
  *
  * The same table says which keys the shell owns right now; they are mirrored into every frame (a
  * frame consumes an owned key - before a focused button sees ⏎ - and forwards it). `Tab` is never
- * owned. A tag's card never reaches `Q`, `V`, `K` or `⌘⏎`: it lives in its thread.
+ * owned. A tag's card never reaches `Q`, `V`, `K` or `⌘⏎`: it lives in its thread. A drawing being edited keeps its
+ * plain letters (Excalidraw's tools: V select, Q lock, S stroke, T text...) unless that letter's mode is on - the
+ * mirror says which (`on`: 't' while the Target is on; spec 40 10.2), and the draw host drops the rest.
  *
  * A key the table takes is a command (spec 30 R12), named in its row and started before what it does; one no state takes
  * records nothing here (the shell's own handler has it). State set in the key's turn ends two frames on (`sync`); work
@@ -575,7 +577,15 @@ export function jamKey(k: KeyIn, from: CmdIn = 'shell'): boolean {
 export function syncOwned() {
   const owned = new Set<string>()
   for (const row of rowsNow()) if (row.on()) for (const k of Object.keys(row.keys)) owned.add(k)
-  setOwnedKeys([...owned])
+  setOwnedKeys([...owned], modeLetters())
+}
+
+/** The letters of the shell modes on right now (spec 40 10.2): a drawing being edited gives up only these of its own
+ *  letters - T while the Target is on, so T turns it off from inside the drawing. Every other owned plain letter (the
+ *  always-on S J Q V, a capture's E N I...) stays Excalidraw's while it edits. */
+export function modeLetters(): string[] {
+  const s = useStore.getState()
+  return s.laser ? ['t'] : []
 }
 
 if (typeof window !== 'undefined' && (import.meta as any).env?.DEV) void import('./canvas/ctl.ts').then(({ canvasCtl }) => { (window as any).__mvJamCanvas = canvasCtl })

@@ -7,6 +7,11 @@
 // presses a focused button on Enter, and no handler of the frame sees it - and forwards it up as
 // `sh:key { key, shift, alt, meta, ctrl, code }`. A key not owned behaves as it always did.
 //
+// A frame may yield its own letters (spec 40 10.2): while `window.__mvYieldLetters()` answers true - a drawing being
+// edited, whose plain letters are Excalidraw's tools - an owned plain letter is not taken unless it is in `on`, the
+// letters of the shell modes on right now (`sh:keys { owned, on }`: 't' while the Target is on). Esc and every key
+// with a modifier are taken as before.
+//
 // Key descriptors: `[Ctrl+][Meta+][Alt+][Shift+]key`, a single character lowercased ('e', 's'),
 // any other key by its DOM name ('Enter', 'Escape', 'ArrowLeft', 'Backspace'):
 // 'Shift+Enter', 'Meta+Enter', 'Alt+ArrowLeft'. 'Shift+s' is not 's'.
@@ -37,14 +42,24 @@ export function keyDescriptor(e) {
  *  { owns(e), dispose() }. `trusted(e)` checks a message really is the shell's. */
 export function createKeys({ post, trusted }) {
   let owned = new Set()
+  let on = new Set()
   const onMessage = (e) => {
     if (!trusted(e)) return
     const m = e.data
-    if (m && m.type === 'sh:keys' && Array.isArray(m.owned)) owned = new Set(m.owned.filter((k) => typeof k === 'string'))
+    if (m && m.type === 'sh:keys' && Array.isArray(m.owned)) {
+      owned = new Set(m.owned.filter((k) => typeof k === 'string'))
+      on = new Set(Array.isArray(m.on) ? m.on.filter((k) => typeof k === 'string') : [])
+    }
   }
   // ⌘K / Ctrl+K (search, spec 35) reaches the shell from a field too - as in every app; never mid-composition
   const always = (e) => (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && keyName(e) === 'k' && !composing(e)
-  const owns = (e) => owned.size > 0 && owned.has(keyDescriptor(e)) && (keyAllowed(e) || always(e))
+  /** A plain letter this frame keeps for itself right now (a drawing being edited), unless its mode is on. */
+  const yields = (d) => /^[a-z]$/.test(d) && !on.has(d) && typeof window.__mvYieldLetters === 'function' && !!window.__mvYieldLetters()
+  const owns = (e) => {
+    if (owned.size === 0) return false
+    const d = keyDescriptor(e)
+    return owned.has(d) && (keyAllowed(e) || always(e)) && !yields(d)
+  }
   const onKey = (e) => {
     if (!owns(e)) return
     e.preventDefault()
