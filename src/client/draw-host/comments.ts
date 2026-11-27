@@ -13,6 +13,7 @@ import type { Engine, Geo } from './adapter.tsx'
 import { localPoint } from './adapter.tsx'
 import { validElementId } from '../../shared/anchor.ts'
 import type { DrawHeader } from '../../shared/draw-protocol.ts'
+import { probePath, type PathPoint, type ProbeResult } from './probe-path.ts'
 
 type Anchor = { el?: { draw?: { id?: string; type?: string; label?: string; at?: { x: number; y: number }; rev?: number; epoch?: string }; semantics?: { tag?: string; quote?: string }; hue?: number }; pos?: { fx: number; fy: number } }
 type Req = { key: string; anchor: Anchor }
@@ -22,6 +23,11 @@ export type PinRect =
 
 /** one id rule for drawings and comments (spec 39 B3): the shared one, never a copy */
 const okId = validElementId
+
+/** Inspect's depth hue on a drawing (spec 40 10.6, frame 04b): one per kind of element, as each depth has its own on a
+ *  code frame - shapes, arrows and lines, text and strokes read apart at a glance. */
+const KIND_HUE: Record<string, number> = { rectangle: 120, diamond: 180, ellipse: 240, arrow: 300, line: 300, text: 0, freedraw: 0, image: 60, frame: 60, magicframe: 60, embeddable: 60, iframe: 60 }
+export const depthHue = (type: string): number => KIND_HUE[type] ?? 210
 
 /** the hue a pin, outline and composer share: the element's stroke hue, Marver's blue (210) for black, grey, paper */
 export function hueOf(color: unknown): number {
@@ -77,8 +83,15 @@ export function installCommentProvider(host: CommentHost) {
   box-shadow: 0 0 0 3px hsl(var(--h, 210) 95% 50% / .32); transform-origin: center; border-radius: 3px }
 #mv-draw-hl.ellipse, #mv-draw-lock.ellipse { border-radius: 50% }
 #mv-draw-hl.paper, #mv-draw-lock.paper { width: 14px !important; height: 14px !important; border-radius: 50%; background: hsl(var(--h, 210) 95% 50% / .25) }
+#mv-draw-hl.insp { box-shadow: none; background: hsl(var(--h, 210) 95% 50% / .08) }
+#mv-draw-all { position: fixed; inset: 0; pointer-events: none; z-index: 2147482999; display: none }
+#mv-draw-all > i { position: absolute; box-sizing: border-box; border: 1px solid hsl(var(--h, 210) 85% 55% / .75); border-radius: 2px; transform-origin: center }
+#mv-draw-all > i.ellipse { border-radius: 50% }
 `
-  const mount = () => { if (!box.isConnected) { document.head.appendChild(style); document.body.appendChild(box); document.body.appendChild(lock) } }
+  const all = document.createElement('div')
+  all.id = 'mv-draw-all'
+  all.setAttribute('aria-hidden', 'true')
+  const mount = () => { if (!box.isConnected) { document.head.appendChild(style); document.body.appendChild(all); document.body.appendChild(box); document.body.appendChild(lock) } }
 
   let hoverKey = ''
   let locked: Anchor | null = null
@@ -186,6 +199,7 @@ export function installCommentProvider(host: CommentHost) {
   }
 
 
+  let allQueued = false
   let lastHoverAt = 0
   let lastHover: { label: string } | null | undefined
   const hoverAt = (eng: Engine, e: MouseEvent): { label: string } | null => {
@@ -201,7 +215,89 @@ export function installCommentProvider(host: CommentHost) {
     return { label: d.id ? (words ? `${d.type} · “${String(words).slice(0, 40)}”` : String(d.type)) : 'paper' }
   }
 
+  // ---- the Target (spec 40 10.6): naming and outlining, no lock, no comment rules (an unusual id is still named) ----
+  type Described = { label: string; coords: string; draw: { id?: string; type: string; label?: string; x: number; y: number } }
+  let lastDescAt = 0
+  let lastDesc: Described | null | undefined
+  let inspecting = false
+  const describe = (eng: Engine, cx: number, cy: number): Described => {
+    const s = eng.toScene(cx, cy)
+    const x = Math.round(s.x), y = Math.round(s.y)
+    const coords = `${x}, ${y}`
+    const hit = eng.hit(cx, cy)
+    hoverKey = hit?.id ?? 'paper'
+    if (!hit) outline(box, { el: { draw: { at: { x: s.x, y: s.y } }, hue: 210 } })
+    else {
+      // lit as comment mode lights it, in its own hue; under Inspect in its depth hue, a 2 px outline and a soft fill
+      const el = (eng.elements() as any[]).find((e) => e.id === hit.id)
+      outline(box, { el: { draw: { id: hit.id }, hue: inspecting ? depthHue(hit.type) : hueOf(el?.strokeColor) } })
+    }
+    box.classList.toggle('insp', inspecting)
+    if (!hit) return { label: 'paper', coords, draw: { type: 'paper', x, y } }
+    const words = hit.label ? String(hit.label).replace(/\s+/g, ' ').trim() : ''
+    return { label: words ? `${hit.type} · “${words.slice(0, 40)}”` : hit.type, coords, draw: { id: hit.id, type: hit.type, ...(words ? { label: words.slice(0, 80) } : {}), x, y } }
+  }
+
+  /** Inspect's outlines: every element's on-screen box, in its depth hue (bound text counts as its shape) */
+  const drawAll = () => {
+    const eng = host.engine()
+    if (!inspecting || !eng) { all.style.display = 'none'; all.textContent = ''; return [] as { id: string; type: string; hue: number; rect: { x: number; y: number; w: number; h: number } }[] }
+    mount()
+    const z = eng.camera().zoom
+    const out: { id: string; type: string; hue: number; rect: { x: number; y: number; w: number; h: number } }[] = []
+    const frag = document.createDocumentFragment()
+    for (const el of (eng.elements() as any[])) {
+      if (!el || el.isDeleted || (el.type === 'text' && el.containerId) || out.length >= 2000) continue
+      const g = eng.geo(el.id)
+      if (!g) continue
+      const hue = depthHue(g.type)
+      const tl = eng.toView(g.x, g.y)
+      const i = document.createElement('i')
+      if (g.type === 'ellipse') i.className = 'ellipse'
+      i.style.cssText = `--h:${hue};left:${tl.x - 2}px;top:${tl.y - 2}px;width:${g.w * z + 4}px;height:${g.h * z + 4}px;${g.angle ? `transform:rotate(${g.angle}rad)` : ''}`
+      frag.appendChild(i)
+      out.push({ id: el.id, type: g.type, hue, rect: rect(eng, g) })
+    }
+    all.textContent = ''
+    all.appendChild(frag)
+    all.style.display = 'block'
+    return out
+  }
+
   const provider = {
+    /** spec 40: a press that moved 4 px or more panned the drawing - no Target click */
+    panned: () => travelled >= 4,
+    /** spec 40: the Target over the drawing - the element (or the paper) under this point, outlined and named in the
+     *  drawing's own words, with the point in scene coordinates; at most one hit-test an animation frame */
+    describeAt(cx: number, cy: number): Described | null {
+      const eng = host.engine()
+      if (!eng) return null
+      const now = performance.now()
+      if (now - lastDescAt < 16 && lastDesc !== undefined && lastDesc) {
+        // the same answer, the point moved: only the coordinates change
+        const s = eng.toScene(cx, cy)
+        const x = Math.round(s.x), y = Math.round(s.y)
+        return { ...lastDesc, coords: `${x}, ${y}`, draw: { ...lastDesc.draw, x, y } }
+      }
+      lastDescAt = now
+      lastDesc = describe(eng, cx, cy)
+      return lastDesc
+    },
+    /** spec 40: Inspect (⌥T) on - every element outlined in its depth hue (kept up as the drawing moves), off - none;
+     *  returns the boxes drawn */
+    outlineAll(on = true) {
+      inspecting = !!on
+      return drawAll()
+    },
+    /** spec 40 5b: what a pointer path (client px, [x, y, t]) went over - hits, enclosure and cover, exact from the
+     *  element boxes; each hit carries the drawing's rev */
+    probePath(points: PathPoint[]): ProbeResult & { hits: (ProbeResult['hits'][number] & { draw: { rev: number } })[] } | null {
+      const eng = host.engine()
+      if (!eng) return null
+      const r = probePath(eng, points)
+      const rev = host.rev()
+      return { ...r, hits: r.hits.map((h) => ({ ...h, draw: { ...h.draw, rev } })) }
+    },
     /** true once the engine is up: before that a pick is refused, never a canvas-wide comment */
     ready: () => !!host.engine(),
     hover(e: MouseEvent): { label: string } | null {
@@ -214,7 +310,7 @@ export function installCommentProvider(host: CommentHost) {
       lastHover = hoverAt(eng, e)
       return lastHover
     },
-    unhover() { hoverKey = ''; lastHover = undefined; box.style.display = 'none' },
+    unhover() { hoverKey = ''; lastHover = undefined; lastDesc = undefined; box.style.display = 'none' },
 
     /** a click: the anchor, or null (a drag that panned, not ready, an unusual id) */
     pick(e: MouseEvent): (Anchor & Record<string, unknown>) | null {
@@ -236,7 +332,14 @@ export function installCommentProvider(host: CommentHost) {
       return list.map((q) => (q.anchor?.el?.draw ? place(eng, q) : ({ key: q.key, orphan: true } as PinRect)))
     },
     /** the camera, elements or gestures changed: pins follow */
-    changed(isMoving: boolean) { moving = isMoving; if ([...watched.values()].some((l) => l.length)) push(); if (locked) outline(lock, locked) },
+    changed(isMoving: boolean) {
+      moving = isMoving
+      if ([...watched.values()].some((l) => l.length)) push()
+      if (locked) outline(lock, locked)
+      // Inspect's outlines follow the drawing (at most once a frame), and the Target's hover is asked again
+      if (inspecting && !allQueued) { allQueued = true; requestAnimationFrame(() => { allQueued = false; drawAll() }) }
+      lastDesc = undefined
+    },
     /** the anchor a comment would take at this point - the right-click's Comment row (spec 39 A6) */
     anchorFor(cx: number, cy: number): (Anchor & Record<string, unknown>) | null {
       const a = anchorAt(cx, cy, true)
