@@ -32,10 +32,10 @@ import { finishStroke, onStroke, onStrokeStart, type LaserStroke, type StrokeSta
 export const useLaser = create<{ on: boolean }>(() => ({ on: false }))
 export const laserOn = (): boolean => useLaser.getState().on
 
-/** A press of L under this long with no stroke is a tap: the laser stays on (10.1). */
-export const TAP_MS = 250
-
 type Replaced = { kind: 'target'; inspect: boolean } | { kind: 'comments' } | null
+/** L held: since when, what it replaced, whether a stroke was drawn during it. Only the stroke decides the release (10.1
+ *  "a press shorter than 250 ms with no stroke stays on", "a press that drew a stroke turns the laser off"): a long
+ *  press with nothing drawn stays on too - a slow tap, never a lost toggle. */
 let hold: { t0: number; replaced: Replaced; stroked: boolean } | null = null
 
 /** What the laser replaces when it turns on: the Target (pointer or inspect) or comment mode. */
