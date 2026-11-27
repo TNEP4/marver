@@ -200,10 +200,25 @@ export function marverPlugin(ctx: PluginCtx): Plugin[] {
     }, 10_000)
     inFlight.set(file, f)
   }
-  // this state outlives a server: a Vite restart (an .env edit) re-runs configureServer below on it, and the
-  // change that caused the restart lands nowhere - its safety timer is its way out. So it stops with the start,
-  // never with one server (A1.1)
+  // this state outlives a server: a Vite restart (an .env edit) re-runs configureServer below on it. So it stops with
+  // the start, never with one server (A1.1)
   ctx.startup?.defer(() => { flushInv.cancel(); for (const f of inFlight.values()) clearTimeout(f.timer) })
+  // ...and the change that caused the restart lands nowhere: no hook ever runs for it. The restart lets it go - every
+  // change in flight then, since the new server compiles every module afresh from disk, so none can serve older code
+  // than its stamp. Its safety timer was its only way out before: for 10 s after an .env edit the barrier stayed shut
+  // (every bake answered "behind its frame", the marks waited) and then invalidated the new server's every module. The
+  // old server's modules are invalidated as the timer would have (it may answer a request or two before it closes);
+  // a hook it still runs for one of them is owed, never credited to a newer event
+  const restartLetsGo = (old: ViteDevServer | null) => {
+    if (!inFlight.size) return
+    for (const env of Object.values(old?.environments ?? {})) env.moduleGraph.invalidateAll()
+    for (const [file, f] of [...inFlight]) {
+      clearTimeout(f.timer)
+      late.set(file, (late.get(file) ?? 0) + f.events * envs() - f.hits)
+      inFlight.delete(file); changes.expire(file)
+    }
+    drain()
+  }
   const landed = (file: string) => {
     const owed = late.get(file)
     if (owed) { if (owed > 1) late.set(file, owed - 1); else late.delete(file); return }   // a timed-out event's hook
@@ -337,7 +352,7 @@ export function marverPlugin(ctx: PluginCtx): Plugin[] {
       // a restart is an input changed (an .env edit): a headless run under way says so (spec 28 A3.8 #22) - the registry
       // is module state, kept across it - and is marked restarted, since the old server's close is about to end its
       // stream: its line says `inputs`, never `cancelled`, and the CLI says the dev server restarted
-      if (served++) { manifest = scanFrames(root, projectInfo()); observeLater(); runs.restarted() }
+      if (served++) { restartLetsGo(devServer); manifest = scanFrames(root, projectInfo()); observeLater(); runs.restarted() }
       // spec 28 A1.11: the first middleware - a request naming another workspace, or a service worker's
       // script, is answered before anything of this project is read, written or served (guard.ts).
       // Must stay first: ahead of /api/update, the API, the frame-host route and Vite's own.

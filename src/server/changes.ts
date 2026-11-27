@@ -133,8 +133,9 @@ export function createChanges(o: {
       brackets.delete(t)
       setTimeout(() => end(t), 0)
     },
-    /** The 10 s safety path (plugin.ts `flying`): every token of the file still in flight ends. One whose hooks never
-     *  began says so: the watcher coalesced it, or Vite never brought it to the hooks. */
+    /** The 10 s safety path (plugin.ts `flying`), and a Vite restart (plugin.ts `restartLetsGo`): every token of the
+     *  file still in flight ends. One whose hooks never began says so: the watcher coalesced it, or Vite never brought
+     *  it to the hooks. */
     expire(file: string): void {
       for (const t of [...(open.get(file) ?? [])]) end(t)
     },

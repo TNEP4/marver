@@ -226,10 +226,20 @@ describe('a comment is never lost (spec 36), on a published Marver ID canvas', (
     expect(await ev(`document.querySelector('.cm-unsent').textContent`)).toMatch(/Not sent - body too long/)
     expect(await ev(`document.querySelector('.sh-signedout')?.dataset.refused`)).toBe('1')
     expect(await ev(`${OUTBOX}.length`)).toBe(1)
-    // kept across a reload, Show in the bar opens its thread
+    // kept across a reload, Show in the bar opens its thread. The bar is up before the comment logs are read; until
+    // they are, it offers no choice - never Retry and Discard that turn into Show under the pointer (every set of
+    // choices the bar shows is recorded from the first paint)
+    const { identifier } = await browser!.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__mvBarChoices = []; new MutationObserver(() => {
+      const b = document.querySelector('.sh-signedout'); if (!b) return
+      const t = [...b.querySelectorAll('.sh-banner-act')].map((x) => x.textContent).join('|')
+      if (window.__mvBarChoices.at(-1) !== t) window.__mvBarChoices.push(t)
+    }).observe(document, { subtree: true, childList: true, characterData: true })` }, tab)
     await browser!.go(tab, 'about:blank')
     await browser!.go(tab, `${ORIGIN}/#/b/main`)
     await until(`document.querySelector('.sh-signedout')?.dataset.refused === '1'`, 45_000)
+    await until(`document.querySelector('.sh-signedout .sh-banner-act')?.textContent === 'Show'`, 45_000)
+    await browser!.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }, tab)
+    expect(await ev(`window.__mvBarChoices.filter(Boolean)`)).toEqual(['Show'])
     await ev(`document.querySelector('.sh-signedout .sh-banner-act').click()`)
     await until(`!!document.querySelector('.cm-card[data-thread="thread-0001"] .cm-unsent.refused')`, 45_000)
     // only the person lets it go

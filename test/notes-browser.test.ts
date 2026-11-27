@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -99,6 +99,13 @@ export default () => <main style={{ minHeight: '100vh', background: '${bg}' }}><
   browser = await Browser.launch()
 }, 120_000)
 
+// every tab a test opened closes after it: each is a whole canvas (two frames, the note engines, the dev socket), never
+// backgrounded (the launch flags keep timers and frames at full rate), so a tab left open kept costing every later
+// test - thirteen canvases by the end of the file - and under load the late tests' loads ran past their budget
+const tabs: string[] = []
+const tab = async () => { const s = await browser!.tab({ width: 1500, height: 950 }); tabs.push(s); return s }
+afterEach(async () => { for (const s of tabs.splice(0)) await browser?.closeTab(s).catch(() => {}) })
+
 afterAll(() => {
   browser?.close()
   try { server?.kill('SIGTERM') } catch { /* gone */ }
@@ -113,7 +120,7 @@ async function click(b: Browser, s: string, at: { x: number; y: number }) {
   await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', clickCount: 1 }, s)
 }
 async function open(b: Browser): Promise<string> {
-  const s = await b.tab({ width: 1500, height: 950 })
+  const s = await tab()
   await b.go(s, `${ORIGIN}/#/b/notes`)
   await b.until(s, `document.querySelectorAll('.sh-node').length === 2 && document.querySelectorAll('[data-node="n-home"] .sh-notes .sh-sticky').length === 2`, 30_000)
   await b.until(s, `!!document.querySelector('[data-node="n-home"] .sh-sticky-diagram svg')`, 30_000)
@@ -122,7 +129,10 @@ async function open(b: Browser): Promise<string> {
   return s
 }
 
-describe('sticky notes on the canvas', () => {
+// each test loads a whole canvas first (open(): up to 30 s for the frames, 30 s for the diagram): vitest's default 5 s
+// was no budget anyone chose - a load that took 4 s in a full suite (the file ran 71 s there, 30 s alone) timed the
+// test out while its body ran on, and the next tests ran beside it and failed in a row
+describe('sticky notes on the canvas', { timeout: 45_000 }, () => {
   it('renders the scene note above the frame note, left of the frame, with prose, a link and a hand-drawn diagram', async () => {
     if (!browser) return
     const s = await open(browser)
@@ -254,7 +264,7 @@ describe('sticky notes on the canvas', () => {
 
   it('a board with a recipe makes room for a note by itself when a note file lands live; saved positions stay when nothing is cramped', async () => {
     if (!browser) return
-    const s = await browser.tab({ width: 1500, height: 950 })
+    const s = await tab()
     await browser.go(s, `${ORIGIN}/#/b/recipe`)
     await browser.until(s, `document.querySelectorAll('.sh-node').length === 2 && document.querySelectorAll('[data-node="r-home"] .sh-notes .sh-sticky').length === 2`, 30_000)
     await wait(800)
@@ -273,7 +283,7 @@ describe('sticky notes on the canvas', () => {
     const at = (k: string) => saved.board.nodes.find((n: any) => n.key === k)
     expect(at('r-next').x - at('r-home').x).toBeGreaterThanOrEqual(390 + 260 + 24)
     // a board saved tight and never opened since the note landed: the load makes the room and saves it
-    const c = await browser.tab({ width: 1500, height: 950 })
+    const c = await tab()
     await browser.go(c, `${ORIGIN}/#/b/closed`)
     await browser.until(c, `document.querySelectorAll('.sh-node').length === 2 && document.querySelectorAll('[data-node="c-next"] .sh-notes .sh-sticky').length === 1`, 30_000)
     await browser.until(c, `(() => { const col = document.querySelector('[data-node="c-next"] .sh-notes').getBoundingClientRect(); const prev = document.querySelector('[data-node="c-home"]').getBoundingClientRect(); return col.left >= prev.right - 0.5 })()`, 15_000)
@@ -288,7 +298,7 @@ describe('sticky notes on the canvas', () => {
 
   it('a note longer than its frame gets its room below: the row under it moves down as far as the column runs, and the gutter stays the card\u2019s', async () => {
     if (!browser) return
-    const s = await browser.tab({ width: 1500, height: 950 })
+    const s = await tab()
     await browser.go(s, `${ORIGIN}/#/b/stack`)
     await browser.until(s, `document.querySelectorAll('.sh-node').length === 2 && document.querySelectorAll('[data-node="s-next"] .sh-notes .sh-sticky').length === 1 && document.querySelectorAll('[data-node="s-home"] .sh-notes .sh-sticky').length === 1`, 30_000)
     await wait(800)
@@ -367,7 +377,7 @@ describe('sticky notes on the canvas', () => {
     try {
       const t0 = Date.now()
       while (Date.now() - t0 < 30_000) { if (await fetch(`http://localhost:${port}/`).then((r) => r.ok, () => false)) break; await wait(200) }
-      const s = await browser.tab({ width: 1500, height: 950 })
+      const s = await tab()
       await browser.go(s, `http://localhost:${port}/#/b/notes`)
       await browser.until(s, `document.querySelectorAll('[data-node="n-home"] .sh-notes .sh-sticky').length === 2 && !!document.querySelector('[data-node="n-home"] .sh-sticky-diagram svg')`, 30_000)
       await browser.until(s, `(document.querySelector('[data-node="n-home"] .sh-sticky-body img')?.naturalWidth ?? 0) > 0`, 15_000)
@@ -390,7 +400,7 @@ describe('sticky notes on the canvas', () => {
       await wait(500)
       const token = /\/#\/i\/([\w-]+)/.exec(slog)?.[1] ?? ''
       expect(token, 'the owner bootstrap link in the serve log').not.toBe('')
-      const s = await browser.tab({ width: 1500, height: 950 })
+      const s = await tab()
       await browser.go(s, `${base}/#/i/${token}`)
       await browser.until(s, `!!document.querySelector('input[type=password]')`, 20_000)
       await browser.eval(s, `(() => { const i = document.querySelector('input[type=password]'); i.value = 'hunter2'; i.form.submit() })()`)

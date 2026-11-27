@@ -177,4 +177,19 @@ maybe('bakes that survive a restart (a real dev server)', () => {
     expect(b.gen).not.toBe(first)
     expect(log).not.toMatch(/bakes: reusing/)
   }, 180_000)
+
+  it('an .env edit restarts the server in place, and a document served after it bakes at once - the change that caused the restart lands nowhere, so the restart lets it go (before: "behind its frame" for 10 s)', async () => {
+    const from = log.length
+    writeFileSync(join(root, '.env'), 'VITE_TONE=2\n')
+    await until(() => /server restarted/.test(log.slice(from)), 30_000)
+    const t0 = Date.now()
+    const html = await (await fetch(`${ORIGIN}/__mv/frame/?id=app/glass&theme=light`)).text()
+    const doc = /<meta name="mv-doc" content="([^"]+)"/.exec(html)?.[1]
+    expect(doc, html.slice(0, 400)).toBeTruthy()
+    const r = await fetch(`${ORIGIN}/__mv/api/bakes`, { method: 'POST', headers: OWNER, body: JSON.stringify({ asks: [{ ...ASK, doc }] }) })
+    const a = (await r.json() as { answers: Answer[] }).answers[0]
+    expect(a.error ?? '').not.toMatch(/behind its frame/)
+    expect(Date.now() - t0).toBeLessThan(8_000)   // answered within its own 2.5 s compile wait, never after the old 10 s
+    rmSync(join(root, '.env'))
+  }, 120_000)
 })
