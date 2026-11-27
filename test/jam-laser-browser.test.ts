@@ -615,4 +615,70 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
     await ev(`window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })), 1`)
     await ev(`(() => { const q = window.__mvJamQueue.getState(); const c = (q.cards ?? []).find((x) => x.id === ${JSON.stringify(bId)}); return c ? q.act(c, 'drop') : 1 })()`)
   }, 90_000)
+
+  /** the capture's card dropped, its panel closed */
+  const dropCard = async (id: string) => {
+    await until(`(window.__mvJamQueue.getState().cards ?? []).some((c) => c.id === ${JSON.stringify(id)})`, 30_000)
+    await ev(`(async () => { const q = window.__mvJamQueue.getState(); const c = (q.cards ?? []).find((x) => x.id === ${JSON.stringify(id)}); if (c) await q.act(c, 'drop'); window.__mvJamUi.getState().close(); return 1 })()`)
+  }
+
+  it('a press held still lasts as long as it is held: its duration, its dwell, run to the release (code review r3 #3)', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await showNode('n_pay')
+    await focusShell()
+    await startCapture()
+    const id = await ev(`window.__mvJamCapture.getState().current`)
+    await until(`!!window.__mvJamInstances.get('n_pay')?.captureDoc`, 5000)
+    await laserOn(true)
+    const btn = await inFrame('n_pay', '#pay')
+    // pressed on the button, held 1.5 s without a move, released where it was
+    await mouse('mouseMoved', btn.x, btn.y, { buttons: 0, button: 'none' })
+    await mouse('mousePressed', btn.x, btn.y)
+    await sleep(1500)
+    await mouse('mouseReleased', btn.x, btn.y)
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps.some((x) => x.event === 'laser')`, 5000)
+    await laserOn(false)
+    await ev(`window.__mvJamCapture.getState().end(), 1`)
+    const r = await sealedRecord(id)
+    const [st] = strokes(r)
+    expect(st.dur).toBeGreaterThan(1300)
+    expect(st.dwell?.length).toBe(1)
+    expect(st.dwell[0].ms).toBeGreaterThan(1000)
+    expect(st.dwell[0].frame).toBe('app/pay')
+    // pointed at the button's label, for as long as it was held
+    expect(st.over[0]).toMatchObject({ frame: 'app/pay', rel: 'pointed-at', bundle: { quote: 'Pay $153.60' } })
+    expect(st.over[0].ms).toBeGreaterThan(1000)
+    await dropCard(id)
+  }, 60_000)
+
+  it('a stroke whose frame reloads under it is never probed against the new document: what it went over is not known (code review r3 #4)', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await showNode('n_pay')
+    await focusShell()
+    await startCapture()
+    const id = await ev(`window.__mvJamCapture.getState().current`)
+    await until(`!!window.__mvJamInstances.get('n_pay')?.captureDoc`, 5000)
+    const before = await ev(`window.__mvJamInstances.get('n_pay').captureDoc`)
+    await laserOn(true)
+    const btn = await inFrame('n_pay', '#pay')
+    // into the frame left of the button, then the frame reloads and handshakes again, then on across the button
+    const y = btn.y
+    await mouse('mouseMoved', btn.x - btn.rx - 80, y, { buttons: 0, button: 'none' })
+    await mouse('mousePressed', btn.x - btn.rx - 80, y)
+    for (let i = 1; i <= 4; i++) { await mouse('mouseMoved', btn.x - btn.rx - 80 + i * 10, y, { buttons: 1, button: 'left' }); await sleep(14) }
+    await ev(`(document.querySelector('.sh-node[data-node="n_pay"] iframe.sh-live').contentWindow.location.reload(), 1)`)
+    await until(`(() => { const c = window.__mvJamInstances.get('n_pay')?.captureDoc; return !!c && c !== ${JSON.stringify(before)} && !!document.querySelector('.sh-node[data-node="n_pay"] iframe.sh-live')?.contentDocument?.querySelector('#pay') })()`, 15_000)
+    const btn2 = await inFrame('n_pay', '#pay')
+    for (let i = 1; i <= 16; i++) { await mouse('mouseMoved', btn2.x - btn2.rx - 40 + ((btn2.rx * 2 + 80) * i) / 16, btn2.y, { buttons: 1, button: 'left' }); await sleep(14) }
+    await mouse('mouseReleased', btn2.x + btn2.rx + 40, btn2.y)
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps.some((x) => x.event === 'laser')`, 5000)
+    await laserOn(false)
+    await ev(`window.__mvJamCapture.getState().end(), 1`)
+    const r = await sealedRecord(id)
+    const [st] = strokes(r)
+    expect(st.frames.map((f: any) => f.frame)).toContain('app/pay')
+    expect(st.over.filter((o: any) => o.frame === 'app/pay')).toEqual([])
+    expect(r.timeline.some((x: any) => x.event === 'missing' && /stroke 1 on app\/pay: the frame reloaded under it/.test(x.what))).toBe(true)
+    await dropCard(id)
+  }, 60_000)
 })

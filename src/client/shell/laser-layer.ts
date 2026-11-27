@@ -23,7 +23,7 @@
  * whole, through laser-strokes.ts.
  */
 import { Trails, type TrailView } from './laser-trail.ts'
-import { captureNow, emitStart, emitStroke, setFinisher, type LaserStroke, type LaserSurface, type StrokeFrame, type StrokePoint } from './laser-strokes.ts'
+import { captureNow, emitEnter, emitStart, emitStroke, setFinisher, type LaserStroke, type LaserSurface, type StrokeFrame, type StrokePoint } from './laser-strokes.ts'
 import { laserCancelHold, laserOn, laserStroked, useLaser } from './laser.ts'
 
 /** A frame instance under a point: the capture's instance key, the frame it shows, its iframe. */
@@ -119,7 +119,7 @@ export function mountLaserLayer(parent: HTMLElement, host: LayerHost): () => voi
       const w = inst.iframe.offsetWidth
       const scale = w > 0 ? r.width / w : 1
       let f = s.frames.get(inst.key)
-      if (!f) { f = { key: inst.key, frame: inst.frame, rect: { x: r.left, y: r.top, w: r.width, h: r.height }, scale, runs: [] }; s.frames.set(inst.key, f) }
+      if (!f) { f = { key: inst.key, frame: inst.frame, rect: { x: r.left, y: r.top, w: r.width, h: r.height }, scale, runs: [] }; s.frames.set(inst.key, f); emitEnter({ id: s.id, key: inst.key }) }
       const vx = (cx - r.left) / scale, vy = (cy - r.top) / scale
       const run = s.last !== inst.key || !f.runs.length
       if (run) f.runs.push([])
@@ -132,9 +132,17 @@ export function mountLaserLayer(parent: HTMLElement, host: LayerHost): () => voi
 
   /** `byRelease`: the stroke's own pointerup ended it. Ended from outside (L released mid-stroke, a capture's end), the
    *  button is still down: its release and click are still the stroke's, consumed when they come. */
-  const finish = (byRelease = false) => {
+  const finish = (byRelease = false, at?: { x: number; y: number }) => {
     const s = live
     if (!s) return
+    // its last instant is a sample of its own (code review r3 #3): a press held still for 3 s moved last at its start,
+    // and its duration, its dwell and the words said while it lasted all end where the stroke does - where it was
+    // released, or (ended from outside) where it last was, now
+    const end = at ?? (s.screen.length ? { x: s.screen[s.screen.length - 1][0], y: s.screen[s.screen.length - 1][1] } : null)
+    const lastT = s.screen.length ? s.screen[s.screen.length - 1][2] : -1
+    if (end && Math.round(performance.now() - s.t0) > lastT) {
+      try { const [x, y] = sample(s, end.x, end.y); if (at) trails.add(x, y) } catch { /* the layer is going */ }
+    }
     live = null
     setFinisher(null)
     if (!byRelease) addEventListener('pointerup', (e) => { if (e.pointerId === s.pointer) { e.stopPropagation(); eatClick() } }, { capture: true, once: true })
@@ -231,7 +239,7 @@ export function mountLaserLayer(parent: HTMLElement, host: LayerHost): () => voi
     if (!live || e.pointerId !== live.pointer) return
     e.preventDefault()
     e.stopPropagation()
-    finish(true)
+    finish(true, { x: e.clientX, y: e.clientY })
     eatClick()
   }
   const cancel = (e: PointerEvent) => {

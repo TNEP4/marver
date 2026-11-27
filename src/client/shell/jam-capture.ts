@@ -26,7 +26,7 @@ import { api, holdsReload } from './api.ts'
 import { unsavedWhen, workChanged } from './unsaved.ts'
 import { bytesOf } from './recorder-core.ts'
 import { LIVE_PICTURE_MS, liveAsk, takeLive } from './live-picture.ts'
-import { onStroke, onStrokeStart, finishStroke, type LaserStroke } from './laser-strokes.ts'
+import { onStroke, onStrokeEnter, onStrokeStart, finishStroke, type LaserStroke } from './laser-strokes.ts'
 import { admitReply, drawRefOf, dropPath, laserStepOf, strokeAskOf, strokeWork, thin, type LaserWork, type WorkFrame } from './jam-laser.ts'
 import { saidBetween } from '../../shared/laser-path.ts'
 import { useDrawPlay } from './draw/play-state.ts'
@@ -606,6 +606,9 @@ const showingOf = (inst: Instance | undefined): number | undefined => {
 }
 /** Each stroke's stage showing as it began (a swap mid-stroke makes its probe stale). */
 const strokeShowing = new Map<string, number>()
+/** Each stroke's frame documents as it entered each frame instance (code review r3 #4): its points there are about that
+ *  document - one the frame reloaded and handshook since is another (null: the frame had none yet). */
+const strokeDocs = new Map<string, Map<string, string | null>>()
 const pathProbes = new Map<string, { cap: string; key: string; doc: string; showing?: number; frame: string; n: number; wf: WorkFrame; timer: ReturnType<typeof setTimeout> }>()
 let pathSeq = 0
 
@@ -625,6 +628,8 @@ function rebuild(c: Cap, n: number) {
 function recordStroke(stroke: LaserStroke) {
   const showing = strokeShowing.get(stroke.id)
   strokeShowing.delete(stroke.id)
+  const docs = strokeDocs.get(stroke.id)
+  strokeDocs.delete(stroke.id)
   const id = useJamCapture.getState().current
   const c = id ? capOf(id) : undefined
   if (!id || !c || c.state !== 'recording') return
@@ -645,7 +650,7 @@ function recordStroke(stroke: LaserStroke) {
     // each frame it went over is touched (10.9): sized as it is now, on the instance it was drawn on
     for (const f of work.frames) sample(x, { at: step.at, event: 'laser', frame: f.frame, src: f.key })
   })
-  for (const f of work.frames) askPath(id, n, f, f.key === 'stage' ? showing : undefined)
+  for (const f of work.frames) askPath(id, n, f, f.key === 'stage' ? showing : undefined, docs?.has(f.key) ? docs.get(f.key) : undefined)
   // no frame to ask (or none answers): its pictures now
   pictureStroke(id, n)
   fitRecord(id)
@@ -671,11 +676,18 @@ function pictureStroke(id: string, n: number) {
   }
 }
 
-/** One frame's path probe: the points it crossed (64 at most) - as kept at each pointer event, in `space` (code review r2
+/** One frame's path probe (`entered`: the frame's document as the stroke came over it): the points it crossed (64 at most) - as kept at each pointer event, in `space` (code review r2
  *  #5), and split into their runs (`lens`: each run a visit of its own, r2 #4) - with the request's whole identity (10.18). */
-function askPath(id: string, n: number, f: WorkFrame, showing?: number) {
+function askPath(id: string, n: number, f: WorkFrame, showing?: number, entered?: string | null) {
   const inst = instances.get(f.key)
   if (!inst || !current(inst) || !inst.captureDoc || !f.points.length) { f.done = true; return }
+  // the frame loaded another document since the stroke came over it (a reload and its handshake mid-stroke): its points
+  // are about the one that went - never probed against this one (code review r3 #4)
+  if (entered !== undefined && entered !== inst.captureDoc) {
+    f.done = true
+    mutate((st) => { st.caps[id]?.steps.push({ at: now(), frame: f.frame, event: 'missing', what: `stroke ${n} on ${f.frame}: the frame reloaded under it - what it went over is not known` }) })
+    return
+  }
   // the stage moved to another screen since the stroke began: what it would answer is about another screen
   if (f.key === 'stage' && showing !== undefined && showingOf(inst) !== showing) {
     f.done = true
@@ -757,6 +769,11 @@ function joinSaid(c: Cap) {
 
 if (typeof window !== 'undefined') {
   onStrokeStart((st) => { const v = showingOf(instances.get('stage')); if (v !== undefined) strokeShowing.set(st.id, v) })
+  onStrokeEnter((e) => {
+    let m = strokeDocs.get(e.id)
+    if (!m) { m = new Map(); strokeDocs.set(e.id, m) }
+    if (!m.has(e.key)) m.set(e.key, instances.get(e.key)?.captureDoc ?? null)
+  })
   onStroke(recordStroke)
 }
 

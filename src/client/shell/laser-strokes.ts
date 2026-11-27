@@ -7,6 +7,7 @@
  * a pointer for the people watching (section 6), and this module only says it happened.
  *
  *   onStrokeStart(fn)  a stroke began (`{ id, startedAt, surface }`)
+ *   onStrokeEnter(fn)  a stroke came over a frame instance, the first time (`{ id, key }`)
  *   onStroke(fn)       a stroke ended, whole (`LaserStroke`)
  *   finishStroke()     end the stroke in progress now (E, ⇧E and page leave end a capture with it - 10.10)
  */
@@ -53,14 +54,19 @@ export interface LaserStroke {
 }
 
 export interface StrokeStart { id: string; startedAt: number; surface: LaserSurface }
+/** A stroke came over a frame instance for the first time (`key`: its instance key) - at that very event. */
+export interface StrokeEnter { id: string; key: string }
 
 type Fn<T> = (v: T) => void
 const starts = new Set<Fn<StrokeStart>>()
 const ends = new Set<Fn<LaserStroke>>()
+const enters = new Set<Fn<StrokeEnter>>()
 let finisher: (() => void) | null = null
 
 /** Subscribe to strokes beginning; returns the unsubscribe. */
 export function onStrokeStart(fn: Fn<StrokeStart>): () => void { starts.add(fn); return () => { starts.delete(fn) } }
+/** Subscribe to a stroke entering each frame instance it crosses (once per instance); returns the unsubscribe. */
+export function onStrokeEnter(fn: Fn<StrokeEnter>): () => void { enters.add(fn); return () => { enters.delete(fn) } }
 /** Subscribe to finished strokes; returns the unsubscribe. */
 export function onStroke(fn: Fn<LaserStroke>): () => void { ends.add(fn); return () => { ends.delete(fn) } }
 /** End the stroke being drawn now, if any (its `onStroke` fires first). */
@@ -74,4 +80,5 @@ export const captureNow = () => performance.timeOrigin + performance.now()
 /** laser-layer.ts: the stroke in progress can be ended from outside (or null when none is). */
 export function setFinisher(fn: (() => void) | null): void { finisher = fn }
 export function emitStart(s: StrokeStart): void { for (const f of [...starts]) { try { f(s) } catch (err) { console.error(err) } } }
+export function emitEnter(s: StrokeEnter): void { for (const f of [...enters]) { try { f(s) } catch (err) { console.error(err) } } }
 export function emitStroke(s: LaserStroke): void { for (const f of [...ends]) { try { f(s) } catch (err) { console.error(err) } } }
