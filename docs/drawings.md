@@ -87,6 +87,37 @@ a drawing's elements, not on the drawing as one picture:
   the tool comes back when the Target goes off.
 - A drawing opened in play (P) works the same.
 
+## The laser
+
+The laser on a drawing is the canvas's own (0.40) - one laser, the same red trail over a drawing, a screen, a slide
+or the empty canvas, gone about a second after the pointer stops:
+
+- **At rest, in play, published:** `L` (or the wand in the toolbar). A stroke never draws in the drawing or
+  selects an element.
+- **While you draw in it:** `L` is Excalidraw's line, so **K** (Excalidraw's own laser key) or the laser pointer in
+  the bar's **⋯** turns it on; `L` or `Esc` turns it off.
+- Outside a Jam capture a stroke records nothing.
+
+## In a Jam capture
+
+A drawing is no longer one picture to a capture (0.40): what you point at in it is an **element**, as a pick on a
+screen is its source line.
+
+- A Target pick, a click or a pause over a drawing names the element under it - its id, type, label and the
+  drawing's revision - or the paper with its point. The read-back says `(pick 3) rectangle "Login" (rect-login) ·
+  sketches/checkout-flow`.
+- A laser stroke over a drawing records the elements it circled or crossed by id, its path in the drawing's own
+  coordinates, and a picture: the drawing's own export with the stroke and
+  numbered marks on it - the stroke is never added to the drawing or its file.
+- In a drawing opened in play, captures record the same, as play.
+- While a capture records, its own letters reach it from inside a drawing you are drawing in - `E` sends, `⇧E`
+  reviews, `N` note, `I` picture, `T`, `L` - and Excalidraw's `E` (eraser) and `I` (eyedropper) wait until it ends.
+  The always-on Jam letters (`S`, `J`, `Q`, `V`) are never taken there, so Excalidraw's `V` (select), `Q` (lock) and
+  `S` (stroke) work while Jam is on.
+
+The agent changes the element it was given with `npx marver draw set|move|rm <id>` (see
+[jam-session.md](jam-session.md#the-laser-in-a-capture)).
+
 ## Export
 
 - **Export as PNG** and **Copy as image** give the drawing at 3x - sharp on a retina screen, in a slide or a doc.
@@ -147,7 +178,6 @@ there keeps Comment, Copy selection as image and Copy as text. Who drew what sta
 
 - Excalidraw 0.18.1's tools: no sticky note, lasso, draw-to-shape, bucket fill or pen pressure setting.
 - **History** shows in the ⋯, greyed: it arrives with a later release.
-- Jam captures treat a drawing as one frame (a pick records the frame, not the element); a comment goes on one element,
-  never a whole group.
+- A comment goes on one element, never a whole group.
 - Pasted images are stored inside the drawing file for now.
 - Mermaid to drawing (`draw add --mermaid`) is not available yet - the agent writes elements.

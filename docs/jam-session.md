@@ -21,13 +21,21 @@ dot. While it records, everything you do is part of it:
   point in its frame (`… · button (pay.tsx:42:7) · 412, 658`), a drawing's element
   (`rectangle "Login" (el rect-login) · 430, 330`), or, on the empty canvas, the coordinates and the
   frames around them (`[checkout] canvas (2800, 120) · between checkout/02-cart and checkout/03-pay`),
-  which `npx marver boards place <board> <frame> --at 2800,120` turns into a frame right there;
+  which `npx marver boards place <board> <frame> --at 2800,120` turns into a frame right there.
+  During a capture a Target click copies nothing: it is a pick, and on the empty canvas a **place** - where you
+  pointed. On a drawing a click, a pick or a pause names the drawing's element (`rectangle "Login" (rect-login)`),
+  as a pick on a screen names its source line;
+- **what you circle with the laser** (`L`): each stroke is recorded with what it went over and what you said
+  around it, and pictured with the stroke drawn on it - see [The laser in a capture](#the-laser-in-a-capture);
+- **comments you write** on the canvas while it records - context for the agent (one that tags @marver is its own
+  job, never done twice);
 - **what you do in the prototype**: interactive mode on and off, every click and field, the
   screens you went to in play, the device and theme you switched to, what you copied;
 - **notes** you type (`N` opens the notes card) - a note often names what your words point at;
 - **pictures**: `I` takes one of the frame under the pointer, and the frames you touched are
   pictured as the capture ends - three at most - at the size you were looking at them (a
-  device, a width you dragged, the play stage). A capture holds twelve pictures in all.
+  device, a width you dragged, the play stage). A capture holds twelve of these: once nine are taken, `I` and picks
+  take no more, so three are always left for the end. Laser strokes have six pictures of their own on top (0.40).
   In the Mac app (0.3, with Marver 0.29), a picture in play is **live**: the stage as you saw
   it - a menu you opened, text you typed - captioned "as you saw it". It is taken when the
   whole stage is in view with nothing over it and has shown its screen for a second (a device
@@ -46,7 +54,8 @@ While a capture records, its tile is the last on the lane: one round line (0.40)
 - **The dot and the time** (`1:24`). A crossed microphone follows only when the microphone is off - click it to be
   asked again. While it hears you there is no mic icon: the words over the tile show it.
 - **What you did,** each count only once it happened, always in this order: laser strokes, Target picks, clicks,
-  comments, pictures (`12 · max` at the cap). Hover a count for what it counts. UI steps (a frame selected, a device,
+  comments, pictures (`9 · max` once `I` and picks take no more - three are kept for the end - then `12 · max` with
+  the end pictures; stroke pictures are not counted). Hover a count for what it counts. UI steps (a frame selected, a device,
   a theme) are still recorded, never counted here. The tile grows as counts appear - it never shrinks or jumps - and
   a count that moves ticks; with reduced motion the counts just appear. In a narrow window the first three counts
   show, then `+2` (hover it for the rest).
@@ -56,6 +65,9 @@ While a capture records, its tile is the last on the lane: one round line (0.40)
 There are no keys on the tile: hover a button and its tooltip says what it does and its key - `Add a note N`,
 `Stop and look it over first ⇧E`, `Stop and send it - the agent starts on it E`. In play the same tile sits on the
 stage's dark glass.
+
+Between captures in a session the lane's last tile is the same round line: the dot, **Jam on** and the session's
+clock, whether it listens, and **Capture** (`S`).
 
 After `E` the tile reads **Sending** while its last words and pictures come in, then Queued or the agent's state;
 nothing opens and the canvas stays where it is. If the queue cannot take it (rare: another comment already sits
@@ -199,7 +211,9 @@ words. Other agents do not name captures.
 Each capture reaches your agent as one job: its words with their times, your notes, every UI
 step, the pictures (files it opens, since 0.29 - a live one marked), and the element under each
 point with its source location (`data-mv-loc`, the file and line it was written at, so the agent
-goes straight there). It
+goes straight there) - or, on a drawing, the element's id. Its laser strokes come with what they went over, the words
+said around them and their pictures; the brief names at most eight pictures to open first, stroke pictures newest
+first, then the end pictures. It
 reads each distinct ask, acts on the reserved frames only, and replies per ask; the reply
 shows in the review, beside the before and after pictures. The managed instructions
 (`design/instructions/jam.md`, refreshed by `npx marver init`) spell this out for the agent.
@@ -247,6 +261,42 @@ off); holding `L` while you drag draws without toggling - let go and it is off a
 it replaced comes back. The Target, comment mode and the laser are one at a time. While it is on, frames do not see
 the pointer: a stroke never clicks a button, selects a frame or advances a slide, the wheel still pans and Space
 still drags the canvas. Outside a capture a stroke records nothing; `I` still pictures the frame you are over.
+
+## The laser in a capture
+
+This is the feedback the laser is for: circle the button, say "bigger", and the agent knows which button, where it is
+in the code, and what you said about it. Nothing extra shows on screen - the stroke fades as always and the tile's
+first count, the wand, goes up. Send (`E`) or Review (`⇧E`) as usual; a stroke still being drawn when you press them
+(or when the page closes) is part of the capture.
+
+Each stroke is one **laser** step:
+
+- **What it went over**, up to four elements, ranked: on a screen the element itself with its source line - for a
+  loop, the element it encloses, not the text inside it - and on a drawing the element's id. How the stroke stood to
+  each (enclosed, under, pointed at, crossed), how much of it, and for how long.
+- **What you said**: the words from a second before the stroke to a second and a half after it, joined for the
+  agent. Edit the words in the read-back and your edit is the ask instead.
+- **How you marked it**: circle, arrow, underline, cross, line or scribble; the path in each frame it crossed (in the
+  frame's own pixels, its scroll included, or the drawing's coordinates), where you held still, and the top element's
+  size, padding and colours, so "bigger" or "more air" starts from numbers.
+- **A picture of it**: the frame with your stroke drawn in red, a dot where it began, an arrowhead where it ended, and
+  numbered boxes on what it went over - the numbers the step uses - cropped around the stroke. On a drawing it is the
+  drawing's own export, the stroke never added to the drawing. A capture takes six stroke pictures; a frame's end
+  picture carries every stroke drawn on it, numbered, the later ones too, even when the frame was pictured before.
+
+A capture keeps up to 200 strokes (a line in it says when strokes stop being recorded), and thins long paths before
+it ever gets too big to send. The read-back names each one: `[0:12] (laser 2) circled <button> "Pay $153.60" ·
+checkout/PayButton.tsx:14`.
+
+Two more steps come with it:
+
+- **place** - a Target click on the empty canvas: the point and the frames around it. New work you ask for there
+  goes there.
+- **comment** - a comment or reply you wrote on the canvas during the capture, once stored. It is context; one that
+  tags @marver is queued as its own job and the agent never does it twice.
+
+The laser in play records the same, on the stage. In a deck's presentation or on a published canvas, with no capture
+recording, it records nothing.
 
 ## Where things are kept
 

@@ -122,6 +122,18 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
   }
   const strokes = (r: any) => r.timeline.filter((x: any) => x.event === 'laser')
   const focusShell = () => ev(`(document.activeElement?.blur?.(), document.querySelector('.sh-app')?.focus?.(), 1)`)
+  /** a stored picture: its file on disk, and (read in the page) its size and how many of its pixels are the laser's red */
+  const look = async (pid: string): Promise<{ file: boolean; w?: number; h?: number; red?: number; status?: number }> => ({
+    file: existsSync(join(root, 'design', '.local', 'jam', 'pictures', `${pid}.png`)),
+    ...(await ev(`(async () => {
+      const r = await fetch('/__mv/api/jam/picture?id=${pid}'); if (!r.ok) return { status: r.status }
+      const bmp = await createImageBitmap(await r.blob()); const c = new OffscreenCanvas(bmp.width, bmp.height); const g = c.getContext('2d'); g.drawImage(bmp, 0, 0)
+      const d = g.getImageData(0, 0, bmp.width, bmp.height).data; let red = 0
+      for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] < 60) red++
+      return { w: bmp.width, h: bmp.height, red }
+    })()`)),
+  })
+  const pictureSteps = (r: any) => r.timeline.filter((x: any) => x.event === 'picture')
 
   it('a circle over a code frame\'s button: a laser step whose over[0] is the button and its source line; a pick keeps its point and box; an empty-canvas Target click is a place; a comment written meanwhile is a step', async (ctx) => {
     if (!b) return ctx.skip('no Chrome')
@@ -203,6 +215,20 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
     expect(r.timeline.find((x: any) => x.event === 'comment').queued).toBeUndefined()
     // no hover or click came from under the laser
     expect(r.timeline.filter((x: any) => x.event === 'hover' || x.event === 'click')).toEqual([])
+    // its picture (10.14): the server's render of the frame with the stroke drawn on it, cropped, named by the step
+    expect(st.picture).toMatch(/^p-[0-9a-f]{16}$/)
+    expect(r.pictures).toContain(st.picture)
+    expect(pictureSteps(r).find((x: any) => x.id === st.picture)).toMatchObject({ frame: 'app/pay', why: 'stroke', n: 1 })
+    expect(pictureSteps(r).find((x: any) => x.id === st.picture).source).toBeUndefined()
+    const p = await look(st.picture)
+    expect(p.file).toBe(true)
+    expect(p.red).toBeGreaterThan(300)
+    // a crop around the stroke, not the whole frame (1280 x 800 at laptop)
+    expect(p.w).toBeLessThan(1280); expect(p.h).toBe(480)
+    // the frame's end picture carries the stroke too - even though the pick pictured the frame before
+    const end = pictureSteps(r).find((x: any) => x.why === 'end' && x.frame === 'app/pay')
+    expect(end).toMatchObject({ strokes: true })
+    expect((await look(end.id)).red).toBeGreaterThan(300)
   }, 120_000)
 
   it('a stroke across two frames keeps both; E during a stroke ends it with the capture', async (ctx) => {
@@ -234,9 +260,78 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
     expect(new Set(st[0].over.map((o: any) => o.frame))).toEqual(new Set(['app/pay', 'app/cart']))
     expect(st[1].dur).toBeGreaterThan(50)
     expect(st[1].frames[0].frame).toBe('app/pay')
+    // a picture of stroke 1 on each frame it crossed; the step names its own frame's
+    const pics1 = pictureSteps(r).filter((x: any) => x.why === 'stroke' && x.n === 1)
+    expect(pics1.map((x: any) => x.frame).sort()).toEqual(['app/cart', 'app/pay'])
+    expect(st[0].picture).toBe(pics1.find((x: any) => x.frame === st[0].frame).id)
+    // the stroke E ended is pictured as well
+    expect(pictureSteps(r).some((x: any) => x.why === 'stroke' && x.n === 2)).toBe(true)
     // both frames touched (10.9)
     expect(Object.keys(r.sizes ?? {})).toEqual(expect.arrayContaining(['app/pay', 'app/cart']))
     await laserOn(false)
+  }, 90_000)
+
+  it('past 6 strokes: 6 stroke pictures, and the strokes after them still reach the frame\'s end picture (10.14)', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await focusShell()
+    await startCapture()
+    const id = await ev(`window.__mvJamCapture.getState().current`)
+    await laserOn(true)
+    const c = await inFrame('n_cart', '#total')
+    for (let i = 0; i < 7; i++) {
+      await line(c.x - c.rx, c.y + c.ry + 6 + i * 4, c.x + c.rx, c.y + c.ry + 6 + i * 4, 10)
+      await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps.filter((x) => x.event === 'laser').length === ${i + 1}`, 5000)
+    }
+    // every stroke is noted on its frame for the end picture, the 7th too
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].strokes.filter((x) => x.frame === 'app/cart').length === 7`, 8000)
+    await laserOn(false)
+    await ev(`window.__mvJamCapture.getState().end(), 1`)
+    const r = await sealedRecord(id)
+    const st = strokes(r)
+    expect(st.map((x: any) => x.n)).toEqual([1, 2, 3, 4, 5, 6, 7])
+    const pics = pictureSteps(r).filter((x: any) => x.why === 'stroke')
+    expect(pics.map((x: any) => x.n).sort()).toEqual([1, 2, 3, 4, 5, 6])
+    expect(st.slice(0, 6).every((x: any) => /^p-[0-9a-f]{16}$/.test(x.picture))).toBe(true)
+    expect(st[6].picture).toBeUndefined()
+    const end = pictureSteps(r).find((x: any) => x.why === 'end' && x.frame === 'app/cart')
+    expect(end).toMatchObject({ strokes: true })
+    expect((await look(end.id)).red).toBeGreaterThan(300)
+  }, 90_000)
+
+  it('in play: a stroke on the stage is pictured, and the stage\'s end picture waits for it and carries it', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await ev(`(() => { window.__mvStore.getState().select('n_pay'); return 1 })()`)
+    await focusShell()
+    await key('p')
+    await until(`window.__mvStore.getState().play?.at === 'app/pay' && window.__mvStore.getState().stageShown?.at === 'app/pay' && !!document.querySelector('.sh-play-stage iframe')?.contentDocument?.querySelector('#pay')`, 30_000)
+    await sleep(400)
+    await startCapture()
+    const id = await ev(`window.__mvJamCapture.getState().current`)
+    await until(`!!window.__mvJamInstances.get('stage')?.captureDoc`, 5000)
+    await laserOn(true)
+    const btn = await ev(`(() => {
+      const f = document.querySelector('.sh-play-stage iframe'); const r = f.getBoundingClientRect(); const k = r.width / f.offsetWidth
+      const e = f.contentDocument.querySelector('#pay').getBoundingClientRect()
+      return { x: r.x + (e.x + e.width / 2) * k, y: r.y + (e.y + e.height / 2) * k, rx: (e.width / 2) * k, ry: (e.height / 2) * k }
+    })()`)
+    await loop(btn.x, btn.y, btn.rx * 1.5, btn.ry * 2.2)
+    await laserOn(false)
+    // E at once: the stroke's frame answers after it, and the end picture waits for that
+    await ev(`window.__mvJamCapture.getState().end(), 1`)
+    const r = await sealedRecord(id)
+    // (out of play first, whatever is found below)
+    await key('Escape')
+    await until(`!window.__mvStore.getState().play`, 8000).catch(async () => { await focusShell(); await key('Escape'); await until(`!window.__mvStore.getState().play`, 5000) })
+    const [st] = strokes(r)
+    expect(st.frame).toBe('app/pay')
+    expect(st.over[0].bundle.tag).toBe('button')
+    expect(pictureSteps(r).find((x: any) => x.id === st.picture)).toMatchObject({ frame: 'app/pay', why: 'stroke', n: 1 })
+    expect((await look(st.picture)).red).toBeGreaterThan(300)
+    const end = pictureSteps(r).filter((x: any) => x.why === 'end')
+    expect(end).toHaveLength(1)
+    expect(end[0]).toMatchObject({ frame: 'app/pay', strokes: true })
+    expect(end[0].source).toBeUndefined()
+    expect((await look(end[0].id)).red).toBeGreaterThan(300)
   }, 90_000)
 
   it('a circle over a drawing\'s element names it - its id, the drawing\'s scene runs', async (ctx) => {
@@ -268,6 +363,14 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
     // scene px around the element
     for (const [x, y] of st.frames[0].scene[0]) { expect(x).toBeGreaterThan(-100); expect(x).toBeLessThan(400); expect(y).toBeGreaterThan(80); expect(y).toBeLessThan(420) }
     expect(st.frames[0].box.x).toBeLessThan(90)
+    // its picture is the drawing's own export with the stroke on it (10.14), stored with its provenance
+    expect(st.picture).toMatch(/^p-[0-9a-f]{16}$/)
+    expect(pictureSteps(r).find((x: any) => x.id === st.picture)).toMatchObject({ frame: 'sketches/flow', why: 'stroke', n: 1, source: 'drawing-export' })
+    const p = await look(st.picture)
+    expect(p.file).toBe(true)
+    expect(p.red).toBeGreaterThan(200)
+    // the stroke never joined the drawing
+    expect(JSON.parse(readFileSync(join(root, 'design/scenes/sketches/flow.excalidraw'), 'utf8')).elements.map((e: any) => e.id)).toEqual(['cart', 'pay'])
   }, 90_000)
 
   it('a capture in a drawing opened in play: its Target pick and its strokes name the drawing\'s elements, the view is play', async (ctx) => {
@@ -300,6 +403,8 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
     expect(r.timeline.find((x: any) => x.event === 'view').view).toMatchObject({ frames: ['sketches/flow'], mode: 'play' })
     expect(r.timeline.find((x: any) => x.event === 'pick')).toMatchObject({ frame: 'sketches/flow', bundle: { draw: { id: 'pay', type: 'rectangle' } } })
     expect(strokes(r)[0].over[0]).toMatchObject({ frame: 'sketches/flow', draw: { id: 'cart' } })
+    // its picture is the drawing's own export, from the drawing in play
+    expect(pictureSteps(r).find((x: any) => x.id === strokes(r)[0].picture)).toMatchObject({ frame: 'sketches/flow', why: 'stroke', source: 'drawing-export' })
     expect(r.sizes?.['sketches/flow']?.play).toBe(true)
     await ev(`document.querySelector('.dk-playhost iframe').contentWindow.focus()`)
     await key('Escape')

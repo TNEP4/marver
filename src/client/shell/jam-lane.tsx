@@ -15,6 +15,7 @@ import { JamStateIcon, type JamGlyph } from './jam-ui.tsx'
 import { Tip } from './Tip.tsx'
 import { DONE_CLOSE, DONE_GROUP, doneFold, doneLine } from './jam-state.ts'
 import { cmd, endAfterFrames, type CmdHandle, type CmdOpts } from './commands.ts'
+import { PICTURES } from '../../shared/stroke.ts'
 import { ArrowUpIcon, ArrowsInLineHorizontalIcon, CommentIcon, CursorClickIcon, ExLaserIcon, FileCodeIcon, ImagesSquareIcon, LaserIcon, MicrophoneIcon, MicrophoneSlashIcon, PencilSimpleIcon } from './icons.tsx'
 
 /** The lane's height with its air: the 44 px tile + 12 px. While the lane shows, the sidebar stops
@@ -44,7 +45,8 @@ export interface LaneRecording {
   /** the capture's timer, "0:14" */
   time: string
   /** what it holds so far (spec 40 5c), each shown only from its first: laser strokes, Target picks, clicks,
-   *  comments written during it, pictures ("12 · max" at the cap - `picturesMax`). UI steps are recorded, not counted. */
+   *  comments written during it, pictures (`picturesMax`: "9 · max" once picks and I take no more - 3 are kept for the
+   *  end pictures - then "12 · max"). Stroke pictures are not counted here. UI steps are recorded, not counted. */
   laser?: number
   target?: number
   clicks?: number
@@ -216,16 +218,20 @@ export function Lane({ tiles, recording, between, selected, keyboard, onOpen, on
   )
 }
 
-/** The session between captures: the same pulsing dot, "Jam on" and its clock, what it hears - then Capture (S). */
+/** The session between captures: the same pulsing dot, "Jam on" and its clock, what it hears - then Capture (S). One
+ *  line, like the recording tile it turns into (spec 40 5c): 44 px, fully round, the same glass, short dividers between
+ *  live | what it hears | Capture. */
 export function BetweenTile({ since, mic, onCapture }: LaneBetween) {
   const time = useSessionClock(since)
   return (
     <div className="jm-chip between" data-tile="between">
-      <i className="jm-live-dot" />
-      <span className="tx">
-        <span className="lead">Jam on<span className="time">{time}</span></span>
-        <span className="stats">{mic ? <><MicrophoneIcon size={12} />Listening between captures</> : <><MicrophoneSlashIcon size={12} />Between captures</>}</span>
+      <span className="live">
+        <i className="jm-live-dot" />
+        <span className="lead">Jam on</span>
+        <span className="time">{time}</span>
       </span>
+      <i className="sep" />
+      <span className="stats">{mic ? <><MicrophoneIcon size={12} />Listening between captures</> : <><MicrophoneSlashIcon size={12} />Between captures</>}</span>
       <i className="sep" />
       <button className="go" onClick={() => onCapture(cmd('jam-capture', CLICK))}>Capture<kbd>S</kbd></button>
     </div>
@@ -328,7 +334,10 @@ export function CaptureTile({ time, laser = 0, target = 0, clicks = 0, comments 
   })
   const label = (c: (typeof COUNT_ORDER)[number]) => {
     const n = values[c.k]
-    return c.k === 'pictures' && picturesMax ? `${n} pictures - the most a capture takes` : `${n} ${n === 1 ? c.one : c.many}`
+    if (c.k !== 'pictures' || !picturesMax) return `${n} ${n === 1 ? c.one : c.many}`
+    // the 9/3 rule (spec 40 10.18): at 9, picks and I take no more - the rest is kept for the end pictures
+    const left = PICTURES.ordinary - n
+    return left > 0 ? `${n} pictures - no more from picks or I; ${left} kept for the end` : `${n} pictures - the most a capture takes`
   }
   return (
     <div ref={ref} className={`jm-chip rec${finishing ? ' finishing' : ''}${stage ? ' jm-stage' : ''}`} data-tile="capturing" data-jam-recording="">

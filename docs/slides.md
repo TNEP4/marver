@@ -63,7 +63,17 @@ a stroke never advances the slide, a click with the laser off still does;
 hold `l` while you drag to draw without toggling), and two views of the
 stage: Slide (fit to the window, room for the chrome) and Fill window (edge
 to edge). `h` hides the chrome; in the Mac app (1.2) it hides the tab
-strip too and the stage grows into the window ([Hide UI in play](app.md#hide-ui-in-play)). Publish it with:
+strip too and the stage grows into the window ([Hide UI in play](app.md#hide-ui-in-play)).
+
+**The laser while you present** (0.40). `l` (or the wand in the toolbar) is a pointer for the people watching:
+Excalidraw's red trail, drawn while the button is down and gone about a second after you stop. It never clicks or
+advances the slide - turn it off (`l`, `Esc`) and a click advances again. It records nothing and nobody else sees your
+strokes: it is for the room or the screen you share. On a published deck everyone viewing has it, with no source
+revealed. The one exception is a Jam capture: on your own canvas, a stroke over a slide while a capture records is a
+step for your agent, with the slide's element and a picture of the stroke
+([The laser in a capture](jam-session.md#the-laser-in-a-capture)).
+
+Publish it with:
 
 ```json
 { "boards": { "pitch": { "max": "comment", "type": "slides",

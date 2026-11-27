@@ -5,7 +5,7 @@
  * placed in their frame, and the overflow rules. And the frame's DOM probe geometry (frame-host/probe-dom.js).
  */
 import { describe, expect, it } from 'vitest'
-import { admitReply, dropPath, laserStepOf, strokeWork, thin } from '../src/client/shell/jam-laser.ts'
+import { admitReply, dropPath, laserStepOf, strokeAskOf, strokeWork, thin } from '../src/client/shell/jam-laser.ts'
 import { enclosedShare, normPoints, pathFacts, samplePath } from '../src/client/frame-host/probe-dom.js'
 import type { LaserStroke } from '../src/client/shell/laser-strokes.ts'
 import type { Bundle } from '../src/server/jam/types.ts'
@@ -55,6 +55,35 @@ describe('a stroke\'s step (spec 40 5b, 10.18)', () => {
     expect(st.frames[0].box!.y).toBeGreaterThan(250)
     expect(st.style).toEqual({ fontSize: '22px', padding: '18px 40px' })
     expect(st.frame).toBe('app/pay')
+  })
+
+  it('its picture asks (10.14): whole runs in the space the picture draws in, marks numbered as over[].mark - boxes on a code frame, ids on a drawing; the picture survives a rebuild', () => {
+    const w = strokeWork(stroke({ frames: [
+      { key: 'n_pay', frame: 'app/pay', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [loop(500, 400, 100)] },
+      { key: 'n_flow', frame: 'sketches/flow', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [loop(100, 100, 40, 10)] },
+    ] }))
+    w.frames[0].reply = admitReply({ scrollY: 100, hits: [{ rel: 'enclosed', cover: 0.9, ms: 600, bundle: { el: { semantics: { tag: 'button' } }, rect: { x: 400, y: 380, w: 200, h: 40 } } }, { rel: 'crossed', cover: 0.3, ms: 200, bundle: { el: { semantics: { tag: 'main' } } } }] })
+    w.frames[1].reply = admitReply({ scrollY: 0, scene: w.frames[1].points.map(([x, y, t]) => [x / 2, y / 2, t]), hits: [{ rel: 'crossed', cover: 0.5, ms: 100, draw: { id: 'cart', type: 'rectangle' } }, { rel: 'under', cover: 1, ms: 50, draw: { type: 'paper' } }] })
+    thin(w)
+    const st = laserStepOf(w, 2, clean)
+    const code = strokeAskOf(w.frames[0], st, false)!
+    // never thinned: the picture shows the stroke as drawn; document px
+    expect(code.runs[0].length).toBe(w.frames[0].vruns[0].length)
+    expect(code.runs[0][0]).toEqual([600, 500, 0])
+    // the button's box is a mark; the page (no box) is not
+    expect(code.marks).toEqual([{ n: 1, rect: { x: 400, y: 480, w: 200, h: 40 } }])
+    const draw = strokeAskOf(w.frames[1], st, true)!
+    expect(draw.runs[0][0][0]).toBeCloseTo(w.frames[1].points[0][0] / 2, 0)
+    // the element by its id; the paper has none
+    expect(draw.marks).toEqual([{ n: st.over.find((o) => o.draw?.id === 'cart')!.mark, id: 'cart' }])
+    // a drawing whose probe never sent its scene points: no picture (viewport px would be drawn in the wrong place)
+    const w2 = strokeWork(stroke({ frames: [{ key: 'n_flow', frame: 'sketches/flow', rect: { x: 0, y: 0, w: 1, h: 1 }, scale: 1, runs: [loop(100, 100, 40, 10)] }] }))
+    expect(strokeAskOf(w2.frames[0], laserStepOf(w2, 1, clean), true)).toBeNull()
+    // its picture: its own frame's, else the first that landed - and a rebuild keeps it
+    w.pictures = { 'sketches/flow': 'p-bbbbbbbbbbbbbbbb' }
+    expect(laserStepOf(w, 2, clean).picture).toBe('p-bbbbbbbbbbbbbbbb')
+    w.pictures['app/pay'] = 'p-aaaaaaaaaaaaaaaa'
+    expect(laserStepOf(w, 2, clean).picture).toBe('p-aaaaaaaaaaaaaaaa')
   })
 
   it('a drawing: its scene runs, split back into runs, and its elements as marks', () => {

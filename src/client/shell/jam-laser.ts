@@ -46,6 +46,10 @@ export interface LaserWork {
   noPath?: boolean
   /** joined at the seal, after the words drained (10.12) */
   said?: string
+  /** its stroke pictures as they land (10.14), by frame: the step names its own frame's, else the first that landed */
+  pictures?: Record<string, string>
+  /** its stroke pictures were asked for (once every frame it crossed had answered) */
+  pictured?: true
 }
 
 const MAX_FRAMES = 8
@@ -136,7 +140,24 @@ export function laserStepOf(w: LaserWork, n: number, clean: (b: unknown) => Bund
     over,
     ...(Object.keys(style).length ? { style } : {}),
     ...(w.said ? { said: w.said } : {}),
+    ...(() => { const main = over[0]?.frame ?? frames[0]?.frame; const p = (main ? w.pictures?.[main] : undefined) ?? Object.values(w.pictures ?? {})[0]; return p ? { picture: p } : {} })(),
   }
+}
+
+/** A stroke's picture ask on one frame it crossed (spec 40 10.14), from its step as it stands once that frame's probe
+ *  settled: the runs whole (never thinned - the picture shows the stroke as drawn), in the space the picture is drawn
+ *  in - document px (code frames, slides, docs), or the drawing's scene units (none without the drawing's scene points:
+ *  viewport px would be drawn in the wrong place) - and its marks, numbered as `over[].mark`: a box on a code frame, an
+ *  element id on a drawing (the drawing boxes it by its own geometry). */
+export function strokeAskOf(f: WorkFrame, step: { over: LaserOver[] }, drawing: boolean): { runs: LaserPoint[][]; marks: { n: number; rect?: { x: number; y: number; w: number; h: number }; id?: string }[] } | null {
+  const r = runsOf(f)
+  const runs = drawing ? r.scene : r.runs
+  if (!runs?.length || !runs.some((x) => x.length)) return null
+  type Mark = { n: number; rect?: { x: number; y: number; w: number; h: number }; id?: string }
+  const marks = step.over.filter((o) => o.frame === f.frame).flatMap((o): Mark[] => (drawing
+    ? (o.draw?.id ? [{ n: o.mark, id: o.draw.id }] : [])
+    : (o.bundle?.rect && [o.bundle.rect.x, o.bundle.rect.y, o.bundle.rect.w, o.bundle.rect.h].every(Number.isFinite) ? [{ n: o.mark, rect: { x: o.bundle.rect.x, y: o.bundle.rect.y, w: o.bundle.rect.w, h: o.bundle.rect.h } }] : [])))
+  return { runs, marks }
 }
 
 /** Where the pointer held still (250 ms within 6 screen px): in the frame it was over - document px, or a drawing's
