@@ -1263,11 +1263,27 @@ export function saveRefused(id: string): boolean {
     return true
   } catch { return false }
 }
-/** Its tile's Discard: gone from this browser for good. */
+/** `id` taken out of the records kept under `key`: true once no copy of it is left there (none was ever written - the
+ *  storage is off, or it holds none - counts). False when the copy is there and could not be removed. */
+function removeStored(key: string, id: string): boolean {
+  let raw: string | null
+  try { raw = localStorage.getItem(key) } catch { return true }   // storage off: nothing was ever kept there
+  if (raw === null) return true
+  let all: Record<string, unknown>
+  try { all = JSON.parse(raw) } catch { return true }             // unreadable: no page would load it either
+  if (!all || typeof all !== 'object' || !(id in all)) return true
+  delete all[id]
+  try { localStorage.setItem(key, JSON.stringify(all)); return true } catch { return false }
+}
+/** Its tile's Discard: gone from this browser for good - its kept copy, and the outbox's sealed copy when keeping it under
+ *  its own key had failed (code review r3 #2: that copy is what a reload would send again). A copy that could not be
+ *  removed keeps it as it was - its tile, its menu - and says so. */
 export function discardRefused(id: string): boolean {
-  if (!refusedRecords.delete(id)) return false
+  if (!refusedRecords.has(id)) return false
+  const gone = removeStored(REFUSED_KEY, id) && removeStored(KEPT, id)
+  if (!gone) { useStore.getState().toast('the capture could not be discarded - try again'); return false }
+  refusedRecords.delete(id)
   refusedVolatile.delete(id)
-  try { const all = JSON.parse(localStorage.getItem(REFUSED_KEY) ?? '{}'); delete all[id]; localStorage.setItem(REFUSED_KEY, JSON.stringify(all)) } catch { /* memory only */ }
   syncRefused()
   workChanged()
   return true

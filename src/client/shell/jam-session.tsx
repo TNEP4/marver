@@ -432,7 +432,7 @@ export function RecordDetail({ card, agent, more, onMore, onMoreOpen, onGood, on
 // ---- in play: the lane folds to a counter ---------------------------------------------------------------
 
 /** The run's captures as a counter beside the navigator, by where they stand; Q opens the lane. */
-export function PlayCounter({ cards, style }: { cards: JamCard[]; style?: CSSProperties }) {
+export function PlayCounter({ cards, style }: { cards: { state: JamCard['state'] }[]; style?: CSSProperties }) {
   const n = (s: JamCard['state']) => cards.filter((c) => c.state === s).length
   // what needs you first, then what runs; what is settled counts as one more pair (the run still shows)
   const pairs = (['asks', 'failed', 'review', 'draft', 'confirming', 'working', 'queued'] as const).map((s) => [s, n(s)] as const).filter(([, k]) => k > 0)

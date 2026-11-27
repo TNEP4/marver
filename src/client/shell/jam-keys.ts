@@ -29,7 +29,7 @@
  * records nothing here (the shell's own handler has it). State set in the key's turn ends two frames on (`sync`); work
  * that answers a boolean ends on the answer (`endOnOk`).
  */
-import { useJamCapture, setOwnedKeys } from './jam-capture.ts'
+import { discardRefused, useJamCapture, setOwnedKeys } from './jam-capture.ts'
 import { changedShots, useJamQueue, type JamCard } from './jam-queue.ts'
 import { DONE_CLOSE, DONE_GROUP, doneFold, endOnOk, jamSurface, useJamUi } from './jam-state.ts'
 import { pressJ, startSession, wrapWrite } from './jam-session.tsx'
@@ -67,6 +67,17 @@ export function shownLane(cards: JamCard[] | null, run: { since: number } | null
   return laneCards(cards, run).filter((c) => !(c.state === 'draft' && resuming.includes(c.id)))
 }
 const lane = () => shownLane(useJamQueue.getState().cards, useJamQueue.getState().run, useJamCapture.getState().resuming)
+/** Captures refused for their size, kept in this browser (code review r3 #1): tiles of their own on the lane - with no card,
+ *  in the order made - that keep the lane up, take the lane's keys (their menu on Enter, Discard on Backspace) and Q. */
+export function refusedTiles(cards: JamCard[] | null, caps: Record<string, unknown>, unsent: string[], refused: string[]): { id: string; state: 'failed'; made: number }[] {
+  const known = new Set((cards ?? []).map((c) => c.id))
+  return refused.filter((id) => !known.has(id) && !caps[id] && !unsent.includes(id)).map((id) => ({ id, state: 'failed' as const, made: Number(/^cap-(\d+)-/.exec(id)?.[1] ?? 0) }))
+}
+/** The lane's stops for its keys: its cards and the refused captures' tiles, in the order made. */
+const laneStops = (): { id: string; state: string; made: number }[] => {
+  const c = useJamCapture.getState()
+  return [...lane(), ...refusedTiles(useJamQueue.getState().cards, c.caps, c.unsent, c.refused)].sort((a, b) => a.made - b.made)
+}
 const toReview = () => lane().filter((c) => c.state === 'review')
 const cardById = (id: string | null | undefined) => (id ? useJamQueue.getState().cards?.find((c) => c.id === id) : undefined)
 
@@ -540,11 +551,14 @@ const rows = (): Row[] => {
       on: () => ui.laneKeys,
       keys: (() => {
         const list = lane()
-        // the stops as the lane shows them: done tiles folded into one group (two or more), or led by the collapse tile
-        const { stops, done } = doneFold(list, ui.doneOpen)
+        // the stops as the lane shows them: done tiles folded into one group (two or more), or led by the collapse tile -
+        // a refused capture's tile among them, in its place
+        const { stops, done } = doneFold(laneStops(), ui.doneOpen)
         // acting keys act only on the tile you can see selected - never on a fallback
         const i = ui.selected ? stops.indexOf(ui.selected) : -1
         const sel = i >= 0 ? list.find((c) => c.id === stops[i]) : undefined
+        // a refused capture's tile selected: no card - its menu (Save the record, Discard) is what it does
+        const kept = i >= 0 && !sel && useJamCapture.getState().refused.includes(stops[i]) ? stops[i] : undefined
         const move = (h: CmdHandle, d: number) => {
           const n = i < 0 ? stops[stops.length - 1] : stops[Math.min(stops.length - 1, Math.max(0, i + d))]
           if (!n || n === ui.selected) h.noop('end'); else sync(h, () => ui.select(n))
@@ -554,6 +568,7 @@ const rows = (): Row[] => {
           Enter: (o: CmdOpts) => {
             if (stops[i] === DONE_GROUP) { cmd('jam-done-fold', { ...o, arg: 'open' }); ui.setDoneOpen(true, done.map((c) => c.id)) }
             else if (stops[i] === DONE_CLOSE) { cmd('jam-done-fold', { ...o, arg: 'fold' }); ui.setDoneOpen(false, done.map((c) => c.id)) }
+            else if (kept) { const h = cmd('jam-open', o); if (jamSurface.tileMenu(kept)) endAfterFrames(h); else h.fail('refused') }
             else { const h = cmd('jam-open', o); if (sel) void endOnOk(h, openTile(sel.id)); else h.noop('no-selection') }
           },
           'Meta+Enter': (o: CmdOpts) => { const h = cmd('jam-do-next', o); if (sel?.state === 'queued') void endOnOk(h, act(sel, 'first')); else h.noop('not-queued') },
@@ -563,7 +578,12 @@ const rows = (): Row[] => {
             else if (sel?.state === 'queued') void endOnOk(h, act(sel, 'keep'))
             else h.noop('not-keepable')
           },
-          Backspace: (o: CmdOpts) => { const h = cmd('jam-drop', o); if (sel) void endOnOk(h, act(sel, 'drop')); else h.noop('no-selection') },
+          Backspace: (o: CmdOpts) => {
+            const h = cmd('jam-drop', o)
+            if (kept) { if (discardRefused(kept)) endAfterFrames(h); else h.fail('refused') }
+            else if (sel) void endOnOk(h, act(sel, 'drop'))
+            else h.noop('no-selection')
+          },
           Escape: (o: CmdOpts) => { cmd('jam-close', o); ui.setLaneKeys(false) },
         }
       })(),
@@ -576,7 +596,8 @@ const rows = (): Row[] => {
         j: (o) => pressJ(cmd('jam-session', o)),
         q: (o) => {
           const h = cmd('jam-lane', o)
-          const list = lane()
+          // a refused capture's tile is on the lane too: Q reaches it, in play as well (code review r3 #1)
+          const list = laneStops()
           if (!list.length) { h.noop('empty'); return }
           sync(h, () => { ui.setLaneKeys(!ui.laneKeys); if (!ui.selected) ui.select(list[list.length - 1].id) })
         },
