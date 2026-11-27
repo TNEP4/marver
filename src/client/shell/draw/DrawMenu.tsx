@@ -173,7 +173,7 @@ function itemsFor(m: Open): Item[] {
       : spec.clip === 'paste' ? () => {
           const h = cmd('draw-cmd', { ...how, arg: 'paste' } as any)
           // read inside the click (text and images), pasted by the drawing at the pointer
-          // the read refused (the Mac app grants a canvas no read; a browser's No): ⌘V reads the clipboard itself
+          // the read refused (a Mac app older than 1.3.0 grants a canvas no read - spec 40 10.17; a browser's No): ⌘V reads it itself
           void readClipboard().then((got) => { h.done(); post(m.key, { type: 'sh:draw-cmd', op: 'paste', text: got.text, files: got.files }) }, () => { h.fail('clipboard-blocked'); toast('paste blocked - press ⌘V in the drawing') })
         }
       : () => action(r.name)
