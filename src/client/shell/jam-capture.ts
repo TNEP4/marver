@@ -702,7 +702,8 @@ function fitRecord(id: string) {
  *  the capture. A resumed capture's inherited strokes keep theirs, frozen. */
 function joinSaid(c: Cap) {
   const words = c.steps.flatMap((x) => (x.event === 'words' ? x.words ?? [] : []))
-  const end = Math.max(...c.steps.map((x) => x.at), c.t0)
+  // the capture's last instant: its last step, or the last word of its last phrase
+  const end = Math.max(c.t0, ...c.steps.map((x) => x.at), ...words.map((w) => w.at))
   for (const [n, l] of c.lasers) {
     const s = l.work.stroke
     const said = saidBetween(words, Math.max(c.t0, s.startedAt - 1000), Math.min(Math.max(end, s.startedAt + s.dur), s.startedAt + s.dur + 1500))

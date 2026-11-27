@@ -211,9 +211,15 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
     await startCapture()
     const id = await ev(`window.__mvJamCapture.getState().current`)
     await laserOn(true)
+    await sleep(1200)   // (words a second before the stroke are inside the capture)
     const a = await inFrame('n_pay', '#pay'), c = await inFrame('n_cart', '#total')
     await line(a.x, a.y, c.x, c.y)
     await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps.some((x) => x.event === 'laser' && x.frames.length === 2)`, 5000)
+    // words heard around it (as the microphone's phrase lands): joined into the stroke at the seal, those inside its
+    // window only - from 1 s before it to 1.5 s after it (10.12)
+    await ev(`(() => { const S = window.__mvJamCapture; const c = S.getState().caps[${JSON.stringify(id)}]; const l = c.steps.find((x) => x.event === 'laser')
+      const w = [{ w: 'long', at: l.at - 3000 }, { w: 'before', at: l.at - 2000 }, { w: 'make', at: l.at - 500 }, { w: 'these', at: l.at + 100 }, { w: 'match', at: l.at + l.dur + 1000 }, { w: 'later', at: l.at + l.dur + 4000 }]
+      c.steps.push({ at: w[0].at, event: 'words', text: w.map((x) => x.w).join(' '), words: w }); S.setState({ tick: S.getState().tick + 1 }); return 1 })()`)
     // pressed, moving - and E: the stroke is the capture's, ended now
     await mouse('mouseMoved', a.x, a.y - 30, { buttons: 0, button: 'none' })
     await mouse('mousePressed', a.x, a.y - 30)
@@ -224,6 +230,7 @@ describe('the laser in Live Jam (spec 40), in a real browser', () => {
     const st = strokes(r)
     expect(st.map((x: any) => x.n)).toEqual([1, 2])
     expect(st[0].frames.map((f: any) => f.frame)).toEqual(['app/pay', 'app/cart'])
+    expect(st[0].said).toBe('make these match')
     expect(new Set(st[0].over.map((o: any) => o.frame))).toEqual(new Set(['app/pay', 'app/cart']))
     expect(st[1].dur).toBeGreaterThan(50)
     expect(st[1].frames[0].frame).toBe('app/pay')
