@@ -213,11 +213,12 @@ function sizeAtEnd(c: Cap, f: string, key?: string): { w: number; h: number; pla
 }
 /** Each frame a step touches, at the size it is as it is touched (a frame visited on a phone in play keeps the
  *  phone's size, wherever the capture ends). */
-function sample(c: Cap, step: { at?: number; event: string; frame?: string; to?: string; frames?: string[]; src?: string; view?: { frames?: string[] } }, keys?: string[], auto = false) {
+function sample(c: Cap, step: { at?: number; event: string; frame?: string; to?: string; frames?: readonly unknown[]; src?: string; view?: { frames?: string[] } }, keys?: string[], auto = false) {
   const nodes = useStore.getState().nodes
   // (a view of one frame - the stage as play opens, a frame zoomed to - is a frame it is about)
   const viewed = step.event === 'view' && step.view?.frames?.length === 1 ? step.view.frames : []
-  for (const f of [step.frame, step.to, ...(step.event === 'select' ? step.frames ?? [] : []), ...viewed]) {
+  // (a laser stroke's frames are sized as they were sampled when it ended - jam-laser.ts - never here)
+  for (const f of [step.frame, step.to, ...(step.event === 'select' ? (step.frames ?? []) as string[] : []), ...viewed]) {
     if (!f) continue
     // a touch older than the one that sized this frame (its answer came late) changes nothing
     if (step.at !== undefined && (c.sizedAt[f] ?? -Infinity) > step.at) continue

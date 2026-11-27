@@ -5,7 +5,7 @@
 type Step = { at: number; frame?: string; event: string; [k: string]: unknown }
 
 /** The frames a capture is about: the ones you touched - selected, pointed at, clicked, typed in, scrolled,
- *  resized, copied or pictured with I, a screen you went to in play - and a frame you brought into view alone
+ *  resized, copied, pictured with I, laser-drawn over or commented on, a screen you went to in play - and a frame you brought into view alone
  *  (zoomed or panned to it). A frame that was merely on screen beside them is not one of them: it costs a
  *  picture before and after the run, and holds the frame for nothing. A hover is the pointer resting - it
  *  counts only when nothing else was touched (trial 4: a pointer resting on a frame as a capture began held
@@ -26,6 +26,10 @@ export function touchedFrames(timeline: readonly Step[], view?: { frames?: strin
     switch (s.event) {
       case 'select': (s.frames as string[] | undefined)?.forEach((f) => add(f)); break
       case 'pick': case 'click': case 'field': case 'scroll': case 'device': case 'copied': add(s.frame); break
+      // a laser stroke touches every frame it went over, a comment its thread's frame (spec 40 10.9); a `place` on the
+      // empty canvas touches nothing - the frames around it are context
+      case 'laser': add(s.frame); (s.frames as { frame?: string }[] | undefined)?.forEach((f) => add(f?.frame)); break
+      case 'comment': add(s.frame); break
       case 'hover': add(s.frame, hovered); break
       // a picture you asked for (I); the automatic ones follow the frames, they never make one
       case 'picture': if (s.why === 'key') add(s.frame); break

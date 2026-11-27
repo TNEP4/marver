@@ -80,13 +80,48 @@ export interface Brief {
 
 // ---- captures (Part 3) ---------------------------------------------------------------------------
 
-/** An element as a frame describes it (safeBundle): never a field's value or a secret's words. */
-export interface Bundle { tag?: string; quote?: string; testId?: string; ariaLabel?: string; role?: string; cssPath?: string; source?: string }
+/** An element as a frame describes it (safeBundle): never a field's value or a secret's words. `rect` is its box in the
+ *  frame's viewport px as it was hit, `pos` where in it (fractions); `draw` a drawing's element (spec 40 section 7) - on
+ *  a drawing it stands for the DOM fields. */
+export interface Bundle { tag?: string; quote?: string; testId?: string; ariaLabel?: string; role?: string; cssPath?: string; source?: string
+  rect?: Box; pos?: { fx: number; fy: number }; draw?: DrawRef }
+export interface Box { x: number; y: number; w: number; h: number }
+/** A drawing's element as a capture records it: its id (none on the paper), its kind, its words, the drawing's revision;
+ *  on the paper the scene point instead (spec 40 section 7). */
+export interface DrawRef { id?: string; type: string; label?: string; rev?: number; x?: number; y?: number }
+/** `[x, y, t]`: `t` ms from the step's `at`. */
+export type LaserPoint = [number, number, number]
+export type LaserShape = import('../../shared/laser-path.ts').LaserShapeKind
+export type LaserRel = import('../../shared/laser-path.ts').LaserRel
+/** A frame a stroke went over (spec 40 10.8, 10.18): its runs in the frame's document px (a code frame, a slide, a doc -
+ *  `vy + scrollY`), or on a drawing in its scene coordinates (`scene`); `box` in the same space; one run per time the
+ *  stroke entered it. */
+export interface LaserFrame { frame: string; runs?: LaserPoint[][]; scene?: LaserPoint[][]; box?: Box }
+/** What a stroke went over, ranked (`mark` is the number drawn on its picture): a DOM element (`bundle`, through
+ *  safeBundle) or a drawing's element (`draw`), how it stands to it, the share it covered, the time spent on it. */
+export interface LaserOver { mark: number; frame?: string; rel: LaserRel; cover: number; ms: number; bundle?: Bundle; draw?: DrawRef }
+/** Where the pointer held still 250 ms or more: frame document px (scene on a drawing) with its frame, else world px. */
+export interface LaserDwell { x: number; y: number; ms: number; frame?: string }
+/** The six computed properties a stroke's top element carries (spec 40 5b: "bigger" or "more air" starts from numbers). */
+export const LASER_STYLE = ['fontSize', 'padding', 'width', 'height', 'color', 'background'] as const
+export type LaserStyle = Partial<Record<typeof LASER_STYLE[number], string>>
 export interface View { board?: string; frames?: string[]; theme?: string; viewport?: string; width?: number; height?: number; variant?: string; zoom?: number; mode?: string }
 export type Step = { at: number; frame?: string } & (
   | { event: 'words'; text: string; words?: { w: string; at: number }[] }
   | { event: 'note'; text: string }
-  | { event: 'pick' | 'click' | 'hover'; point?: number; bundle: Bundle; mode: 'canvas' | 'interact' | 'play'; selects?: boolean }
+  /** `point` the marker number; `pos` where it was, frame viewport px (spec 40 10.18 - never `at`, the timestamp) */
+  | { event: 'pick' | 'click' | 'hover'; point?: number; pos?: { x: number; y: number }; bundle: Bundle; mode: 'canvas' | 'interact' | 'play'; selects?: boolean }
+  /** One laser stroke (spec 40 5b, 10.8): `n` its number (stable across a resume), `dur` ms (no absolute end - `at` is
+   *  the only absolute time), `world` its path in canvas world px (absent on a stage, which has no canvas), `box` that
+   *  path's box, `frames` each frame it went over; the shape it reads as, where it dwelt, what it went over (`over[0]`
+   *  is what was meant), the top element's style, the words said around it and its picture. */
+  | { event: 'laser'; n: number; dur: number; world?: LaserPoint[]; box?: Box; frames: LaserFrame[]; shape: { kind: LaserShape; conf: number }
+      dwell?: LaserDwell[]; over: LaserOver[]; style?: LaserStyle; said?: string; picture?: string }
+  /** A comment or reply the owner wrote on this machine during the capture, once stored (spec 40 10.13). `queued`: it
+   *  tags @marver, which queues its own work - context here, never a second ask. */
+  | { event: 'comment'; threadId: string; eventId: string; reply?: true; anchor?: Bundle; excerpt: string; queued?: true }
+  /** A Target click on the empty canvas (spec 40 section 2): where, in world px, and the frames around it (`near`). */
+  | { event: 'place'; where: { world: { x: number; y: number } }; near?: string }
   | { event: 'field'; bundle: Bundle; value: string }
   | { event: 'screen'; to: string } | { event: 'scroll'; y: number }
   | { event: 'view'; view: View }

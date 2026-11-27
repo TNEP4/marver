@@ -31,7 +31,7 @@ import { localProfile } from '../profile.ts'
 import { adapters } from './adapter/index.ts'
 import { workActivity } from '../work.ts'
 import { acquireLock, releaseLock } from './journal.ts'
-import { buildPacket, goalText, packetPath, parseAgentText, parseMembers, refusedAsk, sharedWhy } from './packet.ts'
+import { buildPacket, goalText, packetBrief, packetPath, parseAgentText, parseMembers, refusedAsk, sharedWhy } from './packet.ts'
 import { isDrawAnchor, uncheckedAnchor, type AnchorCheck, type AnchorLook, type AnchorTarget } from '../../shared/anchor.ts'
 import { deletedEvents, dropDeleted, liveThreads, tombstonesOf, withdrawnCaptures, ownerOnly, act, addCapture, addWrapup, endSession, moreWrapup, startSession, textOf, wrapupIntact, wrapupOf, answeredSince, captureIntact, beginStep, captureComment, conflictStep, createQueue, ctxFor, endStep, looksGood, payloadKey, redelivering, requeue, joinAlone, runsAlone, sameComment, stillOwned, undelivered, fail, failCard, form, pending, prune, settle, type Queue, type Settled } from './queue.ts'
 import { jamReservations, restoreHolds } from './reserve.ts'
@@ -823,7 +823,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       // the pictures its brief names, as files (A4.6 #38): beside the brief, never in its hash
       const pictures = packetPictures(root, brief)
       members.push({ id: m.id, card: c.id, kind: c.kind, board: m.board, ...(c.thread ? { thread: c.thread } : {}), frames: c.frames,
-        ...drawingContext(root, m.board, t), brief, ...(pictures.length ? { pictures } : {}) })
+        ...drawingContext(root, m.board, t), brief: packetBrief(brief), ...(pictures.length ? { pictures } : {}) })
     }
     if (bad.length) {
       await q.lock((j) => { for (const id of bad) { const c = j.cards.find((x) => x.id === id); if (c && c.state === 'working') failCard(j, c, c.kind === 'wrapup' ? 'the session record changed after it was written - write it again' : 'interrupted - Retry', Date.now()) } q.persist() })
@@ -1195,6 +1195,17 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
   const pinOf = async (record: import('./types.ts').CaptureRecord): Promise<{ frame?: string; anchor?: unknown }> => {
     const point = firstPoint(record)
     let at: { frame?: string; anchor?: unknown } = { frame: point?.frame ?? captureFrames(record)[0] }
+    // a drawing's element (a pick's or click's `bundle.draw`, a stroke's over[0] - spec 40 10.9, 10.18): its id, or the
+    // paper's point, checked against the drawing's file as it is now - never a DOM lookup
+    if (point?.frame && point.draw) {
+      try {
+        const drawing = readDrawing(root, point.frame)
+        const d = point.draw
+        const check = drawing ? checkDrawingAnchor(drawing.doc, d.id ? { element: d.id } : d.x !== undefined && d.y !== undefined ? { paper: [d.x, d.y] } : {}) : null
+        if (check?.ok) at = { frame: point.frame, anchor: check.anchor }
+      } catch { /* an unusual id, a drawing gone: its frame only */ }
+      return at
+    }
     if (point?.frame && hooks.anchor) {
       const target = point.bundle.quote && point.bundle.quote !== '•••' ? { on: point.bundle.quote } : point.bundle.testId && point.bundle.testId !== '•••' ? { at: point.bundle.testId } : point.bundle.cssPath ? { at: point.bundle.cssPath } : null
       if (target) {
