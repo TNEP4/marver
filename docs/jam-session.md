@@ -250,7 +250,10 @@ A bad value says so at boot and takes the default; nothing here turns Jam off.
 The keys work inside frames too, in interactive mode and in play. Inside a drawing being edited, its
 letters stay Excalidraw's tools (`V` select, `Q` lock, `S` stroke, `T` text, `L` line...): there the Jam letters
 wait until you leave the drawing (`Esc`), only `T` turns a Target that is on off and `L` a laser that is on, and `K`
-turns the laser on.
+turns the laser on. The exception is a capture recording: its own letters win over the drawing's tools - `E` sends,
+`⇧E` reviews, `N` note, `I` picture, `T` Target, `L` the laser - and Excalidraw's `E` (eraser) and `I` (eyedropper)
+wait until it ends. The always-on letters (`S`, `J`, `Q`, `V`) are never taken there, so Excalidraw's `V` (select),
+`Q` (lock) and `S` (stroke) still work (see [drawings.md](drawings.md#in-a-jam-capture)).
 
 ## The laser (`L`)
 
