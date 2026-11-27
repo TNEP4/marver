@@ -43,7 +43,7 @@ export default function Frame() {
   down on a laptop or a phone - and a resized canvas node shows it the same
   way, smaller. The document IS the stage, so no breakpoints are needed and
   viewport units are stage units (`100vh` is the stage's height).
-- **On the canvas** a slide is a frame like any other: comments, laser,
+- **On the canvas** a slide is a frame like any other: comments, Target,
   variants, Live Jam, plus the slide badge. The board's reading order (top to
   bottom, left to right) is the play order - drag slides to reorder the deck.
 - **Notes.** `<slide>.note.md` beside the frame is its sticky note - the

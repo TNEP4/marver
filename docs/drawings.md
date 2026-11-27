@@ -23,7 +23,9 @@ design/scenes/<scene>/<name>.excalidraw
   text - and **⋯** for the rest (eraser, image, frame, web embed, laser pointer), export (PNG, PDF) and **Dark
   mode / Light mode**, then **Copy path** and **Copy as image** at its right end. Excalidraw's own letters work
   (V, H, R, D, O, A, L, P, T, E…): inside a drawing **D** is the diamond, so the theme is **⌥⇧D** - Excalidraw's
-  own key for it. On the canvas, `d` still turns the theme.
+  own key for it. On the canvas, `d` still turns the theme. The shell keeps **C**, **⇧C** and **⇧T** (comments,
+  pins, comment outlines) inside a drawing; Jam's letters and **T** (the Target) wait until you leave it, except
+  **T** turning a Target that is on off.
 - The panel on the frame's left shows what the selection - or the tool in hand - can change: stroke, background,
   fill, width, style, sloppiness, edges, arrow type and heads, font, size, alignment, opacity, layers, actions. It
   stays up while you type in a shape or a text, and acts on the words you are typing. With several shapes
@@ -122,7 +124,7 @@ there keeps Comment, Copy selection as image and Copy as text. Who drew what sta
 
 - Excalidraw 0.18.1's tools: no sticky note, lasso, draw-to-shape, bucket fill or pen pressure setting.
 - **History** shows in the ⋯, greyed: it arrives with a later release.
-- The laser and Jam captures treat a drawing as one frame; a comment goes on one element, never a whole group.
+- The Target and Jam captures treat a drawing as one frame; a comment goes on one element, never a whole group.
 - Pasted images are stored inside the drawing file for now.
 - In the Mac app, the right-click menu's **Paste** cannot read the clipboard (the app grants a canvas no clipboard read):
   press ⌘V in the drawing. In a browser it asks once, then pastes where you right-clicked.

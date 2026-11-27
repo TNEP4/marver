@@ -37,7 +37,7 @@ is safe to resolve either way.
 - The same frame may appear on many boards, or twice on one (add `"w"`/`"h"` on a
   node to pin a size, `"x"`/`"y"` to place it - e.g. a comparison row: same `y`,
   increasing `x`).
-- The human's tidy (`t`) and device views re-layout in frame-id order, so id
+- The human's tidy (`u`) and device views re-layout in frame-id order, so id
   ordering is the durable arrangement; explicit coordinates are one-off setups.
 - **`"order": <n>` ranks the board in the switcher, and the LOWEST-ordered board is
   the LANDING board the canvas opens on.** Rank them so the first is a tight, fast,

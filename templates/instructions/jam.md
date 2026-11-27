@@ -206,7 +206,7 @@ agent touches them while you work - and you touch nothing else:
   the element: go there first.
 - Otherwise locate the element by its anchor: the quoted visible text, the `data-testid`, or
   the css selector. Search the repo for those.
-- The comment may PASTE a canvas address that is already exact. A laser pointer like
+- The comment may PASTE a canvas address that is already exact. A Target copy (T; the laser before 0.40) like
   `[board ▸ scene]  design/scenes/<scene>/<frame>.tsx · <css path> (loc)` names the frame file
   and the element inside it - go straight there. A sidebar copy (`board: <n>`,
   `board: <n> · scene: <s>  (design/scenes/<s>/)`, `board: <n> · frame: <id>  (<file>)`) names a

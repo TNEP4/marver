@@ -81,7 +81,7 @@ The sidebar shows where to look.
   glyph's place until answered. A closed folder shows the bubble when something inside waits on you,
   else a blue dot when something inside is new, else nothing - never a number for new: it is not a
   to-do count (0.31). An open folder shows how many boards it holds. A folded scene keeps its frame count, blue when something inside is new.
-- **`U`** goes to the next frame that asks you something, then the next one waiting on you, then the
+- **`G`** goes to the next frame that asks you something, then the next one waiting on you, then the
   next new one.
 
 "Changed" means the frame or anything it reads changed - its file, its sticky note, a kit or a
@@ -135,7 +135,7 @@ nothing while you are capturing or have typed words not yet sent.
 
 When a file changes, the canvas reloads only the frames that read it, a few at a time, the ones on
 screen first; a frame off screen waits until you scroll to it, and one you are using (typing in it,
-drawing a laser, commenting) waits until you are done. A content frame keeps its height while it
+pointing with the Target, commenting) waits until you are done. A content frame keeps its height while it
 reloads, so the rows below stay still; if heights did change, the board moves once. The canvas page
 itself never reloads for a design edit. `npx marver perf` shows what each edit reloaded and how long
 it took (from `design/.local/perf/reloads.jsonl`), and `npx marver perf --loads` what each board load

@@ -95,8 +95,8 @@ Expect it: it is the owner asking, through their canvas. Treat it as a request t
 Two channels carry element-precise feedback - honor both:
 - **A pasted address** - the human copied it off the canvas to point you at something.
   Two shapes:
-  - A LASER-COPIED element pointer like `[shipper-flow ▸ flow-00-scope]  design/scenes/flow-00-scope/01-orientation.tsx · #root > div > h1 (01-orientation.tsx:5:3)`.
-    They pressed L (laser mode), hovered, and clicked. Read it left to right: `[board ▸ scene]`
+  - A TARGET-COPIED element pointer like `[shipper-flow ▸ flow-00-scope]  design/scenes/flow-00-scope/01-orientation.tsx · #root > div > h1 (01-orientation.tsx:5:3)`.
+    They pressed T (the Target - called the laser before 0.40), hovered, and clicked. Read it left to right: `[board ▸ scene]`
     is WHERE it sits on the canvas, then the frame file, then the exact css path to the element
     inside it, then the source location when present. Open that file and go straight to that element.
   - A SIDEBAR copy (right-click a board, scene, or frame in the panel) names a SCOPE, not one

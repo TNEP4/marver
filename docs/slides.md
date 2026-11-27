@@ -18,7 +18,7 @@ around it: a stage, a player, and a place on the board.
 
 - **The stage.** A slide renders at its stage size: 1280×720 by default,
   or the `viewport` it declares (`viewport: 'laptop'` gives a 16:10 deck at
-  1280×800). On the canvas it is a frame like any other - comments, laser,
+  1280×800). On the canvas it is a frame like any other - comments, Target,
   variants, Live Jam - with a slide badge.
 - **The deck.** One scene is one deck; numbered files (`01-cover.tsx`) are
   the authoring order, and **the board's reading order is the played
@@ -69,7 +69,7 @@ strip too and the stage grows into the window ([Hide UI in play](app.md#hide-ui-
 
 - `transition`: `fade` (default) or `none`.
 - `chrome`: `full` (default - the standard prototype chrome: the top-right
-  toolbar with comment, laser, theme, and devices, plus the bottom-left
+  toolbar with comment, Target, theme, and devices, plus the bottom-left
   walker; a locked deck-only share also carries the brand pill),
   `minimal` (a slim progress strip, comments, the canvas door when the
   board is not locked, and a pending-update control), or `none` (bare

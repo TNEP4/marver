@@ -213,7 +213,7 @@ under the card and the next row starts under the note. When a note lands on a bo
 already composed (open or not), or grows, the recipe re-applies and the frames make way. Never
 move frames, pad a lane or measure a gap for a note, sideways or down: write the file and the
 board takes care of it. Only a board the human dragged by hand keeps its positions as they
-are; their `t` makes the room there.
+are; their `u` (tidy) makes the room there.
 
 ````md
 ## Why the jobs list leads

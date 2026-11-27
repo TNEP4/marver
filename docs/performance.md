@@ -221,7 +221,7 @@ Every change to a frame's place or size is a `move`, with its cause:
 | `drag` | you moved it (a drag's steps add up in one record while it waits to be sent) |
 | `resize` | you resized it, or the board re-tidied after a resize |
 | `device` | a device view (`0`-`5`), or a device size for the selection |
-| `tidy` | a tidy (`t`) |
+| `tidy` | a tidy (`u`) |
 | `unplaced` | the **Not on a board** list changed |
 | `spawn` | a frame added to the board on the canvas |
 | `unknown` | a change with no cause named |

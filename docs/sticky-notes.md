@@ -25,7 +25,7 @@ board, tidy, device views) reserves the note's width in front of its frame and i
 a note longer than its frame runs on under the card, and the row beneath starts under the note, the
 gutter unchanged. A note landing on a board already composed re-applies the recipe so the frames
 make way - whether the board is open at the time or not - and so does a note that grows. Nobody
-moves frames for a note. A board dragged by hand keeps its positions; `t` makes the room there.
+moves frames for a note. A board dragged by hand keeps its positions; `u` (tidy) makes the room there.
 
 ## Diagrams
 

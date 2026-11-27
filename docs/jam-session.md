@@ -16,8 +16,8 @@ dot. While it records, everything you do is part of it:
 
 - **what you say**, transcribed on this Mac (see [Words](#words-on-this-mac));
 - **what you point at**: a click on an element numbers it on the frame, and holding the
-  pointer still over one notes it too. `L` picks with the laser (`⌥L` for the inspect laser,
-  every element outlined);
+  pointer still over one notes it too. `T` picks with the Target (`⌥T` to inspect, every
+  element outlined);
 - **what you do in the prototype**: interactive mode on and off, every click and field, the
   screens you went to in play, the device and theme you switched to, what you copied;
 - **notes** you type (`N` opens the notes card) - a note often names what your words point at;
@@ -204,13 +204,15 @@ A bad value says so at boot and takes the default; nothing here turns Jam off.
 | Where | Keys |
 |---|---|
 | Anywhere on the canvas | `S` capture · `J` session · `Q` the lane · `V` next to review |
-| A capture recording | `E` stop and queue · `⇧E` stop to review · `N` note · `I` picture · `L` laser · `⌥L` inspect · `Esc` drop |
+| A capture recording | `E` stop and queue · `⇧E` stop to review · `N` note · `I` picture · `T` Target · `⌥T` inspect · `Esc` drop |
 | A read-back | `⏎` add to queue · `K` keep · `R` resume · `Esc` drop |
 | A review | `⏎` looks good · `⇧⏎` more work · `→` later · `←` back · `B` both/before/after · `⌥←` `⌥→` frames · `Esc` leave |
 | The lane (`Q`) | `←` `→` move · `⏎` open (or open/fold the Done tile) · `⌘⏎` do next · `K` keep · `⌫` drop · `Esc` leave |
-| A laser on | `L` pointer · `⌥L` inspect · `Esc` off (before it closes or drops anything) |
+| The Target on | `T` Target · `⌥T` inspect · `Esc` off (before it closes or drops anything) |
 
-The keys work inside frames too, in interactive mode and in play.
+The keys work inside frames too, in interactive mode and in play. Inside a drawing being edited, its
+letters stay Excalidraw's tools (`V` select, `Q` lock, `S` stroke, `T` text...): there the Jam letters
+wait until you leave the drawing (`Esc`), and only `T` turns a Target that is on off.
 
 ## Where things are kept
 

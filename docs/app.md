@@ -194,7 +194,7 @@ go with Marver's own controls, and the stage grows into the room they leave. A t
 invisible, still drags the window. Everything comes back with:
 
 - `h` again;
-- Escape, which leaves play (it first cancels a comment you are writing or the laser);
+- Escape, which leaves play (it first cancels a comment you are writing or the Target);
 - leaving play any other way: the strip comes back, and the canvas keeps its controls hidden until you press `h`;
 - switching tabs (⌘1 to ⌘9, say): coming back, everything shows.
 

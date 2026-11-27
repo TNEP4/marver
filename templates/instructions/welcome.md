@@ -137,7 +137,7 @@ features:
 - **Explore alternatives.** Letter-prefixed sibling files (a-bold.tsx,
   b-minimal.tsx) form a variant group - badged, kept contiguous, compared at a
   glance. The cheap way to diverge on a direction before committing.
-- **Compose.** `t` re-tidies; boards carry a `layout` recipe for deliberate
+- **Compose.** `u` re-tidies; boards carry a `layout` recipe for deliberate
   arrangement (instructions/boards.md).
 - **Point at it and ask.** Comment on any element, and tag `@marver` in the
   comment. I pick the job up, edit that frame's real source while it wears a
