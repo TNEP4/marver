@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkStroke, drawingStrokePlan, fitCrop, fitStroke, MIN_CROP, PICTURES, pictureRoom, picturesAtCap, strokeCrop, strokeSvg, STROKE_MAX } from '../src/shared/stroke.ts'
+import { checkStroke, END_STROKES, endStrokeOf, drawingStrokePlan, fitCrop, fitStroke, MIN_CROP, PICTURES, pictureRoom, picturesAtCap, strokeCrop, strokeSvg, STROKE_MAX } from '../src/shared/stroke.ts'
 import { addPicture, addPictureBytes, checkRecord, MAX_PICTURES, packetPictures, readingOrder } from '../src/server/jam/capture.ts'
 import { buildPacket, goalText } from '../src/server/jam/packet.ts'
 import { sessionBrief } from '../src/server/jam/session-brief.ts'
@@ -25,10 +25,10 @@ describe('the overlay contract: checkStroke', () => {
     expect(checkStroke({ runs: [[[1, 2], [3, 4]]] })).toEqual({ runs: [[[1, 2], [3, 4]]], marks: [] })
   })
 
-  it('refuses what is not finite, not numbered 1-99, a crop with no size, an empty stroke - each with why', () => {
+  it('refuses what is not finite, not numbered 1-999, a crop with no size, an empty stroke - each with why', () => {
     for (const bad of [
       null, [], 'x', { runs: 'no' }, { runs: [[[1, Number.NaN]]] }, { runs: [[[1, Infinity]]] }, { runs: [[['1', 2]]] }, { runs: [[[1, 2, 3, 4]]] }, { runs: [[[1e9, 2]]] },
-      { runs: [[[1, 2]]], marks: [{ n: 0, rect: { x: 0, y: 0, w: 1, h: 1 } }] }, { runs: [[[1, 2]]], marks: [{ n: 100, rect: { x: 0, y: 0, w: 1, h: 1 } }] },
+      { runs: [[[1, 2]]], marks: [{ n: 0, rect: { x: 0, y: 0, w: 1, h: 1 } }] }, { runs: [[[1, 2]]], marks: [{ n: 1000, rect: { x: 0, y: 0, w: 1, h: 1 } }] },
       { runs: [[[1, 2]]], marks: [{ n: 1.5, rect: { x: 0, y: 0, w: 1, h: 1 } }] }, { runs: [[[1, 2]]], marks: [{ n: 1, rect: { x: 0, y: 0, w: -1, h: 1 } }] }, { runs: [[[1, 2]]], marks: [{ n: 1 }] },
       { runs: [[[1, 2]]], crop: { x: 0, y: 0, w: 0, h: 10 } }, { runs: [[[1, 2]]], crop: { x: 0, y: 0, w: 'a', h: 10 } },
       { runs: [] }, { runs: [[]] }, { runs: Array.from({ length: STROKE_MAX.runs + 1 }, () => [[1, 2]]) },
@@ -96,6 +96,32 @@ describe('the SVG the server injects', () => {
     // one stroke of two runs (it left the frame and came back): one dot, one arrowhead at the second run's end
     const one = strokeSvg({ runs: [[[0, 0], [50, 0]], [[60, 0], [100, 0]]], marks: [] }, { w: 400, h: 400 })
     expect(one.match(/r="6"/g)).toHaveLength(1); expect(one.match(/<path /g)).toHaveLength(1)
+  })
+})
+
+describe('an end picture\'s strokes fit one overlay (code review r2 #7)', () => {
+  // 200 strokes on one frame (the most a capture keeps), 4 runs each: 800 runs and 200 numbers - past the contract
+  const noted = Array.from({ length: 200 }, (_, i) => ({ frame: 'app/pay', n: i + 1, runs: Array.from({ length: 4 }, (_, k) => [[i, k * 10], [i + 5, k * 10 + 5]] as [number, number][]) }))
+  it('the 64 newest strokes, each with its 4 runs, numbered by their own n (past 99) - and how many older ones it leaves off', () => {
+    const e = endStrokeOf([...noted, { frame: 'app/cart', n: 201, runs: [[[0, 0], [1, 1]]] }], 'app/pay')!
+    expect(e.left).toBe(136)
+    expect(e.runs).toHaveLength(END_STROKES.strokes * END_STROKES.runs)
+    expect(e.starts).toHaveLength(64)
+    expect(e.marks.map((m) => m.n)).toEqual(Array.from({ length: 64 }, (_, i) => 137 + i))
+    const ok = checkStroke(e)
+    expect(typeof ok, String(ok)).toBe('object')
+    expect((ok as { marks: unknown[] }).marks).toHaveLength(64)
+    // every stroke as it was noted is more than one overlay holds: the contract refuses it
+    expect(typeof checkStroke({ runs: noted.flatMap((x) => x.runs), marks: noted.map((x) => ({ n: x.n, rect: { x: 0, y: 0, w: 0, h: 0 } })) })).toBe('string')
+    // a stroke with more runs than a step keeps: its first 4
+    expect(endStrokeOf([{ frame: 'f', n: 1, runs: Array.from({ length: 9 }, () => [[0, 0], [1, 1]] as [number, number][]) }], 'f')!.runs).toHaveLength(4)
+    expect(endStrokeOf(noted, 'other')).toBeUndefined()
+  })
+  it('a number past 99 is a pill as wide as its three digits', () => {
+    const svg = strokeSvg({ runs: [[[100, 100], [200, 100]]], marks: [{ n: 200, rect: { x: 100, y: 100, w: 0, h: 0 } }, { n: 7, rect: { x: 300, y: 300, w: 0, h: 0 } }] }, { w: 400, h: 400 })
+    expect(svg).toMatch(/<rect x="[\d.]+" y="[\d.]+" width="30.2" height="20" rx="10"/)
+    expect(svg).toContain('>200</text>')
+    expect(svg).toContain('r="10"')
   })
 })
 

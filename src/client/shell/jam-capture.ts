@@ -31,7 +31,7 @@ import { admitReply, drawRefOf, dropPath, laserStepOf, strokeAskOf, strokeWork, 
 import { saidBetween } from '../../shared/laser-path.ts'
 import { useDrawPlay } from './draw/play-state.ts'
 import { onCommentsStored } from './comment-stored.ts'
-import { PICTURES, pictureRoom, picturesAtCap, strokeCrop, type PictureWhy, type StrokeBox } from '../../shared/stroke.ts'
+import { END_STROKES, PICTURES, STROKE_MAX, endStrokeOf, pictureRoom, picturesAtCap, strokeCrop, type PictureWhy, type StrokeBox } from '../../shared/stroke.ts'
 import { cleanRuns, drawingStroke, renderStroke, requestStrokePicture, setStrokeTaker, uploadExport, type StrokeAsk, type StrokeMarkAsk } from './stroke-picture.ts'
 
 const csrf = () => /(?:^|;\s*)mv_c=([\w-]+)/.exec(document.cookie)?.[1] ?? ''
@@ -932,7 +932,7 @@ setStrokeTaker((ask: StrokeAsk) => {
   const frame = ask.frame ?? frameOfKey(ask.frameKey)
   if (!c || !frame) return Promise.resolve(null)
   const runs = cleanRuns(ask.runs)
-  const marks = (Array.isArray(ask.marks) ? ask.marks : []).filter((m) => Number.isInteger(m?.n) && m.n >= 1 && m.n <= 99 && (!!m.rect || typeof m.id === 'string'))
+  const marks = (Array.isArray(ask.marks) ? ask.marks : []).filter((m) => Number.isInteger(m?.n) && m.n >= 1 && m.n <= STROKE_MAX.label && (!!m.rect || typeof m.id === 'string'))
   if (!runs.length) return Promise.resolve(null)
   const n = Number.isInteger(ask.n) ? ask.n : undefined
   mutate((s) => { s.caps[c.id]?.strokes.push({ frame, key: ask.frameKey, ...(n !== undefined ? { n } : {}), runs, draw: isDrawing(frame) }) })
@@ -940,15 +940,15 @@ setStrokeTaker((ask: StrokeAsk) => {
   return shoot(c.id, frame, 'stroke', ask.frameKey, { runs, marks, ...(crop ? { crop } : {}), ...(n !== undefined ? { n } : {}) })
 })
 
-/** An end picture's stroke: every stroke noted on the frame, each with its own start dot and arrowhead (`starts`) and
- *  numbered at its start by its `n` */
+/** An end picture's stroke (shared/stroke.ts `endStrokeOf`: the 64 newest strokes on the frame, numbered by their `n`) -
+ *  the older ones it leaves off are said in a missing step. */
 function endStroke(c: Cap, frame: string): StrokeShot | undefined {
-  const ss = c.strokes.filter((x) => x.frame === frame)
-  if (!ss.length) return undefined
-  const starts: number[] = []
-  let i = 0
-  for (const x of ss) { starts.push(i); i += x.runs.length }
-  return { runs: ss.flatMap((x) => x.runs), starts, marks: ss.flatMap((x) => (x.n !== undefined && x.n >= 1 && x.n <= 99 ? [{ n: x.n, rect: { x: x.runs[0][0][0], y: x.runs[0][0][1], w: 0, h: 0 } }] : [])) }
+  const e = endStrokeOf(c.strokes, frame)
+  if (!e) return undefined
+  const { left, ...shot } = e
+  // said in the record (once a frame): the agent reads the picture knowing it is not every stroke
+  if (left > 0) mutate((s) => { s.caps[c.id]?.steps.push({ at: now(), frame, event: 'missing', what: `the end picture of ${frame} shows its ${END_STROKES.strokes} newest strokes - ${left} older ${left === 1 ? 'one is' : 'ones are'} on their own pictures and steps only` }) })
+  return shot
 }
 
 // ---- start, end, seal ----------------------------------------------------------------------------------
