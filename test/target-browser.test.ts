@@ -114,6 +114,12 @@ describe('the Target (spec 40), in a real browser', () => {
     await until(`window.__copies.length === 1`, 5000)
     expect((await copies())[0]).toBe(`[checkout] canvas (${w.x}, ${w.y}) · between checkout/02-cart and checkout/03-pay`)
     await until(`document.getElementById('sh-target-card').textContent === 'Coordinates copied' && !!document.querySelector('#sh-target-card svg')`, 3000)
+    // the copied pop happens where the card is: held at its first frame, the card is still under the click, not
+    // flown in from the window's corner (the pop's transform once replaced the place)
+    const popped = await ev(`(() => { const c = document.getElementById('sh-target-card'); const a = c.getAnimations()[0]; if (a) { a.pause(); a.currentTime = 0 } const r = c.getBoundingClientRect(); a?.finish(); return { anim: !!a, cx: r.left + r.width / 2, top: r.top, w: r.width } })()`)
+    expect(popped.anim).toBe(true)
+    expect(Math.abs(popped.cx - (p.x + popped.w / 2 / 0.85))).toBeLessThan(popped.w * 0.2 + 4)
+    expect(popped.top - p.y).toBeGreaterThanOrEqual(12)
     await hover(p.x + 10, p.y + 10)
     expect(await ev(`document.getElementById('sh-target-card').textContent`)).toBe('Coordinates copied')   // it holds while the pointer moves
     await sleep(2300)

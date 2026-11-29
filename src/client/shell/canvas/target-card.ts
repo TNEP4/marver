@@ -23,7 +23,7 @@ const COPIED_HTML = `<svg width="12" height="12" viewBox="0 0 256 256" fill="cur
 
 const STYLE_ID = 'sh-target-style'
 const CSS = `
-#sh-target-card { position: fixed; left: 0; top: 0; z-index: 45; pointer-events: none; display: none; align-items: center; gap: 5px;
+#sh-target-card { position: fixed; z-index: 45; pointer-events: none; display: none; align-items: center; gap: 5px;
   width: max-content; font: 600 10px -apple-system, system-ui, sans-serif; color: #fff; background: rgba(20, 20, 24, .92);
   padding: 3px 7px; border-radius: 5px; white-space: nowrap; letter-spacing: .01em; font-variant-numeric: tabular-nums }
 #sh-target-card svg { flex: none; display: block }
@@ -92,7 +92,10 @@ export function startTargetCard(): () => void {
     let y = p.y + gap
     if (y + h > innerHeight - 4) y = p.y - gap - h
     y = Math.max(4, y)
-    card.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`
+    // left/top, as the frame's card: the copied pop animates `transform`, which would otherwise replace the place and
+    // fly the card in from the corner
+    card.style.left = Math.round(x) + 'px'
+    card.style.top = Math.round(y) + 'px'
   }
   const show = (p: XY) => {
     last = p
