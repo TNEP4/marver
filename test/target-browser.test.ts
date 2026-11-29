@@ -110,13 +110,15 @@ describe('the Target (spec 40), in a real browser', () => {
     const w2 = await worldOf(p.x + 6, p.y + 3)
     await until(`document.getElementById('sh-target-card').textContent === ${JSON.stringify(`x ${w2.x} · y ${w2.y}`)} && document.getElementById('sh-target-card') === window.__card`, 5000)
     // the click: the coordinates and the neighbours are copied; the card says so, with the clipboard icon, for 2 s
+    // (the copied pop is held at its first frame until it is measured below, whatever the machine's load)
+    await ev(`(() => { const s = document.createElement('style'); s.id = 't-hold-pop'; s.textContent = '#sh-target-card.copied { animation-play-state: paused !important }'; document.head.appendChild(s); return 1 })()`)
     await click(p.x, p.y)
     await until(`window.__copies.length === 1`, 5000)
     expect((await copies())[0]).toBe(`[checkout] canvas (${w.x}, ${w.y}) · between checkout/02-cart and checkout/03-pay`)
     await until(`document.getElementById('sh-target-card').textContent === 'Coordinates copied' && !!document.querySelector('#sh-target-card svg')`, 3000)
     // the copied pop happens where the card is: held at its first frame, the card is still under the click, not
     // flown in from the window's corner (the pop's transform once replaced the place)
-    const popped = await ev(`(() => { const c = document.getElementById('sh-target-card'); const a = c.getAnimations()[0]; if (a) { a.pause(); a.currentTime = 0 } const r = c.getBoundingClientRect(); a?.finish(); return { anim: !!a, cx: r.left + r.width / 2, top: r.top, w: r.width } })()`)
+    const popped = await ev(`(() => { const c = document.getElementById('sh-target-card'); const a = c.getAnimations()[0]; if (a) a.currentTime = 0; const r = c.getBoundingClientRect(); document.getElementById('t-hold-pop').remove(); a?.finish(); return { anim: !!a, cx: r.left + r.width / 2, top: r.top, w: r.width } })()`)
     expect(popped.anim).toBe(true)
     expect(Math.abs(popped.cx - (p.x + popped.w / 2 / 0.85))).toBeLessThan(popped.w * 0.2 + 4)
     expect(popped.top - p.y).toBeGreaterThanOrEqual(12)
