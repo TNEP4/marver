@@ -1,5 +1,20 @@
 # Changelog - the Marver Mac app
 
+## 1.3.0 - 2026-11-29
+
+### Highlights
+- Right-click Paste in a drawing now pastes where you clicked
+- Only canvases running on this Mac can read your clipboard, never a shared one
+- With marver 0.40.0, the View menu adds Target, Inspect and the new Laser
+
+Use it with canvases on marver 0.40.0; older canvases keep working as before.
+
+- **Paste in a drawing.** The drawing's right-click menu pastes what you copied, where you right-clicked, as it does in a
+  browser. Before, the app could only say to press ⌘V.
+- **The clipboard stays yours.** Marver lets a canvas read the clipboard only when it is served from this Mac
+  (localhost) and the app trusts it; a shared canvas never can, and a canvas that loses that trust loses it at once.
+- **The View menu** follows the canvas's keys on marver 0.40.0: Target (T), Inspect (⌥T), Laser (L) and Tidy (U).
+
 ## 1.2.1 - 2026-11-11
 
 ### Highlights
