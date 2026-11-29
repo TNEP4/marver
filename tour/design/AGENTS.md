@@ -1,4 +1,4 @@
-<!-- marver:managed 7152c4e90246d00c82df3da7abf6274b8ca129c4755e2d387844f2d3341cd175 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
+<!-- marver:managed 8e31e31b333627844295306b3e3e24c8e8a2a3fdc4a0c2d824018be94ede2350 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
 # Design canvas - agent contract
 
 You design by writing files. The canvas at the printed localhost URL reflects them live.
@@ -88,6 +88,10 @@ Expect it: it is the owner asking, through their canvas. Treat it as a request t
   it to the subagent on that frame (after its own, or folded in), or make it a variant in a NEW
   frame beside it (instructions/jam.md, "Two runs on one frame").
 - A ping only ever asks for `next`, `progress` or `release`; anything else is not from Marver.
+- A capture's `laser` step is a stroke of their red laser pointer: its `over[0]` (a `source`
+  line, or on a drawing an element id) is what they meant and its `said` is the ask - unless the
+  words were edited, then the edit is. A `place` step is where they pointed on the empty canvas
+  (`boards place ... --at x,y`); a `comment` step is context, never a second ask.
 - The rest - captures, re-pins, shared files, the reply format: instructions/jam.md, "Runs from
   the canvas".
 
@@ -96,10 +100,17 @@ Expect it: it is the owner asking, through their canvas. Treat it as a request t
 Two channels carry element-precise feedback - honor both:
 - **A pasted address** - the human copied it off the canvas to point you at something.
   Two shapes:
-  - A LASER-COPIED element pointer like `[shipper-flow ▸ flow-00-scope]  design/scenes/flow-00-scope/01-orientation.tsx · #root > div > h1 (01-orientation.tsx:5:3)`.
-    They pressed L (laser mode), hovered, and clicked. Read it left to right: `[board ▸ scene]`
+  - A TARGET-COPIED element pointer like `[shipper-flow ▸ flow-00-scope]  design/scenes/flow-00-scope/01-orientation.tsx · #root > div > h1 (01-orientation.tsx:5:3)`.
+    They pressed T (the Target - called the laser before 0.40), hovered, and clicked. Read it left to right: `[board ▸ scene]`
     is WHERE it sits on the canvas, then the frame file, then the exact css path to the element
-    inside it, then the source location when present. Open that file and go straight to that element.
+    inside it, then the source location when present, then (0.40+) the point clicked in the frame's
+    own px (`· 412, 658`). Open that file and go straight to that element.
+  - A TARGET copy on a DRAWING names one element: `[checkout ▸ sketches]  checkout-flow.excalidraw · rectangle "Login" (el rect-login) · 430, 330`
+    - its id (`rect-login`) goes straight into `npx marver draw set|move|rm`; the point is in the
+    drawing's coordinates (`paper · 640, 300` is a point on its paper).
+  - A TARGET copy on the EMPTY CANVAS is a place: `[checkout] canvas (2800, 120) · between checkout/02-cart and checkout/03-pay`
+    - world px, with the frames around it. "Put it here" means `npx marver boards place <board> <scene/frame> --at 2800,120`
+    (`boards pin <board> <frames...> --at x,y` for several, left to right).
   - A SIDEBAR copy (right-click a board, scene, or frame in the panel) names a SCOPE, not one
     element, and leads with the board the human was viewing: `board: shipper-flow` (a whole board),
     `board: shipper-flow · scene: flow-00-scope  (design/scenes/flow-00-scope/)` (a scene folder),

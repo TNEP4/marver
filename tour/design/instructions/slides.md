@@ -1,4 +1,4 @@
-<!-- marver:managed 2430c38e7cc72847ab9821e902b16f80cb5b74fcaf0bdcc5afdc6ac2a18b6a5a - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
+<!-- marver:managed e490700a3be3d782fcfaf3ab0db2616b090d32745def0f0cf49c1bdaf6262633 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
 # Slides - decks in code
 
 Run this when the work is a DECK: the human asks for slides, a presentation,
@@ -44,7 +44,7 @@ export default function Frame() {
   down on a laptop or a phone - and a resized canvas node shows it the same
   way, smaller. The document IS the stage, so no breakpoints are needed and
   viewport units are stage units (`100vh` is the stage's height).
-- **On the canvas** a slide is a frame like any other: comments, laser,
+- **On the canvas** a slide is a frame like any other: comments, Target,
   variants, Live Jam, plus the slide badge. The board's reading order (top to
   bottom, left to right) is the play order - drag slides to reorder the deck.
 - **Notes.** `<slide>.note.md` beside the frame is its sticky note - the

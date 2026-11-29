@@ -1,4 +1,4 @@
-<!-- marver:managed a60fb6d1d813766c0085cf76195e023d11d8820f704af7a434b9254cf1799de0 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
+<!-- marver:managed 8c24eb0b9b5c4420bb8ce8198175247db09a4f42e1c21268b9535ed7f3354067 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
 # Draw together
 
 A drawing frame shows a `.excalidraw` file in `design/scenes/<scene>/`. The person
@@ -8,8 +8,11 @@ running.
 The draw commands talk to the running canvas. If your sandbox keeps you off
 localhost (a draw command says it cannot reach the canvas) and you cannot run
 it outside the sandbox, edit the `.excalidraw` file directly instead - the
-canvas merges your edit the same way - and check the result with
-`npx marver shot <frame>`, which works from a sandbox.
+canvas merges your edit the same way, its element ids kept. `npx marver shot
+<frame>` checks the result from a sandbox that can still write
+`design/.local/shots` (Codex's). A Claude Code run spawned by the canvas can
+do neither - its sandbox has no network and `design/.local` is closed to it:
+there, edit the file directly and say in your reply that you could not look.
 
 1. Read the current drawing: `npx marver draw describe <frame>`. Add `--since <rev>`
    to see changes since your last read.
@@ -42,7 +45,9 @@ stable and meaningful, such as `box-cart` and `label-cart`.
 ```
 
 Make a label a separate text element with `containerId` pointing to its shape,
-and list it in that shape's `boundElements`. A label sits centred in its shape
+and list it in that shape's `boundElements`. A shape's words are that text
+element: to change what a shape says, set the text element (`label-cart`), not
+the shape - a capture names it as `draw.labelId`. A label sits centred in its shape
 unless you give it `textAlign` and `verticalAlign`. Bind arrows with `startBinding` and
 `endBinding`, each `{"elementId":"box-cart","focus":0,"gap":4}` using the
 appropriate endpoint's id. Give lines and arrows relative `points`, for example
@@ -71,11 +76,14 @@ and inspect it again.
 
 ## Working through drawing comments
 
+In a Jam run, skip `work start`/`done`: your run already holds the drawing. Use
+`npx marver draw ... --run <handle> [--as <connection>]` so the log names its
+work even when runs overlap (a spawned run inherits its handle automatically),
+or the file directly where the canvas is out of reach (above).
+
 In chat, read `npx marver comments list --open --json` and `npx marver marks`, then
 `npx marver work start <drawing>` BEFORE a commented change. Finish with
-`npx marver work done <drawing>`. A run from the canvas already holds its drawing:
-use `npx marver draw ... --run <handle> [--as <connection>]` so the log names its
-work even when runs overlap. A spawned run inherits its handle automatically.
+`npx marver work done <drawing>`.
 
 An element with an open thread is load-bearing: use `set` or `move`, never
 `rm` + `add`. Keep its id in raw file edits too. `describe` marks open threads;

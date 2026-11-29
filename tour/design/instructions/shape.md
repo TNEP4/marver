@@ -1,4 +1,4 @@
-<!-- marver:managed 6225d94713a024de9f628141633dfa2930fa15a1e53521ad525f3fb8b9d58b8a - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
+<!-- marver:managed cb322965a1d7d687e9c4788840691e354c9ff2b420d26d38003386aabf912082 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
 # Shape - an idea needs thinking before it needs screens
 
 Run this when the human wants to think a feature through on the canvas - specs,
@@ -214,7 +214,7 @@ under the card and the next row starts under the note. When a note lands on a bo
 already composed (open or not), or grows, the recipe re-applies and the frames make way. Never
 move frames, pad a lane or measure a gap for a note, sideways or down: write the file and the
 board takes care of it. Only a board the human dragged by hand keeps its positions as they
-are; their `t` makes the room there.
+are; their `u` (tidy) makes the room there.
 
 ````md
 ## Why the jobs list leads

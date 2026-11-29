@@ -1,4 +1,4 @@
-<!-- marver:managed 6c696a694a250158fb3888346a930b9b1595b5ad8b9e1bd046d89c6440254b1a - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
+<!-- marver:managed f123f9ab33b1f937c7125d342b03fbf53f1132bbac90853c02d155ec879d556d - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
 # Boards - curated canvases and publishing
 
 A board is a saved canvas: `design/boards/<name>.json` (name: `^[a-z0-9][a-z0-9-]*$`).
@@ -38,7 +38,7 @@ is safe to resolve either way.
 - The same frame may appear on many boards, or twice on one (add `"w"`/`"h"` on a
   node to pin a size, `"x"`/`"y"` to place it - e.g. a comparison row: same `y`,
   increasing `x`).
-- The human's tidy (`t`) and device views re-layout in frame-id order, so id
+- The human's tidy (`u`) and device views re-layout in frame-id order, so id
   ordering is the durable arrangement; explicit coordinates are one-off setups.
 - **`"order": <n>` ranks the board in the switcher, and the LOWEST-ordered board is
   the LANDING board the canvas opens on.** Rank them so the first is a tight, fast,
@@ -55,7 +55,11 @@ is safe to resolve either way.
   frames after it moved right to make room (it plays right after it, in a deck), and next to it
   in the board's order and its scene's recipe, so it stays there when the canvas lays the board
   out again (make the frame in the other's scene: on a board laid out scene by scene, one from
-  another scene is refused) - the way to rearrange with the canvas open: it waits for the canvas's own save, and an edit you are
+  another scene is refused) - the way to rearrange with the canvas open. `--at x,y` instead puts
+  it at a canvas point (world px - what a Target click on the empty canvas copies,
+  `[board] canvas (2800, 120) · between …`); `boards pin <board> <frames...> --at x,y` lines several
+  up from there. A frame put `--at` is placed by hand: the canvas's layout leaves it where it is
+  (`--after|--before` puts it back in the layout). Both wait for the canvas's own save, and an edit you are
   making on that board in the same second may be undone ("board changed on disk"). No board holds
   everything: a frame on no board is listed apart - `npx marver boards`, the dev log, the
   sidebar's Not on a board - and `work done` and `marver link` say where it belongs.
