@@ -189,8 +189,7 @@ if it does not go through, the review stays and says "that did not go through - 
 later come back the next time you open the reviews.
 
 **Quick fix** opens a field in place of the verdicts, about the frame you are on: a chip "on 03-votes-view" leads it,
-and stepping frames with `⌥←` `⌥→` (with the cursor at the start or end of your words) adds each frame you reach. With
-the Target (`T`) you can also pick elements in those frames; each becomes a chip too. Send it and it goes back to the
+and stepping frames with `⌥←` `⌥→` (with the cursor at the start or end of your words) adds each frame you reach. Send it and it goes back to the
 agent as one reply naming those frames, and the run starts again with them. `Esc` closes the field and keeps what you
 wrote: open Quick fix again on that review and it is all still there.
 

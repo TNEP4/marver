@@ -27,8 +27,8 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 ### Added
 
 - **Quick fix knows the frame.** Its field opens on the frame you are on, with a chip "on 03-votes-view"; stepping
-  frames (`⌥←` `⌥→` at the start or end of your words) adds each one, and the Target (`T`) adds elements you pick in
-  them. The reply names those frames and the run starts again with them.
+  frames (`⌥←` `⌥→` at the start or end of your words) adds each one. The reply names those frames and the run starts
+  again with them.
 - On the review card: `‹ 3 of 5 ›` steps through the reviews waiting; the frame's name opens all of them at once, the
   ones you have seen ticked; **Both · Before · After** (`B`) stays as you move to the next frame and the next review;
   **⋯** holds Show capture, Open thread, Feedback capture and Focus review. "No picture", "No before picture" and "Not on
