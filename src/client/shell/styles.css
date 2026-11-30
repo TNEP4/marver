@@ -1780,7 +1780,7 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
 .jm-added-rule { display: flex; align-items: center; gap: 8px; font: 500 11px -apple-system, system-ui, sans-serif; color: var(--glass-ink-3) }
 .jm-added-rule::before, .jm-added-rule::after { content: ''; flex: 1; height: 1px; background: color-mix(in srgb, var(--glass-ink) 10%, transparent) }
 .jm-addnote { display: flex; gap: 8px; align-items: center }
-.jm-addnote input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--glass-ink) 12%, transparent);
+.jm-addnote input { flex: 1; min-width: 0; height: 32px; padding: 0 14px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--glass-ink) 12%, transparent);
   background: var(--glass-field, #fff); color: var(--glass-ink); font: 400 13px -apple-system, system-ui, sans-serif; outline: none }
 .jm-addnote input:focus { border-color: var(--glass-accent); box-shadow: 0 0 0 3px var(--glass-accent-bg) }
 /* the editable words: the comment field's surface and the accent focus ring */
@@ -1828,7 +1828,7 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
 .jm-readback { width: 520px }
 .jm-readback .jm-thumbs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
 .jm-readback .jm-thumbs .jm-shot { width: auto }
-.jm-capglyph { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 7px; flex: none;
+.jm-capglyph { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; flex: none;
   background: var(--glass-hover); color: var(--glass-ink-2) }
 .jm-lines b.ui { font-weight: 600; color: var(--glass-ink) }
 .jm-sheet { width: 320px; border-radius: var(--r-panel) }
