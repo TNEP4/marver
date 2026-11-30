@@ -79,7 +79,7 @@ afterAll(async () => {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 /** The fake bridge, run at document start: the preload's contract, recorded. `cfg.on` false: no bridge at all (Chrome). */
-type Fake = { on: boolean; v?: number; reopen?: boolean; partial?: boolean; mic?: boolean; stallTicket?: boolean; ws?: string }
+type Fake = { on: boolean; v?: number; reopen?: boolean; partial?: boolean; mic?: boolean; stallTicket?: boolean; ws?: string; corners?: boolean; cornersAt?: Record<string, number> }
 const FAKE = (cfg: Fake) => `(() => {
   const cfg = ${JSON.stringify(cfg)}
   const realFetch = window.fetch.bind(window)
@@ -118,6 +118,10 @@ const FAKE = (cfg: Fake) => `(() => {
     onAppState: (fn) => { appState.add(fn); return () => appState.delete(fn) },
     onMenuClick: (fn) => { menuClick.add(fn); return () => menuClick.delete(fn) } }
   if (!cfg.partial) api.menu = say('menu')
+  // spec 41: app 1.3.1's corners, held and replayed to a late listener as the preload does
+  const cornersFns = new Set()
+  let cornersHeld = cfg.cornersAt
+  if (cfg.corners) api.onCorners = (fn) => { cornersFns.add(fn); if (cornersHeld !== undefined) fn(cornersHeld) }
   window.marverApp = Object.freeze(api)
   window.__fake = {
     log, sent,
@@ -126,6 +130,7 @@ const FAKE = (cfg: Fake) => `(() => {
     state(s) { for (const fn of appState) fn(s); return appState.size },
     click(id) { for (const fn of menuClick) fn({ id }); return menuClick.size },
     listeners: () => appState.size + menuClick.size,
+    corners(c) { cornersHeld = c; for (const fn of cornersFns) fn(c); return cornersFns.size },
     last: (ch) => { for (let i = log.length - 1; i >= 0; i--) if (log[i][0] === ch) return log[i][1]; return null },
     all: (ch) => log.filter((x) => x[0] === ch).map((x) => x[1]),
   }
@@ -587,6 +592,54 @@ describe('without the app: 0.27.0\'s shell, in Chrome', () => {
       expect(await ev(s, `[__mvApp.active, __fake.log.length, __fake.listeners()]`), JSON.stringify(cfg)).toEqual([false, 0, 0])
     }
   }, 60_000)
+})
+
+// spec 41 section 2: the ring's corners from the app (onCorners, app 1.3.1) - an app without it fades all four
+describe('the window\'s corners for the Jam ring (spec 41)', () => {
+  const ring = (s: string) => ev(s, `(() => { const e = document.querySelector('[data-jam-edge]'); const c = getComputedStyle(e); const root = document.documentElement; return { r: [c.borderTopLeftRadius, c.borderTopRightRadius, c.borderBottomRightRadius, c.borderBottomLeftRadius], app: e.classList.contains('app'), cls: root.classList.contains('mv-corners'), line: getComputedStyle(e.querySelector('.line')).display, edge: getComputedStyle(e.querySelector('.e.t')).display, top: c.top } })()`)
+  const session = async (s: string) => {
+    await ev(s, `__mvJamQueue.setState({ session: { id: 'ses-corners', since: Date.now() } }), 1`)
+    await until(s, `!!document.querySelector('[data-jam-edge]')`)
+  }
+
+  it('onCorners: each corner drawn 1 px larger, 0 stays square; a bad value or null clears all four and the faded ring comes back', async (ctx) => {
+    skip(ctx)
+    const s = await open({ on: true, corners: true })
+    await session(s)
+    expect(await ring(s)).toMatchObject({ app: true, cls: false, line: 'none', edge: 'block', top: '0px', r: ['0px', '0px', '0px', '0px'] })
+    expect(await ev(s, `__fake.corners({ tl: 16, tr: 16, br: 10, bl: 10 })`)).toBe(1)
+    expect(await ring(s)).toMatchObject({ cls: true, line: 'block', edge: 'none', r: ['17px', '17px', '11px', '11px'] })
+    await ev(s, `__fake.corners({ tl: 0, tr: 0, br: 0, bl: 0 })`)
+    expect(await ring(s)).toMatchObject({ cls: true, line: 'block', r: ['0px', '0px', '0px', '0px'] })
+    for (const bad of ['{ tl: NaN, tr: 16, br: 16, bl: 16 }', '{ tl: 16, tr: 16, br: 16 }', '{ tl: 99, tr: 16, br: 16, bl: 16 }', 'null']) {
+      await ev(s, `__fake.corners({ tl: 16, tr: 16, br: 16, bl: 16 })`)
+      expect((await ring(s)).cls).toBe(true)
+      await ev(s, `__fake.corners(${bad})`)
+      expect(await ring(s), bad).toMatchObject({ cls: false, line: 'none', edge: 'block', r: ['0px', '0px', '0px', '0px'] })
+      expect(await ev(s, `document.documentElement.style.getPropertyValue('--mv-corner-tl')`)).toBe('')
+    }
+    await ev(s, `__mvJamQueue.setState({ session: null }), 1`)
+  }, 60_000)
+
+  it('a value sent before the page listened is replayed; an app without onCorners keeps the ring faded at all four corners; Chrome fades the bottom two', async (ctx) => {
+    skip(ctx)
+    // the preload already holds a value when the page boots: replayed to the shell's listener, the ring mounts on it
+    const s = await open({ on: true, corners: true, cornersAt: { tl: 16, tr: 16, br: 16, bl: 16 } })
+    expect(await ev(s, `document.documentElement.classList.contains('mv-corners')`)).toBe(true)
+    await session(s)
+    expect(await ring(s)).toMatchObject({ cls: true, r: ['17px', '17px', '17px', '17px'] })
+    const old = await open({ on: true })
+    await session(old)
+    expect(await ring(old)).toMatchObject({ app: true, cls: false, line: 'none', edge: 'block' })
+    const mask = (s: string, k: string) => ev(s, `(() => { const c = getComputedStyle(document.querySelector('[data-jam-edge] .e.${k}')); return c.maskImage || c.webkitMaskImage })()`)
+    expect(await mask(old, 't')).toContain('rgba(0, 0, 0, 0) 20px')
+    const chrome = await open({ on: false })
+    await session(chrome)
+    expect(await ring(chrome)).toMatchObject({ app: false, cls: false })
+    expect(await mask(chrome, 't')).toBe('none')
+    expect(await mask(chrome, 'b')).toContain('rgba(0, 0, 0, 0) 20px')
+    for (const t of [s, old, chrome]) await ev(t, `__mvJamQueue.setState({ session: null }), 1`)
+  }, 90_000)
 })
 
 // last in the file: it adds frames to the canvas and takes them away again
