@@ -9,8 +9,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { captureCounts, discardRefused, endedToReview, saveRefused, useJamCapture } from './jam-capture.ts'
 import { useJamVoice, voiceSession, voiceSessionEnd, voiceSessionId, type Heard } from './jam-voice.ts'
 import { holdsSessionMic, PlayCounter, RecordDetail, StartSheet, WrapSheet } from './jam-session.tsx'
-import { AsksAnswer, FocusPanel, Marver, VoiceAsk } from './jam-panel.tsx'
-import { addNote, decideDraft, endOnRecording, laneCards, openThread, openTile, pendingEdit, refusedTiles, resumeDraft, reveal, saveEdit, shownLane, startCapture } from './jam-keys.ts'
+import { AsksAnswer, FocusPanel, FoldedHead, Marver, VoiceAsk } from './jam-panel.tsx'
+import { addNote, closeHead, decideAndNext, decideDraft, endOnRecording, feedbackRecording, foldBack, giveFeedback, walkReview, laneCards, openThread, openTile, pendingEdit, refusedTiles, resumeDraft, reveal, saveEdit, shownLane, startCapture } from './jam-keys.ts'
 import { ContextMenu, useContextMenu, type MenuItem } from './ContextMenu.tsx'
 import { ArrowBendUpLeftIcon, ArrowLineUpIcon, ArrowUpIcon, CheckSquareOffsetIcon, CommentIcon, ExportIcon, EyeIcon, NotebookIcon, PencilSimpleIcon, PlayIcon, ReloadIcon, XIcon } from './icons.tsx'
 import { feedbackLinks, laneLine, laneTip, pictureCaption, timelineLines, type LaneCard } from './jam-lines.ts'
@@ -27,6 +27,7 @@ import { api } from './api.ts'
 import type { CaptureRecord } from '../../server/jam/types.ts'
 import { csrf, picture } from './jam-pictures.ts'
 import { JamFocus } from './jam-focus.tsx'
+import { framePages } from './review-sequence.ts'
 
 
 /** A lane tile clicked: its command (spec 30) ends once its surface is drawn, or could not be. */
@@ -144,7 +145,9 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
   const reviewing = ui.panel?.kind === 'review' ? cards?.find((c) => c.id === ui.panel!.id)?.state : undefined
   const wasReviewing = useRef(reviewing)
   useEffect(() => {
-    if (wasReviewing.current === 'review' && reviewing && reviewing !== 'review' && useJamUi.getState().panel?.kind === 'review') ui.close()
+    // a decision of this page in flight moves on by itself (decideAndNext): never closed under it - that would end the round
+    const st = useJamUi.getState()
+    if (wasReviewing.current === 'review' && reviewing && reviewing !== 'review' && st.panel?.kind === 'review' && st.deciding !== st.panel.id) ui.close()
     wasReviewing.current = reviewing
   }, [reviewing, ui.panel?.id])
 
@@ -193,6 +196,8 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
   useEffect(() => useComments.subscribe((s, p) => {
     if (!s.active || s.active === p.active) return
     const st = useJamUi.getState()
+    // a review folded to its head stays open with the thread (spec 41 section 5, the guard)
+    if (st.fold === 'head' && st.panel?.kind === 'review') { letGoOfTile(); return }
     const sel = useJamQueue.getState().cards?.find((c) => c.id === st.selected)
     if (sel?.thread === s.active) { if (st.panel) st.close() } else letGoOfTile()
   }), [])
@@ -241,9 +246,11 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
   const rec = useRecord(ui.panel?.kind === 'capture' || ui.panel?.kind === 'review' ? ui.panel.id : undefined)
   const agentName = agent ? HARNESS[agent] ?? agent : 'your agent'
   /** The panel's arrows: the previous or next card of the same kind on the lane (reviews among reviews). */
-  const step = (d: number) => {
+  const step = (d: 1 | -1) => {
     if (!ui.panel || !panelCard) return undefined
-    const of = list.filter((c) => (ui.panel!.kind === 'review' ? c.state === 'review' : true))
+    // a review steps through the round (spec 41): the undecided reviews, in lane order
+    if (ui.panel.kind === 'review') { const n = walkReview(panelCard.id, d); return n ? () => openTile(n.id) : undefined }
+    const of = list.filter(() => true)
     const n = of[of.findIndex((c) => c.id === panelCard.id) + d]
     return n ? () => openTile(n.id) : undefined
   }
@@ -302,7 +309,15 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
             onMoreOpen={ui.setMoreOpen} {...recordMoves(panelCard)} />
         </FocusPanel>
       )}
-      {panel && panel.kind !== 'thread' && panelCard && panelCard.kind !== 'wrapup' && (
+      {panel?.kind === 'review' && ui.fold === 'head' && panelCard && (
+        <FocusPanel left={sidebarRight} className="folded">
+          <FoldedHead title={panelCard.title ?? 'Capture'} sub={changedLine(panelCard)}
+            recording={feedbackRecording(panelCard.id)} pending={ui.feedback === panelCard.id}
+            onCapture={panelCard.kind === 'capture' ? (o) => void giveFeedback(panelCard.id, o) : undefined}
+            onBack={foldBack} onClose={(o) => closeHead(panelCard.id, o)} />
+        </FocusPanel>
+      )}
+      {panel && panel.kind !== 'thread' && panelCard && panelCard.kind !== 'wrapup' && !(panel.kind === 'review' && ui.fold === 'head') && (
         <FocusPanelView
           left={sidebarRight}
           kind={panel.kind}
@@ -319,6 +334,7 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
           onClose={ui.close}
           {...panelMoves(panelCard)}
           onPrev={step(-1)} onNext={step(1)} pending={pendingEdit(panelCard.id)} locked={cap.settling === panelCard.id}
+          onDecide={(v, o, more) => void decideAndNext(panelCard.id, v, o, more)} busy={ui.deciding === panelCard.id}
         />
       )}
       <JamFocus />
@@ -503,6 +519,12 @@ function RenameField({ card, close }: { card: JamCard; close: () => void }) {
         }} />
     </div>
   )
+}
+
+/** The folded head's count: "7 changed frames" - the run's changed frames (spec 41 section 5). */
+function changedLine(c: JamCard): string | undefined {
+  const n = framePages(c).length
+  return n ? `${n} changed frame${n === 1 ? '' : 's'}` : undefined
 }
 
 /** The agent's reply to a card, as the thread shows it. */

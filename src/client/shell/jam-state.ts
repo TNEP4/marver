@@ -40,6 +40,8 @@ interface JamUi {
   round: { items: { card: string; batch: string; verdict: 'good' | 'later' | 'more' | 'feedback' }[] } | null
   /** the card whose decision is in flight - one at a time */
   deciding: string | null
+  /** the run whose Give feedback is in flight (its capture not recording yet): the folded head's Capture feedback is off */
+  feedback: string | null
   /** bumps when the lane should come back to its right end (a new capture or draft) */
   followEnd: number
   /** the lane's done tiles shown (the Done group opened) - folded into one tile by default (0.26.1) */
@@ -79,14 +81,15 @@ interface JamUi {
 let asked = 0
 export const useJamUi = create<JamUi>((set, get) => ({
   panel: null, selected: null, laneKeys: false, view: 'both', page: 0, tab: 0, moreOpen: false, followEnd: 0, sheet: null, doneOpen: false, statusFor: null,
-  seen: {}, pane: 'review', focus: false, fold: null, foldFrom: 'card', menu: false, pop: false, round: null, deciding: null,
+  seen: {}, pane: 'review', focus: false, fold: null, foldFrom: 'card', menu: false, pop: false, round: null, deciding: null, feedback: null,
   askStatus(card) { set({ statusFor: card ? { card, n: ++asked } : null }) },
   tookStatus(n) { if (get().statusFor?.n === n) set({ statusFor: null }) },
   setSheet(s) { set({ sheet: s }) },
   // the next card opens on its first page; B's view carries across reviews (spec 41)
   // a thread panel names a thread, never a tile: the lane's selection stays
-  open(panel) { set({ panel, selected: panel && panel.kind !== 'thread' ? panel.id : get().selected, page: 0, tab: 0, moreOpen: false }) },
-  close() { set({ panel: null, moreOpen: false }) },
+  // a panel opening (another review, a read-back) is never folded, and its menus start closed
+  open(panel) { set({ panel, selected: panel && panel.kind !== 'thread' ? panel.id : get().selected, page: 0, tab: 0, moreOpen: false, fold: null, menu: false, pop: false, pane: 'review' }) },
+  close() { set({ panel: null, moreOpen: false, fold: null, menu: false, pop: false }) },
   setLaneKeys(on) { set({ laneKeys: on }) },
   // folding: a done tile that was selected hands its selection to the group
   // the selection follows the fold: folding, a selected done tile or the collapse tile hands it to the group; opening,
@@ -122,6 +125,14 @@ export const useJamUi = create<JamUi>((set, get) => ({
  *  the field is left before the panel goes. */
 export function letGoOfTile(from?: Pick<CmdOpts, 'via' | 'in'>) {
   const s = useJamUi.getState()
+  // a review folded to its head (spec 41 section 5, "The guard") stays: you are on the canvas to look and give feedback -
+  // a click on a frame, the stage or a comment lets go of the lane's selection only
+  if (s.fold === 'head' && s.panel?.kind === 'review') {
+    if (!s.selected && !s.laneKeys) return
+    if (from) cmd('jam-close', from)
+    useJamUi.setState({ selected: null, laneKeys: false })
+    return
+  }
   if (!s.panel && !s.selected && !s.laneKeys) return
   // an input's press: it changed something, so it is a `jam-close` (R12's silence: the return above writes nothing)
   if (from) cmd('jam-close', from)
@@ -138,6 +149,14 @@ export const endOnOk = (h: CmdHandle, answer: Promise<boolean>, code = 'refused'
 /** What JamSurface lends the helpers that open things (jam-keys.ts): a tile's menu opened at the tile, as a right-click
  *  opens it (spec 28 A4.6 #30) - false when the tile is not drawn. */
 export const jamSurface = { tileMenu: (_id: string): boolean => false }
+
+// the review round (spec 41 section 3): it starts when a review opens with none, and ends once the review panel and focus
+// review are both closed - the folded head is the review panel still, so it keeps the round
+useJamUi.subscribe((s) => {
+  const reviewing = s.panel?.kind === 'review'
+  if (reviewing && !s.round) useJamUi.setState({ round: { items: [] } })
+  else if (!reviewing && !s.focus && s.round) useJamUi.setState({ round: null })
+})
 
 if (typeof window !== 'undefined' && (import.meta as any).env?.DEV) (window as any).__mvJamUi = useJamUi
 

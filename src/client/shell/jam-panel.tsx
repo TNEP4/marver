@@ -45,7 +45,7 @@ export const Marver = ({ size = 20 }: { size?: number }) => (
  *  bottom just above the lane, its left edge at `left` (the sidebar's right edge plus an inset - the
  *  shell passes it), `width` px wide (520 at least). The panel inside fills it; its middle scrolls and
  *  its footer stays in view. `onClose` adds a quiet close button in its corner. */
-export function FocusPanel({ children, left, width = 580, onClose }: { children: ReactNode; left: number; width?: number; onClose?: () => void }) {
+export function FocusPanel({ children, left, width = 580, onClose, className }: { children: ReactNode; left: number; width?: number; onClose?: () => void; className?: string }) {
   // the window's width is the last word: follow it as it changes
   const [, setTick] = useState(0)
   useEffect(() => { const on = () => setTick((n) => n + 1); window.addEventListener('resize', on); return () => window.removeEventListener('resize', on) }, [])
@@ -54,7 +54,7 @@ export function FocusPanel({ children, left, width = 580, onClose }: { children:
   const room = (typeof window !== 'undefined' ? window.innerWidth : 1400) - left - 12
   const w = Math.min(room, Math.max(360, Math.max(580, width)))
   return (
-    <div className="jm-focus" data-jam-focus="" style={{ left, width: w, bottom: `calc(var(--edge) + ${LANE_H + 2}px)` }}>
+    <div className={`jm-focus${className ? ` ${className}` : ''}`} data-jam-focus="" style={{ left, width: w, bottom: `calc(var(--edge) + ${LANE_H + 2}px)` }}>
       {children}
       {onClose && <button className="jm-iconbtn jm-focus-x" aria-label="Close" onClick={() => { cmd('jam-close', CLICK); onClose() }}><XIcon size={13} /></button>}
     </div>
@@ -381,7 +381,7 @@ export function AsksAnswer({ question, onAnswer, tag = true }: { question?: stri
  * `shots` are picture URLs per frame (`frames` names the tabs; it defaults to the shots' frames);
  * `alsoChanged` = shared files the job changed anyway.
  */
-export function ReviewDetail({ title, head, of, onPrev, onNext, frames, active, onTab, view, onFlip, onFit, reply, shots, alsoChanged, agent, when, more, onMore, onMoreOpen, onGood, onLater, onOpenThread, style, draftKey }: {
+export function ReviewDetail({ title, head, of, onPrev, onNext, frames, active, onTab, view, onFlip, onFit, reply, shots, alsoChanged, agent, when, more, onMore, onMoreOpen, onGood, onLater, onOpenThread, style, draftKey, onDecide, busy }: {
   title: string
   /** beside the title: the Review | Capture switch */
   head?: ReactNode
@@ -410,6 +410,11 @@ export function ReviewDetail({ title, head, of, onPrev, onNext, frames, active, 
   /** the card the More work words belong to (kept across the panel closing) */
   draftKey?: string
   style?: CSSProperties
+  /** spec 41: a verdict chosen - the shell's `decideAndNext` names the command and waits for the server; with it the
+   *  buttons call it instead of `onGood` / `onLater` / `onMore` */
+  onDecide?(verdict: 'good' | 'later' | 'more', o: CmdOpts, more?: { text: string }): void
+  /** a decision of this review is in flight: the verdicts are off */
+  busy?: boolean
 }) {
   const names = frames ?? shots.map((s) => s.frame)
   const shot = shots[active] ?? shots.find((s) => s.frame === names[active])
@@ -460,7 +465,7 @@ export function ReviewDetail({ title, head, of, onPrev, onNext, frames, active, 
   // elsewhere, the map still holds them
   useEffect(() => { if (more) field.current?.focus(); else if (draftKey && !moreDrafts.has(draftKey)) setTextState('') }, [more])
   // sent as More work, always: the canvas settles a note that only approves ("looks good") as Looks good
-  const send = (o: CmdOpts) => { if (text.trim()) onMore(text.trim(), cmd('jam-more-send', o)) }
+  const send = (o: CmdOpts) => { if (!text.trim() || busy) return; if (onDecide) onDecide('more', o, { text: text.trim() }); else onMore(text.trim(), cmd('jam-more-send', o)) }
   return (
     <div className="jm-panel jm-review" data-jam-review="" style={style}>
       <div className="top">
@@ -517,11 +522,45 @@ export function ReviewDetail({ title, head, of, onPrev, onNext, frames, active, 
           <span className="dim" style={{ paddingLeft: 4 }}>Back to the agent, next in line - the tile keeps its place · esc to cancel</span>
         </div>
       ) : (
-        <div className="actions">
-          <button className="jm-btn primary" onClick={() => onGood(cmd('jam-good', CLICK))}>Looks good <kbd>⏎</kbd></button>
-          <button className="jm-btn" onClick={() => { const h = cmd('jam-more', CLICK); onMoreOpen(true); endAfterFrames(h) }}>More work <kbd>⇧⏎</kbd></button>
-          <button className="jm-btn ghost" onClick={() => onLater(cmd('jam-later', CLICK))}>Later <kbd>→</kbd></button>
+        <div className="actions" data-jam-verdicts="" aria-busy={busy || undefined}>
+          <button className="jm-btn primary" data-verdict="good" disabled={busy} onClick={() => (onDecide ? onDecide('good', CLICK) : onGood(cmd('jam-good', CLICK)))}>Looks good <kbd>⏎</kbd></button>
+          <button className="jm-btn" data-verdict="quick" disabled={busy} onClick={() => { const h = cmd('jam-more', CLICK); onMoreOpen(true); endAfterFrames(h) }}>More work <kbd>⇧⏎</kbd></button>
+          <button className="jm-btn ghost" data-verdict="later" disabled={busy} onClick={() => (onDecide ? onDecide('later', CLICK) : onLater(cmd('jam-later', CLICK)))}>Later <kbd>→</kbd></button>
           <span className="sp" /><kbd>esc</kbd>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ---- the folded head (spec 41 section 5) ----------------------------------------------------------------------
+
+/**
+ * The review folded to its head (frames 27, 28): what you are reviewing while you look at the canvas - "Reviewing <run> ·
+ * N changed frames", Capture feedback (S), Back to review (F), ×. Recording feedback it tightens to one line: the live
+ * dot, "Recording feedback on <run>", × (drops the capture). `pending`: Give feedback is starting - Capture feedback is
+ * off until the capture records. No Capture feedback on a session record (`onCapture` absent).
+ */
+export function FoldedHead({ title, sub, recording, pending, onCapture, onBack, onClose }: {
+  title: string; sub?: string; recording?: boolean; pending?: boolean
+  onCapture?(o: CmdOpts): void; onBack(o: CmdOpts): void; onClose(o: CmdOpts): void
+}) {
+  return (
+    <div className={`jm-panel jm-review jm-head${recording ? ' live' : ''}`} data-jam-review="" data-jam-head={recording ? 'recording' : 'folded'} tabIndex={-1}>
+      {recording ? (
+        <div className="top">
+          <span className="jm-fold live"><i className="jm-live-dot" />Recording feedback on <b>{title}</b></span>
+          <i className="jm-hdiv" />
+          <Tip label="Stop and drop" keys="esc" delay={700}><button className="jm-rib" aria-label="Stop and drop" onClick={() => onClose(CLICK)}><XIcon size={13} /></button></Tip>
+        </div>
+      ) : (
+        <div className="top">
+          <JamStateIcon state="review" />
+          <span className="jm-fold">Reviewing <b>{title}</b>{sub ? <> · {sub}</> : null}</span>
+          {onCapture && <Tip label="Capture feedback" keys="S" delay={700}><button className="jm-fbtn" data-jam-head-act="capture" disabled={pending} onClick={() => onCapture(CLICK)}><i className="jm-rv-rec" />Capture feedback</button></Tip>}
+          <Tip label="Back to review" keys="F" delay={700}><button className="jm-fbtn" data-jam-head-act="back" onClick={() => onBack(CLICK)}>Back to review</button></Tip>
+          <i className="jm-hdiv" />
+          <Tip label="Close the review"><button className="jm-rib" aria-label="Close the review" onClick={() => onClose(CLICK)}><XIcon size={13} /></button></Tip>
         </div>
       )}
     </div>

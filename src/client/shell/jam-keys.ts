@@ -30,7 +30,8 @@
  * that answers a boolean ends on the answer (`endOnOk`).
  */
 import { discardRefused, useJamCapture, setOwnedKeys } from './jam-capture.ts'
-import { changedShots, useJamQueue, type JamCard } from './jam-queue.ts'
+import { useJamQueue, type JamCard } from './jam-queue.ts'
+import { nextInRound, pagesOf, roundFrames } from './review-sequence.ts'
 import { DONE_CLOSE, DONE_GROUP, doneFold, endOnOk, jamSurface, useJamUi } from './jam-state.ts'
 import { pressJ, startSession, wrapWrite } from './jam-session.tsx'
 import { clearMoreDraft } from './jam-panel.tsx'
@@ -385,14 +386,6 @@ export function reveal(c: JamCard, alive?: Alive) {
   if (keys.length) void import('./canvas/ctl.ts').then(({ canvasCtl }) => requestAnimationFrame(() => requestAnimationFrame(() => { if (!alive || alive()) canvasCtl.fitNodes(keys) })))
 }
 
-/** The next capture to review after `from` (or the oldest), walking the lane left to right. */
-function nextReview(from?: string, step = 1) {
-  const list = toReview()
-  if (!list.length) return null
-  const i = from ? list.findIndex((c) => c.id === from) : -1
-  return list[i < 0 ? 0 : Math.min(list.length - 1, Math.max(0, i + step))] ?? null
-}
-
 const act = (c: JamCard | undefined, action: Parameters<ReturnType<typeof useJamQueue.getState>['act']>[1], body?: string) =>
   c ? useJamQueue.getState().act(c, action, body) : Promise.resolve(false)
 
@@ -411,54 +404,183 @@ function reviewNow(): { card: string; batch: string; rev: number } | undefined {
 }
 
 // ---- spec 41: the review's moves, shared by the card (jam-panel.tsx) and focus review (jam-focus.tsx) -------------
-// P0 bodies run today's paths; package B gives them spec 41's behaviour (decisions wait for success, the round).
 
-/** Decide a review - Approve all changes (`good`) or Keep for later (`later`) - then open the next one. The one path for
- *  clicks and keys, on the card and in focus review. True when the decision went through. */
-export async function decideAndNext(card: string, verdict: 'good' | 'later', from: CmdOpts): Promise<boolean> {
-  const ui = useJamUi.getState()
-  const c = cardById(card)
-  const h = cmd(verdict === 'good' ? 'jam-good' : 'jam-later', from)
-  const n = nextReview(card)
-  const ok = await endOnOk(h, act(c, verdict))
-  if (ok && useJamUi.getState().panel?.id === card) {
-    if (n && n.id !== card) { ui.open({ kind: 'review', id: n.id }); reveal(n) } else ui.close()
-  }
-  return ok
+/** A decision the round records (Give feedback records itself once its capture records). */
+export type Decision = 'good' | 'later' | 'more'
+const DECIDE_CMD = { good: 'jam-good', later: 'jam-later', more: 'jam-more-send' } as const
+
+/** `list` with `c` in its lane place: a card that just left review still marks where "next" starts. */
+const withCard = (list: JamCard[], c: JamCard): JamCard[] => (list.some((x) => x.id === c.id) ? list : [...list, c].sort((a, b) => a.made - b.made))
+
+/** The review `step` away from `from` in the round (spec 41 section 3): undecided ones only, in lane order; null at the end. */
+export function walkReview(from: string | null, step: 1 | -1): JamCard | null {
+  const list = toReview()
+  const c = cardById(from)
+  return nextInRound(c ? withCard(list, c) : list, useJamUi.getState().round, from, step)
 }
 
-/** Give feedback on a run (spec 41 section 5): a capture linked to the run - a session starts first when none runs.
- *  True once a capture records. */
+/** After a decision, a fold or a step: the keys stay in the panel (spec 41: "focus stays in the panel") - on the same
+ *  verdict's button of the review now open, else the panel itself. Focus review keeps its own (package C). */
+function keepFocusIn(verdict?: string) {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (useJamUi.getState().focus) return
+    const el = (verdict && document.querySelector<HTMLElement>(`[data-jam-verdicts] [data-verdict="${verdict}"]:not(:disabled)`))
+      || document.querySelector<HTMLElement>('[data-jam-review]')
+    el?.focus({ preventScroll: true })
+  }))
+}
+
+/**
+ * Decide a review - Approve all changes (`good`), Keep for later (`later`) or a Quick fix (`more`, its words and frames
+ * in `more`) - then open the next one. The ONE path for clicks and keys, on the card and in focus review (spec 41,
+ * "Decisions wait for success"): one at a time (`deciding`; another press is a no-op); it awaits the server - refused, the
+ * review stays, nothing is recorded, the queue reloads and a toast says so; taken, the round records it and the next
+ * undecided review opens, only if that review is still the one on screen. After the last, the panel closes (in focus
+ * review that leaves focus open with no panel: All reviewed). True when the decision went through.
+ */
+export async function decideAndNext(card: string, verdict: Decision, from: CmdOpts, more?: { text: string; frames?: string[] }): Promise<boolean> {
+  const busy = !!useJamUi.getState().deciding
+  // a Quick fix's Send is disabled while busy: no command of its own to no-op
+  if (busy && verdict === 'more') return false
+  const h = cmd(DECIDE_CMD[verdict], from)
+  if (busy) { h.noop('busy'); return false }
+  const c = cardById(card)
+  if (!c || c.state !== 'review') { h.fail('refused'); return false }
+  const batch = c.batch ?? ''
+  useJamUi.getState().setDeciding(card)
+  try {
+    const q = useJamQueue.getState()
+    const ok = await endOnOk(h, q.act(c, verdict, more?.text, more?.frames?.length ? { frames: more.frames } : undefined))
+    if (!ok) {
+      useStore.getState().toast(verdict === 'more' ? 'your quick fix was not sent - try again' : 'that did not go through - look again')
+      void useJamQueue.getState().load()
+      return false
+    }
+    if (verdict === 'more') clearMoreDraft(card)
+    const ui = useJamUi.getState()
+    const round = { items: [...(ui.round?.items ?? []).filter((i) => !(i.card === card && i.batch === batch)), { card, batch, verdict }] }
+    ui.setRound(round)
+    // moved meanwhile (another review, the panel closed): nothing moves
+    if (ui.panel?.kind !== 'review' || ui.panel.id !== card) return true
+    const n = nextInRound(withCard(toReview(), c), round, card, 1)
+    if (n) { ui.open({ kind: 'review', id: n.id }); reveal(n); ui.follow(); keepFocusIn(verdict === 'more' ? 'quick' : verdict) }
+    else ui.close()
+    return true
+  } finally { useJamUi.getState().setDeciding(null) }
+}
+
+/** The canvas fits the whole round's frames (the run's frames and its changed shots', those still on the canvas), after
+ *  two frames for the layout, with nothing selected - or `select` alone selected. Play is left first. */
+async function fitRound(c: JamCard, select?: string | null): Promise<void> {
+  if (c.board !== useStore.getState().board && !(await toBoard(c.board))) return
+  await leavePlay(always)
+  const frames = roundFrames(c)
+  const nodes = useStore.getState().nodes
+  const keys = nodes.filter((n) => frames.includes(n.frame)).map((n) => n.key)
+  const sel = select ? nodes.find((n) => n.frame === select)?.key : undefined
+  const { canvasCtl } = await import('./canvas/ctl.ts')
+  await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
+  if (sel) useStore.getState().select(sel); else useStore.getState().selectMany([])
+  if (keys.length) canvasCtl.fitNodes(keys)
+}
+
+/** The review folded to its head (spec 41 section 5): from the card or focus review, remembered for Back to review. */
+function foldToHead(c: JamCard) {
+  const ui = useJamUi.getState()
+  const from = ui.focus ? 'focus' as const : 'card' as const
+  if (ui.panel?.kind !== 'review' || ui.panel.id !== c.id) ui.open({ kind: 'review', id: c.id })
+  useJamUi.setState({ focus: false, menu: false, pop: false, moreOpen: false, fold: 'head', foldFrom: from })
+}
+
+/** Give feedback in flight: a second call is a no-op until it settles (spec 41 section 5, step 2). */
+let feedbackBusy = false
+/** The capture recording now is feedback on `card`. */
+export const feedbackRecording = (card: string): boolean => {
+  const cap = useJamCapture.getState()
+  return !!cap.current && cap.caps[cap.current]?.reviewing?.card === card
+}
+
+/**
+ * Give feedback on a run (spec 41 section 5), in five steps that fail cleanly: (1) the link `{ card, batch, rev }` is
+ * snapshotted from `card` before anything moves - none (a session record, no batch): nothing happens; (2) a second call
+ * while one is in flight is a no-op; (3) the review folds to its head and the canvas fits the round; (4) no session: one
+ * starts with this link for its first capture; a session: a capture starts with it; (5) the head reads "Recording
+ * feedback on …" only once the capture exists (it reads `feedbackRecording`). Refused - a capture recording, the session
+ * ending, the canvas stopped - the folded head stays as it was, with the refusal's toast. True once the capture records.
+ */
 export async function giveFeedback(card: string, from: CmdOpts): Promise<boolean> {
   const h = cmd('jam-give-feedback', from)
+  if (feedbackBusy) { h.noop('busy'); return false }
   const c = cardById(card)
   const link = c?.kind === 'capture' && c.batch ? { card: c.id, batch: c.batch, rev: c.rev } : undefined
-  if (!link) { h.fail('refused'); return false }
-  if (!useJamQueue.getState().session) return endOnOk(h, startSession({ reviewing: link }))
-  useJamCapture.getState().start(link)
-  endOnRecording(h)
-  return !!useJamCapture.getState().current
+  if (!c || !link) { h.fail('refused'); return false }
+  feedbackBusy = true
+  useJamUi.setState({ feedback: card })
+  try {
+    foldToHead(c)
+    await fitRound(c)
+    const cap = useJamCapture.getState()
+    if (cap.current) { useStore.getState().toast('a capture is recording - press E to end it first'); h.fail('refused'); return false }
+    if (!useJamQueue.getState().session) await startSession({ reviewing: link })
+    else useJamCapture.getState().start(link)
+    if (!feedbackRecording(card)) { h.fail('refused'); return false }
+    const ui = useJamUi.getState()
+    ui.setRound({ items: [...(ui.round?.items ?? []).filter((i) => !(i.card === card && i.batch === link.batch)), { card, batch: link.batch, verdict: 'feedback' }] })
+    endAfterFrames(h)
+    return true
+  } finally { feedbackBusy = false; useJamUi.setState({ feedback: null }) }
 }
 
-/** View on canvas (V in focus review): focus review closes and the canvas shows the run's frames, `frame` selected. */
+/** View on canvas (V in focus review): focus review closes, the review folds to its head, and the canvas fits the whole
+ *  round with `frame` selected (a frame no longer on the canvas is skipped). */
 export function viewOnCanvas(card: string, frame: string | null, from: CmdOpts): void {
   const h = cmd('jam-view', from)
   const c = cardById(card)
   if (!c) { h.fail('refused'); return }
-  // P0: the run's frames fitted; package B fits the round and selects `frame`
-  void frame
-  sync(h, () => { useJamUi.getState().setFocus(false); reveal(c) })
+  foldToHead(c)
+  void fitRound(c, frame).then(() => endAfterFrames(h), () => h.fail('refused'))
 }
 
-/** Back to review from the folded head: the card or focus review, as it was left. */
+/** Back to review from the folded head: the card or focus review, as it was left, on the same page. */
 export function foldBack(from: CmdOpts): void {
   const ui = useJamUi.getState()
   sync(cmd('jam-unfold', from), () => { if (ui.foldFrom === 'focus') ui.setFocus(true); ui.setFold(null) })
+  if (ui.foldFrom !== 'focus') keepFocusIn()
+}
+
+/** The folded head's ×: while its feedback records, the capture drops and the head stays; else the review closes. */
+export function closeHead(card: string, from: CmdOpts): void {
+  if (feedbackRecording(card)) {
+    sync(cmd('jam-drop', from), () => useJamCapture.getState().drop())
+    const ui = useJamUi.getState()
+    if (ui.round) ui.setRound({ items: ui.round.items.filter((i) => !(i.card === card && i.verdict === 'feedback')) })
+    return
+  }
+  sync(cmd('jam-close', from), () => useJamUi.getState().close())
+}
+
+/** Open thread from the review's ⋯: the review folds to its head and the run's thread opens on the canvas. */
+export function threadFromReview(card: string, from: CmdOpts): void {
+  const h = cmd('jam-thread', from)
+  const c = cardById(card)
+  if (!c?.thread) { h.fail('refused'); return }
+  foldToHead(c)
+  void endOnOk(h, openThread(c))
 }
 
 /** Focus review opened from the card (F, expand, ⋯ Focus review) - on the same page. */
 export function openFocus(from: CmdOpts): void {
   sync(cmd('jam-focus', from), () => useJamUi.getState().setFocus(true))
+}
+
+/** Step to the previous or next review of the round (the head's ‹ ›, ←): true when one opened. */
+export function stepReview(step: 1 | -1, h: CmdHandle): boolean {
+  const ui = useJamUi.getState()
+  const n = walkReview(ui.panel?.kind === 'review' ? ui.panel.id : null, step)
+  if (!n) { h.noop('end'); return false }
+  sync(h, () => { ui.open({ kind: 'review', id: n.id }); reveal(n) })
+  keepFocusIn()
+  return true
 }
 
 /** A review page (page 0 the answer, then a page per changed frame): at the ends nothing moves. */
@@ -478,6 +600,9 @@ export function reviewMenu(on: boolean, from: CmdOpts): void {
 export function pickForFix(from: CmdOpts): CmdHandle {
   return cmd('jam-pick', from)
 }
+
+/** The pages of the review open now: page 0 when 2 or more frames changed, then a page per changed frame. */
+const pagesNow = (c: JamCard | undefined) => (c ? pagesOf(c).length : 0)
 
 /** Esc while a laser (pointer or inspect) is on turns it off, and that is all it does: the shell's `escape`. */
 const laserOff = (o: CmdOpts): boolean => {
@@ -528,11 +653,6 @@ const rows = (): Row[] => {
   const cap = useJamCapture.getState()
   const ui = useJamUi.getState()
   const panelCard = cardById(ui.panel?.id)
-  /** A frame tab, as far as there are tabs (⌥← ⌥→): at the ends nothing moves. */
-  const tabTo = (h: CmdHandle, i: number) => {
-    const to = Math.min(Math.max(1, changedShots(panelCard?.shots).length) - 1, Math.max(0, i))
-    if (to === ui.tab) h.noop('end'); else sync(h, () => ui.setTab(to))
-  }
   return [
     // focus review (spec 41): its own row, first - the review row below is off while it is open
     focusRow(ui),
@@ -588,31 +708,36 @@ const rows = (): Row[] => {
         Escape: (o) => { if (laserOff(o)) return; sync(cmd('jam-drop', o), () => cap.drop()) },
       },
     },
-    { // a review open
-      on: () => ui.panel?.kind === 'review' && !!panelCard && !ui.focus,
+    { // a review open - the card (focus review has its own row, first; the folded head the next one)
+      on: () => ui.panel?.kind === 'review' && !!panelCard && !ui.focus && !ui.fold,
       keys: {
         Enter: (o) => {
-          const h = cmd('jam-good', o)
-          if (ui.moreOpen) { h.noop('more-open'); return }
-          void endOnOk(h, act(panelCard, 'good'))
-          const n = nextReview(panelCard!.id)
-          if (n && n.id !== panelCard!.id) { ui.open({ kind: 'review', id: n.id }); reveal(n) } else ui.close()
+          if (ui.moreOpen) { cmd('jam-good', o).noop('more-open'); return }
+          void decideAndNext(panelCard!.id, 'good', o)
         },
-        'Shift+Enter': (o) => sync(cmd('jam-more', o), () => ui.setMoreOpen(true)),
-        ArrowRight: (o) => { void endOnOk(cmd('jam-later', o), act(panelCard, 'later')); const n = nextReview(panelCard!.id); if (n) { ui.open({ kind: 'review', id: n.id }); reveal(n); ui.follow() } },
-        ArrowLeft: (o) => {
-          const h = cmd('jam-back', o)
-          const n = nextReview(panelCard!.id, -1)
-          if (!n) { h.noop('end'); return }
-          sync(h, () => { ui.open({ kind: 'review', id: n.id }); reveal(n) })
-        },
+        'Shift+Enter': (o) => { const h = cmd('jam-more', o); if (ui.deciding) { h.noop('busy'); return } sync(h, () => ui.setMoreOpen(true)) },
+        ArrowRight: (o) => void decideAndNext(panelCard!.id, 'later', o),
+        ArrowLeft: (o) => { stepReview(-1, cmd('jam-back', o)) },
         b: (o) => sync(cmd('jam-before-after', o), () => ui.flip()),
-        'Alt+ArrowLeft': (o) => tabTo(cmd('jam-frame-tab', o), ui.tab - 1),
-        'Alt+ArrowRight': (o) => tabTo(cmd('jam-frame-tab', o), ui.tab + 1),
-        Escape: (o) => {   // Esc leaves the composer: its words go
-          if (ui.moreOpen) { cmd('jam-field-discard', { ...o, arg: 'more' }); clearMoreDraft(panelCard!.id); ui.setMoreOpen(false) }
-          else { cmd('jam-close', o); ui.close() }
+        'Alt+ArrowLeft': (o) => toPage(ui.page - 1, pagesNow(panelCard), o),
+        'Alt+ArrowRight': (o) => toPage(ui.page + 1, pagesNow(panelCard), o),
+        f: (o) => openFocus(o),
+        // Give feedback: a capture's run only - a session record is improved through its own Quick fix
+        ...(panelCard?.kind === 'capture' ? { s: (o: CmdOpts) => void giveFeedback(panelCard!.id, o) } : {}),
+        Escape: (o) => {
+          // the menu or the name popover first; then the composer - closed, its draft kept (spec 41); then the card
+          if (ui.menu) { sync(cmd('jam-menu', o), () => ui.setMenu(false)); return }
+          if (ui.pop) { sync(cmd('jam-frames', o), () => ui.setPop(false)); return }
+          if (ui.moreOpen) { sync(cmd('jam-field-discard', { ...o, arg: 'more' }), () => ui.setMoreOpen(false)); return }
+          cmd('jam-close', o); ui.close()
         },
+      },
+    },
+    { // the review folded to its head (spec 41 section 5): S records feedback on the run, F goes back to the review
+      on: () => ui.panel?.kind === 'review' && !!panelCard && ui.fold === 'head' && !ui.focus,
+      keys: {
+        ...(panelCard?.kind === 'capture' ? { s: (o: CmdOpts) => void giveFeedback(panelCard!.id, o) } : {}),
+        f: (o) => foldBack(o),
       },
     },
     { // the thread panel open (a notice's thread no card can show): Esc closes it
@@ -675,7 +800,7 @@ const rows = (): Row[] => {
         },
         v: (o) => {
           const h = cmd('jam-next-review', o)
-          const n = nextReview()
+          const n = walkReview(null, 1)
           if (n) sync(h, () => { ui.open({ kind: 'review', id: n.id }); reveal(n); ui.follow() })
           else { h.noop('nothing-to-review'); useStore.getState().toast('nothing to review') }
         },
@@ -702,7 +827,8 @@ export function jamKey(k: KeyIn, from: CmdIn = 'shell'): boolean {
 export function syncOwned() {
   const owned = new Set<string>()
   for (const row of rowsNow()) if (row.on()) for (const k of Object.keys(row.keys)) owned.add(k)
-  if (spacePans()) owned.add(' ')
+  // Space: the laser's pan, or focus review's hold (spec 41 section 4 - its row takes it, from a frame too)
+  if (spacePans() || (!PUBLISHED && useJamUi.getState().focus)) owned.add(' ')
   setOwnedKeys([...owned], modeLetters())
 }
 

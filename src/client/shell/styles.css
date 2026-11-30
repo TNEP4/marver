@@ -2338,6 +2338,29 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 
 
 /* == spec 41 B: review card == */
+/* the teal dot (Give feedback, Capture feedback, the menu's Feedback capture) */
+.jm-rv-rec { width: 8px; height: 8px; border-radius: 50%; background: var(--jm-rec); flex: none; display: inline-block }
+/* round icon buttons in the card's head (⋯, ×) */
+.jm-rib { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; flex: none; border: 0; border-radius: 999px;
+  background: none; color: var(--glass-ink-2); padding: 0; cursor: pointer }
+.jm-rib.on, .jm-rib:hover { background: var(--glass-hover); color: var(--glass-ink) }
+.jm-hdiv { width: 1px; height: 14px; background: var(--glass-brd); margin: 0 4px; flex: none }
+
+/* 5 - the review folded to its head (frames 27, 28): auto width, padding 10 10 10 16 */
+.jm-focus.folded { bottom: auto !important; width: auto !important }
+.jm-panel.jm-head { width: auto; height: auto; padding: 10px 10px 10px 16px }
+.jm-panel.jm-head .top { gap: 4px; padding-right: 0 }
+.jm-fold { display: flex; align-items: center; gap: 6px; min-width: 0; margin-left: 6px; font: 500 12.5px -apple-system, system-ui, sans-serif;
+  color: var(--glass-ink-3); white-space: nowrap }
+.jm-fold b { font-weight: 600; color: var(--glass-ink); overflow: hidden; text-overflow: ellipsis; max-width: 260px }
+.jm-fold.live { gap: 8px; margin-left: 0; padding-left: 2px; color: var(--jm-rec-strong) }
+.jm-fold.live b { color: var(--glass-ink) }
+.jm-fbtn { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px 0 11px; border: 0; border-radius: 999px;
+  background: var(--glass-hover); font: 600 12px -apple-system, system-ui, sans-serif; color: var(--glass-ink); white-space: nowrap;
+  margin-left: 6px; cursor: pointer; flex: none }
+.jm-fbtn + .jm-fbtn, .sh-tipwrap + .jm-fbtn { margin-left: 4px }
+.jm-fbtn:disabled { opacity: .45; cursor: default }
+.jm-head .jm-hdiv { margin-left: 6px }
 
 
 /* == spec 41 C: focus review == */

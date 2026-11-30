@@ -8,7 +8,7 @@ import { Lane, type LaneBetween, type LaneRecording, type LaneTile } from './jam
 import { Caption, FocusPanel, NotesCard, ReadBack, ReviewDetail, VoiceAsk } from './jam-panel.tsx'
 import type { TimelineLine } from './jam-lines.ts'
 import type { JamCard } from './jam-queue.ts'
-import { cmd, type CmdHandle } from './commands.ts'
+import { cmd, type CmdHandle, type CmdOpts } from './commands.ts'
 import { useJamCapture } from './jam-capture.ts'
 import { useJamQueue } from './jam-queue.ts'
 
@@ -82,6 +82,8 @@ export function FocusPanelView(p: {
   onEdit(text: string, h: CmdHandle): void; onConfirm(h: CmdHandle): void; onKeep(h: CmdHandle): void; onDrop(h: CmdHandle): void; onResume?: (h: CmdHandle) => void
   onGood(h: CmdHandle): void; onMore(text: string, h: CmdHandle): void; onLater(h: CmdHandle): void; onOpenThread(h: CmdHandle): void
   onPrev?: () => void; onNext?: () => void; pending?: string; onRetry?: (h: CmdHandle) => void; locked?: boolean
+  /** spec 41: a verdict, through `decideAndNext`; `busy` while one is in flight */
+  onDecide?(verdict: 'good' | 'later' | 'more', o: CmdOpts, more?: { text: string }): void; busy?: boolean
   /** a note added in the read-back (a draft) */
   onAddNote?(text: string, id: string): Promise<boolean>
   /** a card that asks, opened here (its thread cannot show on this board): its question and your answer */
@@ -112,7 +114,7 @@ export function FocusPanelView(p: {
       {p.kind === 'review' && pane === 'review' ? (
         <ReviewDetail key={c.id} title={title} head={head} of={p.of} onPrev={p.onPrev} onNext={p.onNext} frames={p.shots.map((s) => s.frame)} active={p.tab} onTab={p.onTab}
           view={p.view} onFlip={p.onFlip} onFit={setFit} reply={p.reply} shots={p.shots} agent={p.agent}
-          more={p.moreOpen} draftKey={c.id} onMore={p.onMore} onMoreOpen={p.onMoreOpen} onGood={p.onGood} onLater={p.onLater} onOpenThread={p.onOpenThread} />
+          more={p.moreOpen} draftKey={c.id} onMore={p.onMore} onMoreOpen={p.onMoreOpen} onGood={p.onGood} onLater={p.onLater} onOpenThread={p.onOpenThread} onDecide={p.onDecide} busy={p.busy} />
       ) : (
         <ReadBack key={c.id} title={title} head={head} of={p.of} onPrev={p.onPrev} onNext={p.onNext} meta={meta} lines={p.lines} pictures={p.pictures} edited={c.edited} pending={p.pending}
           added={c.added} onAddNote={c.state === 'draft' ? p.onAddNote : undefined} autoNamed={!!c.name && !c.named && title === c.name}
