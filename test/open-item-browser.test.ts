@@ -682,8 +682,11 @@ describe('nothing moves while words wait or a capture records (A4.6 r2 #1)', () 
     await p.until(`!!document.querySelector('.cm-draft textarea')`)
     expect(await p.open(askItem('other', a))).toBe('handled')
     expect([await p.board(), await p.ev(`__mvComments.getState().draft`)]).toEqual(['other', null])
-    // the More work words are still the panel's when it opens again
+    // the Quick fix words are still the card's when Quick fix opens again on it (spec 41: the panel opens on its verdicts,
+    // the draft comes back with the composer)
     await p.ev(`__mvJamUi.getState().open({ kind: 'review', id: 'rv-m' }), 1`)
+    await p.until(`!!document.querySelector('[data-jam-focus] [data-jam-verdicts]')`)
+    await p.ev(`__mvJamUi.getState().setMoreOpen(true), 1`)
     await p.until(`document.querySelector('[data-jam-focus] textarea')?.value === 'tighter spacing'`)
   })
 
