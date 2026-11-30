@@ -361,8 +361,9 @@ export function WrapSheet({ style }: { style?: CSSProperties }) {
 /** A session record (a wrap-up card): the page the agent wrote, its reply, and the review's moves. */
 export function RecordDetail({ card, agent, more, onMore, onMoreOpen, onGood, onLater, onRetry, onDrop, of, onPrev, onNext }: {
   card: JamCard; agent: string; more: boolean; of?: [number, number]
-  /** each ends the command its button started (spec 30), from the handle it is handed */
-  onMore(text: string, h: CmdHandle): void; onMoreOpen(on: boolean): void; onGood(h: CmdHandle): void; onLater(h: CmdHandle): void
+  /** the review's decisions (spec 41: `decideAndNext`, the one path for clicks and keys - it starts their command from
+   *  how they came, waits for the server, then opens the next review) */
+  onMore(text: string, o: CmdOpts): void; onMoreOpen(on: boolean): void; onGood(o: CmdOpts): void; onLater(o: CmdOpts): void
   /** a record job that failed: try it again, or let it go */
   onRetry(h: CmdHandle): void; onDrop(h: CmdHandle): void
   onPrev?: () => void; onNext?: () => void
@@ -415,16 +416,17 @@ export function RecordDetail({ card, agent, more, onMore, onMoreOpen, onGood, on
             onKeyDown={(e) => {
               e.stopPropagation()
               if ((e.nativeEvent as unknown as { isComposing?: boolean }).isComposing) return
-              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (note.trim()) onMore(note.trim(), cmd('jam-more-send', { via: 'key', in: 'shell', keys: keysOf(e) })) }
-              if (e.key === 'Escape') { e.preventDefault(); cmd('jam-field-discard', { via: 'key', in: 'shell', keys: keysOf(e), arg: 'more' }); setNote(''); onMoreOpen(false) }
+              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (note.trim()) onMore(note.trim(), { via: 'key', in: 'shell', keys: keysOf(e) }) }
+              // Esc closes the composer and keeps its words (spec 41, as the capture review's Quick fix)
+              if (e.key === 'Escape') { e.preventDefault(); cmd('jam-field-discard', { via: 'key', in: 'shell', keys: keysOf(e), arg: 'more' }); onMoreOpen(false) }
             }} />
-          <button className="jm-send" disabled={!note.trim()} onClick={() => onMore(note.trim(), cmd('jam-more-send', CLICK))}>Send <kbd>⏎</kbd></button>
+          <button className="jm-send" disabled={!note.trim()} onClick={() => onMore(note.trim(), CLICK)}>Send <kbd>⏎</kbd></button>
         </div>
       ) : (
         <div className="actions">
-          <button className="jm-btn primary" onClick={() => onGood(cmd('jam-good', CLICK))}>Looks good <kbd>⏎</kbd></button>
+          <button className="jm-btn primary" onClick={() => onGood(CLICK)}>Looks good <kbd>⏎</kbd></button>
           <button className="jm-btn" onClick={() => { const h = cmd('jam-more', CLICK); onMoreOpen(true); endAfterFrames(h) }}>More work <kbd>⇧⏎</kbd></button>
-          <button className="jm-btn ghost" onClick={() => onLater(cmd('jam-later', CLICK))}>Later <kbd>→</kbd></button>
+          <button className="jm-btn ghost" onClick={() => onLater(CLICK)}>Later <kbd>→</kbd></button>
         </div>
       ))}
     </div>

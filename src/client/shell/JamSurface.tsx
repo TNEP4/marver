@@ -62,17 +62,18 @@ function panelMoves(c: JamCard) {
   }
 }
 
-/** The same for a session record's panel. */
+/** The same for a session record's panel: its decisions go the review's one way (spec 41, `decideAndNext`: they wait for
+ *  the server, a refusal keeps the review, and the round records them and moves on) - Retry and Drop of a failed record
+ *  job close it, as before. */
 function recordMoves(c: JamCard) {
   const ui = useJamUi.getState()
   const act = (action: JamAction, body?: string) => useJamQueue.getState().act(c, action, body)
   const andClose = (action: JamAction) => (h: CmdHandle) => { void endOnOk(h, act(action)); ui.close() }
   return {
-    onGood: andClose('good'), onLater: andClose('later'), onRetry: andClose('retry'), onDrop: andClose('drop'),
-    onMore: (text: string, h: CmdHandle) => void (async () => {
-      if (await endOnOk(h, act('more', text))) { clearMoreDraft(c.id); ui.setMoreOpen(false); ui.close() }
-      else useStore.getState().toast('your note was not sent - try again')
-    })(),
+    onGood: (o: CmdOpts) => void decideAndNext(c.id, 'good', o),
+    onLater: (o: CmdOpts) => void decideAndNext(c.id, 'later', o),
+    onMore: (text: string, o: CmdOpts) => void decideAndNext(c.id, 'more', o, { text }),
+    onRetry: andClose('retry'), onDrop: andClose('drop'),
   }
 }
 
