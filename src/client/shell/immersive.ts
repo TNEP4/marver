@@ -4,8 +4,9 @@
  *
  * The rule is derived, never latched. The wish:
  *
- *   wants = TOP === 44 && typeof APP?.immersive === 'function' && isHideUI() && !!play && !useLink.shown
+ *   wants = TOP === 44 && typeof APP?.immersive === 'function' && !useLink.shown && ((isHideUI() && !!play) || focus)
  *
+ * (`focus`: spec 41's focus review open - the strip folds to its band under it, as for play with Hide UI.)
  * read from its three sources - `onHideUI`, the store's `play`, and `useLink`'s `shown` (the stopped state, which changes
  * on its own while the connection is probed) - and sent as `APP.immersive({ on })` on every change of it. Main is the
  * authority (app/src/main/immersive-gate.ts): what the shell shows follows main's answer, never the wish. `granted` is
@@ -26,6 +27,7 @@ import { TOP, setImmersiveTop } from './inset.ts'
 import { isHideUI, onHideUI, toggleHideUI } from './Toolbar.tsx'
 import { useStore } from './store.ts'
 import { useLink } from './api.ts'
+import { useJamUi } from './jam-state.ts'
 
 /** How long a wish `off` waits for main's answer before it is taken as answered `{on: false}` (C1). */
 export const OFF_WAIT_MS = 1000
@@ -41,21 +43,28 @@ let started = false
 let shown = { granted: false, tight: false }
 const listeners = new Set<() => void>()
 
-/** The wish now, from its three sources (C1). */
+/** Play with Hide UI wishes immersive (C1). */
+const playWants = (): boolean => isHideUI() && !!useStore.getState().play
+/** Focus review is open (spec 41 section 4): it wishes immersive too, so the strip folds to its band. */
+const focusOpen = (): boolean => useJamUi.getState().focus
+
+/** The wish now, from its sources (C1; spec 41: or focus review is open). */
 export function wants(): boolean {
-  return speaks() && isHideUI() && !!useStore.getState().play && !useLink.getState().shown
+  return speaks() && !useLink.getState().shown && (playWants() || focusOpen())
 }
-/** Main granted immersive play for this document: the strip is hidden, the play inset is 0 (C3). */
-export const isGranted = (): boolean => granted
-/** Play's 24 px margins (C4): where the app speaks immersive, at main's answer; elsewhere, Hide UI alone. */
+/** Main granted immersive play for this document: the strip is hidden, the play inset is 0 (C3). Play's grant only:
+ *  a grant that only focus review wished for is not play's (the recorder's immersive mode never marks it - spec 41). */
+export const isGranted = (): boolean => granted && playWants()
+/** Play's 24 px margins (C4): where the app speaks immersive, at main's answer; elsewhere, Hide UI alone. Focus review's
+ *  own grant never tightens play under it. */
 export function tight(): boolean {
-  return speaks() ? granted || (isHideUI() && refused) : isHideUI()
+  return speaks() ? isGranted() || (isHideUI() && refused) : isHideUI()
 }
 
 /** The inset follows `granted`, then whoever listens is told once - one refit for one answer. */
 function emit(): void {
   setImmersiveTop(granted)
-  const now = { granted, tight: tight() }
+  const now = { granted: isGranted(), tight: tight() }
   if (now.granted === shown.granted && now.tight === shown.tight) return
   shown = now
   for (const f of [...listeners]) { try { f() } catch (err) { console.error(err) } }
@@ -86,13 +95,16 @@ function answered(s: { on: boolean; end?: boolean }): void {
     refused = !s.end && wish
   }
   emit()
-  // C6.6: main took it away while the wish stood - and play is still on: Hide UI goes, so the chrome comes back
-  if (s.on === false && s.end === true && useStore.getState().play && isHideUI()) toggleHideUI()
+  // C6.6: main took it away while the wish stood - and play is still on: Hide UI goes, so the chrome comes back. Not
+  // while focus review is open (spec 41): the strip and the inset come back, Hide UI stays, and focus does not ask again
+  // (its wish stands until it closes)
+  if (s.on === false && s.end === true && useStore.getState().play && isHideUI() && !focusOpen()) toggleHideUI()
 }
 
 /** C6.4, C6.5: the tab was hidden or lost its trust - immersive play ends with Hide UI off, so coming back shows the chrome. */
 export function appStateEnds(): void {
-  if (granted && isHideUI()) toggleHideUI()
+  // not while focus review is open (spec 41): Hide UI is play's, and focus never changes it
+  if (granted && isHideUI() && !focusOpen()) toggleHideUI()
 }
 
 /** Subscribes to the three sources and to main's answers; idempotent. app-bridge.ts starts it in the app; the first
@@ -103,10 +115,11 @@ export function startImmersive(): void {
   onHideUI(sync)
   useStore.subscribe((s, p) => { if (!!s.play !== !!p.play) sync() })
   useLink.subscribe((s, p) => { if (s.shown !== p.shown) sync() })
+  useJamUi.subscribe((s, p) => { if (s.focus !== p.focus) sync() })
   if (speaks() && typeof APP?.onImmersive === 'function') {
     try { APP.onImmersive((s) => answered(s)) } catch { /* no answers: nothing is ever granted */ }
   }
-  shown = { granted, tight: tight() }
+  shown = { granted: isGranted(), tight: tight() }
   sync()
 }
 
