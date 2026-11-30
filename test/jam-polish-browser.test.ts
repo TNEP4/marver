@@ -268,10 +268,13 @@ describe('the lane is readable over whatever is under it (0.26.1)', () => {
     await until(`document.querySelector('.jm-lane-in').scrollWidth > document.querySelector('.jm-lane-in').clientWidth + 10`, 10_000)
     // the last ⇧E's read-back closed - once it has opened (it can open after the capture leaves caps): its full-height
     // panel would cover the open stripes measured below
+    // each ⇧E's read-back opens as its card arrives, so close until none comes back
     await until(`!!document.querySelector('.jm-readback')`, 10_000)
-    await ev(`(window.__mvJamUi.getState().close(), 1)`)
-    await until(`!document.querySelector('.jm-focus')`, 3000)
-    await sleep(300)
+    for (let i = 0; i < 10; i++) {
+      await ev(`(window.__mvJamUi.getState().close(), 1)`)
+      await sleep(600)
+      if (!(await ev(`!!document.querySelector('.jm-focus')`))) break
+    }
     expect(await ev(`!!document.querySelector('.jm-focus')`)).toBe(false)
     // nothing above a tile carries a mask (a mask would make it the tiles' backdrop root: no blur)
     const masked = await ev(`(() => { let el = document.querySelector('.jm-lane .jm-card'); const out = []; while (el) { const c = getComputedStyle(el); if ((c.maskImage && c.maskImage !== 'none') || (c.webkitMaskImage && c.webkitMaskImage !== 'none')) out.push(el.className); el = el.parentElement } return out })()`)
