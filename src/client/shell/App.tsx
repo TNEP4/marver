@@ -1,6 +1,6 @@
 import { frameReady, onFrameMessage, recordCopy } from './jam-capture.ts'
 import { jamKey, jamRepeat } from './jam-keys.ts'
-import { letGoOfTile } from './jam-state.ts'
+import { letGoOfTile, useJamUi } from './jam-state.ts'
 import { JamSurface, useLaneLift } from './JamSurface.tsx'
 import { JamButton } from './jam-session.tsx'
 import { useJamCapture } from './jam-capture.ts'
@@ -875,7 +875,8 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // ⌘K (spec 35): search, from anywhere but play - also from a text field (as in every app); not mid-composition
-      if (SEARCH_ON && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k' && !e.isComposing && !useStore.getState().play) {
+      // (never over focus review: its overlay is the one keyboard owner, spec 41 - ⌘K waits until it closes)
+      if (SEARCH_ON && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k' && !e.isComposing && !useStore.getState().play && !useJamUi.getState().focus) {
         e.preventDefault(); cmd('search', { via: 'key', in: 'shell', keys: keysOf(e, 'k') }); toggleSearch(); return
       }
       // the search lens owns the keyboard while it is open (its own Escape, Tab, arrows): no canvas shortcut fires

@@ -48,9 +48,12 @@ function useInertBehind(on: boolean, root: HTMLElement | null) {
   }, [on, root])
 }
 
-/** Where the keyboard goes back to when focus review closes: the card's verdict row, or the canvas. */
+/** Where the keyboard goes back to when focus review closes: the Quick fix composer when ⇧⏎ opened it (its words typed
+ *  at once land there, the caret at their end), else the card's verdict row, or the canvas. */
 function giveFocusBack() {
   requestAnimationFrame(() => requestAnimationFrame(() => {
+    const field = useJamUi.getState().moreOpen ? document.querySelector<HTMLTextAreaElement>('[data-jam-quickfix] textarea') : null
+    if (field) { field.focus({ preventScroll: true }); field.setSelectionRange(field.value.length, field.value.length); return }
     const to = document.querySelector<HTMLElement>('[data-jam-verdicts] button:not([disabled]), [data-jam-review] .jm-verdicts button:not([disabled]), [data-jam-review] button:not([disabled])')
     ;(to ?? document.querySelector<HTMLElement>('.sh-app'))?.focus({ preventScroll: true })
   }))

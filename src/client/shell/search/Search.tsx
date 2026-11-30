@@ -25,6 +25,9 @@ export const SEARCH_ON = !PUBLISHED
 export function toggleSearch(force?: boolean): void {
   if (!SEARCH_ON) return
   const open = force ?? !useSearch.getState().open
+  // never over focus review (spec 41: its overlay owns the keyboard and makes what opens behind it inert) - from ⌘K, a
+  // frame's forwarded ⌘K or the Mac app's menu alike
+  if (open && document.documentElement.classList.contains('mv-focus-review')) return
   if (open && !useSearch.getState().open) returnFocus = document.activeElement
   useSearch.setState({ open })
   if (!open && returnFocus instanceof HTMLElement) { try { returnFocus.focus() } catch { /* gone */ } }

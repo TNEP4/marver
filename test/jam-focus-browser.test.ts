@@ -258,6 +258,28 @@ describe('focus review on a real canvas (spec 41 section 4)', () => {
     await ev(`(window.__mvJamUi.getState().close(), 1)`)
   })
 
+  skippable('⌘K opens no search over focus review; ⇧⏎ goes back to the card with its composer focused - the words typed at once land in it (Codex P2)', async () => {
+    await openReview(many)
+    await ev(`window.__mvJamUi.getState().setPage(2), 1`)
+    await press('f')
+    await until(`!!document.querySelector('[data-jam-focus-review]')`, 5000)
+    await keyEvent({ key: 'k', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: 4 })
+    await sleep(300)
+    expect(await ev(`!!document.querySelector('.sr-scrim')`)).toBe(false)
+    expect(await ui('focus')).toBe(true)
+    await keyEvent({ key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 8 })
+    await until(`!window.__mvJamUi.getState().focus && window.__mvJamUi.getState().moreOpen`, 5000)
+    await sleep(400)   // past giveFocusBack's two frames
+    expect(await ev(`!!document.activeElement?.matches('[data-jam-quickfix] textarea')`)).toBe(true)
+    await browser!.send('Input.insertText', { text: 'x' }, s)
+    expect(await ev(`document.querySelector('[data-jam-quickfix] textarea').value`)).toBe('x')
+    await keyEvent({ key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 })
+    expect(await ev(`document.querySelector('[data-jam-quickfix] textarea').value`)).toBe('')
+    await escape()
+    await until(`!window.__mvJamUi.getState().moreOpen`, 3000)
+    await ev(`(window.__mvJamUi.getState().close(), 1)`)
+  })
+
   skippable('one ⏎ decides exactly one review - from the window and from a key a frame forwards - and the next opens in focus review; after the last, All reviewed with the round\'s line; Esc lands on the canvas', async () => {
     await openReview(one)
     await press('f')
