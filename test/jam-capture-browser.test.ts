@@ -847,7 +847,7 @@ describe('captures in the browser: the first trial', () => {
     const geo = await browser!.eval(s, `(() => { const r = (el) => el.getBoundingClientRect(); const x = r(document.querySelector('.jm-focus-x')); const arrows = [...document.querySelectorAll('.jm-focus .top .jm-iconbtn')].map(r); const dim = document.querySelector('.jm-focus .actions .dim'); return { overlap: arrows.some((q) => q.right > x.left && q.left < x.right && q.bottom > x.top && q.top < x.bottom), lines: new Set([...(() => { const g = document.createRange(); g.selectNodeContents(dim); return g.getClientRects() })()].map((q) => Math.round(q.top))).size, width: r(document.querySelector('.jm-focus')).width } })()`)
     expect(geo.overlap).toBe(false)
     expect(geo.lines).toBeLessThanOrEqual(1)
-    expect(geo.width).toBeGreaterThanOrEqual(580)
+    expect(geo.width).toBe(560)   // spec 41: the read-back is the review card's 560
     // a click inside the panel keeps it; on another tile switches it; on the canvas closes it and lets go
     await click('.jm-focus .meta')
     await sleep(150)

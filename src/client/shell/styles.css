@@ -2364,7 +2364,8 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 
 /* 3 - the review card (frames 20, 20b, 21, 22, 29c, 34): 560 px, full height on every page; the words, the black well
    (flex 1), a rule, the verdict row. The head, the bar and the verdict row never shrink. */
-.jm-focus > .jm-panel.jm-rv > .top, .jm-focus > .jm-readback > .top { padding-right: 0 }
+/* × is in the row (the corner × is for the other panels): the row runs to the panel's right edge */
+.jm-focus > .jm-panel.jm-rv > .top, .jm-focus > .jm-readback > .top:has(.jm-rv-paneback) { padding-right: 0 }
 .jm-rv { position: relative; gap: 12px }
 .jm-rv > .top { gap: 4px; flex: none }
 .jm-rv > .top h3 { margin-left: 6px }
