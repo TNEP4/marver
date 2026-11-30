@@ -10,7 +10,7 @@ import { captureCounts, discardRefused, endedToReview, saveRefused, useJamCaptur
 import { useJamVoice, voiceSession, voiceSessionEnd, voiceSessionId, type Heard } from './jam-voice.ts'
 import { holdsSessionMic, PlayCounter, RecordDetail, StartSheet, WrapSheet } from './jam-session.tsx'
 import { AsksAnswer, FocusPanel, FoldedHead, Marver, VoiceAsk } from './jam-panel.tsx'
-import { addNote, closeHead, decideAndNext, decideDraft, endOnRecording, feedbackRecording, foldBack, giveFeedback, walkReview, laneCards, openThread, openTile, pendingEdit, refusedTiles, resumeDraft, reveal, saveEdit, shownLane, startCapture } from './jam-keys.ts'
+import { addNote, closeHead, decideAndNext, decideDraft, endOnRecording, feedbackRecording, foldBack, giveFeedback, openFocus, reviewMenu, threadFromReview, toPage, walkReview, laneCards, openThread, openTile, pendingEdit, refusedTiles, resumeDraft, reveal, saveEdit, shownLane, startCapture } from './jam-keys.ts'
 import { ContextMenu, useContextMenu, type MenuItem } from './ContextMenu.tsx'
 import { ArrowBendUpLeftIcon, ArrowLineUpIcon, ArrowUpIcon, CheckSquareOffsetIcon, CommentIcon, ExportIcon, EyeIcon, NotebookIcon, PencilSimpleIcon, PlayIcon, ReloadIcon, XIcon } from './icons.tsx'
 import { feedbackLinks, laneLine, laneTip, pictureCaption, timelineLines, type LaneCard } from './jam-lines.ts'
@@ -18,7 +18,7 @@ import { changedShots, useJamQueue, type JamAction, type JamCard } from './jam-q
 import { DONE_GROUP, doneFold, endOnOk, jamSurface, letGoOfTile, useJamUi } from './jam-state.ts'
 import { cmd, COMMANDS, endAfterFrames, keysOf, type CmdHandle, type CmdName, type CmdOpts } from './commands.ts'
 import { CaptureLaneRow, FocusPanelView } from './jam-surface-parts.tsx'
-import { clearMoreDraft, EdgeRing, preloadShots } from './jam-panel.tsx'
+import { clearMoreDraft, dropMoreDrafts, EdgeRing, preloadShots } from './jam-panel.tsx'
 import { useComments } from './comments-store.ts'
 import { Avatar, HARNESS } from './Comments.tsx'
 import { TagStatus } from './jam-ui.tsx'
@@ -27,7 +27,7 @@ import { api } from './api.ts'
 import type { CaptureRecord } from '../../server/jam/types.ts'
 import { csrf, picture } from './jam-pictures.ts'
 import { JamFocus } from './jam-focus.tsx'
-import { framePages } from './review-sequence.ts'
+import { framePages, pagesOf, roundFrames } from './review-sequence.ts'
 
 
 /** A lane tile clicked: its command (spec 30) ends once its surface is drawn, or could not be. */
@@ -238,10 +238,21 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
   } : undefined
 
   const panelCard = ui.panel && ui.panel.kind !== 'thread' ? cards?.find((c) => c.id === ui.panel!.id) : undefined
+  const nodes = useStore((s) => s.nodes)
+  const onCanvas = useMemo(() => new Set(nodes.map((n) => n.frame)), [nodes])
+  // a Quick fix draft goes once its card leaves review (spec 41)
+  useEffect(() => { if (cards) dropMoreDrafts((id) => cards.some((c) => c.id === id && c.state === 'review')) }, [cards])
+  // the frame pages shown, per card: the name popover's ticks (and focus review's)
+  const pageFrame = panelCard && ui.panel?.kind === 'review' ? pagesOf(panelCard)[ui.page] : undefined
+  useEffect(() => {
+    if (!panelCard || !pageFrame || pageFrame === 'answer') return
+    const was = useJamUi.getState().seen[panelCard.id] ?? []
+    if (!was.includes(pageFrame.frame)) useJamUi.getState().setSeen(panelCard.id, [...was, pageFrame.frame])
+  }, [panelCard?.id, pageFrame && pageFrame !== 'answer' ? pageFrame.frame : null])
   // a card ready to review, and the one whose review is open: its pictures load now, every frame's - its review opens
   // at their size and moves between frames without waiting (each URL once; never a card that is not in review)
   useEffect(() => {
-    for (const c of cards ?? []) if (c.state === 'review' || (ui.panel?.kind === 'review' && c.id === ui.panel.id)) preloadShots(changedShots(c.shots).flatMap((x) => [picture(x.before), picture(x.after)]))
+    for (const c of cards ?? []) if (c.state === 'review' || (ui.panel?.kind === 'review' && c.id === ui.panel.id)) preloadShots(framePages(c).flatMap((x) => [picture(x.before), picture(x.after)]))
   }, [cards, ui.panel])
   const rec = useRecord(ui.panel?.kind === 'capture' || ui.panel?.kind === 'review' ? ui.panel.id : undefined)
   const agentName = agent ? HARNESS[agent] ?? agent : 'your agent'
@@ -327,7 +338,7 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
           reviewedTitle={panelCard.reviewing ? cards?.find((c) => c.id === panelCard.reviewing!.card)?.title : undefined}
           lines={rec ? timelineLines(rec.record, panelCard.edited ?? rec.edited) : []}
           pictures={(rec?.record.pictures ?? []).map((id, i) => ({ id, url: picture(id)!, caption: pictureCaption(rec!.record, id, i + 1) }))}
-          shots={changedShots(panelCard.shots).map((x) => ({ frame: x.frame, before: picture(x.before), after: picture(x.after), ...(x.new ? { new: true } : {}) }))}
+          shots={(panelCard.shots ?? []).map((x) => ({ frame: x.frame, before: picture(x.before), after: picture(x.after), ...(x.new ? { new: true } : {}), ...(x.same ? { same: true } : {}) }))}
           reply={panelCard.reply ? replyText(panelCard) : ''}
           view={ui.view} tab={ui.tab} moreOpen={ui.moreOpen}
           onTab={ui.setTab} onFlip={ui.setView} onMoreOpen={ui.setMoreOpen}
@@ -335,6 +346,15 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
           {...panelMoves(panelCard)}
           onPrev={step(-1)} onNext={step(1)} pending={pendingEdit(panelCard.id)} locked={cap.settling === panelCard.id}
           onDecide={(v, o, more) => void decideAndNext(panelCard.id, v, o, more)} busy={ui.deciding === panelCard.id}
+          review={panel.kind === 'review' ? {
+            page: ui.page, onPage: (i, o) => toPage(i, pagesOf(panelCard).length, o), seen: ui.seen[panelCard.id] ?? [],
+            pane: ui.pane, onPane: (pane, o) => { const h = cmd('jam-pane', { ...o, arg: pane }); ui.setPane(pane); endAfterFrames(h) },
+            menu: ui.menu, onMenu: (on, o) => reviewMenu(on, o), pop: ui.pop, onPop: (on, o) => { const h = cmd('jam-frames', o); ui.setPop(on); endAfterFrames(h) },
+            ...(panelCard.kind === 'capture' ? { onFeedback: (o: CmdOpts) => void giveFeedback(panelCard.id, o) } : {}),
+            onFocus: openFocus, ...(panelCard.thread ? { onThread: (o: CmdOpts) => threadFromReview(panelCard.id, o) } : {}),
+            onClose: (o) => { cmd('jam-close', o); ui.close() },
+            by: ranLine(panelCard), runFrames: roundFrames(panelCard), onCanvas: (f) => onCanvas.has(f),
+          } : undefined}
         />
       )}
       <JamFocus />
@@ -519,6 +539,15 @@ function RenameField({ card, close }: { card: JamCard; close: () => void }) {
         }} />
     </div>
   )
+}
+
+/** Page 0's "by Claude Code · 0:47": the run's own agent and working time (card.ran, spec 41); none on an older journal. */
+function ranLine(c: JamCard): string | undefined {
+  if (!c.ran?.agent) return undefined
+  const who = HARNESS[c.ran.agent] ?? c.ran.agent
+  if (c.ran.ms === undefined || !Number.isFinite(c.ran.ms) || c.ran.ms < 0) return `by ${who}`
+  const sec = Math.round(c.ran.ms / 1000)
+  return `by ${who} · ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`
 }
 
 /** The folded head's count: "7 changed frames" - the run's changed frames (spec 41 section 5). */

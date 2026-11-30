@@ -75,48 +75,52 @@ export function CaptureLaneRow({ tiles, recording, between, selected, keyboard, 
 export function FocusPanelView(p: {
   left: number; kind: 'capture' | 'review' | 'wrapup'; card: JamCard; of: [number, number] | undefined; agent: string; reviewedTitle?: string
   lines: TimelineLine[]; pictures: { id: string; url: string; caption: string }[]
-  shots: { frame: string; before?: string; after?: string; new?: boolean }[]; reply: string
+  shots: { frame: string; before?: string; after?: string; new?: boolean; same?: boolean }[]; reply: string
   view: 'both' | 'before' | 'after'; tab: number; moreOpen: boolean
   onTab(i: number): void; onFlip(view: 'both' | 'before' | 'after'): void; onMoreOpen(on: boolean): void; onClose(): void
   /** each ends the command its button started (spec 30), from the handle it is handed */
   onEdit(text: string, h: CmdHandle): void; onConfirm(h: CmdHandle): void; onKeep(h: CmdHandle): void; onDrop(h: CmdHandle): void; onResume?: (h: CmdHandle) => void
   onGood(h: CmdHandle): void; onMore(text: string, h: CmdHandle): void; onLater(h: CmdHandle): void; onOpenThread(h: CmdHandle): void
   onPrev?: () => void; onNext?: () => void; pending?: string; onRetry?: (h: CmdHandle) => void; locked?: boolean
-  /** spec 41: a verdict, through `decideAndNext`; `busy` while one is in flight */
-  onDecide?(verdict: 'good' | 'later' | 'more', o: CmdOpts, more?: { text: string }): void; busy?: boolean
   /** a note added in the read-back (a draft) */
   onAddNote?(text: string, id: string): Promise<boolean>
   /** a card that asks, opened here (its thread cannot show on this board): its question and your answer */
   asks?: { question: string; onAnswer(text: string): Promise<boolean> }
+  /** spec 41: a verdict, through `decideAndNext`; `busy` while one is in flight */
+  onDecide?(verdict: 'good' | 'later' | 'more', o: CmdOpts, more?: { text: string; frames?: string[] }): void; busy?: boolean
+  /** spec 41: the review card's own state and moves (the shell's useJamUi and jam-keys) */
+  review?: {
+    page: number; onPage(i: number, o: CmdOpts): void; seen: string[]
+    pane: 'review' | 'capture'; onPane(pane: 'review' | 'capture', o: CmdOpts): void
+    menu: boolean; onMenu(on: boolean, o: CmdOpts): void; pop: boolean; onPop(on: boolean, o: CmdOpts): void
+    onFeedback?(o: CmdOpts): void; onFocus(o: CmdOpts): void; onThread?(o: CmdOpts): void; onClose(o: CmdOpts): void
+    by?: string; runFrames: string[]; onCanvas?(frame: string): boolean
+  }
 }) {
   const c = p.card
   const title = c.title ?? 'Capture'
-  // a capture under review: its review, or the capture itself as it was read back (its pictures, its timeline)
-  const [pane, setPane] = useState<'review' | 'capture'>('review')
-  useEffect(() => { setPane('review') }, [c.id])
-  // the review asks for the width its pictures need (both at once, as big as the panel's height allows) - each card's
-  // review (keyed by it) asks as it mounts, before it paints: a reset here after that would undo a width its preloaded
-  // pictures gave it, and the panel would open narrow, then grow
-  const [fit, setFit] = useState<number | undefined>(undefined)
-  const head = p.kind === 'review' ? (
-    <div className="jm-ftabs jm-panes" role="tablist" data-jam-panes="">
-      {(['review', 'capture'] as const).map((v) => <button key={v} role="tab" aria-selected={v === pane} className={v === pane ? 'on' : undefined} onClick={() => { cmd('jam-pane', { via: 'click', in: 'shell', arg: v }); setPane(v) }}>{v === 'review' ? 'Review' : 'Capture'}</button>)}
-    </div>
-  ) : undefined
+  const r = p.review
+  // a capture under review: its review, or the capture itself as it was read back (⋯ Show capture - spec 41: the
+  // Review | Capture switch went into the menu)
+  const pane = p.kind === 'review' ? r?.pane ?? 'review' : 'capture'
   // points are picks and clicks (a picture line carries its own number, not a point)
   const points = p.lines.filter((l) => l.point != null && (l.kind === 'pick' || l.kind === 'click')).length
   const notes = p.lines.filter((l) => l.kind === 'note').length
   const meta = [p.lines.length ? p.lines[p.lines.length - 1].t : '0:00', `${c.frames.length} frame${c.frames.length === 1 ? '' : 's'}`,
     points ? `${points} point${points === 1 ? '' : 's'}` : '', p.pictures.length ? `${p.pictures.length} picture${p.pictures.length === 1 ? '' : 's'}` : '',
     notes ? `${notes} note${notes === 1 ? '' : 's'}` : ''].filter(Boolean)
+  // the review's capture pane: ⋯ reads "Show review"
+  const back = p.kind === 'review' && r ? <PaneBack onBack={(o) => r.onPane('review', o)} onClose={r.onClose} /> : undefined
   return (
-    <FocusPanel left={p.left} onClose={p.onClose} width={p.kind === 'review' && pane === 'review' ? fit : undefined}>
+    <FocusPanel left={p.left} onClose={p.kind === 'review' ? undefined : p.onClose} fixed={560}>
       {p.kind === 'review' && pane === 'review' ? (
-        <ReviewDetail key={c.id} title={title} head={head} of={p.of} onPrev={p.onPrev} onNext={p.onNext} frames={p.shots.map((s) => s.frame)} active={p.tab} onTab={p.onTab}
-          view={p.view} onFlip={p.onFlip} onFit={setFit} reply={p.reply} shots={p.shots} agent={p.agent}
-          more={p.moreOpen} draftKey={c.id} onMore={p.onMore} onMoreOpen={p.onMoreOpen} onGood={p.onGood} onLater={p.onLater} onOpenThread={p.onOpenThread} onDecide={p.onDecide} busy={p.busy} />
+        <ReviewDetail key={c.id} title={title} of={p.of} onPrev={p.onPrev} onNext={p.onNext} reply={p.reply} shots={p.shots} by={r?.by}
+          page={r?.page ?? p.tab} onPage={r?.onPage} view={p.view} onFlip={p.onFlip} seen={r?.seen}
+          more={p.moreOpen} draftKey={c.id} onMoreOpen={p.onMoreOpen} onDecide={p.onDecide} busy={p.busy} onMore={p.onMore} onGood={p.onGood} onLater={p.onLater}
+          onFeedback={r?.onFeedback} onFocus={r?.onFocus} onThread={r?.onThread} onShowCapture={r ? (o) => r.onPane('capture', o) : undefined}
+          menu={r?.menu} onMenu={r?.onMenu} pop={r?.pop} onPop={r?.onPop} onClose={r?.onClose} onCanvas={r?.onCanvas} runFrames={r?.runFrames} agent={p.agent} />
       ) : (
-        <ReadBack key={c.id} title={title} head={head} of={p.of} onPrev={p.onPrev} onNext={p.onNext} meta={meta} lines={p.lines} pictures={p.pictures} edited={c.edited} pending={p.pending}
+        <ReadBack key={c.id} title={title} head={back} of={p.kind === 'review' ? undefined : p.of} onPrev={p.onPrev} onNext={p.onNext} meta={meta} lines={p.lines} pictures={p.pictures} edited={c.edited} pending={p.pending}
           added={c.added} onAddNote={c.state === 'draft' ? p.onAddNote : undefined} autoNamed={!!c.name && !c.named && title === c.name}
           readOnly={c.state !== 'draft'} locked={p.locked} agent={p.agent}
           follows={c.reviewing ? p.reviewedTitle ?? 'the review on screen' : undefined}
@@ -124,5 +128,20 @@ export function FocusPanelView(p: {
           onRetry={c.state === 'failed' ? p.onRetry : undefined} asks={c.state === 'asks' ? p.asks : undefined} />
       )}
     </FocusPanel>
+  )
+}
+
+/** The review's capture pane head: ⋯ with "Show review", and ×. */
+function PaneBack({ onBack, onClose }: { onBack(o: CmdOpts): void; onClose(o: CmdOpts): void }) {
+  const [open, setOpen] = useState(false)
+  const how = { via: 'click', in: 'shell' } as const
+  return (
+    <span className="jm-rv-paneback">
+      <button className="jm-rib" data-jam-menu-btn="" aria-label="More" aria-expanded={open} onClick={() => { cmd('jam-menu', how); setOpen(!open) }}>
+        <svg width={18} height={18} viewBox="0 0 256 256" fill="currentColor" aria-hidden><circle cx="60" cy="128" r="14" /><circle cx="128" cy="128" r="14" /><circle cx="196" cy="128" r="14" /></svg>
+      </button>
+      <button className="jm-rib" aria-label="Close" onClick={() => onClose(how)}><svg width={13} height={13} viewBox="0 0 256 256" fill="currentColor" aria-hidden><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z" /></svg></button>
+      {open && <span className="sh-menu jm-rv-menu" role="menu"><button role="menuitem" data-jam-show-review="" onClick={() => { setOpen(false); onBack(how) }}><span>Show review</span></button></span>}
+    </span>
   )
 }

@@ -2362,5 +2362,130 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 .jm-fbtn:disabled { opacity: .45; cursor: default }
 .jm-head .jm-hdiv { margin-left: 6px }
 
+/* 3 - the review card (frames 20, 20b, 21, 22, 29c, 34): 560 px, full height on every page; the words, the black well
+   (flex 1), a rule, the verdict row. The head, the bar and the verdict row never shrink. */
+.jm-focus > .jm-panel.jm-rv > .top, .jm-focus > .jm-readback > .top { padding-right: 0 }
+.jm-rv { position: relative; gap: 12px }
+.jm-rv > .top { gap: 4px; flex: none }
+.jm-rv > .top h3 { margin-left: 6px }
+.jm-rv:focus { outline: none }
+/* the one stepper: ‹ label › in a full pill - the head's "‹ 3 of 5 ›", a frame page's "‹ 03-votes-view New 2/7 ⌄ ›" */
+.jm-rv-step { display: inline-flex; align-items: center; height: 28px; padding: 0 2px; border-radius: 999px; flex: none; min-width: 0;
+  background: color-mix(in srgb, var(--glass-ink) 5%, transparent) }
+.jm-rv-step .ar { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 999px;
+  background: none; color: var(--glass-ink-2); padding: 0; flex: none; cursor: pointer }
+.jm-rv-step .ar:hover:not(:disabled) { background: var(--glass-hover); color: var(--glass-ink) }
+.jm-rv-step .ar.off, .jm-rv-step .ar:disabled { color: var(--glass-ink-3); opacity: .45; cursor: default }
+.jm-rv-step .lb { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px; border: 0; border-radius: 999px; background: none;
+  font: 600 12.5px -apple-system, system-ui, sans-serif; color: var(--glass-ink); white-space: nowrap; min-width: 0; cursor: pointer }
+.jm-rv-step .lb .nm { overflow: hidden; text-overflow: ellipsis; min-width: 0 }
+.jm-rv-step .lb.on, .jm-rv-step button.lb:hover { background: var(--glass-hover) }
+.jm-rv-step .lb .of { font: 500 11.5px -apple-system, system-ui, sans-serif; color: var(--glass-ink-3); font-variant-numeric: tabular-nums; margin-left: 2px }
+.jm-rv-step .lb .cr { color: var(--glass-ink-3); display: inline-flex }
+.jm-rv-step .lb .jm-newtag { margin-left: 0; flex: none }
+.jm-rv-step .lb .gone { font: 500 11.5px -apple-system, system-ui, sans-serif; color: var(--glass-ink-3); flex: none }
+.jm-rv-step.count .lb { font: 500 11.5px -apple-system, system-ui, sans-serif; color: var(--glass-ink-3); font-variant-numeric: tabular-nums; padding: 0 2px; cursor: default }
+.jm-rv-step.one { padding: 0; background: none }
+.jm-rv-step.one .lb { padding: 0; cursor: default }
+
+/* the ⋯ menu: the shell's dropdown, rounder, under ⋯ */
+.jm-rv-menu { position: absolute; top: 48px; right: 16px; z-index: 46; border-radius: 18px; padding: 5px; min-width: 196px;
+  box-shadow: var(--shadow-glass), 0 16px 40px -12px rgba(24, 24, 27, .3) }
+.jm-rv-menu button { border-radius: 999px; padding: 0 12px 0 10px; width: 100% }
+.jm-rv-menu button span { text-transform: none }
+.jm-rv-menu button svg { color: var(--glass-ink-3) }
+.jm-rv-menu .jm-rv-rec { margin: 0 3px }
+.jm-rv-menu-div { display: block; height: 1px; margin: 4px 8px; background: var(--glass-brd) }
+.jm-rv-paneback { position: relative; display: inline-flex; align-items: center; gap: 2px; margin-left: auto }
+.jm-rv-paneback .jm-rv-menu { top: 32px; right: 0 }
+
+/* the words: at most 40 % of the panel, scrolling inside past it; they give way before the well's 140 px */
+.jm-rv-words { flex: 0 1 auto; min-height: 0; max-height: 40%; overflow-y: auto; overscroll-behavior: contain }
+.jm-rv-answer { grid-template-columns: 22px 1fr; gap: 10px }
+.jm-rv-answer p { display: block; -webkit-line-clamp: unset; overflow: visible; font: 400 13.5px/1.55 -apple-system, system-ui, sans-serif; color: var(--glass-ink) }
+.jm-rv .who { color: var(--glass-ink-3); font-size: 12px; white-space: nowrap; margin-left: 4px }
+.jm-rv-short { grid-template-columns: 22px 1fr; gap: 10px }
+.jm-rv-short .txt { display: flex; align-items: flex-end; gap: 8px; min-width: 0 }
+.jm-rv-short p { font: 400 13px/1.5 -apple-system, system-ui, sans-serif; color: var(--glass-ink); -webkit-line-clamp: 2 }
+.jm-rv-short.long p { display: block; -webkit-line-clamp: unset; overflow: visible }
+.jm-rv-short .more { flex: none; padding: 0; border: 0; background: none; font: 600 13px/1.5 -apple-system, system-ui, sans-serif; color: var(--glass-accent); cursor: pointer }
+.jm-rv-fill { flex: 1 }
+
+/* the black well: radius 14, padding 10, black in both themes; it keeps 140 px */
+.jm-focus .jm-big.jm-rv-well { flex: 1 1 auto; min-height: 140px; padding: 10px; border-radius: 14px; background: #0a0a0b; align-items: center; justify-content: center; gap: 10px }
+.jm-big.jm-rv-well .jm-shot { flex: none; position: relative; display: block; height: auto }
+.jm-big.jm-rv-well .jm-shot .pic { width: 100%; height: 100%; min-height: 0; aspect-ratio: auto; border: 0; border-radius: 8px; background: var(--node-bg);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .1); display: block }
+.jm-big.jm-rv-well .jm-shot .pic img { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: contain; border-radius: 8px; box-shadow: none; display: block }
+.jm-big.jm-rv-well .jm-shot .pic.none { display: flex; align-items: center; justify-content: center; gap: 5px; background: none; border: 1px dashed rgba(255, 255, 255, .28);
+  box-shadow: none; color: rgba(255, 255, 255, .6); font: 500 11px -apple-system, system-ui, sans-serif }
+/* the label on the picture: a pill at bottom-left 6 / 6 (top-left for a phone pair) */
+.jm-big.jm-rv-well .jm-shot .cap { position: absolute; left: 6px; bottom: 6px; z-index: 1; height: auto; padding: 2px 7px; border-radius: 999px;
+  background: rgba(10, 10, 12, .66); font: 600 10px/14px -apple-system, system-ui, sans-serif; color: rgba(255, 255, 255, .9); letter-spacing: .01em; text-align: left }
+.jm-big.jm-rv-well .jm-shot.top .cap { top: 8px; left: 10px; bottom: auto }
+/* page 0: the changed frames in the well, as large as it allows */
+.jm-big.jm-rv-well.ov { align-items: safe center; justify-content: safe center; overflow-y: auto; overscroll-behavior: contain }
+.jm-rv-grid { display: grid; gap: 14px 12px; align-content: start }
+.jm-rv-thumb { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 0; border: 0; background: none; text-align: left; cursor: pointer }
+.jm-rv-thumb .pic { position: relative; display: block; width: 100%; border-radius: 8px; overflow: hidden; background: var(--node-bg); box-shadow: 0 0 0 1px rgba(255, 255, 255, .1) }
+.jm-rv-thumb .pic img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block }
+.jm-rv-thumb .pic .none { display: grid; place-items: center; width: 100%; height: 100%; color: rgba(255, 255, 255, .45) }
+.jm-rv-thumb.sm .pic { border-radius: 6px }
+.jm-rv-thumb .nm { display: flex; align-items: center; gap: 6px; min-width: 0; font: 500 12px/16px -apple-system, system-ui, sans-serif; color: rgba(245, 245, 247, .72) }
+.jm-rv-thumb .nm span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.jm-rv-thumb .jm-newtag { margin-left: 0; flex: none; background: rgba(0, 136, 255, .28); color: #7cc4ff }
+.jm-rv-thumb.sm .pic .jm-newtag { position: absolute; left: 5px; bottom: 5px; z-index: 1; font-size: 9.5px; line-height: 15px; padding: 0 6px }
+.jm-rv-thumb .tick { position: absolute; right: 5px; bottom: 5px; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; background: rgba(10, 10, 12, .66); color: #fff }
+
+/* a frame page's one 32 px bar */
+.jm-fbar.jm-rv-bar { flex: none; flex-wrap: nowrap; height: 32px; gap: 2px }
+.jm-rv-bar .jm-ftabs, .jm-rv-bar .jm-ftabs button { border-radius: 999px }
+.jm-rv-bar .jm-ftabs { margin-right: 2px; flex: none }
+.jm-rv-bar .jm-ftabs button { height: 24px; padding: 0 10px; font-size: 11.5px }
+.jm-rv-bar .jm-ftabs.off { opacity: .3; pointer-events: none }
+.jm-rv-expand { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; flex: none; border: 0; border-radius: 999px;
+  background: none; color: var(--glass-ink-2); cursor: pointer }
+.jm-rv-expand:hover { background: var(--glass-hover); color: var(--glass-ink) }
+/* the name's popover: #141418, as wide as the bar, 6 px under it */
+.jm-rv-pop { position: absolute; z-index: 45; padding: 20px; border-radius: 18px; background: #141418; box-sizing: border-box; max-height: 60%; overflow-y: auto;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .08), 0 20px 50px -16px rgba(0, 0, 0, .6) }
+.jm-rv-pop .jm-rv-grid { gap: 18px 12px; justify-content: space-between }
+.jm-rv-pop .jm-rv-thumb .nm { font-size: 11px; line-height: 14px; color: rgba(245, 245, 247, .66) }
+.jm-rv-pop .jm-rv-thumb.on .pic { box-shadow: 0 0 0 2px var(--mv-blue), 0 0 0 5px rgba(0, 136, 255, .3) }
+.jm-rv-pop .jm-rv-thumb.on .nm { color: #fff; font-weight: 600 }
+
+/* the one verdict row: Give feedback (the one primary, Live Jam's teal) and Quick fix left; Keep for later and Approve
+   all changes right, ghosts; no key on a button */
+.jm-rv-verdicts { display: flex; align-items: center; gap: 4px; flex: none }
+.jm-rv-verdicts .sp { flex: 1 }
+.jm-rv-verdicts .jm-btn.ghost { color: var(--glass-ink-2); padding: 0 10px }
+.jm-rv-verdicts .jm-btn.ghost svg { color: var(--glass-ink-3) }
+.jm-rv-verdicts .jm-btn.ghost:hover svg { color: inherit }
+.jm-rv-verdicts .jm-btn:focus-visible { outline: 2px solid var(--glass-accent); outline-offset: 1px }
+.jm-rv-give { gap: 7px; padding: 0 14px 0 12px; border-color: transparent; background: var(--jm-rec); color: #fff; font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25), 0 1px 2px rgba(0, 120, 130, .25) }
+.jm-rv-give:hover { background: color-mix(in srgb, var(--jm-rec) 86%, #000) }
+.jm-rv-give .jm-rv-rec { background: #fff }
+.jm-rv.narrow .jm-rv-verdicts .jm-btn.ghost { padding: 0 9px }
+
+/* Quick fix: the composer in place of the verdict row - frame chips inside the field, @marver, the words, Send */
+.jm-rv-fix { flex: none }
+.jm-rv-fix .jm-more { flex-direction: column; align-items: stretch; height: auto; min-height: 38px; padding: 5px 5px 5px 13px; gap: 4px }
+.jm-rv-fix .jm-more .row { display: flex; align-items: center; gap: 6px; min-height: 28px }
+.jm-rv-fix .jm-more .txt { border: 0; background: none; outline: none; resize: none; font: inherit; color: inherit; padding: 4px 0; line-height: 18px; white-space: pre-wrap }
+.jm-rv-fix .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-left: -8px }
+.jm-rv-chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 4px 0 8px; border-radius: 999px; background: var(--glass-hover);
+  font: 500 12px -apple-system, system-ui, sans-serif; color: var(--glass-ink-2) }
+.jm-rv-chip svg { color: var(--glass-ink-3) }
+.jm-rv-chip.pick { background: color-mix(in srgb, var(--mv-blue) 10%, transparent); color: var(--glass-ink) }
+.jm-rv-chip.pick svg { color: var(--mv-blue) }
+.jm-rv-chip button { display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--glass-ink-3); cursor: pointer }
+.jm-rv-chip button:hover { background: var(--glass-hover); color: var(--glass-ink) }
+.jm-rv-send { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: var(--mv-blue); color: #fff; flex: none; cursor: pointer }
+.jm-rv-send:disabled { opacity: .4; cursor: default }
+
+/* the read-back: 560 (the review card's width) */
+.jm-focus > .jm-readback .jm-addnote { flex: none }
+
 
 /* == spec 41 C: focus review == */

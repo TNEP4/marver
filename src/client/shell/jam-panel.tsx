@@ -14,8 +14,9 @@ import { speechLines } from '../../shared/speech.ts'
 import {
   ArrowBendUpLeftIcon, ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, CopyIcon, CursorClickIcon, CursorIcon, EyeIcon, FileCodeIcon,
   FrameRectIcon, ImagesSquareIcon, LaserIcon, ExLaserIcon, CommentIcon, MicrophoneIcon, MoonIcon, PencilSimpleIcon, SignpostIcon, SunIcon, TextboxIcon,
-  MarverMark, WarningIcon, WaveformIcon, XIcon,
+  MarverMark, WarningIcon, WaveformIcon, XIcon, CaretIcon, CheckIcon, FrameCornersIcon,
 } from './icons.tsx'
+import { bestLayout, GAP, pagesOf, type FramePage, type Size, type View } from './review-sequence.ts'
 import { LANE_H } from './jam-lane.tsx'
 import { deviceIcon, deviceLabel } from './devices.tsx'
 import { Tip } from './Tip.tsx'
@@ -45,14 +46,16 @@ export const Marver = ({ size = 20 }: { size?: number }) => (
  *  bottom just above the lane, its left edge at `left` (the sidebar's right edge plus an inset - the
  *  shell passes it), `width` px wide (520 at least). The panel inside fills it; its middle scrolls and
  *  its footer stays in view. `onClose` adds a quiet close button in its corner. */
-export function FocusPanel({ children, left, width = 580, onClose, className }: { children: ReactNode; left: number; width?: number; onClose?: () => void; className?: string }) {
+export function FocusPanel({ children, left, width = 580, onClose, className, fixed }: { children: ReactNode; left: number; width?: number; onClose?: () => void; className?: string
+  /** spec 41: always this wide (the review and the read-back: 560), never past the window, never under 360 */
+  fixed?: number }) {
   // the window's width is the last word: follow it as it changes
   const [, setTick] = useState(0)
   useEffect(() => { const on = () => setTick((n) => n + 1); window.addEventListener('resize', on); return () => window.removeEventListener('resize', on) }, [])
   // 580: the footer's "For Claude Code" and its four actions on one line; never wider than the window allows
   // the window is the last word: a narrow one gets a narrower panel, never one past its edge
   const room = (typeof window !== 'undefined' ? window.innerWidth : 1400) - left - 12
-  const w = Math.min(room, Math.max(360, Math.max(580, width)))
+  const w = fixed ? Math.max(360, Math.min(fixed, room)) : Math.min(room, Math.max(360, Math.max(580, width)))
   return (
     <div className={`jm-focus${className ? ` ${className}` : ''}`} data-jam-focus="" style={{ left, width: w, bottom: `calc(var(--edge) + ${LANE_H + 2}px)` }}>
       {children}
@@ -63,15 +66,6 @@ export function FocusPanel({ children, left, width = 580, onClose, className }: 
 
 // ---- the timeline --------------------------------------------------------------------------------------
 
-/** More work words not sent yet, by card - they survive the panel closing on a click elsewhere. */
-const moreDrafts = new Map<string, string>()
-export const clearMoreDraft = (id: string) => { moreDrafts.delete(id); workChanged() }
-export const moreDraftOf = (id: string): string => moreDrafts.get(id) ?? ''
-export const setMoreDraft = (id: string, t: string) => { if (t) moreDrafts.set(id, t); else moreDrafts.delete(id); workChanged() }
-// spec 28 A1.11: a page whose canvas came back reloads only once no such words wait (a reload would drop them)
-holdsReload(() => moreDrafts.size > 0)
-// and leaving the page asks first (spec 28 A2.9)
-unsavedWhen('typing', () => moreDrafts.size > 0)
 
 const unquote = (s: string) => s.replace(/^"(.*)"$/s, '$1')
 
@@ -156,7 +150,7 @@ function AddedNotes({ added, onAdd }: { added: { at: number; text: string }[]; o
         <div className="jm-addnote">
           {/* read-only while it saves (never disabled: a disabled field lets its focus go, and the next ⏎ would
               reach the read-back's own keys) */}
-          <input value={text} placeholder="Add a note..." data-jam-addnote="" readOnly={busy}
+          <input value={text} placeholder="Add a note…" data-jam-addnote="" readOnly={busy}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               e.stopPropagation()
@@ -187,15 +181,20 @@ export function preloadShots(urls: (string | undefined)[]) {
 }
 
 /** A picture, or the dashed "No picture" where a shot failed. */
-export function Shot({ url, cap, alt, onSize }: { url?: string; cap?: ReactNode; alt?: string; onSize?: (w: number, h: number) => void }) {
+export function Shot({ url, cap, alt, onSize, none = 'No picture', top, style }: { url?: string; cap?: ReactNode; alt?: string; onSize?: (w: number, h: number) => void
+  /** what stands in for a missing picture (spec 41: "No before picture" on a frame that is not new) */
+  none?: string
+  /** the label at the picture's top-left (a phone pair) rather than its bottom-left */
+  top?: boolean
+  style?: CSSProperties }) {
   // a picture that cannot load (gone, refused) is "No picture" too - never a broken image
   const [failed, setFailed] = useState<string | null>(null)
   const ok = !!url && failed !== url
   return (
-    <div className="jm-shot">
+    <div className={`jm-shot${top ? ' top' : ''}`} style={style}>
       {ok ? <div className="pic"><img src={url} alt={alt ?? ''} draggable={false} onError={() => setFailed(url!)}
         onLoad={onSize ? (e) => onSize(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight) : undefined} /></div>
-        : <div className="pic none"><ImagesSquareIcon size={13} />No picture</div>}
+        : <div className="pic none"><ImagesSquareIcon size={13} />{none}</div>}
       {cap && <span className="cap">{cap}</span>}
     </div>
   )
@@ -300,7 +299,7 @@ export function ReadBack({ title, head, of, onPrev, onNext, meta, lines, picture
       <Meta items={meta} />
       <div className="jm-body">
         {asks && <AsksAnswer question={asks.question} onAnswer={asks.onAnswer} />}
-        {follows && <div className="note-line info"><ArrowBendUpLeftIcon size={14} /><span>Follows <b style={{ color: 'var(--glass-ink)' }}>{follows}</b> - confirming sends that review back as more work</span></div>}
+        {follows && <div className="note-line info" data-jam-feedback-on=""><ArrowBendUpLeftIcon size={14} /><span>Feedback on <b style={{ color: 'var(--glass-ink)' }}>{follows}</b> - it goes with that run's before and after</span></div>}
         {err && <div className="note-line err"><WarningIcon size={14} /><span>{err}</span></div>}
         {warn && <div className="note-line warn"><WarningIcon size={14} /><span>{warn}</span></div>}
         {pictures.length > 0 && <div className="jm-thumbs">{pictures.map((p) => <Shot key={p.id} url={p.url} cap={p.caption} />)}</div>}
@@ -314,8 +313,10 @@ export function ReadBack({ title, head, of, onPrev, onNext, meta, lines, picture
             <Lines lines={lines} />
           </div>
         )}
-        {(added?.length || (onAddNote && !readOnly)) ? <AddedNotes added={added ?? []} onAdd={readOnly || locked ? undefined : onAddNote} /> : null}
+        {added?.length ? <AddedNotes added={added} /> : null}
       </div>
+      {/* spec 41 (frame 33): "Add a note" at the bottom, above the rule and the footer */}
+      {onAddNote && !readOnly && <AddedNotes added={[]} onAdd={locked ? undefined : onAddNote} />}
       <div className="rule" />
       <div className="actions">
         {readOnly ? (
@@ -325,10 +326,11 @@ export function ReadBack({ title, head, of, onPrev, onNext, meta, lines, picture
           <>
             <span className="dim">{agent ? <>For <b style={{ color: 'var(--glass-ink-2)', fontWeight: 600 }}>{agent}</b></> : 'No agent yet - it waits in the queue'}</span>
             <span className="sp" />
-            {onResume && <button className="jm-btn ghost" onClick={() => onResume(cmd('jam-resume', CLICK))}>Resume <kbd>R</kbd></button>}
-            <button className="jm-btn ghost" onClick={() => onDrop?.(cmd('jam-drop', CLICK))}>Drop <kbd>esc</kbd></button>
-            <button className="jm-btn ghost" onClick={() => onKeep?.(cmd('jam-keep', CLICK))}>Keep <kbd>K</kbd></button>
-            <button className="jm-btn primary" onClick={() => onConfirm?.(cmd('jam-confirm', CLICK))}>Add to queue <kbd>⏎</kbd></button>
+            {/* spec 41: keys only in the tooltips (frame 33) */}
+            {onResume && <Tip label="Resume" keys="R" delay={700}><button className="jm-btn ghost" onClick={() => onResume(cmd('jam-resume', CLICK))}>Resume</button></Tip>}
+            <Tip label="Drop" keys="esc" delay={700}><button className="jm-btn ghost" onClick={() => onDrop?.(cmd('jam-drop', CLICK))}>Drop</button></Tip>
+            <Tip label="Keep" keys="K" delay={700}><button className="jm-btn ghost" onClick={() => onKeep?.(cmd('jam-keep', CLICK))}>Keep</button></Tip>
+            <Tip label="Add to queue" keys="⏎" delay={700}><button className="jm-btn primary" onClick={() => onConfirm?.(cmd('jam-confirm', CLICK))}>Add to queue</button></Tip>
           </>
         )}
       </div>
@@ -369,169 +371,412 @@ export function AsksAnswer({ question, onAnswer, tag = true }: { question?: stri
   )
 }
 
-// ---- the review --------------------------------------------------------------------------------------
+// ---- the review (spec 41 section 3) -----------------------------------------------------------------------------
+
+/** The verdicts' glyphs (frames 20-22): 16 px line icons at the shell's 1.5 stroke - Quick fix a bolt, Keep for later a
+ *  clock, Approve all changes a double tick. Give feedback keeps Live Jam's dot. */
+const vg = (d: ReactNode) => ({ size = 14 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{d}</svg>
+)
+const BoltGlyph = vg(<path d="M9.2 1.5 3.5 9h4.3l-1 5.5L12.5 7H8.2z" />)
+const ClockGlyph = vg(<><circle cx="8" cy="8" r="6.25" /><path d="M8 4.6V8l2.4 1.5" /></>)
+const ChecksGlyph = vg(<><path d="m1.2 8.6 3 3 6.3-6.6" /><path d="m8.2 11.3.3.3 6.3-6.6" /></>)
+const DotsGlyph = ({ size = 18 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 256 256" fill="currentColor" aria-hidden><circle cx="60" cy="128" r="14" /><circle cx="128" cy="128" r="14" /><circle cx="196" cy="128" r="14" /></svg>
+)
+const Caret = ({ dir, size = 12 }: { dir: 'l' | 'r' | 'd'; size?: number }) => (
+  <CaretIcon size={size} style={{ transform: dir === 'l' ? 'rotate(90deg)' : dir === 'r' ? 'rotate(-90deg)' : undefined }} />
+)
+
+/** A Quick fix's draft, by card - its words, its frame chips, its Target picks. It outlives the panel (a click elsewhere
+ *  closes it) and Esc (spec 41: Esc keeps the draft); it goes when it is sent, or when its card leaves review. */
+export interface MoreDraft { text: string; frames: string[]; picks: { frame: string; name: string; anchor?: string }[] }
+const moreDrafts = new Map<string, MoreDraft>()
+const emptyDraft = (): MoreDraft => ({ text: '', frames: [], picks: [] })
+const draftOf = (id: string): MoreDraft => moreDrafts.get(id) ?? emptyDraft()
+const putDraft = (id: string, d: MoreDraft) => { if (d.text || d.frames.length || d.picks.length) moreDrafts.set(id, d); else moreDrafts.delete(id); workChanged() }
+export const clearMoreDraft = (id: string) => { moreDrafts.delete(id); workChanged() }
+/** The drafts of cards no longer in review go (`inReview`: the ids still in review). */
+export const dropMoreDrafts = (inReview: (id: string) => boolean) => { for (const id of [...moreDrafts.keys()]) if (!inReview(id)) clearMoreDraft(id) }
+export const moreDraftOf = (id: string): string => moreDrafts.get(id)?.text ?? ''
+export const setMoreDraft = (id: string, t: string) => putDraft(id, { ...draftOf(id), text: t })
+// spec 28 A1.11: a page whose canvas came back reloads only once no words wait (a reload would drop them)
+holdsReload(() => [...moreDrafts.values()].some((d) => !!d.text))
+// and leaving the page asks first (spec 28 A2.9)
+unsavedWhen('typing', () => [...moreDrafts.values()].some((d) => !!d.text))
+
+/** A frame id as the card shows it: its last part. */
+const frameLabel = (f: string) => f.split('/').pop() ?? f
+
+type ShotIn = { frame: string; before?: string; after?: string; new?: boolean; same?: boolean }
+
+/** The well's pictures, laid out the way that shows each one larger (bestLayout): stacked or side by side, labels on the
+ *  pictures; a phone pair side by side, 32 px apart. Measured from the well, so the panel never resizes for them. */
+function FrameWell({ page, view, onSize }: { page: FramePage; view: View; onSize: (url: string, w: number, h: number) => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [box, setBox] = useState<Size>({ w: 0, h: 0 })
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const measure = () => { const r = el.getBoundingClientRect(); setBox((b) => (Math.abs(b.w - r.width) < 0.5 && Math.abs(b.h - r.height) < 0.5 ? b : { w: r.width, h: r.height })) }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const name = frameLabel(page.frame)
+  // a frame the run made has nothing before it: its After alone
+  const v: View = page.new ? 'after' : view
+  const items = [
+    ...(v !== 'after' ? [{ key: 'b', url: page.before, cap: 'Before', none: page.noBefore ? 'No before picture' : 'No picture', alt: `${name} before` }] : []),
+    ...(v !== 'before' ? [{ key: 'a', url: page.after, cap: page.new ? '' : 'After', none: 'No picture', alt: `${name} ${page.new ? 'new' : 'after'}` }] : []),
+  ]
+  const known = items.map((i) => (i.url ? shapes.get(i.url) : undefined))
+  const fallback = known.find((a) => !!a) ?? 1.6
+  const pics = known.map((a) => ({ w: a ?? fallback, h: 1 }))
+  const stage = { w: Math.max(0, box.w - 20), h: Math.max(0, box.h - 20) }
+  let lay = bestLayout(stage, pics, GAP.well)
+  if (items.length === 2 && lay.dir === 'row') { const wide = bestLayout(stage, pics, 32); if (wide.dir === 'row') lay = wide }
+  const pair = items.length === 2 ? (lay.dir === 'row' ? 'side' : 'stack') : 'one'
+  return (
+    <div ref={ref} className={`jm-big jm-rv-well${items.length === 2 ? ` pair ${pair}` : ''}`} data-jam-pair={pair} style={{ flexDirection: lay.dir, gap: lay.gap }}>
+      {box.w > 0 && items.map((it, i) => {
+        const b = lay.boxes[i] ?? { w: 0, h: 0 }
+        return <Shot key={`${it.key}-${it.url ?? 'none'}`} url={it.url} cap={it.cap || undefined} alt={it.alt} none={it.none} top={pair === 'side'}
+          style={{ width: Math.floor(b.w), height: Math.floor(b.h) }} onSize={it.url ? (w, h) => onSize(it.url!, w, h) : undefined} />
+      })}
+    </div>
+  )
+}
+
+/** A frame in a grid (page 0's overview, the name popover): its After, its name, New. Under 130 px New sits on the
+ *  picture's corner, so the name keeps the whole width. */
+function Thumb({ page, w, on, seen, onClick }: { page: FramePage; w: number; on?: boolean; seen?: boolean; onClick(): void }) {
+  const small = w < 130
+  const tag = page.new && <span className="jm-newtag">New</span>
+  return (
+    <button className={`jm-rv-thumb${on ? ' on' : ''}${small ? ' sm' : ''}`} style={{ width: w }} data-jam-thumb={page.frame} onClick={onClick}>
+      <span className="pic" style={{ height: Math.round(w * 0.625) }}>
+        {page.after ? <img src={page.after} alt="" draggable={false} /> : <span className="none"><ImagesSquareIcon size={12} /></span>}
+        {small && tag}
+        {seen && <span className="tick"><CheckIcon size={9} /></span>}
+      </span>
+      <span className="nm"><span>{frameLabel(page.frame)}</span>{!small && tag}</span>
+    </button>
+  )
+}
+
+/** The size a grid's thumbnails take: as large as `room` allows for `n` in `cols` columns (16:10 pictures, a 22 px name
+ *  line under each, the gaps of the grid). */
+function thumbWidth(room: Size, n: number, cols: number, gaps = { x: 12, y: 14 }): number {
+  const rows = Math.max(1, Math.ceil(n / cols))
+  const byW = (room.w - gaps.x * (cols - 1)) / cols
+  const byH = ((room.h - gaps.y * (rows - 1)) / rows - 22) / 0.625
+  // a short well never draws them tiny: past 64 px wide they scroll in it
+  return Math.floor(Math.max(Math.min(64, byW), Math.min(byW, byH)))
+}
+
+/** Page 0's overview: the changed frames in the well's black, 3 across (2 in a narrow panel), as large as it allows. */
+function Overview({ pages, cols, seen, onOpen }: { pages: FramePage[]; cols: number; seen: string[]; onOpen(i: number): void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [box, setBox] = useState<Size>({ w: 0, h: 0 })
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const measure = () => { const r = el.getBoundingClientRect(); setBox({ w: r.width - 20, h: r.height - 20 }) }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const w = thumbWidth(box, pages.length, cols)
+  return (
+    <div ref={ref} className="jm-big jm-rv-well ov" data-jam-overview="">
+      {box.w > 0 && <div className="jm-rv-grid" style={{ gridTemplateColumns: `repeat(${cols}, ${w}px)` }}>
+        {pages.map((p, i) => <Thumb key={p.frame} page={p} w={w} seen={seen.includes(p.frame)} onClick={() => onOpen(i + 1)} />)}
+      </div>}
+    </div>
+  )
+}
 
 /**
- * A capture's review (v9): one big picture at a time at the panel's width - frame tabs when several
- * frames changed, a Before | After switch (B; it opens on After), a dashed "No picture" where a shot
- * failed. Above it the agent's reply and "Open thread"; below it the verdicts - Looks good (⏎), More
- * work (⇧⏎), Later (→). `more` turns the verdict row into a composer whose ⏎ (or Send) calls
- * `onMore(text)`; esc (or `onMoreOpen(false)`) closes it.
+ * A run's review (spec 41 section 3, frames 20, 20b, 21, 22, 29c, 34): 560 px and full height on every page. The head -
+ * the blue dot, the title, the review stepper ‹ 3 of 5 ›, ⋯ and ×. Then the page: page 0 (the answer and the changed
+ * frames' overview) when 2 or more frames changed, else the reply over the one frame; a frame page's 32 px bar (the frame
+ * stepper with its name popover, Both / Before / After, expand) and the black well. Under a rule, the one verdict row -
+ * Give feedback · Quick fix | Keep for later · Approve all changes, keys only in their tooltips - or, in Quick fix, its
+ * composer: frame chips, the words, Send.
  *
- * `shots` are picture URLs per frame (`frames` names the tabs; it defaults to the shots' frames);
- * `alsoChanged` = shared files the job changed anyway.
+ * Presentational: each choice is a callback. `onDecide` is the shell's decideAndNext (it names the command); the legacy
+ * `onGood` / `onLater` / `onMore` / `active` / `onTab` props keep 0.40's gallery scene drawing.
  */
-export function ReviewDetail({ title, head, of, onPrev, onNext, frames, active, onTab, view, onFlip, onFit, reply, shots, alsoChanged, agent, when, more, onMore, onMoreOpen, onGood, onLater, onOpenThread, style, draftKey, onDecide, busy }: {
+export function ReviewDetail(p: {
   title: string
-  /** beside the title: the Review | Capture switch */
-  head?: ReactNode
   of?: [number, number]
   onPrev?: () => void
   onNext?: () => void
-  frames?: string[]
-  active: number
-  onTab(i: number): void
-  view: 'both' | 'before' | 'after'
-  onFlip(view: 'both' | 'before' | 'after'): void
-  /** the panel width the pictures need (0.26.1): both at once, as big as the panel's height allows; undefined: the default */
-  onFit?(width: number | undefined): void
   reply: ReactNode
-  /** `new`: a frame the run made - nothing before it */
-  shots: { frame: string; before?: string; after?: string; new?: boolean }[]
-  alsoChanged?: string[]
-  agent?: string
-  when?: string
+  /** `same`: a shot the run did not change (no page); `new`: a frame the run made */
+  shots: ShotIn[]
+  /** "by Claude Code · 0:47" - the run's agent and working time (card.ran); absent: left out */
+  by?: string
+  page?: number
+  onPage?(i: number, o: CmdOpts): void
+  view: View
+  onFlip(view: View): void
   more?: boolean
-  onMore(text: string, h: CmdHandle): void
   onMoreOpen(open: boolean): void
-  onGood(h: CmdHandle): void
-  onLater(h: CmdHandle): void
-  onOpenThread?: (h: CmdHandle) => void
-  /** the card the More work words belong to (kept across the panel closing) */
-  draftKey?: string
-  style?: CSSProperties
-  /** spec 41: a verdict chosen - the shell's `decideAndNext` names the command and waits for the server; with it the
-   *  buttons call it instead of `onGood` / `onLater` / `onMore` */
-  onDecide?(verdict: 'good' | 'later' | 'more', o: CmdOpts, more?: { text: string }): void
+  onDecide?(verdict: 'good' | 'later' | 'more', o: CmdOpts, more?: { text: string; frames?: string[] }): void
   /** a decision of this review is in flight: the verdicts are off */
   busy?: boolean
+  /** Give feedback (absent on a session record) */
+  onFeedback?(o: CmdOpts): void
+  onFocus?(o: CmdOpts): void
+  onShowCapture?(o: CmdOpts): void
+  onThread?(o: CmdOpts): void
+  menu?: boolean
+  onMenu?(on: boolean, o: CmdOpts): void
+  pop?: boolean
+  onPop?(on: boolean, o: CmdOpts): void
+  /** frames whose page was shown (the popover's ticks) */
+  seen?: string[]
+  onClose?(o: CmdOpts): void
+  /** whether a frame is on the canvas now */
+  onCanvas?(frame: string): boolean
+  /** the run's frames (the card's and its changed shots'): the only frames a Quick fix chip may name */
+  runFrames?: string[]
+  /** who a Quick fix goes back to: "Back to Claude Code, first in line" */
+  agent?: string
+  /** the card the Quick fix draft belongs to (kept across the panel closing) */
+  draftKey?: string
+  style?: CSSProperties
+  // ---- 0.40 (the old gallery scene) -----
+  head?: ReactNode; frames?: string[]; active?: number; onTab?(i: number): void; onFit?(width: number | undefined): void
+  alsoChanged?: string[]; when?: string
+  onMore?(text: string, h: CmdHandle): void; onGood?(h: CmdHandle): void; onLater?(h: CmdHandle): void; onOpenThread?: (h: CmdHandle) => void
 }) {
-  const names = frames ?? shots.map((s) => s.frame)
-  const shot = shots[active] ?? shots.find((s) => s.frame === names[active])
-  const isNew = (f: string) => !!shots.find((s) => s.frame === f)?.new
-  // the frame's shape, from its pictures as they load (After's, else Before's): taller than wide (or square) side by
-  // side, wider than tall stacked - and the panel as wide as that needs (0.26.1, the owner's first real session)
-  // - known before it loads when it was preloaded, or shown before
-  const [sizes, setSizes] = useState<Record<string, number>>({})
-  const sized = (url?: string) => (url ? (w: number, h: number) => { if (w > 0 && h > 0) { shapes.set(url, w / h); setSizes((m) => (m[url] === w / h ? m : { ...m, [url]: w / h })) } } : undefined)
-  const shape = (url?: string) => (url ? sizes[url] ?? shapes.get(url) : undefined)
-  const aspect = shape(shot?.after) || shape(shot?.before) || undefined
-  // both slots whenever the frame has a before at all (either may read "No picture") - a missing After never hides a Before
-  const both = view === 'both' && !!shot && !shot.new && !!(shot.before || shot.after)
-  const side = (aspect ?? 1.6) <= 1.1
-  const big = useRef<HTMLDivElement>(null)
+  const pages = pagesOf({ shots: p.shots }, p.shots, p.onCanvas)
+  const frames = pages.filter((x): x is FramePage => x !== 'answer')
+  const answer = pages[0] === 'answer'
+  const at = Math.min(Math.max(0, p.page ?? p.active ?? 0), Math.max(0, pages.length - 1))
+  const cur = pages[at]
+  const frame = cur && cur !== 'answer' ? cur : undefined
+  const fi = frame ? frames.indexOf(frame) : -1
+  const seen = p.seen ?? []
+  const goPage = (i: number, o: CmdOpts) => { if (p.onPage) p.onPage(i, o); else { const h = cmd('jam-page', o); p.onTab?.(i); endAfterFrames(h) } }
+  const decide = (v: 'good' | 'later', o: CmdOpts) => {
+    if (p.busy) return
+    if (p.onDecide) p.onDecide(v, o)
+    else if (v === 'good') p.onGood?.(cmd('jam-good', o)); else p.onLater?.(cmd('jam-later', o))
+  }
+  // the panel's width decides the compact verdict row and the 2-column overview (under 480 px)
+  const root = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(560)
   useLayoutEffect(() => {
-    const el = big.current
-    if (!el || !onFit) return
-    // no picture of this one measured yet (loading, or none loads): the default width - never the last tab's
-    if (!aspect) { onFit(undefined); return }
-    const ask = () => {
-      const panel = el.closest('.jm-panel') as HTMLElement | null
-      if (!panel) return
-      // the chrome around the pictures: the panel's width minus the well's; the well's height is what they get
-      const chrome = panel.getBoundingClientRect().width - el.getBoundingClientRect().width
-      const h = el.getBoundingClientRect().height - 20                 // the well's padding
-      const CAP = 18, GAP = 10
-      let well: number
-      if (both && side) well = 2 * (h - CAP) * aspect + GAP           // side by side: each the whole height
-      else if (both) well = ((h - GAP - 2 * CAP) / 2) * aspect        // stacked: each half of it
-      else well = h * aspect                                          // one picture
-      const want = Math.round(chrome + well + 20)
-      onFit(Math.round(want / 8) * 8)
-    }
-    ask()
-    const ro = new ResizeObserver(ask)
+    const el = root.current
+    if (!el) return
+    const on = () => setWidth(el.getBoundingClientRect().width)
+    on()
+    const ro = new ResizeObserver(on)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [aspect, both, side, onFit])
-  const label = (f: string) => f.split('/').pop() ?? f
-  // the More work words outlive the panel: a click elsewhere closes it, and the words wait for its return -
-  // they go only when sent, or when you leave the composer yourself (Esc)
-  const [text, setTextState] = useState(() => (draftKey ? moreDrafts.get(draftKey) ?? '' : ''))
-  const setText = (t: string) => { setTextState(t); if (draftKey) { if (t) moreDrafts.set(draftKey, t); else moreDrafts.delete(draftKey); workChanged() } }
+  }, [])
+  const narrow = width < 480
+  // the pictures' shapes, as they load (a preloaded one is known already)
+  const [, setShapeTick] = useState(0)
+  const sized = (url: string, w: number, h: number) => { if (w > 0 && h > 0 && shapes.get(url) !== w / h) { shapes.set(url, w / h); setShapeTick((n) => n + 1) } }
+  // one changed frame: the reply clamped to 2 lines, "more" unclamps it in place
+  const [long, setLong] = useState(false)
+  const bar = useRef<HTMLDivElement>(null)
+  // the popover closes on a click outside it and its label
+  useEffect(() => {
+    if (!p.pop) return
+    const down = (e: PointerEvent) => { const t = e.target as HTMLElement; if (!t.closest('.jm-rv-pop, .jm-rv-step .lb')) p.onPop?.(false, CLICK) }
+    window.addEventListener('pointerdown', down, true)
+    return () => window.removeEventListener('pointerdown', down, true)
+  }, [p.pop])
+  useEffect(() => {
+    if (!p.menu) return
+    const down = (e: PointerEvent) => { const t = e.target as HTMLElement; if (!t.closest('.jm-rv-menu, [data-jam-menu-btn]')) p.onMenu?.(false, CLICK) }
+    window.addEventListener('pointerdown', down, true)
+    return () => window.removeEventListener('pointerdown', down, true)
+  }, [p.menu])
+
+  // ---- Quick fix: the composer, its words and chips kept per card ----
+  const key = p.draftKey
+  const [draft, setDraftState] = useState<MoreDraft>(() => (key ? draftOf(key) : emptyDraft()))
+  const setDraft = (d: MoreDraft) => { setDraftState(d); if (key) putDraft(key, d) }
   const field = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => { if (draftKey && moreDrafts.get(draftKey) && !more) onMoreOpen(true) }, [])   // back with words waiting: the composer is open
-  // left on purpose (Esc cleared its words from the map): the composer's words go too; closed by a click
-  // elsewhere, the map still holds them
-  useEffect(() => { if (more) field.current?.focus(); else if (draftKey && !moreDrafts.has(draftKey)) setTextState('') }, [more])
-  // sent as More work, always: the canvas settles a note that only approves ("looks good") as Looks good
-  const send = (o: CmdOpts) => { if (!text.trim() || busy) return; if (onDecide) onDecide('more', o, { text: text.trim() }); else onMore(text.trim(), cmd('jam-more-send', o)) }
+  const allowed = (f: string) => !p.runFrames || p.runFrames.includes(f)
+  // open, or stepped to another frame while open: the frame on screen joins the chips
+  useEffect(() => {
+    if (!p.more) return
+    field.current?.focus()
+    if (frame && allowed(frame.frame)) {
+      const d = key ? draftOf(key) : draft
+      if (!d.frames.includes(frame.frame)) setDraft({ ...d, frames: [...d.frames, frame.frame] })
+    }
+  }, [p.more, frame?.frame])
+  const send = (o: CmdOpts) => {
+    const text = draft.text.trim()
+    if (!text || p.busy) return
+    const frames = [...new Set([...draft.frames, ...draft.picks.map((x) => x.frame)])].filter(allowed)
+    // picks go in the words as "on <frame id> · <element>" with the Target's anchor; the frames' own lines are the server's
+    const words = [text, ...draft.picks.map((x) => `on ${x.frame} · ${x.name}${x.anchor ? ` (${x.anchor})` : ''}`)].join('\n')
+    if (p.onDecide) p.onDecide('more', o, { text: words, frames })
+    else p.onMore?.(words, cmd('jam-more-send', o))
+  }
+  const fieldKeys = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    e.stopPropagation()
+    if ((e.nativeEvent as unknown as { isComposing?: boolean }).isComposing) return
+    const o: CmdOpts = { via: 'key', in: 'shell', keys: keysOf(e) }
+    if (e.key === 'Escape') {
+      // the composer closes; its words and chips stay for the next Quick fix on this card (spec 41)
+      e.preventDefault(); sync2(cmd('jam-field-discard', { ...o, arg: 'more' }), () => p.onMoreOpen(false))
+    } else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(o) }
+    else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && frames.length > 1) {
+      // ⌥← ⌥→ step frames only with the caret at the start or the end of the words; elsewhere they move by word
+      const t = e.currentTarget
+      const edge = t.selectionStart === t.selectionEnd && (t.selectionStart === 0 || t.selectionStart === t.value.length)
+      if (!edge) return
+      e.preventDefault()
+      const to = at + (e.key === 'ArrowLeft' ? -1 : 1)
+      if (to >= (answer ? 1 : 0) && to < pages.length) goPage(to, o)
+    }
+  }
+  const view: View = p.more ? 'after' : p.view
+
+  const stepTip = (label: string, k: string) => ({ label, keys: k, delay: 700 })
   return (
-    <div className="jm-panel jm-review" data-jam-review="" style={style}>
+    <div ref={root} className={`jm-panel jm-review jm-rv${narrow ? ' narrow' : ''}`} data-jam-review="" tabIndex={-1} style={p.style}>
       <div className="top">
         <JamStateIcon state="review" />
-        <Tip side="bottom" label={<span className="jm-tip-title">{title}</span>} only={cutShort}><h3>{title}</h3></Tip>
-        {head}
-        <Walk of={of} onPrev={onPrev} onNext={onNext} />
+        <Tip side="bottom" label={<span className="jm-tip-title">{p.title}</span>} only={cutShort}><h3>{p.title}</h3></Tip>
+        {p.head}
+        {p.of && (
+          <span className="jm-rv-step count" data-jam-reviews="">
+            <Tip {...stepTip('Previous review', '←')}><button className={`ar${p.of[0] <= 1 || !p.onPrev ? ' off' : ''}`} aria-label="Previous review" disabled={p.of[0] <= 1 || !p.onPrev}
+              onClick={() => { cmd('jam-step', { ...CLICK, arg: 'prev' }); p.onPrev?.() }}><Caret dir="l" /></button></Tip>
+            <span className="lb">{p.of[0]} of {p.of[1]}</span>
+            <Tip {...stepTip('Next review', '→')}><button className={`ar${p.of[0] >= p.of[1] || !p.onNext ? ' off' : ''}`} aria-label="Next review" disabled={p.of[0] >= p.of[1] || !p.onNext}
+              onClick={() => { cmd('jam-step', { ...CLICK, arg: 'next' }); p.onNext?.() }}><Caret dir="r" /></button></Tip>
+          </span>
+        )}
+        <i className="jm-hdiv" />
+        {p.onMenu && <button className={`jm-rib${p.menu ? ' on' : ''}`} data-jam-menu-btn="" aria-label="More" aria-expanded={!!p.menu} onClick={() => p.onMenu!(!p.menu, CLICK)}><DotsGlyph size={18} /></button>}
+        {p.onClose && <Tip label="Close"><button className="jm-rib" aria-label="Close" onClick={() => p.onClose!(CLICK)}><XIcon size={13} /></button></Tip>}
       </div>
-      <Meta items={[...names.map((f) => <span key={f} className="jm-flink"><FrameRectIcon size={11} />{label(f)}</span>), ...(agent ? [agent] : []), ...(when ? [when] : [])]} />
-      <div className="jm-reply">
-        <Marver size={20} />
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-          <p>{reply}</p>
-          {onOpenThread && <button className="jm-link" onClick={() => onOpenThread(cmd('jam-thread', CLICK))}>Open thread</button>}
-        </div>
-      </div>
-      {names.length > 0 && (
-        <div className="jm-fbar">
-          {names.length > 1
-            ? <div className="jm-ftabs" role="tablist">{names.map((f, i) => <button key={f} role="tab" aria-selected={i === active} className={i === active ? 'on' : undefined} onClick={() => { const h = cmd('jam-frame-tab', CLICK); onTab(i); endAfterFrames(h) }}><FrameRectIcon size={12} />{label(f)}{isNew(f) && <span className="jm-newtag">New</span>}</button>)}</div>
-            : <span className="jm-framehd"><FrameRectIcon size={12} />{label(names[0])}{isNew(names[0]) && <span className="jm-newtag">New</span>}</span>}
-          <span className="sp" />
-          {/* a frame the run made has nothing before it: no switch */}
-          {shot?.new ? <span className="dim" data-jam-new="">New frame</span> : (
-            <Tip side="bottom" label={<span>Both / Before / After<kbd style={{ marginLeft: 8 }}>B</kbd></span>}>
-              <div className="jm-ftabs" data-jam-flip="">{(['both', 'before', 'after'] as const).map((v) => <button key={v} className={v === view ? 'on' : undefined} aria-pressed={v === view} onClick={() => { const h = cmd('jam-before-after', { ...CLICK, arg: v }); onFlip(v); endAfterFrames(h) }}>{v === 'both' ? 'Both' : v === 'before' ? 'Before' : 'After'}</button>)}</div>
-            </Tip>
-          )}
+      {p.menu && (
+        <div className="sh-menu jm-rv-menu" role="menu" data-jam-menu="">
+          {p.onShowCapture && <button role="menuitem" onClick={() => { p.onShowCapture!(CLICK); p.onMenu?.(false, CLICK) }}><WaveformIcon size={14} /><span>Show capture</span></button>}
+          {p.onThread && <button role="menuitem" onClick={() => { p.onThread!(CLICK); p.onMenu?.(false, CLICK) }}><CommentIcon size={14} /><span>Open thread</span></button>}
+          {(p.onFeedback || p.onFocus) && <i className="jm-rv-menu-div" />}
+          {p.onFeedback && <button role="menuitem" onClick={() => { p.onMenu?.(false, CLICK); p.onFeedback!(CLICK) }}><i className="jm-rv-rec" /><span>Feedback capture</span><kbd>S</kbd></button>}
+          {p.onFocus && <button role="menuitem" onClick={() => { p.onMenu?.(false, CLICK); p.onFocus!(CLICK) }}><FrameCornersIcon size={14} /><span>Focus review</span><kbd>F</kbd></button>}
         </div>
       )}
-      <div ref={big} className={`jm-big${both ? ` pair ${side ? 'side' : 'stack'}` : ''}`} data-jam-pair={both ? (side ? 'side' : 'stack') : 'one'}>
-        {both
-          ? <><Shot key={`b-${shot!.before ?? 'none'}`} url={shot!.before} cap="Before" alt={`${label(names[active] ?? '')} before`} onSize={sized(shot!.before)} /><Shot key={`a-${shot!.after ?? 'none'}`} url={shot!.after} cap="After" alt={`${label(names[active] ?? '')} after`} onSize={sized(shot!.after)} /></>
-          : <Shot url={view === 'before' && !shot?.new ? shot?.before : shot?.after} alt={`${label(names[active] ?? '')} ${shot?.new ? 'new' : view}`}
-              onSize={sized(view === 'before' && !shot?.new ? shot?.before : shot?.after)} />}
-      </div>
-      {alsoChanged && alsoChanged.length > 0 && (
-        <div className="jm-file"><FileCodeIcon size={14} /><span>Also changed {alsoChanged.map((f, i) => <span key={f}>{i > 0 && ', '}<code>{f.split('/').pop()}</code></span>)}</span></div>
-      )}
-      <div className="rule" />
-      {more ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-          <div className="jm-more">
-            <span className="at">@marver</span>
-            <textarea ref={field} className="txt" rows={1} value={text} placeholder="What else should change?"
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                e.stopPropagation()
-                if (e.key === 'Escape') { e.preventDefault(); cmd('jam-field-discard', { via: 'key', in: 'shell', keys: keysOf(e), arg: 'more' }); setText(''); onMoreOpen(false) }
-                else if (e.key === 'Enter' && !e.shiftKey && !(e.nativeEvent as unknown as { isComposing?: boolean }).isComposing) { e.preventDefault(); send({ via: 'key', in: 'shell', keys: keysOf(e) }) }
-              }} />
-            <button className="jm-send" disabled={!text.trim()} onClick={() => send(CLICK)}>Send <kbd>⏎</kbd></button>
+
+      {/* the words: page 0's reply in full, one frame's two lines, no frame's whole reply - at most 40 % of the panel */}
+      {(answer && at === 0) || !frames.length ? (
+        <div className="jm-rv-words jm-reply jm-rv-answer" data-jam-answer="">
+          <Marver size={22} />
+          <p>{p.reply}{p.by && <span className="who">{p.by}</span>}</p>
+        </div>
+      ) : frames.length === 1 ? (
+        <div className={`jm-rv-words jm-reply jm-rv-short${long ? ' long' : ''}`}>
+          <Marver size={22} />
+          <div className="txt">
+            <p>{p.reply}{long && p.by && <span className="who">{p.by}</span>}</p>
+            {!long && <button className="more" onClick={() => setLong(true)}>more</button>}
           </div>
-          <span className="dim" style={{ paddingLeft: 4 }}>Back to the agent, next in line - the tile keeps its place · esc to cancel</span>
+        </div>
+      ) : null}
+
+      {answer && at === 0 && <Overview pages={frames} cols={narrow ? 2 : 3} seen={seen} onOpen={(i) => goPage(i, CLICK)} />}
+
+      {frame && (
+        <>
+          <div ref={bar} className="jm-fbar jm-rv-bar">
+            {frames.length > 1 ? (
+              <span className="jm-rv-step">
+                <Tip {...stepTip('Previous frame', '⌥←')}><button className="ar" aria-label="Previous frame" onClick={() => goPage(at - 1, CLICK)}><Caret dir="l" /></button></Tip>
+                <button className={`lb${p.pop ? ' on' : ''}`} data-jam-frame-name="" aria-expanded={!!p.pop} onClick={() => p.onPop?.(!p.pop, CLICK)}>
+                  <span className="nm">{frameLabel(frame.frame)}</span>{frame.new && <span className="jm-newtag" data-jam-new="">New</span>}
+                  {frame.gone && <span className="gone">Not on the canvas now</span>}
+                  <span className="of">{fi + 1}/{frames.length}</span><span className="cr"><Caret dir="d" size={10} /></span>
+                </button>
+                <Tip {...stepTip('Next frame', '⌥→')}><button className={`ar${fi >= frames.length - 1 ? ' off' : ''}`} aria-label="Next frame" disabled={fi >= frames.length - 1} onClick={() => goPage(at + 1, CLICK)}><Caret dir="r" /></button></Tip>
+              </span>
+            ) : (
+              <span className="jm-rv-step one"><span className="lb"><span className="nm">{frameLabel(frame.frame)}</span>{frame.new && <span className="jm-newtag" data-jam-new="">New</span>}{frame.gone && <span className="gone">Not on the canvas now</span>}</span></span>
+            )}
+            <span className="sp" />
+            <Tip label="Both / Before / After" keys="B" delay={700}>
+              <div className={`jm-ftabs${frame.new || p.more ? ' off' : ''}`} data-jam-flip="" aria-disabled={frame.new || p.more || undefined}>{(['both', 'before', 'after'] as const).map((v) => (
+                <button key={v} className={v === view ? 'on' : undefined} aria-pressed={v === view} tabIndex={frame.new || p.more ? -1 : 0}
+                  onClick={() => { if (frame.new || p.more) return; const h = cmd('jam-before-after', { ...CLICK, arg: v }); p.onFlip(v); endAfterFrames(h) }}>{v === 'both' ? 'Both' : v === 'before' ? 'Before' : 'After'}</button>
+              ))}</div>
+            </Tip>
+            {p.onFocus && <Tip label="Focus review" keys="F" delay={700}><button className="jm-rv-expand" aria-label="Focus review" onClick={() => p.onFocus!(CLICK)}><FrameCornersIcon size={15} /></button></Tip>}
+          </div>
+          {p.pop && frames.length > 1 && (
+            <div className="jm-rv-pop" data-jam-pop="" style={{ top: (bar.current?.offsetTop ?? 0) + 32 + 6, left: bar.current?.offsetLeft ?? 16, width: bar.current?.offsetWidth ?? 0 }}>
+              <div className="jm-rv-grid" style={{ gridTemplateColumns: `repeat(4, ${Math.floor(((bar.current?.offsetWidth ?? 400) - 40 - 36) / 4)}px)` }}>
+                {frames.map((f, i) => <Thumb key={f.frame} page={f} w={Math.floor(((bar.current?.offsetWidth ?? 400) - 40 - 36) / 4)} on={i === fi} seen={seen.includes(f.frame)}
+                  onClick={() => { goPage(answer ? i + 1 : i, CLICK); p.onPop?.(false, CLICK) }} />)}
+              </div>
+            </div>
+          )}
+          <FrameWell key={frame.frame} page={frame} view={view} onSize={sized} />
+        </>
+      )}
+      {!frames.length && <span className="jm-rv-fill" />}
+
+      <div className="rule" />
+      {p.more ? (
+        <div className="jm-rv-fix" data-jam-quickfix="">
+          <div className="jm-more">
+            {(draft.frames.length > 0 || draft.picks.length > 0) && (
+              <div className="chips">
+                {draft.frames.map((f) => (
+                  <span key={f} className="jm-rv-chip" data-jam-chip={f}><FrameRectIcon size={11} />on {frameLabel(f)}
+                    <button aria-label={`Remove ${frameLabel(f)}`} onClick={() => setDraft({ ...draft, frames: draft.frames.filter((x) => x !== f) })}><XIcon size={9} /></button></span>
+                ))}
+                {draft.picks.map((x, i) => (
+                  <span key={`${x.frame}-${i}`} className="jm-rv-chip pick"><CursorClickIcon size={11} />{x.name}
+                    <button aria-label={`Remove ${x.name}`} onClick={() => setDraft({ ...draft, picks: draft.picks.filter((_, j) => j !== i) })}><XIcon size={9} /></button></span>
+                ))}
+              </div>
+            )}
+            <div className="row">
+              <span className="at">@marver</span>
+              <textarea ref={field} className="txt" rows={1} value={draft.text} placeholder="What should change?"
+                onChange={(e) => setDraft({ ...draft, text: e.target.value })} onKeyDown={fieldKeys} />
+              <Tip label={`Back to ${p.agent ?? 'the agent'}, first in line`} keys="⏎" delay={700}>
+                <button className="jm-send jm-rv-send" aria-label="Send" disabled={!draft.text.trim() || p.busy} onClick={() => send(CLICK)}><ArrowUpIcon size={15} /></button>
+              </Tip>
+            </div>
+          </div>
         </div>
       ) : (
-        <div className="actions" data-jam-verdicts="" aria-busy={busy || undefined}>
-          <button className="jm-btn primary" data-verdict="good" disabled={busy} onClick={() => (onDecide ? onDecide('good', CLICK) : onGood(cmd('jam-good', CLICK)))}>Looks good <kbd>⏎</kbd></button>
-          <button className="jm-btn" data-verdict="quick" disabled={busy} onClick={() => { const h = cmd('jam-more', CLICK); onMoreOpen(true); endAfterFrames(h) }}>More work <kbd>⇧⏎</kbd></button>
-          <button className="jm-btn ghost" data-verdict="later" disabled={busy} onClick={() => (onDecide ? onDecide('later', CLICK) : onLater(cmd('jam-later', CLICK)))}>Later <kbd>→</kbd></button>
-          <span className="sp" /><kbd>esc</kbd>
+        <div className="jm-rv-verdicts" data-jam-verdicts="" aria-busy={p.busy || undefined}>
+          {p.onFeedback && <Tip label="Give feedback" keys="S" delay={700}>
+            <button className="jm-btn jm-rv-give" data-verdict="feedback" disabled={p.busy} onClick={() => p.onFeedback!(CLICK)}><i className="jm-rv-rec" />Give feedback</button></Tip>}
+          <Tip label="Quick fix" keys="⇧⏎" delay={700}>
+            <button className="jm-btn ghost" data-verdict="quick" aria-label="Quick fix" disabled={p.busy} onClick={() => { const h = cmd('jam-more', CLICK); p.onMoreOpen(true); endAfterFrames(h) }}><BoltGlyph />{!narrow && 'Quick fix'}</button></Tip>
+          <span className="sp" />
+          <Tip label="Keep for later" keys="→" delay={700}>
+            <button className="jm-btn ghost" data-verdict="later" aria-label="Keep for later" disabled={p.busy} onClick={() => decide('later', CLICK)}><ClockGlyph />{!narrow && 'Keep for later'}</button></Tip>
+          <Tip label="Approve all changes" keys="⏎" delay={700}>
+            <button className="jm-btn ghost" data-verdict="good" aria-label="Approve all changes" disabled={p.busy} onClick={() => decide('good', CLICK)}><ChecksGlyph />{!narrow && 'Approve all changes'}</button></Tip>
         </div>
       )}
     </div>
   )
 }
+
+/** A command whose effect is state set now: it ends two frames on. */
+const sync2 = (h: CmdHandle, change: () => void) => { change(); endAfterFrames(h) }
 
 // ---- the folded head (spec 41 section 5) ----------------------------------------------------------------------
 
