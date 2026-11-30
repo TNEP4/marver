@@ -41,13 +41,13 @@ export function focusCard(ui: Pick<Ui, 'panel'> = useJamUi.getState()): JamCard 
 }
 
 /** Whether a frame is on the canvas now (its page says "Not on the canvas now" otherwise). */
-export const onCanvas = (frame: string): boolean => {
+export const frameOnCanvas = (frame: string): boolean => {
   const m = useStore.getState().manifest
   return !m || m.frames.some((f) => f.id === frame)
 }
 
 /** The card's pages, as the card shows them (review-sequence.ts). */
-export const focusPages = (c: JamCard | undefined): Page[] => (c ? pagesOf(c, c.shots, onCanvas) : [])
+export const focusPages = (c: JamCard | undefined): Page[] => (c ? pagesOf(c, c.shots, frameOnCanvas) : [])
 
 /** The frame on screen: the page's, or none on page 0 (and on a reply-only review). */
 export function focusFrame(c: JamCard | undefined, page: number): string | null {
