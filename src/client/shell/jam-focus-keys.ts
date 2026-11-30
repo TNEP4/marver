@@ -9,12 +9,11 @@
  */
 import { create } from 'zustand'
 import { cmd, type CmdOpts } from './commands.ts'
-import { decideAndNext, giveFeedback, openThread, shownLane, sync, toPage, viewOnCanvas, type Row } from './jam-keys.ts'
+import { decideAndNext, giveFeedback, stepReview, sync, threadFromReview, toPage, viewOnCanvas, type Row } from './jam-keys.ts'
 import { useJamUi } from './jam-state.ts'
 import { useJamQueue, type JamCard } from './jam-queue.ts'
-import { useJamCapture } from './jam-capture.ts'
 import { useStore } from './store.ts'
-import { nextInRound, pagesOf, type Page } from './review-sequence.ts'
+import { pagesOf, type Page } from './review-sequence.ts'
 
 type Ui = ReturnType<typeof useJamUi.getState>
 
@@ -56,9 +55,6 @@ export function focusFrame(c: JamCard | undefined, page: number): string | null 
   return p && p !== 'answer' ? p.frame : null
 }
 
-/** The reviews as the lane shows them (the round walks them). */
-const reviews = () => shownLane(useJamQueue.getState().cards, useJamQueue.getState().run, useJamCapture.getState().resuming).filter((c) => c.state === 'review')
-
 // ---- focus review's moves: the buttons' and the keys' one path, each recording its command ----------------------
 
 /** Approve all changes (⏎) or Keep for later (→): the decision, then the next undecided review in focus review */
@@ -85,13 +81,11 @@ export function focusView(o: CmdOpts): void {
   if (!c) { cmd('jam-view', o).fail('refused'); return }
   viewOnCanvas(c.id, focusFrame(c, useJamUi.getState().page), o)
 }
-/** ← the previous undecided review, in focus review */
+/** ← the previous undecided review of the round, in focus review (on its first page) */
 export function focusPrevious(o: CmdOpts): void {
   const h = cmd('jam-back', o)
-  const ui = useJamUi.getState(), c = focusCard()
-  const n = c ? nextInRound(reviews(), ui.round, c.id, -1) : null
-  if (!n) { h.noop('end'); return }
-  sync(h, () => ui.open({ kind: 'review', id: n.id }))
+  if (!focusCard()) { h.noop('end'); return }
+  stepReview(-1, h)
 }
 /** a page: ⌥← ⌥→ ↑ ↓, a filmstrip tile, a thumbnail, a frame in All frames (which then closes) */
 export function focusPage(i: number, o: CmdOpts): void {
@@ -134,16 +128,12 @@ export function focusClose(o: CmdOpts): void {
 export function focusShowCapture(o: CmdOpts): void {
   sync(cmd('jam-pane', { ...o, arg: 'capture' }), () => { const ui = useJamUi.getState(); useFocusUi.getState().set({ menu: false }); ui.setPane('capture'); ui.setFocus(false) })
 }
-/** ⋯ Open thread: the canvas, the review folded to its head, the run's thread open */
+/** ⋯ Open thread: the canvas, the review folded to its head, the run's thread open (jam-keys.ts) */
 export function focusThread(o: CmdOpts): void {
-  const h = cmd('jam-thread', o)
   const c = focusCard()
-  if (!c?.thread) { h.fail('refused'); return }
-  const ui = useJamUi.getState()
   useFocusUi.getState().set({ menu: false })
-  ui.setFold('head', 'focus')
-  ui.setFocus(false)
-  void openThread(c).then((ok) => { if (ok) h.done(); else h.fail('refused') })
+  if (!c) { cmd('jam-thread', o).fail('refused'); return }
+  threadFromReview(c.id, o)
 }
 
 /** Keys with no use in focus review are taken and do nothing (never a canvas shortcut behind it) - but Tab moves

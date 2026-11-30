@@ -156,7 +156,7 @@ export function JamFocus() {
         onCanvas={() => focusView(CLICK)}
         onShowCapture={() => focusShowCapture(CLICK)}
         onThread={() => focusThread(CLICK)}
-        onPointer={wake}
+        wake={wake}
       />
     </div>,
     app,

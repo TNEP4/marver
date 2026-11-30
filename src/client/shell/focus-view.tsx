@@ -124,7 +124,8 @@ export interface FocusProps {
   onCanvas(): void
   onShowCapture(): void
   onThread(): void
-  onPointer?(): void
+  /** the pointer moved over it (the bar wakes) */
+  wake?(): void
 }
 
 const isFrame = (p: Page | undefined): p is FramePage => !!p && p !== 'answer'
@@ -166,7 +167,7 @@ export function FocusView(p: FocusProps) {
 
   if (p.done !== undefined) {
     return (
-      <div className="jf" ref={rootRef} data-jam-focus-review="done" onPointerMove={p.onPointer}>
+      <div className="jf" ref={rootRef} data-jam-focus-review="done" onPointerMove={p.wake}>
         <div className="jf-bar"><span className="sp" /><Tip inv label="Back to the canvas" keys="Esc" delay={KEY_TIP}><button className="jf-ib" aria-label="Back to the canvas" onClick={() => p.onClose()}><XIcon size={14} /></button></Tip></div>
         <div className="jf-stage">
           <div className="jf-done">
@@ -182,7 +183,7 @@ export function FocusView(p: FocusProps) {
   }
 
   return (
-    <div className="jf" ref={rootRef} data-jam-focus-review="" onPointerMove={p.onPointer}>
+    <div className="jf" ref={rootRef} data-jam-focus-review="" onPointerMove={p.wake}>
       <div className={`jf-bar${p.idle && !p.menu ? ' idle' : ''}`}>
         <BlueDot />
         <h3>{p.title}</h3>

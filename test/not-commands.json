@@ -245,6 +245,13 @@
     "reason": "the capture trail (R12 Not commands: jam.jsonl): the overlay asks the frame what is under the click"
   },
   {
+    "file": "src/client/shell/jam-focus.tsx",
+    "fn": "JamFocus",
+    "prop": "addEventListener:keyup",
+    "label": "",
+    "reason": "ends focus review's Space hold (spec 41 section 4) - its keydown in the focus row recorded jam-before-after (arg hold); blur and a hidden tab end it the same way"
+  },
+  {
     "file": "src/client/shell/jam-panel.tsx",
     "fn": "ReadBack",
     "prop": "onClick",
