@@ -29,6 +29,8 @@ function pagesFor(scene: string): Page[] {
     case 'focus-many': return ['answer', ...deskPages(15, 12)]
     case 'focus-new': return ['answer', ...deskPages(3, 2)]
     case 'focus-one': return deskPages(1)
+    // pictures named but failing to load (a file gone, refused): they read as missing, never a broken image
+    case 'focus-broken': return ['answer', { frame: 'vote/01-hero', before: 'data:image/png;base64,AAAA', after: 'data:image/png;base64,AAAA' }, { frame: 'vote/03-votes-view', after: desk('votes - after', '#34c759'), before: 'data:image/png;base64,AAAA' }]
     case 'focus-missing': return ['answer', { frame: 'vote/01-hero', before: desk('hero - before', '#c9cbd5'), noAfter: true }, { frame: 'vote/03-votes-view', after: desk('votes - after', '#34c759'), noBefore: true }]
     default: return ['answer', ...deskPages(7, 3)]
   }
@@ -65,5 +67,5 @@ function Focus({ scene }: { scene: string }) {
 
 const scene = (name: string) => (): ReactNode => <Focus scene={name} />
 export const scenes: Record<string, () => ReactNode> = Object.fromEntries(
-  ['focus-answer', 'focus-frame', 'focus-phone', 'focus-many', 'focus-new', 'focus-one', 'focus-missing', 'focus-done', 'focus-menu'].map((n) => [n, scene(n)]),
+  ['focus-answer', 'focus-frame', 'focus-phone', 'focus-many', 'focus-new', 'focus-one', 'focus-missing', 'focus-broken', 'focus-done', 'focus-menu'].map((n) => [n, scene(n)]),
 )

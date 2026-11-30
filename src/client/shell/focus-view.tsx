@@ -133,9 +133,10 @@ const isFrame = (p: Page | undefined): p is FramePage => !!p && p !== 'answer'
 /** One picture slot on a frame page: its label and URL, or why it has none. */
 interface Slot { label: 'Before' | 'After'; url?: string; none?: string }
 function slotsOf(p: FramePage, view: View, hold: boolean): Slot[] {
-  const before: Slot = { label: 'Before', url: p.before, ...(p.before ? {} : { none: 'No before picture' }) }
+  // (`none` stands in for a picture missing or one that fails to load)
+  const before: Slot = { label: 'Before', url: p.before, none: 'No before picture' }
   // Space held: the Before in place of every After (a new frame has none to show)
-  const after: Slot = hold && p.before ? { label: 'Before', url: p.before } : { label: 'After', url: p.after, ...(p.after ? {} : { none: 'No picture' }) }
+  const after: Slot = hold && p.before ? { label: 'Before', url: p.before, none: 'No before picture' } : { label: 'After', url: p.after, none: 'No picture' }
   if (p.new) return [after]
   return view === 'both' ? [before, after] : view === 'before' ? [before] : [after]
 }
@@ -281,6 +282,13 @@ function Verdicts(p: FocusProps & { glyphs: boolean; measure?: boolean }) {
   )
 }
 
+/** A picture that may not load (its file gone, refused): what stands in for a missing one then - never a broken image
+ *  (as the card's `Shot`). */
+function Pic({ url, alt, none }: { url?: string; alt: string; none: ReactNode }) {
+  const [failed, setFailed] = useState<string | null>(null)
+  return url && failed !== url ? <img src={url} alt={alt} draggable={false} onError={() => setFailed(url)} /> : <>{none}</>
+}
+
 /** Page 0: the reply large and centred, who ran it, then the changed frames - a click opens one. */
 function Answer({ reply, by, frames, sizeOf, onPage }: { reply: string; by?: string; frames: FramePage[]; sizeOf: (u?: string) => Size | undefined; onPage(i: number): void }) {
   return (
@@ -305,7 +313,7 @@ function Thumb({ f, w, size, on, tick, onClick }: { f: FramePage; w: number; siz
   return (
     <button className={`jf-thumb${on ? ' on' : ''}`} style={{ width: w }} data-frame={f.frame} onClick={() => onClick()}>
       <span className="pic" style={{ height: h }}>
-        {f.after ? <img src={f.after} alt="" draggable={false} /> : <span className="none"><ImagesSquareIcon size={13} />No picture</span>}
+        <Pic url={f.after} alt="" none={<span className="none"><ImagesSquareIcon size={13} />No picture</span>} />
         {tick && !on && <span className="tick"><CheckIcon size={9} /></span>}
       </span>
       <span className="nm"><span>{frameName(f.frame)}</span>{f.new && <span className="new">New</span>}</span>
@@ -333,7 +341,7 @@ function FramePics({ page, view, hold, sizeOf }: { page: FramePage; view: View; 
           <div key={i} className={`jf-lab${s.label === 'After' ? ' after' : ''}`} data-jam-focus-slot={s.label.toLowerCase()}>
             <b>{s.label}</b>
             <span className={`jf-pic${phone ? ' phone' : ''}`} style={{ width: b.w, height: b.h }}>
-              {s.url ? <img src={s.url} alt={s.label} draggable={false} /> : <span className="none"><ImagesSquareIcon size={14} />{s.none}</span>}
+              <Pic url={s.url} alt={s.label} none={<span className="none"><ImagesSquareIcon size={14} />{s.none}</span>} />
             </span>
           </div>
         )
@@ -363,7 +371,7 @@ function Filmstrip({ frames, answer, page, seen, long, aspect, onPage }: {
             <Tip inv key={f?.frame ?? 'answer'} label={tip}>
               <button className={`jf-film${f ? '' : ' ans'}${on ? ' on' : ''}${f && seen.includes(f.frame) ? ' seen' : ''}`} style={{ width: t.w, height: t.h }}
                 aria-label={tip} aria-current={on || undefined} data-page={i} onClick={() => onPage(i)}>
-                {f ? (f.after ? <img src={f.after} alt="" draggable={false} /> : <span className="none" />) : <MarverAvatar size={20} />}
+                {f ? <Pic url={f.after} alt="" none={<span className="none" />} /> : <MarverAvatar size={20} />}
                 {f && !on && seen.includes(f.frame) && <span className="tick"><CheckIcon size={8} /></span>}
               </button>
             </Tip>

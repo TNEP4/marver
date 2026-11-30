@@ -218,6 +218,35 @@ describe('focus review: the look (spec 41 section 4)', () => {
     expect(await ev(`document.querySelector('.jf-pics').textContent`)).toContain('No before picture')
   })
 
+  skippable('pictures that fail to load read as missing - the pages, the grid and the strip - never a broken image (Codex P2)', async () => {
+    await open('scene=focus-broken&page=1')
+    expect(await ev(`document.querySelectorAll('.jf-pics img').length`)).toBe(0)
+    expect(await ev(`document.querySelector('.jf-pics').textContent`)).toContain('No before picture')
+    expect(await ev(`document.querySelector('.jf-pics').textContent`)).toContain('No picture')
+    await ev(`__focus.set({ page: 2 })`)
+    await sleep(150)
+    expect(await ev(`document.querySelector('.jf-pics').textContent`)).toContain('No before picture')
+    expect(await ev(`document.querySelectorAll('.jf-pics img').length`)).toBe(1)
+    // the strip's first frame tile and page 0's grid thumb: no broken image either
+    expect(await ev(`document.querySelector('.jf-film[data-page="1"] img')`)).toBe(null)
+    await ev(`__focus.set({ page: 0 })`)
+    await sleep(150)
+    expect(await ev(`document.querySelector('.jf-big .jf-thumb[data-frame="vote/01-hero"]').textContent`)).toContain('No picture')
+  })
+
+  skippable('fifteen frames at 800 px: the strip gives way to its count button and every verdict stays in the window (Codex P2)', async () => {
+    for (const w of [800, 900, 1000]) {
+      await open('scene=focus-many', w, 700)
+      const pill = await box('[data-jam-focus-verdicts]')
+      expect(pill!.right, `width ${w}`).toBeLessThanOrEqual(w - 23)
+      const strip = await box('.jf-strip')
+      if (strip) expect(strip.right, `width ${w}`).toBeLessThanOrEqual(pill!.x)
+    }
+    await open('scene=focus-many', 800, 700)
+    expect(await ev(`!!document.querySelector('.jf-strip')`)).toBe(false)
+    expect(await ev(`!!document.querySelector('[data-jam-focus-count]')`)).toBe(true)
+  })
+
   skippable('All reviewed: the check, the line, Back to the canvas Esc; no filmstrip, no verdicts', async () => {
     await open('scene=focus-done')
     expect(await ev(`document.querySelector('.jf-done h2').textContent`)).toBe('All reviewed')
