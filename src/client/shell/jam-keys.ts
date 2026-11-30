@@ -447,6 +447,8 @@ export async function decideAndNext(card: string, verdict: Decision, from: CmdOp
   const c = cardById(card)
   if (!c || c.state !== 'review') { h.fail('refused'); return false }
   const batch = c.batch ?? ''
+  // the round it is decided in: closed and opened again meanwhile (a new round), the answer records nothing and moves nothing
+  const roundAt = useJamUi.getState().round
   useJamUi.getState().setDeciding(card)
   try {
     const q = useJamQueue.getState()
@@ -458,6 +460,7 @@ export async function decideAndNext(card: string, verdict: Decision, from: CmdOp
     }
     if (verdict === 'more') clearMoreDraft(card)
     const ui = useJamUi.getState()
+    if (ui.round !== roundAt) return true
     const round = { items: [...(ui.round?.items ?? []).filter((i) => !(i.card === card && i.batch === batch)), { card, batch, verdict }] }
     ui.setRound(round)
     // moved meanwhile (another review, the panel closed): nothing moves
@@ -555,8 +558,6 @@ export function foldBack(from: CmdOpts): void {
 export function closeHead(card: string, from: CmdOpts): void {
   if (feedbackRecording(card)) {
     sync(cmd('jam-drop', from), () => useJamCapture.getState().drop())
-    const ui = useJamUi.getState()
-    if (ui.round) ui.setRound({ items: ui.round.items.filter((i) => !(i.card === card && i.verdict === 'feedback')) })
     return
   }
   sync(cmd('jam-close', from), () => useJamUi.getState().close())
@@ -858,6 +859,16 @@ if (typeof window !== 'undefined' && (import.meta as any).env?.DEV) void import(
 
 if (typeof window !== 'undefined') {
   if (!PUBLISHED) {
+    // a feedback capture dropped - the head's ×, Esc, any other way: its run is undecided again (the round's `feedback`
+    // item for that card + batch goes). A drop is the capture gone with its record; an end keeps the record to send it
+    useJamCapture.subscribe((st, p) => {
+      if (!p.current || st.current || st.caps[p.current]) return
+      const r = p.caps[p.current]?.reviewing
+      const ui = useJamUi.getState()
+      if (r && ui.round?.items.some((i) => i.card === r.card && i.batch === r.batch && i.verdict === 'feedback')) {
+        ui.setRound({ items: ui.round.items.filter((i) => !(i.card === r.card && i.batch === r.batch && i.verdict === 'feedback')) })
+      }
+    })
     // the states live in three stores: any change may change what is owned
     useJamCapture.subscribe(syncOwned)
     useJamUi.subscribe(syncOwned)

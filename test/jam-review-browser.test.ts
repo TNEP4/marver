@@ -310,8 +310,11 @@ describe('feedback on a run (spec 41 section 5)', () => {
     const cur = await ev(`window.__mvJamCapture.getState().current`)
     expect(await ev(`window.__mvJamCapture.getState().caps[${JSON.stringify(cur)}].reviewing?.card`)).toBe(r3)
     expect(await ev(`Object.keys(window.__mvJamCapture.getState().caps).length`)).toBe(before + 1)
+    expect((await ui('round')).items.some((i: any) => i.card === r3 && i.verdict === 'feedback')).toBe(true)
     await escape()   // drops it (the capture row's Esc)
     await until(`!window.__mvJamCapture.getState().current`, 5000)
+    // and the run is undecided again, as the head's × leaves it (Codex P2)
+    expect((await ui('round')).items.some((i: any) => i.card === r3 && i.verdict === 'feedback')).toBe(false)
   })
 
   skippable('with another capture recording, Give feedback says so and the head stays folded, not recording', async () => {
