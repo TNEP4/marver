@@ -296,7 +296,8 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
   const sheetOpen = ui.sheet === 'start' || ui.sheet === 'wrap'
   // the microphone question in a session with no capture recording: under the Jam button
   const askAlone = voice.asking && !cap.current && !!session
-  if (!shown && !ui.panel && !sheetOpen && !askAlone) return null
+  // focus review stays mounted after its last decision closes the panel: All reviewed shows even with the lane hidden
+  if (!shown && !ui.panel && !ui.focus && !sheetOpen && !askAlone) return null
   const panel = ui.panel
   // in play the lane folds to a counter beside the navigator (Q opens it); the capture recording stays
   const folded = playing && !ui.laneKeys
