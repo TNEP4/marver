@@ -605,19 +605,20 @@ export function ReviewDetail(p: {
   // ---- Quick fix: the composer, its words and chips kept per card ----
   const key = p.draftKey
   const [draft, setDraftState] = useState<MoreDraft>(() => (key ? draftOf(key) : emptyDraft()))
-  const setDraft = (d: MoreDraft) => { setDraftState(d); if (key) putDraft(key, d) }
+  // every change builds on the latest draft (the map, or the last one set) - never on a render's copy: a chip added as the
+  // composer opens and the first letters typed at once both stay
+  const latest = useRef(draft)
+  const update = (f: (d: MoreDraft) => MoreDraft) => { const d = f(key ? draftOf(key) : latest.current); latest.current = d; setDraftState(d); if (key) putDraft(key, d) }
   const field = useRef<HTMLTextAreaElement>(null)
   const allowed = (f: string) => !p.runFrames || p.runFrames.includes(f)
   // open, or stepped to another frame while open: the frame on screen joins the chips
   useEffect(() => {
     if (!p.more) return
     field.current?.focus()
-    if (frame && allowed(frame.frame)) {
-      const d = key ? draftOf(key) : draft
-      if (!d.frames.includes(frame.frame)) setDraft({ ...d, frames: [...d.frames, frame.frame] })
-    }
+    if (frame && allowed(frame.frame)) { const f = frame.frame; update((d) => (d.frames.includes(f) ? d : { ...d, frames: [...d.frames, f] })) }
   }, [p.more, frame?.frame])
   const send = (o: CmdOpts) => {
+    const draft = key ? draftOf(key) : latest.current
     const text = draft.text.trim()
     if (!text || p.busy) return
     const frames = [...new Set([...draft.frames, ...draft.picks.map((x) => x.frame)])].filter(allowed)
@@ -740,18 +741,18 @@ export function ReviewDetail(p: {
               <div className="chips">
                 {draft.frames.map((f) => (
                   <span key={f} className="jm-rv-chip" data-jam-chip={f}><FrameRectIcon size={11} />on {frameLabel(f)}
-                    <button aria-label={`Remove ${frameLabel(f)}`} onClick={() => setDraft({ ...draft, frames: draft.frames.filter((x) => x !== f) })}><XIcon size={9} /></button></span>
+                    <button aria-label={`Remove ${frameLabel(f)}`} onClick={() => update((d) => ({ ...d, frames: d.frames.filter((x) => x !== f) }))}><XIcon size={9} /></button></span>
                 ))}
                 {draft.picks.map((x, i) => (
                   <span key={`${x.frame}-${i}`} className="jm-rv-chip pick"><CursorClickIcon size={11} />{x.name}
-                    <button aria-label={`Remove ${x.name}`} onClick={() => setDraft({ ...draft, picks: draft.picks.filter((_, j) => j !== i) })}><XIcon size={9} /></button></span>
+                    <button aria-label={`Remove ${x.name}`} onClick={() => update((d) => ({ ...d, picks: d.picks.filter((_, j) => j !== i) }))}><XIcon size={9} /></button></span>
                 ))}
               </div>
             )}
             <div className="row">
               <span className="at">@marver</span>
               <textarea ref={field} className="txt" rows={1} value={draft.text} placeholder="What should change?"
-                onChange={(e) => setDraft({ ...draft, text: e.target.value })} onKeyDown={fieldKeys} />
+                onChange={(e) => { const text = e.target.value; update((d) => ({ ...d, text })) }} onKeyDown={fieldKeys} />
               <Tip label={`Back to ${p.agent ?? 'the agent'}, first in line`} keys="⏎" delay={700}>
                 <button className="jm-send jm-rv-send" aria-label="Send" disabled={!draft.text.trim() || p.busy} onClick={() => send(CLICK)}><ArrowUpIcon size={15} /></button>
               </Tip>
