@@ -67,10 +67,28 @@ export type LaneCard = JamCard & { shots?: { frame: string; before?: string; aft
   /** spec 41: the run this capture is feedback on (its title), and the capture a run's feedback went into (its title) */
   feedbackOn?: string; feedbackIn?: string }
 
+/** A card that still stands for something on the lane: not dropped. */
+const live = (c: JamCard) => c.state !== 'dropped'
+
 /** Spec 41 section 1: each card's feedback links, by id - `on`: the title of the run a capture is feedback on; `in`: the
- *  title of the capture a run's feedback went into. */
-export function feedbackLinks(_cards: readonly JamCard[]): Record<string, { in?: string; on?: string }> {
-  return {}
+ *  title of the capture a run's feedback went into. A run whose id is some live card's `reviewing.card` reads "feedback
+ *  in" that card's title (the newest such card, when several followed it); a card with `reviewing` reads "Feedback on"
+ *  its run's title, when the run is still in the list. A card never links to itself. */
+export function feedbackLinks(cards: readonly JamCard[]): Record<string, { in?: string; on?: string }> {
+  const out: Record<string, { in?: string; on?: string }> = {}
+  const byId = new Map(cards.map((c) => [c.id, c]))
+  const title = (c: JamCard) => c.title ?? 'Capture'
+  const newest = new Map<string, JamCard>()
+  for (const c of cards) {
+    const run = c.reviewing?.card
+    const r = run && run !== c.id && live(c) ? byId.get(run) : undefined
+    if (!r) continue
+    out[c.id] = { ...out[c.id], on: title(r) }
+    const was = newest.get(r.id)
+    if (!was || was.made <= c.made) newest.set(r.id, c)
+  }
+  for (const [run, c] of newest) out[run] = { ...out[run], in: title(c) }
+  return out
 }
 
 /** A tile's status line (spec 27 Part 1): "To confirm", "Queued · 2nd", "Queued · next", "Claude Code
@@ -81,13 +99,15 @@ export function laneLine(c: LaneCard, now = Date.now(), name: (agent: string) =>
   switch (c.state) {
     // a draft the queue would not take (a conflicting comment under its id - an E capture, or a confirm): it says
     // so, never "To confirm" - E's never asked you to confirm anything
-    case 'draft': return c.note ? 'Not queued' : 'To confirm'
+    case 'draft': return c.note ? 'Not queued' : c.feedbackOn !== undefined ? `Feedback on "${c.feedbackOn}"` : 'To confirm'
     case 'confirming': return 'Confirming'
     // waiting for one that runs alone, or on a frame another run holds: why, never a place in line it does not have (the
     // run alone first - a frame's run ending is not enough while it waits for that too; Codex's review)
     case 'queued': {
       if (c.waiting) return c.waiting === 'alone' ? 'Waits to run alone' : c.waiting === 'session' ? 'Waits · your session is full' : 'Waits · a run goes alone first'
       if (c.waitsFor) return `Waits for ${c.waitsFor.frame.split('/').pop()}`
+      // a feedback capture says which run it follows (spec 41); a reason it waits wins over it
+      if (c.feedbackOn !== undefined) return `Feedback on "${c.feedbackOn}"`
       const p = c.position ?? 1; return p <= 1 ? 'Queued · next' : `Queued · ${ordinal(p)}`
     }
     case 'working': {
@@ -95,11 +115,14 @@ export function laneLine(c: LaneCard, now = Date.now(), name: (agent: string) =>
       // run it is, and why a copy took it, is the tile's tooltip (laneTip); your session not holding it yet says so
       const r = c.runner
       if (r?.kind === 'session' && r.state && r.state !== 'claimed') return r.state === 'offered' ? 'Dispatching' : r.state === 'waiting' ? 'Waiting for a session' : r.state === 'stalled' ? 'Stalled · choose' : 'Stopping'
+      // a feedback capture at work says which run it follows (spec 41); who runs it is the tile's tooltip
+      if (c.feedbackOn !== undefined) return `Feedback on "${c.feedbackOn}"`
       return `${(r?.agent && name(r.agent)) || 'Agent'} is working · ${clock(now - c.at)}`
     }
     case 'asks': return 'Asks you'
     case 'review': return 'Ready to review'
-    case 'done': { const n = c.shots?.length ?? 0; return n ? `Done · ${n} frame${n === 1 ? '' : 's'}` : 'Done' }
+    // a run a feedback capture followed says where its feedback went (spec 41)
+    case 'done': { if (c.feedbackIn !== undefined) return `Done · feedback in "${c.feedbackIn}"`; const n = c.shots?.length ?? 0; return n ? `Done · ${n} frame${n === 1 ? '' : 's'}` : 'Done' }
     case 'kept': return 'Kept, not sent'
     case 'failed': return 'Failed · Retry'
     case 'dropped': return 'Dropped'

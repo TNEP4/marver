@@ -21,13 +21,12 @@ const RED = '#e5484d'              // board-icons.tsx RED - errors and failures 
 const TEAL = '#00c3d0'             // recording: Apple system teal - red is for errors
 const BLUE = 'var(--mv-blue, #0088ff)'
 const ASK = 'var(--mk-ask)'
-const NEW = 'var(--mk-new)'
 const GREEN = 'var(--status-done, #34c759)'
 
 export type JamGlyph = JamCardState | 'capturing'
 
-/** One glyph per state, spec 25's icons: ◷ queued · ◐ working · ? asks · ◉ to review (a blue disc
- *  with an eye - a ring and dot read as a recorder) · ✓ done · – kept · ✕ failed. */
+/** One glyph per state, spec 25's icons: ◷ queued · ◐ working · ? asks · ● to review (spec 41: a plain blue dot - an
+ *  8 px dot in a 14 px disc of the same blue at 24 %, no mask) · ✓ done · – kept · ✕ failed. */
 export function JamStateIcon({ state, size = 14 }: { state: JamGlyph; size?: number }) {
   const ring = (c: string, dash?: string, op?: number) => <circle cx="7" cy="7" r="5.8" fill="none" stroke={c} strokeWidth="1.5" strokeDasharray={dash} opacity={op} />
   const line = { fill: 'none', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' } as const
@@ -45,7 +44,7 @@ export function JamStateIcon({ state, size = 14 }: { state: JamGlyph; size?: num
       {state === 'queued' && (<>{ring(GRAY)}<path d="M7 4.1 V7 L9 8.3" stroke={GRAY} {...line} strokeWidth={1.3} /></>)}
       {state === 'working' && (<>{ring(BLUE, undefined, .28)}<path d="M7 1.2 A5.8 5.8 0 1 1 1.2 7" stroke={BLUE} {...line} strokeWidth={1.5} className="jm-spin" /></>)}
       {state === 'asks' && disc(ASK, <><path d="M5.3 5.5 A1.75 1.75 0 1 1 7.6 7.1 C7.15 7.3 7 7.6 7 8.05" /><path d="M7 10.05 V10.1" strokeWidth="1.9" /></>)}
-      {state === 'review' && disc(NEW, <><path d="M3.4 7 C4.5 5.15 5.7 4.35 7 4.35 C8.3 4.35 9.5 5.15 10.6 7 C9.5 8.85 8.3 9.65 7 9.65 C5.7 9.65 4.5 8.85 3.4 7 Z" /><circle cx="7" cy="7" r="0.9" /></>)}
+      {state === 'review' && (<><circle cx="7" cy="7" r="7" fill={BLUE} fillOpacity=".24" /><circle cx="7" cy="7" r="4" fill={BLUE} /></>)}
       {state === 'done' && disc(GREEN, <path d="M4.3 7.2 L6.2 9.1 L9.8 5.2" />)}
       {state === 'kept' && disc(GRAY, <path d="M4.6 7 H9.4" />)}
       {state === 'failed' && disc(RED, <path d="M5 5 L9 9 M9 5 L5 9" />)}

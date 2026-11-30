@@ -1654,16 +1654,16 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
 .jm-card { display: inline-flex; align-items: center; gap: 10px; height: 44px; width: 220px; flex: none;   /* one width: a tile never resizes (220: the round ends take 4 px, the clock stays whole) */
   padding: 0 16px 0 14px; color: var(--glass-ink); text-align: left; cursor: pointer }
 .jm-card .jm-st { flex: none }
-.jm-card .tx { display: flex; flex-direction: column; gap: 1px; min-width: 0 }
-.jm-card .t { min-width: 0; font: 500 12.5px/16px -apple-system, system-ui, sans-serif; letter-spacing: -.005em;
+.jm-card .tx { display: flex; flex-direction: column; gap: 0; min-width: 0 }   /* spec 41: title and status 0 px apart, 15 + 13 */
+.jm-card .t { min-width: 0; font: 500 12.5px/15px -apple-system, system-ui, sans-serif; letter-spacing: -.005em;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.jm-card .m { min-width: 0; font: 500 11px/14px -apple-system, system-ui, sans-serif; color: var(--glass-ink-3);
+.jm-card .m { min-width: 0; font: 500 11px/13px -apple-system, system-ui, sans-serif; color: var(--glass-ink-3);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums }
-.jm-card .x { flex: none; display: inline-flex; color: var(--glass-ink-3); margin-left: auto }
 .jm-card.review .m { color: var(--glass-ink-2) }
-/* the Done fold (0.26.1): the group tile, the narrow collapse tile that leads the opened done tiles, and their slide */
-.jm-card.close { width: auto; gap: 6px; padding: 0 15px; color: var(--glass-ink-2) }
-.jm-card.close .t { font: 600 12px -apple-system, system-ui, sans-serif }
+/* the Done fold (0.26.1): the group tile, the 44 px circle that leads the opened done tiles (spec 41: the fold glyph
+   alone, "Fold done" in its tooltip), and their slide */
+.jm-card.close { width: 44px; min-width: 44px; padding: 0; gap: 0; justify-content: center; border-radius: 50%; color: var(--glass-ink-2) }
+.jm-card.close:hover { color: var(--glass-ink) }
 .jm-card.unfold { animation: jm-unfold .16s cubic-bezier(.2, .7, .3, 1) both }
 @keyframes jm-unfold { from { transform: translateX(-14px); opacity: 0 } }
 @media (prefers-reduced-motion: reduce) { .jm-card.unfold { animation: none } }
@@ -1683,13 +1683,12 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
 .jm-rename input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring) }
 
 /* ---- the capture: an edge ring round the window, the chip, the caption, points ---- */
-.jm-edge { position: absolute; inset: var(--mv-top, 0px) 0 0 0; pointer-events: none; z-index: 40;
-  box-shadow: inset 0 0 0 2px var(--jm-rec), inset 0 0 0 6px var(--jm-rec-ring) }
+.jm-edge { position: absolute; inset: 0; pointer-events: none; z-index: 40 }   /* spec 41: from top 0, under the strip - its layers in block A */
 /* the capture recording NOW (round 3): the last tile of the lane, two lines like the others - a pulsing
    teal dot, "Capturing" and the timer over what it holds so far - then Stop. A little wider, never cut. */
 .jm-chip { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 6px 0 16px; flex: none;
   font: 500 12px -apple-system, system-ui, sans-serif; color: var(--glass-ink-2); white-space: nowrap }
-.jm-chip .tx { display: flex; flex-direction: column; gap: 1px; min-width: 0 }
+.jm-chip .tx { display: flex; flex-direction: column; gap: 0; min-width: 0 }
 .jm-chip .lead { display: inline-flex; align-items: center; gap: 7px; font: 600 12.5px/16px -apple-system, system-ui, sans-serif; color: var(--glass-ink) }
 .jm-chip .time { font-weight: 600; color: var(--glass-ink-2); font-variant-numeric: tabular-nums }
 .jm-chip .stats { display: inline-flex; align-items: center; gap: 9px; font: 500 11px/14px -apple-system, system-ui, sans-serif; color: var(--glass-ink-3) }
@@ -1936,7 +1935,6 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
   box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-ring); font: 400 13px/1.45 -apple-system, system-ui, sans-serif }
 .jm-notefield .ph { color: var(--glass-ink-3) }
 .jm-notefield .caret { display: inline-block; width: 1px; height: 15px; background: var(--accent); vertical-align: -3px; margin-left: 1px }
-.jm-notes .foot { display: flex; gap: 12px; justify-content: flex-end; font: 500 11px -apple-system, system-ui, sans-serif; color: var(--glass-ink-3) }
 /* the focus panel: top edge to just above the lane; the panel inside fills it and its middle scrolls */
 .jm-focus { position: absolute; top: max(var(--edge), var(--mv-top, 0px)); bottom: calc(var(--edge) + var(--jm-lane) + 2px); z-index: 31; display: flex }
 .jm-focus > .jm-panel { width: 100%; height: 100%; min-height: 0 }
@@ -2050,17 +2048,14 @@ button.jm-link { padding: 0; border: 0; background: none; text-align: left; widt
 
 
 /* ---- words on this Mac (spec 27 Part 4): the live caption over the capture tile, the one question ---- */
-/* the lane tiles' round: one line is a pill (44 px, as the bar), more lines keep the same 22 px ends */
-.jm-caption { display: flex; gap: 10px; align-items: flex-start; max-width: 420px; min-height: 44px; padding: 12px 20px 12px 18px; border-radius: 22px;
+/* the lane tiles' round (spec 41): one rendered line is a full pill (44 px, as the bar), more lines keep 24 px ends; as wide
+   as its words, never wider than its box (the recording tile's width) */
+.jm-caption { display: flex; gap: 10px; align-items: flex-start; width: fit-content; max-width: 100%; box-sizing: border-box; min-height: 44px; padding: 12px 20px 12px 18px; border-radius: 24px;
   background: var(--jm-tile-glaze), var(--jm-tile); backdrop-filter: var(--jm-tile-blur); -webkit-backdrop-filter: var(--jm-tile-blur);
   box-shadow: var(--jm-tile-shadow); font: 400 13px/1.45 -apple-system, system-ui, sans-serif; color: var(--glass-ink); pointer-events: none }
 .jm-caption .old { color: var(--glass-ink-3) }
 .jm-bars { display: inline-flex; align-items: center; gap: 2px; height: 14px; flex: none; margin-top: 2px }
-.jm-bars i { width: 2px; border-radius: 1px; background: var(--jm-rec); animation: jm-bar 1s ease-in-out infinite }
-.jm-bars i:nth-child(1) { height: 6px; animation-delay: -.2s } .jm-bars i:nth-child(2) { height: 12px; animation-delay: -.5s }
-.jm-bars i:nth-child(3) { height: 8px; animation-delay: -.8s } .jm-bars i:nth-child(4) { height: 10px; animation-delay: -.35s }
-@keyframes jm-bar { 50% { transform: scaleY(.45) } }
-@media (prefers-reduced-motion: reduce) { .jm-bars i { animation: none } }
+.jm-bars i { width: 2px; height: 3px; border-radius: 1px; background: var(--jm-rec) }   /* spec 41: heights by the voice level - block A */
 .jm-voiceask { width: 340px; gap: 10px; padding: 14px }
 .jm-voiceask .top h3 { flex: 1 }
 .jm-voiceask p { margin: 0; font: 400 12.5px/1.45 -apple-system, system-ui, sans-serif }
@@ -2275,6 +2270,71 @@ body.sh-laser-pen.sh-space .sh-laser-layer { pointer-events: none }
 body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 
 /* == spec 41 A: lane + edge == */
+/* a feedback capture's tile: "Feedback on" over the run's title, two rows 0 px apart, at most 140 px */
+.jm-chip .fbon { display: flex; flex-direction: column; justify-content: center; min-width: 0; max-width: 140px; text-align: left; flex: 0 1 auto }
+.jm-chip .fbon small { font: 500 11px/13px -apple-system, system-ui, sans-serif; color: var(--glass-ink-3) }
+.jm-chip .fbon b { font: 600 12px/15px -apple-system, system-ui, sans-serif; color: var(--glass-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+/* between captures, the microphone off: the crossed mic alone after the clock */
+.jm-chip.between .mic { margin: 0 -6px 0 -2px }
+
+/* the transcript: its box is the recording tile's width (jam-surface-parts.tsx); one line is a full pill */
+.jm-capbox { pointer-events: none; display: flex; justify-content: flex-start }
+.jm-caption.one { border-radius: 999px; align-items: center; height: 44px; padding: 0 20px 0 18px }
+.jm-caption.one .jm-bars { margin-top: 0 }
+/* the bars follow the voice level (data-voice 0-3, one value with the ring): no loop, a short ease between steps */
+.jm-bars i { transition: height .07s }
+.jm-bars[data-voice="1"] i:nth-child(1) { height: 4px } .jm-bars[data-voice="1"] i:nth-child(2) { height: 7px }
+.jm-bars[data-voice="1"] i:nth-child(3) { height: 5px } .jm-bars[data-voice="1"] i:nth-child(4) { height: 6px }
+.jm-bars[data-voice="2"] i:nth-child(1) { height: 6px } .jm-bars[data-voice="2"] i:nth-child(2) { height: 11px }
+.jm-bars[data-voice="2"] i:nth-child(3) { height: 8px } .jm-bars[data-voice="2"] i:nth-child(4) { height: 9px }
+.jm-bars[data-voice="3"] i:nth-child(1) { height: 8px } .jm-bars[data-voice="3"] i:nth-child(2) { height: 14px }
+.jm-bars[data-voice="3"] i:nth-child(3) { height: 11px } .jm-bars[data-voice="3"] i:nth-child(4) { height: 13px }
+@media (prefers-reduced-motion: reduce) { .jm-bars i, .jm-bars[data-voice] i { height: 3px; transition: none } }
+
+/* the ring (spec 41 section 2): the whole window from top 0, its radius from the app's corners when it sends them. Three
+   layers inherit the radius: the 2 px line (never moves), the 14 px gradient (by state), the 26 px voice glow. */
+:root.mv-inset .jm-edge { inset: 0 }
+.jm-edge {
+  border-radius: var(--mv-corner-tl, 0px) var(--mv-corner-tr, 0px) var(--mv-corner-br, 0px) var(--mv-corner-bl, 0px) }
+.jm-edge > i { position: absolute; inset: 0; border-radius: inherit; -electron-corner-smoothing: system-ui }
+.jm-edge .line { box-shadow: inset 0 0 0 2px var(--jm-rec); display: none }
+.jm-edge .grad { box-shadow: inset 0 0 14px 7px color-mix(in srgb, var(--jm-rec) 22%, transparent); opacity: 0; transition: opacity .4s ease }
+.jm-edge .voice { box-shadow: inset 0 0 26px 13px color-mix(in srgb, var(--jm-rec) 20%, transparent); opacity: 0; transition: opacity .12s ease }
+/* recording: the gradient breathes .55 to .85 every 5 s (opacity only); while you speak it holds .85 and the voice glow
+   rises in three steps */
+.jm-edge[data-state="recording"] .grad { opacity: .7; animation: jm-breathe 5s ease-in-out infinite }
+@keyframes jm-breathe { 0%, 100% { opacity: .55 } 50% { opacity: .85 } }
+.jm-edge[data-state="recording"]:is([data-voice="1"], [data-voice="2"], [data-voice="3"]) .grad { animation: none; opacity: .85 }
+.jm-edge[data-state="recording"][data-voice="1"] .voice { opacity: .4 }
+.jm-edge[data-state="recording"][data-voice="2"] .voice { opacity: .7 }
+.jm-edge[data-state="recording"][data-voice="3"] .voice { opacity: 1 }
+/* a hidden page animates nothing */
+:root.mv-page-hidden .jm-edge .grad { animation-play-state: paused }
+@media (prefers-reduced-motion: reduce) {
+  .jm-edge .grad, .jm-edge .voice { transition: none }
+  .jm-edge[data-state="recording"] .grad, .jm-edge[data-state="recording"][data-voice] .grad { animation: none; opacity: .7 }
+  .jm-edge[data-state] .voice { opacity: 0 }
+}
+/* a live picture being taken (live-picture.ts): the glow goes at once, the line stays */
+.jm-edge[data-shoot] .grad, .jm-edge[data-shoot] .voice { opacity: 0 !important; transition: none !important; animation: none !important }
+/* unknown corners: four 2 px edge spans on a square ring, each line fully gone 20 px from an unknown corner after a 28 px
+   ramp. A browser's top corners are known square (the top line kept); the app without its corners fades all four. */
+.jm-edge .e { position: absolute; background: var(--jm-rec); pointer-events: none }
+.jm-edge .e.t { left: 0; right: 0; top: 0; height: 2px }
+.jm-edge .e.b, .jm-edge.app .e.t {
+  -webkit-mask: linear-gradient(90deg, transparent 20px, #000 48px, #000 calc(100% - 48px), transparent calc(100% - 20px));
+  mask: linear-gradient(90deg, transparent 20px, #000 48px, #000 calc(100% - 48px), transparent calc(100% - 20px)) }
+.jm-edge .e.b { left: 0; right: 0; bottom: 0; height: 2px }
+.jm-edge .e.l, .jm-edge .e.r { top: 0; bottom: 0; width: 2px;
+  -webkit-mask: linear-gradient(180deg, #000 calc(100% - 48px), transparent calc(100% - 20px));
+  mask: linear-gradient(180deg, #000 calc(100% - 48px), transparent calc(100% - 20px)) }
+.jm-edge.app .e.l, .jm-edge.app .e.r {
+  -webkit-mask: linear-gradient(180deg, transparent 20px, #000 48px, #000 calc(100% - 48px), transparent calc(100% - 20px));
+  mask: linear-gradient(180deg, transparent 20px, #000 48px, #000 calc(100% - 48px), transparent calc(100% - 20px)) }
+.jm-edge .e.l { left: 0 } .jm-edge .e.r { right: 0 }
+/* the app sent its corners: the one line, round, and no faded spans */
+:root.mv-corners .jm-edge .line { display: block }
+:root.mv-corners .jm-edge .e { display: none }
 
 
 /* == spec 41 B: review card == */

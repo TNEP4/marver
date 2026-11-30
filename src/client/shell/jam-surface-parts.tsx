@@ -9,6 +9,8 @@ import { Caption, FocusPanel, NotesCard, ReadBack, ReviewDetail, VoiceAsk } from
 import type { TimelineLine } from './jam-lines.ts'
 import type { JamCard } from './jam-queue.ts'
 import { cmd, type CmdHandle } from './commands.ts'
+import { useJamCapture } from './jam-capture.ts'
+import { useJamQueue } from './jam-queue.ts'
 
 export function CaptureLaneRow({ tiles, recording, between, selected, keyboard, followEnd, onOpen, onMenu, notes, ask, caption, doneOpen, onDoneOpen }: {
   tiles: LaneTile[]; recording?: LaneRecording; between?: LaneBetween; selected?: string; keyboard?: boolean; followEnd?: number; onOpen(id: string, h: CmdHandle): void
@@ -20,16 +22,22 @@ export function CaptureLaneRow({ tiles, recording, between, selected, keyboard, 
   /** the words heard so far: the earlier ones and the newest phrase */
   caption?: { old: string; live: string }
 }) {
+  // spec 41: a feedback capture's tile names the run it follows - from the capture recording now, by its card's title
+  const reviewing = useJamCapture((s) => (s.current ? s.caps[s.current]?.reviewing?.card : undefined))
+  const runTitle = useJamQueue((s) => (reviewing ? s.cards?.find((c) => c.id === reviewing)?.title ?? 'Capture' : undefined))
+  const rec = recording && runTitle !== undefined ? { ...recording, feedbackOn: runTitle } : recording
   // the notes card floats one lane up over the capture tile, left edges aligned, clamped on screen - and moves with
-  // the tile (spec 40 10.15): as it grows, or as the lane scrolls to keep its end in view
-  const [at, setAt] = useState<{ left: number } | null>(null)
+  // the tile (spec 40 10.15): as it grows, or as the lane scrolls to keep its end in view. The words sit in a box exactly
+  // as wide as the tile (spec 41): they grow with it, never past it
+  const [at, setAt] = useState<{ left: number; width: number } | null>(null)
   useEffect(() => {
     if (!notes && !ask && !caption) return
     const tile = document.querySelector('.jm-lane .jm-chip, .jm-lane [data-jam-recording]') as HTMLElement | null
     const place = () => {
       const r = tile?.isConnected ? tile.getBoundingClientRect() : (document.querySelector('.jm-lane .jm-chip') as HTMLElement | null)?.getBoundingClientRect()
       const left = r ? Math.max(10, Math.min(r.left, window.innerWidth - 340)) : 10
-      setAt((p) => (p && Math.abs(p.left - left) < 0.5 ? p : { left }))
+      const width = r ? r.width : 340
+      setAt((p) => (p && Math.abs(p.left - left) < 0.5 && Math.abs(p.width - width) < 0.5 ? p : { left, width }))
     }
     place()
     window.addEventListener('resize', place)
@@ -40,24 +48,25 @@ export function CaptureLaneRow({ tiles, recording, between, selected, keyboard, 
     return () => { window.removeEventListener('resize', place); lane?.removeEventListener('scroll', place); ro?.disconnect() }
   }, [!!notes, !!ask, !!caption, tiles.length, !!recording, !!between])
   const words = !!caption && !!(caption.old || caption.live)
-  const roomLeft = (at?.left ?? 10) - 8 >= 300
+  // the words' box: the tile's width, its left edge on the tile's
+  const box = { width: at?.width ?? 340, maxWidth: `calc(100vw - ${(at?.left ?? 10) + 10}px)` }
   return (
     <>
-      <Lane tiles={tiles} recording={recording} between={between} selected={selected} keyboard={keyboard} followEnd={followEnd} onOpen={onOpen} onMenu={onMenu} doneOpen={doneOpen} onDoneOpen={onDoneOpen} />
-      {/* one lane up, over the capture tile: the question, then the notes card above it; the words just
-          left of the notes card (bottoms aligned), or over the tile when it is closed */}
+      <Lane tiles={tiles} recording={rec} between={between} selected={selected} keyboard={keyboard} followEnd={followEnd} onOpen={onOpen} onMenu={onMenu} doneOpen={doneOpen} onDoneOpen={onDoneOpen} />
+      {/* one lane up, over the capture tile: the question, then the notes card above it, then the words on top of them,
+          8 px apart, left edges on the tile's (frame 32) */}
       {(notes || ask) && (
         <div className="jm-over" style={{ position: 'absolute', left: at?.left ?? 10, bottom: 'calc(var(--edge) + 56px + 8px)', zIndex: 41, display: 'flex', flexDirection: 'column-reverse', gap: 8, alignItems: 'flex-start' }}>
           {ask && <VoiceAsk {...ask} />}
           {notes && <NotesCard {...notes} />}
-          {/* no room to its left (the tile near the window's left edge): the words go on top */}
-          {words && !roomLeft && <Caption old={caption!.old} live={caption!.live} />}
+          {words && <div className="jm-capbox" style={box}><Caption old={caption!.old} live={caption!.live} /></div>}
         </div>
       )}
-      {words && (!(notes || ask) || roomLeft) && (
-        <Caption old={caption!.old} live={caption!.live} style={notes || ask
-          ? { position: 'absolute', right: `calc(100% - ${(at?.left ?? 10) - 8}px)`, bottom: 'calc(var(--edge) + 56px + 8px)', zIndex: 41 }
-          : { position: 'absolute', left: at?.left ?? 10, bottom: 'calc(var(--edge) + 56px + 8px)', zIndex: 41 }} />
+      {/* alone: 12 px over the tile */}
+      {words && !(notes || ask) && (
+        <div className="jm-capbox" style={{ position: 'absolute', left: at?.left ?? 10, bottom: 'calc(var(--edge) + var(--jm-lane))', zIndex: 41, ...box }}>
+          <Caption old={caption!.old} live={caption!.live} />
+        </div>
       )}
     </>
   )

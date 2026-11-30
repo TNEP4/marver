@@ -22,7 +22,10 @@ import { Tip } from './Tip.tsx'
 import { useJamQueue } from './jam-queue.ts'
 import { holdsReload } from './api.ts'
 import { unsavedWhen, workChanged } from './unsaved.ts'
-import { endOnOk } from './jam-state.ts'
+import { endOnOk, useJamUi } from './jam-state.ts'
+import { useJamCapture } from './jam-capture.ts'
+import { paintVoice, watchVoicePage } from './jam-voice.ts'
+import { APP } from './marver-app.ts'
 import { cmd, endAfterFrames, keysOf, type CmdHandle, type CmdOpts } from './commands.ts'
 
 const CLICK: CmdOpts = { via: 'click', in: 'shell' }
@@ -548,6 +551,8 @@ export function NotesCard({ notes, draft, onDraft, onAdd, onClose, style }: {
     <div className="jm-panel jm-notes" data-jam-notes="" style={style}>
       <div className="top"><PencilSimpleIcon size={14} style={{ color: 'var(--glass-ink-3)' }} /><h3>Notes</h3><span className="dim">in the timeline</span></div>
       {notes.length > 0 && <div className="jm-notelist">{notes.map((n, i) => <div key={i}><span className="ts">{n.t}</span><span>{n.text}</span></div>)}</div>}
+      {/* the keys live in the field's tooltip (spec 41: the "⏎ add · esc close" footer went) */}
+      <Tip label={<b>Add it to the timeline</b>} keys="⏎ · esc closes" delay={700}>
       <textarea ref={field} className="jm-notefield" rows={2} value={draft} placeholder="Write a note…"
         onChange={(e) => onDraft(e.target.value)}
         onKeyDown={(e) => {
@@ -557,19 +562,52 @@ export function NotesCard({ notes, draft, onDraft, onAdd, onClose, style }: {
           // the note step is added in this turn
           else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (draft.trim()) { const h = cmd('jam-capture-note', { via: 'key', in: 'shell', keys: keysOf(e) }); onAdd(); h.done() } }
         }} />
-      <div className="foot"><span>⏎ add</span><span>esc close</span></div>
+      </Tip>
     </div>
   )
 }
 
+/** The voice level's bars (spec 41 section 2): four bars whose heights follow `data-voice` (0-3), written by the voice
+ *  level itself (jam-voice.ts `setVoiceLevel`) - read here when they mount and when the page shows again. */
+export function VoiceBars() {
+  const ref = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    paintVoice(ref.current)
+    watchVoicePage()
+    const show = () => { if (document.visibilityState === 'visible') paintVoice(ref.current) }
+    document.addEventListener('visibilitychange', show)
+    return () => document.removeEventListener('visibilitychange', show)
+  }, [])
+  return <span ref={ref} className="jm-bars" aria-hidden="true"><i /><i /><i /><i /></span>
+}
+
 /** The words, streaming above the capture tile (spec 27 Part 4): the earlier ones dim, the newest in ink;
- *  a dropped phrase reads "[words lost]". */
-export const Caption = ({ old, live, style }: { old?: string; live?: string; style?: CSSProperties }) => (
-  <div className="jm-caption" data-jam-caption="" style={style}>
-    <span className="jm-bars"><i /><i /><i /><i /></span>
-    <span>{old && <span className="old">{old} </span>}{live}</span>
-  </div>
-)
+ *  a dropped phrase reads "[words lost]". Spec 41: as wide as its words, never wider than its box (the shell gives it the
+ *  recording tile's width); one rendered line is a full pill (`one`), more lines keep 24 px ends - measured from the
+ *  words' rendered height, never guessed. */
+export function Caption({ old, live, style }: { old?: string; live?: string; style?: CSSProperties }) {
+  const words = useRef<HTMLSpanElement>(null)
+  const [one, setOne] = useState(true)
+  useLayoutEffect(() => {
+    const el = words.current
+    if (!el) return
+    const check = () => {
+      const lh = parseFloat(getComputedStyle(el).lineHeight) || 19
+      const next = el.getBoundingClientRect().height < lh * 1.5
+      setOne((o) => (o === next ? o : next))
+    }
+    check()
+    const ro = new ResizeObserver(check)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  return (
+    <div className={`jm-caption${one ? ' one' : ''}`} data-jam-caption="" data-lines={one ? '1' : 'more'} style={style}>
+      <VoiceBars />
+      <span ref={words}>{old && <span className="old">{old} </span>}{live}</span>
+    </div>
+  )
+}
 
 /** The microphone question's choices (the fixed name, spec 30): the callback ends the command when the consent or the
  *  download state changed. */
@@ -635,8 +673,34 @@ export const CaptureBlock = ({ id, facts, words }: { id: string; facts?: string;
   )
 }
 
-/** The thin teal ring round the canvas edge (or the play stage) while a capture records. */
-export const EdgeRing = ({ style }: { style?: CSSProperties }) => <div className="jm-edge" data-jam-edge="" style={style} />
+/** The ring round the whole window while a session runs (spec 41 section 2): one element, three layers - the 2 px line
+ *  that never moves, the 14 px gradient (0 between captures, breathing while one records) and the 26 px voice glow
+ *  (`data-voice`) - plus four masked edge spans that stand in for the line where the corners are unknown (no
+ *  `mv-corners` from the app: a browser fades the two bottom corners, the app fades all four). It reads its own state:
+ *  `data-state` between or recording, and nothing at all while focus review is open. `state` pins it (the gallery). */
+export function EdgeRing({ style, state }: { style?: CSSProperties; state?: 'between' | 'recording' }) {
+  const focus = useJamUi((s) => s.focus)
+  const recording = useJamCapture((s) => !!s.current)
+  if (focus) return null
+  return <Ring style={style} state={state ?? (recording ? 'recording' : 'between')} />
+}
+function Ring({ style, state }: { style?: CSSProperties; state: 'between' | 'recording' }) {
+  const ref = useRef<HTMLDivElement>(null)
+  // the voice step it may have missed: read on mount and whenever the page shows again
+  useLayoutEffect(() => {
+    paintVoice(ref.current)
+    watchVoicePage()
+    const show = () => { if (document.visibilityState === 'visible') paintVoice(ref.current) }
+    document.addEventListener('visibilitychange', show)
+    return () => document.removeEventListener('visibilitychange', show)
+  }, [])
+  return (
+    <div ref={ref} className={`jm-edge${APP ? ' app' : ''}`} data-jam-edge="" data-state={state} style={style} aria-hidden="true">
+      <i className="grad" /><i className="voice" /><i className="line" />
+      <span className="e t" /><span className="e b" /><span className="e l" /><span className="e r" />
+    </div>
+  )
+}
 
 /** A capture's numbered point: `pick` (filled teal), `click` (teal ring), `hover` (dashed, no
  *  number). Screen-constant inside a world (it scales by --sh-inv). */

@@ -16,7 +16,7 @@ import { Tip } from './Tip.tsx'
 import { DONE_CLOSE, DONE_GROUP, doneFold, doneLine } from './jam-state.ts'
 import { cmd, endAfterFrames, type CmdHandle, type CmdOpts } from './commands.ts'
 import { PICTURES } from '../../shared/stroke.ts'
-import { ArrowUpIcon, ArrowsInLineHorizontalIcon, CommentIcon, CursorClickIcon, ExLaserIcon, FileCodeIcon, ImagesSquareIcon, LaserIcon, MicrophoneIcon, MicrophoneSlashIcon, PencilSimpleIcon } from './icons.tsx'
+import { ArrowUpIcon, ArrowsInLineHorizontalIcon, CommentIcon, CursorClickIcon, ExLaserIcon, ImagesSquareIcon, LaserIcon, MicrophoneSlashIcon, PencilSimpleIcon } from './icons.tsx'
 
 /** The lane's height with its air: the 44 px tile + 12 px. While the lane shows, the sidebar stops
  *  above it and everything else on the bottom edge (the Update pill, toasts, notices) rises this much. */
@@ -33,7 +33,7 @@ export interface LaneTile {
   line: string
   /** a working tile's status line on hover: whose run it is (jam-lines.ts `laneTip`) */
   tip?: string
-  /** an exclusive card wears a file glyph while it is queued: it changes how the queue runs */
+  /** an exclusive card (it runs alone): kept in the model; no glyph shows it - its status line says why it waits (spec 41) */
   exclusive?: boolean
   /** a done tile: the frames it changed (not the ones it left as they were) - the Done group counts each frame once */
   frames?: string[]
@@ -71,6 +71,8 @@ export interface LaneRecording {
   onStopReview(): void
   /** in play: the stage's dark glass (40 px, as the navigator) */
   stage?: boolean
+  /** spec 41: a feedback capture - the title of the run it is feedback on (two short rows after the clock) */
+  feedbackOn?: string
 }
 
 /**
@@ -106,6 +108,8 @@ export interface LaneBetween {
   mic: boolean
   /** ends the handle: a capture recording, or refused */
   onCapture(h: CmdHandle): void
+  /** the microphone off: a click asks again (ends the handle when the voice state changed) */
+  onMic?(h: CmdHandle): void
 }
 
 export function Lane({ tiles, recording, between, selected, keyboard, onOpen, onMenu, followEnd, doneOpen = false, onDoneOpen }: {
@@ -192,12 +196,15 @@ export function Lane({ tiles, recording, between, selected, keyboard, onOpen, on
             </span>
           </button>
         )}
+        {/* opened: a 44 px circle leads the done tiles - the fold glyph alone, its words in the tooltip (spec 41) */}
         {fold && doneOpen && (
-          <button key={DONE_CLOSE} data-tile={DONE_CLOSE} data-jam-done="open" aria-label="Fold the done captures"
-            className={`jm-card close${selected === DONE_CLOSE ? ' focus' : ''}`}
-            onClick={() => { cmd('jam-done-fold', { ...CLICK, arg: 'fold' }); onDoneOpen?.(false, done.map((t) => t.id)) }}>
-            <ArrowsInLineHorizontalIcon size={15} /><span className="t">Done</span>
-          </button>
+          <Tip key={DONE_CLOSE} label={<b>Fold done</b>}>
+            <button data-tile={DONE_CLOSE} data-jam-done="open" aria-label="Fold the done captures"
+              className={`jm-card close${selected === DONE_CLOSE ? ' focus' : ''}`}
+              onClick={() => { cmd('jam-done-fold', { ...CLICK, arg: 'fold' }); onDoneOpen?.(false, done.map((t) => t.id)) }}>
+              <ArrowsInLineHorizontalIcon size={16} />
+            </button>
+          </Tip>
         )}
         {shown.map((t) => (
           <button key={t.id} data-tile={t.id} data-state={t.state}
@@ -209,8 +216,6 @@ export function Lane({ tiles, recording, between, selected, keyboard, onOpen, on
               <Tip label={<span className="jm-tip-title">{t.title}</span>} only={(el) => el.scrollWidth > el.clientWidth + 1}><span className="t">{t.title}</span></Tip>
               {t.tip ? <Tip label={<div className="sh-tip-lines">{t.tip}</div>}><span className="m">{t.line}</span></Tip> : <span className="m">{t.line}</span>}
             </span>
-            {/* only while it waits: the glyph says why it runs alone; once it runs, the title has the room */}
-            {t.exclusive && t.state === 'queued' && <span className="x" aria-label="changes a shared file"><FileCodeIcon size={13} /></span>}
           </button>
         ))}
         {recording ? <CaptureTile {...recording} /> : between ? <BetweenTile {...between} /> : null}
@@ -219,10 +224,11 @@ export function Lane({ tiles, recording, between, selected, keyboard, onOpen, on
   )
 }
 
-/** The session between captures: the same pulsing dot, "Jam on" and its clock, what it hears - then Capture (S). One
- *  line, like the recording tile it turns into (spec 40 5c): 44 px, fully round, the same glass, short dividers between
- *  live | what it hears | Capture. */
-export function BetweenTile({ since, mic, onCapture }: LaneBetween) {
+/** The session between captures: the same pulsing dot, "Jam on" and its clock - then Capture (S). One line, like the
+ *  recording tile it turns into (spec 40 5c): 44 px, fully round, the same glass, a short divider before Capture. The
+ *  pulsing dot already says it listens (spec 41): no words for it; a microphone that is off is a crossed mic alone
+ *  after the clock, its tooltip saying so. */
+export function BetweenTile({ since, mic, onCapture, onMic }: LaneBetween) {
   const time = useSessionClock(since)
   return (
     <div className="jm-chip between" data-tile="between">
@@ -230,9 +236,14 @@ export function BetweenTile({ since, mic, onCapture }: LaneBetween) {
         <i className="jm-live-dot" />
         <span className="lead">Jam on</span>
         <span className="time">{time}</span>
+        {!mic && (
+          <Tip label={<b>Microphone off - click to use it</b>}>
+            <button className="mic off" data-jam-mic="off" aria-label="Microphone off - click to use it" onClick={() => { const h = cmd('jam-mic', CLICK); if (onMic) onMic(h); else h.noop('on') }}>
+              <MicrophoneSlashIcon size={12} />
+            </button>
+          </Tip>
+        )}
       </span>
-      <i className="sep" />
-      <span className="stats">{mic ? <><MicrophoneIcon size={12} />Listening between captures</> : <><MicrophoneSlashIcon size={12} />Between captures</>}</span>
       <i className="sep" />
       <button className="go" onClick={() => onCapture(cmd('jam-capture', CLICK))}>Capture<kbd>S</kbd></button>
     </div>
@@ -288,7 +299,7 @@ function Count({ k, icon, text, label, warn, inv }: { k: CountKey; icon: ReactNo
  *  pictures) | Note and its count | Review (the stop square: stop, look it over - ⇧E) and Send, the primary (stop
  *  and send it to the agent - E). No keys on the tile: each button's tooltip says what it does and its key.
  *  The tile only grows: its width eases open as a count appears. After E it reads "Finishing", Review and Send off. */
-export function CaptureTile({ time, laser = 0, target = 0, clicks = 0, comments = 0, pictures = 0, picturesMax, notes, noteOn, finishing, mic, onMic, onNote, onStop, onStopReview, stage }: LaneRecording) {
+export function CaptureTile({ time, laser = 0, target = 0, clicks = 0, comments = 0, pictures = 0, picturesMax, notes, noteOn, finishing, mic, onMic, onNote, onStop, onStopReview, stage, feedbackOn }: LaneRecording) {
   const ref = useRef<HTMLDivElement>(null)
   const values: Record<CountKey, number> = { laser, target, clicks, comments, pictures }
   const all = COUNT_ORDER.filter((c) => values[c.k] > 0 || (c.k === 'pictures' && picturesMax))
@@ -353,6 +364,13 @@ export function CaptureTile({ time, laser = 0, target = 0, clicks = 0, comments 
           </Tip>
         )}
       </span>
+      {/* a feedback capture: "Feedback on" over the run's title, 0 px apart, cut at 140 px (spec 41 section 1) */}
+      {feedbackOn && <>
+        <i className="sep" data-sep="feedback" />
+        <Tip label={<span className="jm-tip-title">Feedback on {feedbackOn}</span>} inv={stage} only={(el) => { const b = el.querySelector('b'); return !!b && b.scrollWidth > b.clientWidth + 1 }}>
+          <span className="fbon" data-jam-feedback-on=""><small>Feedback on</small><b>{feedbackOn}</b></span>
+        </Tip>
+      </>}
       {shown.length > 0 && <>
         <i className="sep" data-sep="counts" />
         <span className="counts" data-jam-counts="">
