@@ -32,7 +32,7 @@
 import { discardRefused, useJamCapture, setOwnedKeys } from './jam-capture.ts'
 import { useJamQueue, type JamCard } from './jam-queue.ts'
 import { nextInRound, pagesOf, roundFrames } from './review-sequence.ts'
-import { DONE_CLOSE, DONE_GROUP, doneFold, endOnOk, jamSurface, useJamUi } from './jam-state.ts'
+import { DONE_CLOSE, DONE_GROUP, doneFold, endOnOk, jamSurface, roundsBegun, useJamUi } from './jam-state.ts'
 import { pressJ, startSession, wrapWrite } from './jam-session.tsx'
 import { clearMoreDraft } from './jam-panel.tsx'
 import { CONFIG, PUBLISHED, SOURCE_REVEALED, useStore } from './store.ts'
@@ -447,8 +447,9 @@ export async function decideAndNext(card: string, verdict: Decision, from: CmdOp
   const c = cardById(card)
   if (!c || c.state !== 'review') { h.fail('refused'); return false }
   const batch = c.batch ?? ''
-  // the round it is decided in: closed and opened again meanwhile (a new round), the answer records nothing and moves nothing
-  const roundAt = useJamUi.getState().round
+  // the round it is decided in: ended meanwhile (closed, perhaps opened again - a new round), the answer records nothing
+  // and moves nothing; the same round changing its items (a feedback capture dropped) is still that round
+  const roundAt = roundsBegun
   useJamUi.getState().setDeciding(card)
   try {
     const q = useJamQueue.getState()
@@ -460,11 +461,13 @@ export async function decideAndNext(card: string, verdict: Decision, from: CmdOp
     }
     if (verdict === 'more') clearMoreDraft(card)
     const ui = useJamUi.getState()
-    if (ui.round !== roundAt) return true
+    if (!ui.round || roundsBegun !== roundAt) return true
     const round = { items: [...(ui.round?.items ?? []).filter((i) => !(i.card === card && i.batch === batch)), { card, batch, verdict }] }
     ui.setRound(round)
-    // moved meanwhile (another review, the panel closed): nothing moves
+    // moved meanwhile (another review, the panel closed, the same card on a newer run): nothing moves
     if (ui.panel?.kind !== 'review' || ui.panel.id !== card) return true
+    const now = cardById(card)
+    if (now?.state === 'review' && (now.batch ?? '') !== batch) return true
     const n = nextInRound(withCard(toReview(), c), round, card, 1)
     if (n) { ui.open({ kind: 'review', id: n.id }); reveal(n); ui.follow(); keepFocusIn(verdict === 'more' ? 'quick' : verdict) }
     else ui.close()

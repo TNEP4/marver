@@ -152,9 +152,11 @@ export const jamSurface = { tileMenu: (_id: string): boolean => false }
 
 // the review round (spec 41 section 3): it starts when a review opens with none, and ends once the review panel and focus
 // review are both closed - the folded head is the review panel still, so it keeps the round
+/** How many rounds have begun: a decision answered after its own round ended (a later one begun) records nothing. */
+export let roundsBegun = 0
 useJamUi.subscribe((s) => {
   const reviewing = s.panel?.kind === 'review'
-  if (reviewing && !s.round) useJamUi.setState({ round: { items: [] } })
+  if (reviewing && !s.round) { roundsBegun++; useJamUi.setState({ round: { items: [] } }) }
   else if (!reviewing && !s.focus && s.round) useJamUi.setState({ round: null })
 })
 
