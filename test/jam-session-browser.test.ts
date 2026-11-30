@@ -324,6 +324,86 @@ describe('the Jam session in the browser', () => {
     await until(`(window.__mvJamQueue.getState().cards ?? []).find((c) => c.id === ${JSON.stringify(f.id)})?.state === 'dropped' && !document.querySelector('[data-jam-record]')`, 5000)
   })
 
+  alone('two records under review, by real clicks and keys: Quick fix opens the composer, Esc keeps the words and the record reopens on its verdicts; Keep for later leaves it in review and moves on once; while a decision is with the server every verdict waits - the click, ⇧⏎ and ⏎; after the last the panel closes, and a new round shows both again', async () => {
+    const record = async (words: string): Promise<string> => {
+      const before = (await cards()).filter((c: any) => c.kind === 'wrapup').map((c: any) => c.id)
+      await key('j'); await until(`!!document.querySelector('[data-jam-sheet="start"]')`, 5000)
+      await enter()
+      await until(`!!window.__mvJamQueue.getState().session && !document.querySelector('[data-jam-sheet]')`, 5000)
+      await dropAuto()
+      await key('j'); await until(`!!document.querySelector('[data-jam-sheet="wrap"]') && document.activeElement?.hasAttribute('data-jam-wrap-field')`, 5000)
+      await browser!.send('Input.insertText', { text: words }, s)
+      await enter()
+      await until(`!window.__mvJamQueue.getState().session`, 10_000)
+      await until(`(window.__mvJamQueue.getState().cards ?? []).some((c) => c.kind === 'wrapup' && c.state === 'review' && !${JSON.stringify(before)}.includes(c.id))`, 90_000)
+      return (await cards()).find((c: any) => c.kind === 'wrapup' && c.state === 'review' && !before.includes(c.id)).id
+    }
+    const a = await record('record A')
+    const b = await record('record B')
+    const stateOf = (id: string) => browser!.eval(s, `(window.__mvJamQueue.getState().cards ?? []).find((c) => c.id === ${JSON.stringify(id)})?.state ?? null`)
+    const verdicts = `[...document.querySelectorAll('[data-jam-record] [data-jam-verdicts] button')]`
+    const shiftEnter = async () => { const k = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 8 }; await browser!.send('Input.dispatchKeyEvent', { type: 'keyDown', ...k }, s); await browser!.send('Input.dispatchKeyEvent', { type: 'keyUp', ...k }, s) }
+    await until(`!!document.querySelector('.jm-lane [data-tile="${a}"]')`, 5000)
+    await click(`.jm-lane [data-tile="${a}"]`)
+    await until(`window.__mvJamUi.getState().panel?.id === ${JSON.stringify(a)} && !!document.querySelector('[data-jam-record] [data-jam-verdicts]')`, 5000)
+    expect(await browser!.eval(s, `${verdicts}.map((b) => [b.dataset.verdict, b.textContent.trim()])`)).toEqual([['quick', 'Quick fix'], ['later', 'Keep for later'], ['good', 'Approve all changes']])
+    // Quick fix by click; Esc keeps the words; closed and opened again, the record shows its verdicts, not the composer
+    await click('[data-jam-record] [data-verdict="quick"]')
+    await until(`document.activeElement?.matches('[data-jam-record] .jm-more textarea')`, 3000)
+    await browser!.send('Input.insertText', { text: 'name the frames' }, s)
+    await esc()
+    await until(`!document.querySelector('[data-jam-record] .jm-more') && !!document.querySelector('[data-jam-record] [data-jam-verdicts]')`, 3000)
+    await browser!.eval(s, `window.__mvJamUi.getState().close(), 1`)
+    await until(`!document.querySelector('[data-jam-record]')`, 3000)
+    await click(`.jm-lane [data-tile="${a}"]`)
+    await until(`window.__mvJamUi.getState().panel?.id === ${JSON.stringify(a)} && !!document.querySelector('[data-jam-record] [data-jam-verdicts]')`, 5000)
+    await sleep(300)
+    expect(await browser!.eval(s, `[!!document.querySelector('[data-jam-record] .jm-more'), window.__mvJamUi.getState().moreOpen]`)).toEqual([false, false])
+    await click('[data-jam-record] [data-verdict="quick"]')
+    await until(`document.querySelector('[data-jam-record] .jm-more textarea')?.value === 'name the frames'`, 3000)
+    await esc()
+    await until(`!!document.querySelector('[data-jam-record] [data-jam-verdicts]')`, 3000)
+    // Keep for later by click: A stays in review, the panel moves on once - to B
+    await click('[data-jam-record] [data-verdict="later"]')
+    await until(`window.__mvJamUi.getState().panel?.id === ${JSON.stringify(b)} && !!document.querySelector('[data-jam-record] [data-jam-verdicts]')`, 5000)
+    await sleep(500)
+    expect(await browser!.eval(s, `window.__mvJamUi.getState().panel?.id`)).toBe(b)
+    expect(await stateOf(a)).toBe('review')
+    expect(await browser!.eval(s, `window.__mvJamUi.getState().round.items.map((i) => [i.card, i.verdict])`)).toEqual([[a, 'later']])
+    // B's Keep for later held at the server: every verdict waits
+    await browser!.eval(s, `(() => { const f = window.fetch; window.__fetch0 = f; window.__release = null; window.__held = 0; window.fetch = async (u, o) => {
+      if (String(u).includes('/api/jam/card') && o?.method === 'POST' && JSON.parse(o.body).id === ${JSON.stringify(b)}) { window.__held++; await new Promise((r) => { window.__release = r }) }
+      return f(u, o)
+    }; return 1 })()`)
+    try {
+      await click('[data-jam-record] [data-verdict="later"]')
+      await until(`window.__held === 1 && document.querySelector('[data-jam-record] [data-jam-verdicts]')?.getAttribute('aria-busy') === 'true'`, 3000)
+      expect(await browser!.eval(s, `${verdicts}.map((b) => b.disabled)`)).toEqual([true, true, true])
+      await click('[data-jam-record] [data-verdict="quick"]')
+      await click('[data-jam-record] [data-verdict="good"]')
+      await shiftEnter()
+      await enter()
+      await sleep(300)
+      expect(await browser!.eval(s, `[window.__held, !!document.querySelector('[data-jam-record] .jm-more'), window.__mvJamUi.getState().moreOpen]`)).toEqual([1, false, false])
+      await browser!.eval(s, `window.__release(), 1`)
+      // the last of the round: the panel closes, B still in review, the round over
+      await until(`!window.__mvJamUi.getState().panel && !document.querySelector('[data-jam-record]')`, 5000)
+    } finally { await browser!.eval(s, `(window.fetch = window.__fetch0), 1`) }
+    expect([await stateOf(a), await stateOf(b), await browser!.eval(s, `window.__held`)]).toEqual(['review', 'review', 1])
+    expect(await browser!.eval(s, `window.__mvJamUi.getState().round`)).toBeNull()
+    // a new round shows both again: A on its verdicts; Approve all changes by click moves on to B, ⏎ approves B and closes
+    await click(`.jm-lane [data-tile="${a}"]`)
+    await until(`window.__mvJamUi.getState().panel?.id === ${JSON.stringify(a)} && !!document.querySelector('[data-jam-record] [data-jam-verdicts]')`, 5000)
+    expect(await browser!.eval(s, `!!document.querySelector('[data-jam-record] .jm-more')`)).toBe(false)
+    await click('[data-jam-record] [data-verdict="good"]')
+    await until(`window.__mvJamUi.getState().panel?.id === ${JSON.stringify(b)} && !!document.querySelector('[data-jam-record] [data-jam-verdicts]')`, 5000)
+    expect(await stateOf(a)).toBe('done')
+    await until(`!document.querySelector('[data-jam-record] [data-jam-verdicts]')?.hasAttribute('aria-busy')`, 3000)
+    await enter()
+    await until(`!window.__mvJamUi.getState().panel`, 5000)
+    expect(await stateOf(b)).toBe('done')
+  })
+
   alone('a session ended in another tab while this one was still starting it: this tab never hears its talk', async () => {
     // the start lands, then (before this page hears back) another tab ends it
     await browser!.eval(s, `(() => { const f = window.fetch; window.__fetch0 = f; window.fetch = async (u, o) => {
