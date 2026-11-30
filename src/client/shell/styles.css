@@ -2048,7 +2048,8 @@ button.jm-link { padding: 0; border: 0; background: none; text-align: left; widt
 
 
 /* ---- words on this Mac (spec 27 Part 4): the live caption over the capture tile, the one question ---- */
-.jm-caption { display: flex; gap: 10px; align-items: flex-start; max-width: 420px; padding: 9px 14px 10px 12px; border-radius: 16px;
+/* the lane tiles' round: one line is a pill (44 px, as the bar), more lines keep the same 22 px ends */
+.jm-caption { display: flex; gap: 10px; align-items: flex-start; max-width: 420px; min-height: 44px; padding: 12px 20px 12px 18px; border-radius: 22px;
   background: var(--jm-tile-glaze), var(--jm-tile); backdrop-filter: var(--jm-tile-blur); -webkit-backdrop-filter: var(--jm-tile-blur);
   box-shadow: var(--jm-tile-shadow); font: 400 13px/1.45 -apple-system, system-ui, sans-serif; color: var(--glass-ink); pointer-events: none }
 .jm-caption .old { color: var(--glass-ink-3) }

@@ -33,7 +33,7 @@ export interface LaneTile {
   line: string
   /** a working tile's status line on hover: whose run it is (jam-lines.ts `laneTip`) */
   tip?: string
-  /** an exclusive card wears a file glyph: it changes how the queue runs */
+  /** an exclusive card wears a file glyph while it is queued: it changes how the queue runs */
   exclusive?: boolean
   /** a done tile: the frames it changed (not the ones it left as they were) - the Done group counts each frame once */
   frames?: string[]
@@ -209,7 +209,8 @@ export function Lane({ tiles, recording, between, selected, keyboard, onOpen, on
               <Tip label={<span className="jm-tip-title">{t.title}</span>} only={(el) => el.scrollWidth > el.clientWidth + 1}><span className="t">{t.title}</span></Tip>
               {t.tip ? <Tip label={<div className="sh-tip-lines">{t.tip}</div>}><span className="m">{t.line}</span></Tip> : <span className="m">{t.line}</span>}
             </span>
-            {t.exclusive && <span className="x" aria-label="changes a shared file"><FileCodeIcon size={13} /></span>}
+            {/* only while it waits: the glyph says why it runs alone; once it runs, the title has the room */}
+            {t.exclusive && t.state === 'queued' && <span className="x" aria-label="changes a shared file"><FileCodeIcon size={13} /></span>}
           </button>
         ))}
         {recording ? <CaptureTile {...recording} /> : between ? <BetweenTile {...between} /> : null}
