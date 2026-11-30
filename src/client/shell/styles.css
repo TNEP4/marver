@@ -2467,7 +2467,7 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25), 0 1px 2px rgba(0, 120, 130, .25) }
 .jm-rv-give:hover { background: color-mix(in srgb, var(--jm-rec) 86%, #000) }
 .jm-rv-give .jm-rv-rec { background: #fff }
-.jm-rv.narrow .jm-rv-verdicts .jm-btn.ghost { padding: 0 9px }
+.jm-rv.narrow .jm-rv-verdicts .jm-btn.ghost, .jm-record-panel.narrow .jm-rv-verdicts .jm-btn.ghost { padding: 0 9px }
 
 /* Quick fix: the composer in place of the verdict row - frame chips inside the field, @marver, the words, Send */
 .jm-rv-fix { flex: none }

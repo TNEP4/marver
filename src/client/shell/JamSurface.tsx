@@ -331,7 +331,7 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
       )}
       {ui.panel && panelCard && panelCard.kind === 'wrapup' && (
         <FocusPanel left={sidebarRight} onClose={ui.close}>
-          <RecordDetail key={panelCard.id} card={panelCard} agent={agentName} more={ui.moreOpen} of={detail?.of} onPrev={step(-1)} onNext={step(1)}
+          <RecordDetail key={panelCard.id} card={panelCard} agent={agentName} more={ui.moreOpen} busy={ui.deciding === panelCard.id} of={detail?.of} onPrev={step(-1)} onNext={step(1)}
             onMoreOpen={ui.setMoreOpen} {...recordMoves(panelCard)} />
         </FocusPanel>
       )}

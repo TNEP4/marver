@@ -245,3 +245,97 @@ describe('the review card in a small window (spec 41: 360 x 520)', () => {
     await browser!.closeTab(t)
   })
 })
+
+describe('a session record under review: the review card\'s verdict row (spec 41)', () => {
+  /** A real press and release at an element's middle (a disabled button takes none). */
+  const clickAt = async (sel: string, tab = s) => {
+    const b = await box(sel, tab)
+    const at = { x: b.x + b.w / 2, y: b.y + b.h / 2 }
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await browser!.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 }, tab)
+  }
+  const labels = (tab = s) => ev(`[...document.querySelectorAll('[data-jam-record] [data-jam-verdicts] button')].map((b) => b.getAttribute('aria-label'))`, tab)
+  const NAMES = ['Quick fix', 'Keep for later', 'Approve all changes']
+
+  skippable('wide: Quick fix, Keep for later, Approve all changes with their words and no key; 360 px: the glyphs only, each named, all inside the panel - in a 360 x 520 window too', async () => {
+    await both('scene=record', 'record')
+    expect(await verdictText()).toEqual([['quick', 'Quick fix'], ['later', 'Keep for later'], ['good', 'Approve all changes']])
+    expect(await ev(`document.querySelectorAll('[data-jam-record] button kbd').length`)).toBe(0)
+    await both('scene=record&w=360', 'record-360')
+    const panel = await box('.jm-focus')
+    expect(panel.w).toBe(360)
+    expect(await ev(`document.querySelector('[data-jam-record]').classList.contains('narrow')`)).toBe(true)
+    expect(await verdictText()).toEqual([['quick', ''], ['later', ''], ['good', '']])
+    expect(await labels()).toEqual(NAMES)
+    for (const v of ['quick', 'later', 'good']) expect((await box(`[data-jam-record] [data-verdict="${v}"]`)).right).toBeLessThanOrEqual(panel.right)
+    expect(await ev(`(() => { const r = document.querySelector('[data-jam-record] [data-jam-verdicts]'); return r.scrollWidth <= r.clientWidth })()`)).toBe(true)
+    // the name and its key stay in the tooltip
+    await hover('[data-jam-record] [data-verdict="quick"]')
+    await until(`!!document.querySelector('.sh-tip')`, 2000)
+    expect(await ev(`document.querySelector('.sh-tip').textContent`)).toBe('Quick fix⇧⏎')
+    // a 360 x 520 window: the panel fits the window, the verdicts inside it
+    const t = await browser!.tab()
+    try {
+      await browser!.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 520, deviceScaleFactor: 1, mobile: false }, t)
+      await both('scene=record', 'record-window-360', t)
+      expect((await box('.jm-focus', t)).right).toBeLessThanOrEqual(360)
+      expect(await verdictText(t)).toEqual([['quick', ''], ['later', ''], ['good', '']])
+      expect(await labels(t)).toEqual(NAMES)
+      for (const v of ['quick', 'later', 'good']) expect((await box(`[data-jam-record] [data-verdict="${v}"]`, t)).right).toBeLessThanOrEqual(360)
+    } finally { await browser!.closeTab(t) }
+  })
+
+  skippable('clicks: Quick fix opens the composer, Esc keeps the words; closed and reopened, the record opens on its verdicts and Quick fix brings the words back; Send, Keep for later and Approve all changes each decide once', async () => {
+    await open('scene=record')
+    await clickAt('[data-jam-record] [data-verdict="quick"]')
+    await until(`document.activeElement?.matches('[data-jam-record] [data-jam-quickfix] textarea')`)
+    expect(await ev(`window.__b.moreOpen`)).toEqual([true])
+    await typeText('add the open questions')
+    await key('Escape')
+    await until(`!document.querySelector('[data-jam-quickfix]') && !!document.querySelector('[data-jam-record] [data-jam-verdicts]')`)
+    // closed (a click elsewhere) and opened again: the verdicts, never the composer by itself
+    await ev(`window.__rec.close(), 1`)
+    await until(`!document.querySelector('[data-jam-record]')`)
+    await ev(`window.__rec.open(), 1`)
+    await until(`!!document.querySelector('[data-jam-record] [data-jam-verdicts]')`)
+    await sleep(200)
+    expect(await ev(`!!document.querySelector('[data-jam-quickfix]')`)).toBe(false)
+    expect(await ev(`window.__b.moreOpen`)).toEqual([true, false])
+    // Quick fix opened on purpose: the words are there; ⏎ sends them, once
+    await clickAt('[data-jam-record] [data-verdict="quick"]')
+    await until(`document.querySelector('[data-jam-record] [data-jam-quickfix] textarea')?.value === 'add the open questions'`)
+    await key('Enter')
+    await until(`window.__b.decide.length === 1`)
+    expect(await ev(`[window.__b.decide, window.__b.more]`)).toEqual([['more'], ['add the open questions']])
+    await until(`!!document.querySelector('[data-jam-record] [data-jam-verdicts]')`)
+    await clickAt('[data-jam-record] [data-verdict="later"]')
+    await clickAt('[data-jam-record] [data-verdict="good"]')
+    await until(`window.__b.decide.length === 3`)
+    expect(await ev(`window.__b.decide`)).toEqual(['more', 'later', 'good'])
+  })
+
+  skippable('busy (a decision with the server): every verdict disabled and the row aria-busy - clicks do nothing, Quick fix never opens; its Send and ⏎ wait too; free again, a click decides', async () => {
+    await open('scene=record&busy=1')
+    expect(await ev(`document.querySelector('[data-jam-record] [data-jam-verdicts]').getAttribute('aria-busy')`)).toBe('true')
+    expect(await ev(`[...document.querySelectorAll('[data-jam-record] [data-jam-verdicts] button')].map((b) => b.disabled)`)).toEqual([true, true, true])
+    for (const v of ['quick', 'later', 'good']) await clickAt(`[data-jam-record] [data-verdict="${v}"]`)
+    await sleep(200)
+    expect(await ev(`[window.__b.decide, window.__b.moreOpen, !!document.querySelector('[data-jam-quickfix]')]`)).toEqual([[], [], false])
+    // free: Quick fix opens; busy again with words in it: Send disabled, ⏎ sends nothing
+    await ev(`window.__rec.setBusy(false), 1`)
+    await until(`!document.querySelector('[data-jam-record] [data-jam-verdicts]')?.hasAttribute('aria-busy')`)
+    await clickAt('[data-jam-record] [data-verdict="quick"]')
+    await until(`document.activeElement?.matches('[data-jam-record] [data-jam-quickfix] textarea')`)
+    await typeText('one more line')
+    await ev(`window.__rec.setBusy(true), 1`)
+    await until(`document.querySelector('[data-jam-record] .jm-send')?.disabled === true`)
+    await key('Enter')
+    await sleep(200)
+    expect(await ev(`window.__b.decide`)).toEqual([])
+    await key('Escape')
+    await ev(`window.__rec.setBusy(false), 1`)
+    await until(`document.querySelector('[data-jam-record] [data-verdict="later"]')?.disabled === false`)
+    await clickAt('[data-jam-record] [data-verdict="later"]')
+    await until(`window.__b.decide.length === 1`)
+    expect(await ev(`window.__b.decide`)).toEqual(['later'])
+  })
+})

@@ -16,7 +16,7 @@ import { useJamQueue, type JamCard } from './jam-queue.ts'
 import { endOnOk, useJamUi } from './jam-state.ts'
 import { cmd, endAfterFrames, keysOf, type CmdHandle, type CmdOpts } from './commands.ts'
 import { JamStateIcon } from './jam-ui.tsx'
-import { BoltGlyph, ChecksGlyph, ClockGlyph, Marver, moreDraftOf, setMoreDraft } from './jam-panel.tsx'
+import { BoltGlyph, ChecksGlyph, ClockGlyph, Marver, moreDraftOf, setMoreDraft, useNarrow } from './jam-panel.tsx'
 import { useJamVoice, voiceSession, voiceSessionEnd, voiceSessionId } from './jam-voice.ts'
 import { HARNESS } from './Comments.tsx'
 import { ArrowRightIcon, CaretIcon, CommentIcon, KeyboardIcon, LinkIcon, MicrophoneIcon, MicrophoneSlashIcon, NotebookIcon, UserIcon, WarningIcon, WaveformIcon } from './icons.tsx'
@@ -359,8 +359,10 @@ export function WrapSheet({ style }: { style?: CSSProperties }) {
 // ---- the record, in the focus panel ------------------------------------------------------------------------
 
 /** A session record (a wrap-up card): the page the agent wrote, its reply, and the review's moves. */
-export function RecordDetail({ card, agent, more, onMore, onMoreOpen, onGood, onLater, onRetry, onDrop, of, onPrev, onNext }: {
+export function RecordDetail({ card, agent, more, busy = false, onMore, onMoreOpen, onGood, onLater, onRetry, onDrop, of, onPrev, onNext }: {
   card: JamCard; agent: string; more: boolean; of?: [number, number]
+  /** a decision on it is with the server (`deciding`, as the review card's): every verdict and Send wait, as the keys do */
+  busy?: boolean
   /** the review's decisions (spec 41: `decideAndNext`, the one path for clicks and keys - it starts their command from
    *  how they came, waits for the server, then opens the next review) */
   onMore(text: string, o: CmdOpts): void; onMoreOpen(on: boolean): void; onGood(o: CmdOpts): void; onLater(o: CmdOpts): void
@@ -375,18 +377,21 @@ export function RecordDetail({ card, agent, more, onMore, onMoreOpen, onGood, on
       .then((r) => (r.ok ? r.json() : null)).then((b) => { if (live && b) setRec(b) }, () => {})
     return () => { live = false }
   }, [card.id, card.state, card.rev])
-  // unsent words outlive the panel (a click elsewhere closes it), as a capture review's do
+  // unsent words outlive the panel (a click elsewhere closes it), as a capture review's do - the record opens on its
+  // verdicts, and the words come back when Quick fix opens (spec 41, as a capture review)
   const [note, setNoteState] = useState(() => moreDraftOf(card.id))
   const setNote = (t: string) => { setNoteState(t); setMoreDraft(card.id, t) }
-  useEffect(() => { if (moreDraftOf(card.id) && !more) onMoreOpen(true) }, [])
   // left on purpose (Esc cleared the draft): the field's words go too; closed by a click elsewhere, they stay
   useEffect(() => { if (!more && !moreDraftOf(card.id)) setNoteState('') }, [more])
   const field = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { if (more) field.current?.focus() }, [more])
   const review = card.state === 'review'
   const failed = card.state === 'failed'
+  // under 480 px the verdicts show their glyphs only, as the review card's
+  const root = useRef<HTMLDivElement>(null)
+  const narrow = useNarrow(root)
   return (
-    <div className="jm-panel jm-review jm-record-panel" data-jam-record="">
+    <div ref={root} className={`jm-panel jm-review jm-record-panel${narrow ? ' narrow' : ''}`} data-jam-record="">
       <div className="top">
         <JamStateIcon state={card.state as any} />
         <h3>{card.title ?? 'Session record'}</h3>
@@ -416,22 +421,23 @@ export function RecordDetail({ card, agent, more, onMore, onMoreOpen, onGood, on
             onKeyDown={(e) => {
               e.stopPropagation()
               if ((e.nativeEvent as unknown as { isComposing?: boolean }).isComposing) return
-              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (note.trim()) onMore(note.trim(), { via: 'key', in: 'shell', keys: keysOf(e) }) }
+              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (note.trim() && !busy) onMore(note.trim(), { via: 'key', in: 'shell', keys: keysOf(e) }) }
               // Esc closes the composer and keeps its words (spec 41, as the capture review's Quick fix)
               if (e.key === 'Escape') { e.preventDefault(); cmd('jam-field-discard', { via: 'key', in: 'shell', keys: keysOf(e), arg: 'more' }); onMoreOpen(false) }
             }} />
-          <button className="jm-send" disabled={!note.trim()} onClick={() => onMore(note.trim(), CLICK)}>Send <kbd>⏎</kbd></button>
+          <button className="jm-send" disabled={!note.trim() || busy} onClick={() => onMore(note.trim(), CLICK)}>Send <kbd>⏎</kbd></button>
         </div>
       ) : (
         // the review card's verdict row (spec 41): keys only in the tooltips; no Give feedback - a capture never improves a record
-        <div className="jm-rv-verdicts" data-jam-verdicts="">
+        <div className="jm-rv-verdicts" data-jam-verdicts="" aria-busy={busy || undefined}>
           <Tip label="Quick fix" keys="⇧⏎" delay={700}>
-            <button className="jm-btn ghost" data-verdict="quick" onClick={() => { const h = cmd('jam-more', CLICK); onMoreOpen(true); endAfterFrames(h) }}><BoltGlyph />Quick fix</button></Tip>
+            <button className="jm-btn ghost" data-verdict="quick" aria-label="Quick fix" disabled={busy}
+              onClick={() => { const h = cmd('jam-more', CLICK); if (busy) { h.noop('busy'); return } onMoreOpen(true); endAfterFrames(h) }}><BoltGlyph />{!narrow && 'Quick fix'}</button></Tip>
           <span className="sp" />
           <Tip label="Keep for later" keys="→" delay={700}>
-            <button className="jm-btn ghost" data-verdict="later" onClick={() => onLater(CLICK)}><ClockGlyph />Keep for later</button></Tip>
+            <button className="jm-btn ghost" data-verdict="later" aria-label="Keep for later" disabled={busy} onClick={() => onLater(CLICK)}><ClockGlyph />{!narrow && 'Keep for later'}</button></Tip>
           <Tip label="Approve all changes" keys="⏎" delay={700}>
-            <button className="jm-btn ghost" data-verdict="good" onClick={() => onGood(CLICK)}><ChecksGlyph />Approve all changes</button></Tip>
+            <button className="jm-btn ghost" data-verdict="good" aria-label="Approve all changes" disabled={busy} onClick={() => onGood(CLICK)}><ChecksGlyph />{!narrow && 'Approve all changes'}</button></Tip>
         </div>
       ))}
     </div>

@@ -572,17 +572,7 @@ export function ReviewDetail(p: {
   }
   // the panel's width decides the compact verdict row and the 2-column overview (under 480 px)
   const root = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(560)
-  useLayoutEffect(() => {
-    const el = root.current
-    if (!el) return
-    const on = () => setWidth(el.getBoundingClientRect().width)
-    on()
-    const ro = new ResizeObserver(on)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-  const narrow = width < 480
+  const narrow = useNarrow(root)
   // the pictures' shapes, as they load (a preloaded one is known already)
   const [, setShapeTick] = useState(0)
   const sized = (url: string, w: number, h: number) => { if (w > 0 && h > 0 && shapes.get(url) !== w / h) { shapes.set(url, w / h); setShapeTick((n) => n + 1) } }
@@ -775,6 +765,22 @@ export function ReviewDetail(p: {
       )}
     </div>
   )
+}
+
+/** A review panel under 480 px wide (the review card, a session record): its verdict row shows the glyphs only, each
+ *  button keeping its name as its accessible label and in its tooltip. Follows the panel as it resizes. */
+export function useNarrow(root: { current: HTMLElement | null }): boolean {
+  const [width, setWidth] = useState(560)
+  useLayoutEffect(() => {
+    const el = root.current
+    if (!el) return
+    const on = () => setWidth(el.getBoundingClientRect().width)
+    on()
+    const ro = new ResizeObserver(on)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  return width < 480
 }
 
 /** A command whose effect is state set now: it ends two frames on. */
