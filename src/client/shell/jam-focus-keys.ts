@@ -170,7 +170,8 @@ export function focusRow(ui: Ui): Row {
     on: () => ui.focus,
     keys: swallow({
       // a control Tabbed to: ⏎ and Space press it (its click records its own command), never a verdict
-      Enter: (o) => { const b = tabbedControl(); if (b) b.click(); else focusDecide('good', o) },
+      // the ⋯ menu or All frames open: ⏎ never decides under it
+      Enter: (o) => { const b = tabbedControl(); if (b) b.click(); else if (f.menu || f.frames) cmd('jam-good', o).noop('menu-open'); else focusDecide('good', o) },
       'Shift+Enter': (o) => focusQuickFix(o),
       ArrowRight: (o) => focusDecide('later', o),
       ArrowLeft: (o) => focusPrevious(o),

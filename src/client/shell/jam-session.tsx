@@ -410,7 +410,7 @@ export function RecordDetail({ card, agent, more, onMore, onMoreOpen, onGood, on
       )}
       {review && <div className="rule" />}
       {review && (more ? (
-        <div className="jm-more">
+        <div className="jm-more" data-jam-quickfix="">
           <textarea ref={field} className="txt" rows={1} value={note} placeholder="What should the record add or change?"
             onChange={(e) => setNote(e.target.value)}
             onKeyDown={(e) => {

@@ -252,6 +252,13 @@
     "reason": "ends focus review's Space hold (spec 41 section 4) - its keydown in the focus row recorded jam-before-after (arg hold); blur and a hidden tab end it the same way"
   },
   {
+    "file": "src/client/shell/jam-focus.tsx",
+    "fn": "JamFocus",
+    "prop": "onClick",
+    "label": "Focus review",
+    "reason": "focus review's overlay takes the keyboard back after a pointer press on one of its buttons (Codex P1) - the button's own click recorded its command"
+  },
+  {
     "file": "src/client/shell/jam-focus-keys.ts",
     "fn": "(top)",
     "prop": "addEventListener:keydown",

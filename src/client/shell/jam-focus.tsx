@@ -142,7 +142,10 @@ export function JamFocus() {
   const done = card ? undefined : summaryLine(tally(ui.round?.items ?? []), who)
 
   return createPortal(
-    <div className="jf-at" ref={setRoot} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Focus review">
+    // a button pressed with the pointer gives the keyboard back to the overlay: ⏎ and Space are focus review's keys then,
+    // never that button's (a control reached by Tab keeps them - jam-focus-keys.ts)
+    <div className="jf-at" ref={setRoot} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Focus review"
+      onClick={(e) => { if (e.detail > 0 && (e.target as Element).closest('button') && root?.isConnected) root.focus({ preventScroll: true }) }}>
       <FocusView
         title={card?.title ?? ''} of={of} pages={pages} page={page} view={ui.view} hold={f.hold} seen={card ? ui.seen[card.id] ?? [] : []}
         reply={reply} by={by} sheet={f.frames} menu={f.menu} deciding={!!ui.deciding} idle={idle}
