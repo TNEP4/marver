@@ -66,6 +66,10 @@ const FAKE_APP = `(() => {
     ...(inset ? { onPresent: no, presented() {} } : {}),
     async capture(a) {
       L.calls.push({ ...a.rect })
+      // spec 41: the Jam ring as it is drawn when the app reads the screen back - its glow layers' opacities
+      const e = document.querySelector('[data-jam-edge]')
+      const op = (x) => +getComputedStyle(e.querySelector(x)).opacity
+      L.ringAt = e ? { shoot: e.hasAttribute('data-shoot'), grad: op('.grad'), voice: op('.voice'), line: e.querySelector('.e.b') ? getComputedStyle(e.querySelector('.e.b')).display : null } : null
       if (L.gate) await L.gate
       L.answered++
       if (L.mode === 'refuse') return { ok: false, why: 'hidden' }
@@ -223,7 +227,7 @@ const why = () => ev(`(() => {
   const r = dev.getBoundingClientRect(); const bad = []
   if (!p) bad.push('no play'); if (!rec || rec.at !== p?.at) bad.push('record ' + JSON.stringify(rec) + ' at ' + p?.at); else if (Date.now() - rec.t < 1000) bad.push('not settled')
   const on = window.__mvInset.onScreen(r); if (!on || Math.abs(on.top - r.top) > .01 || Math.abs(on.left - r.left) > .01 || Math.abs(on.bottom - r.bottom) > .01 || Math.abs(on.right - r.right) > .01) bad.push('off screen')
-  if (r.left < 6 || r.top < 6 || r.right > innerWidth - 6 || r.bottom > innerHeight - 6) bad.push('ring ' + JSON.stringify([r.left, r.top, r.right, r.bottom, innerWidth, innerHeight]))
+  if (r.left < 16 || r.top < 16 || r.right > innerWidth - 16 || r.bottom > innerHeight - 16) bad.push('ring ' + JSON.stringify([r.left, r.top, r.right, r.bottom, innerWidth, innerHeight]))
   for (const fy of [1/6, 1/2, 5/6]) for (const fx of [1/6, 1/2, 5/6]) { const el = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy); if (!el || !st.contains(el)) bad.push('covered at ' + fx.toFixed(2) + ',' + fy.toFixed(2) + ' by ' + (el ? (el.className || el.tagName) + ' in ' + [...Array(4)].reduce((a) => { a.n = a.n?.parentElement; if (a.n) a.p.push(a.n.className || a.n.tagName); return a }, { n: el, p: [] }).p.join(' < ') : 'nothing')) }
   for (const el of document.querySelectorAll('.jm-caption, .jm-over, .jm-lane-in > *, .sh-toasts > *, .sh-tip, .sh-menu, .jm-focus > *, .jm-sheet-at > *')) { const b = el.getBoundingClientRect(); if (!st.contains(el) && b.width > 0 && b.height > 0 && b.left < r.right && r.left < b.right && b.top < r.bottom && r.top < b.bottom) bad.push('under ' + el.className) }
   return bad.join('; ') || 'eligible'
@@ -255,6 +259,41 @@ describe('live pictures in play (A4.6 #33-#36)', () => {
     // the read-back captions it
     await until(`[...document.querySelectorAll('.jm-thumbs *')].some((x) => /picture 1 · as you saw it/.test(x.textContent))`, 10_000)
     await drop(id); await leave()
+  })
+
+  // spec 41 section 2: the glow reaches about 21 and 39 px in - the margin alone cannot keep it out of the picture
+  skippable('the ring\'s glow is gone while the app reads the stage back (the line stays), and back after its answer or its throw; a stage 10 px from the edge takes the render', async () => {
+    const id = await inPlay('spec/alpha')
+    await until(`document.querySelector('[data-jam-edge]')?.dataset.state === 'recording'`, 5000)
+    // a voice step lit, so the voice glow shows too until the shot
+    await ev(`(() => { document.querySelector('[data-jam-edge]').setAttribute('data-voice', '3'); return 1 })()`)
+    await sleep(200)
+    expect(await ev(`+getComputedStyle(document.querySelector('[data-jam-edge] .voice')).opacity`)).toBe(1)
+    await shot()
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}]?.pictures.length === 1`, 10_000)
+    expect(await ev(`window.__live.ringAt`)).toEqual({ shoot: true, grad: 0, voice: 0, line: 'block' })
+    // cleared on the answer: the glow back as it was
+    expect(await ev(`document.querySelector('[data-jam-edge]').hasAttribute('data-shoot')`)).toBe(false)
+    await sleep(500)
+    expect(await ev(`+getComputedStyle(document.querySelector('[data-jam-edge] .voice')).opacity`)).toBe(1)
+    // and on a throw (the render is taken)
+    await ev(`window.__live.mode = 'throw', 1`)
+    await shot()
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}]?.pictures.length === 2`, 25_000)
+    expect(await ev(`window.__live.ringAt`)).toMatchObject({ shoot: true, grad: 0, voice: 0 })
+    expect(await ev(`document.querySelector('[data-jam-edge]').hasAttribute('data-shoot')`)).toBe(false)
+    await ev(`window.__live.mode = 'ok', 1`)
+    // RING is 16: a stage 10 px from the top is too near the line - the render, the app not asked
+    const asked = (await live()).calls
+    await ev(`(() => { const st = document.querySelector('.sh-play-stage'); const r = st.querySelector('.dev').getBoundingClientRect(); st.style.transform = 'translateY(' + (10 - r.top) + 'px)'; return 1 })()`)
+    await sleep(100)
+    expect(await why()).toMatch(/^ring/)
+    await shot()
+    await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}]?.pictures.length === 3`, 25_000)
+    expect((await live()).calls).toBe(asked)
+    await ev(`document.querySelector('.sh-play-stage').style.transform = '', 1`)
+    await ev(`(() => { document.querySelector('[data-jam-edge]')?.setAttribute('data-voice', '0'); return 1 })()`)
+    await leave(id)
   })
 
   skippable('the laser on (spec 40 10.14): its layer is a child of the stage, so the stage stays eligible and I still takes a live picture', async () => {
