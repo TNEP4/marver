@@ -165,6 +165,35 @@ describe.skipIf(!haveModel)('words in the browser', () => {
     await browser.eval(s, `(() => { const q = window.__mvJamQueue.getState(); const c = q.cards.find((c) => c.id === ${JSON.stringify(id)}); return c && c.state !== 'working' ? q.act(c, 'drop') : 1 })()`)
   }, 120_000)
 
+  // spec 41 section 2: the voice level from the same PCM - the ring's voice glow and the caption's bars, one value
+  it('the voice level: speech lights data-voice on the ring and the bars; ending the capture resets it; a ring mounted later reads 0, not a stale step', async (ctx) => {
+    if (!browser) return ctx.skip()
+    await browser.eval(s, `window.__mvJamUi.getState().close(), 1`)
+    await key('s')
+    await until(`!!window.__mvJamCapture.getState().current`)
+    await until(`document.querySelector('[data-jam-mic]')?.getAttribute('data-jam-mic') === 'on'`, 20_000)
+    // sample both while the recording plays: each reaches a step of 1 or more, and they agree
+    const seen = await browser.eval(s, `new Promise((done) => { const out = { ring: 0, bars: 0, apart: 0 }; const t = performance.now(); const f = () => {
+      const r = +(document.querySelector('[data-jam-edge]')?.dataset.voice ?? 0), b = +(document.querySelector('.jm-bars')?.dataset.voice ?? -1)
+      out.ring = Math.max(out.ring, r); out.bars = Math.max(out.bars, b); if (b >= 0 && r !== b) out.apart++
+      if ((out.ring >= 2 && out.bars >= 2) || performance.now() - t > 12000) done(out); else setTimeout(f, 40) }; f() })`)
+    expect(seen.ring).toBeGreaterThanOrEqual(1)
+    expect(seen.bars).toBeGreaterThanOrEqual(1)
+    expect(seen.apart).toBe(0)
+    await pic('4-voice-level')
+    // the capture dropped: the microphone stops, the step goes back to 0
+    const esc = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', ...esc }, s); await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', ...esc }, s)
+    await until(`!window.__mvJamCapture.getState().current && !document.querySelector('[data-jam-edge]')`, 5000)
+    // the next capture's ring mounts on the step there is now: 0 (the recording's first second is silence)
+    await key('s')
+    await until(`!!document.querySelector('[data-jam-edge]')`, 5000)
+    expect(await browser.eval(s, `document.querySelector('[data-jam-edge]').dataset.voice`)).toBe('0')
+    expect(await browser.eval(s, `document.querySelector('[data-jam-edge]').dataset.state`)).toBe('recording')
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', ...esc }, s); await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', ...esc }, s)
+    await until(`!window.__mvJamCapture.getState().current`, 5000)
+  }, 90_000)
+
   it('asked once: the next S opens the microphone without asking; "Typed notes only" is remembered and the tile shows the microphone off - a click asks again', async (ctx) => {
     if (!browser) return ctx.skip()
     await key('s')
