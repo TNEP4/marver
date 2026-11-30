@@ -37,6 +37,7 @@ const speaks = (): boolean => TOP === 44 && typeof APP?.immersive === 'function'
 
 let wish = false              // the wish last sent (none is sent before the first `on`)
 let granted = false           // main's `{on: true}` for the wish now standing
+let forPlay = false           // ...and that grant is play's (spec 41: one only focus review wished for is not)
 let refused = false           // main's latest answer a `{on: false}` with no `end` to a wish `on`
 let offTimer: ReturnType<typeof setTimeout> | undefined
 let started = false
@@ -54,7 +55,7 @@ export function wants(): boolean {
 }
 /** Main granted immersive play for this document: the strip is hidden, the play inset is 0 (C3). Play's grant only:
  *  a grant that only focus review wished for is not play's (the recorder's immersive mode never marks it - spec 41). */
-export const isGranted = (): boolean => granted && playWants()
+export const isGranted = (): boolean => granted && forPlay
 /** Play's 24 px margins (C4): where the app speaks immersive, at main's answer; elsewhere, Hide UI alone. Focus review's
  *  own grant never tightens play under it. */
 export function tight(): boolean {
@@ -73,6 +74,9 @@ function emit(): void {
 /** One of the three sources changed: send the wish when it changed, and re-read `tight` (Hide UI alone moves it in Chrome). */
 function sync(): void {
   const w = wants()
+  // play joins a standing grant (Hide UI in play under focus review), or leaves one focus review still holds; a wish
+  // that drops keeps the grant play's until main answers (C1: nothing moves before the answer)
+  if (granted && w && w === wish) forPlay = playWants()
   if (w !== wish) {
     wish = w
     clearTimeout(offTimer); offTimer = undefined
@@ -89,9 +93,10 @@ function answered(s: { on: boolean; end?: boolean }): void {
   clearTimeout(offTimer); offTimer = undefined
   if (s.on) {
     // an `on` can only answer an `on`; one that outran a newer `off` grants nothing
-    if (wish) { granted = true; refused = false }
+    if (wish) { granted = true; refused = false; forPlay = playWants() }
   } else {
     granted = false
+    forPlay = false
     refused = !s.end && wish
   }
   emit()
