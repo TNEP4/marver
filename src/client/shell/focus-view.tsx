@@ -158,9 +158,13 @@ export function FocusView(p: FocusProps) {
   const pillRef = useRef<HTMLDivElement>(null)
   const [pillW, setPillW] = useState(560)
   useLayoutEffect(() => { const w = pillRef.current?.scrollWidth; if (w && w !== pillW) setPillW(w) })
+  // and with its glyphs only: when even that leaves the strip no room, the strip gives way to its count button
+  const compactRef = useRef<HTMLDivElement>(null)
+  const [compactW, setCompactW] = useState(300)
+  useLayoutEffect(() => { const w = compactRef.current?.scrollWidth; if (w && w !== compactW) setCompactW(w) })
   const aspect = (f: FramePage) => { const s = sizeOf(f.after) ?? sizeOf(f.before); return s ? s.w / s.h : undefined }
   const strip = stripTiles(frames.map((f) => tileOf(aspect(f))), answer)
-  const fit = bottomFit({ width, pages: p.pages.length, frames: frames.length, strip: strip.width, pill: pillW })
+  const fit = bottomFit({ width, pages: p.pages.length, frames: frames.length, strip: strip.width, pill: pillW, compact: compactW })
   const showCount = fit.count
   const gone = isFrame(cur) && cur.gone
   const switchOff = !isFrame(cur) || !!cur.new
@@ -239,6 +243,7 @@ export function FocusView(p: FocusProps) {
         <Verdicts {...p} glyphs={fit.glyphs} />
         {/* the pill with its labels, unseen: what the row would need (the labels go when it does not fit) */}
         <div className="jf-measure" aria-hidden="true" ref={pillRef}><Verdicts {...p} glyphs={false} measure /></div>
+        <div className="jf-measure" aria-hidden="true" ref={compactRef}><Verdicts {...p} glyphs measure /></div>
       </div>
 
       {p.menu && (

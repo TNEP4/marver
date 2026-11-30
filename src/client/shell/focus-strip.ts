@@ -1,7 +1,7 @@
 /**
  * Focus review's bottom row (spec 41 section 4), pure: the filmstrip's tiles and how many show, where a long strip
  * scrolls so the active tile sits in the middle, and what gives way in a narrow window (the ghosts' labels first, then
- * the filmstrip to its count button). jam-focus.tsx draws it; test/focus-strip.test.ts checks the maths.
+ * the filmstrip to its count button - under 720 px, or wherever the strip and the compact pill do not fit). jam-focus.tsx draws it; test/focus-strip.test.ts checks the maths.
  */
 
 /** The strip's sizes, from the frames (frame 24, 25, 26). */
@@ -85,14 +85,18 @@ export interface BottomFit {
 }
 
 /** What the bottom row shows in a window `width` wide: the filmstrip `strip` px wide (its view, for a long one), the
- *  verdict pill `pill` px wide with its labels. Under 720 px the strip gives way to the count button; when the strip
- *  (or the count) plus the pill plus 48 px do not fit between the row's 24 px edges, the ghosts drop their labels. A
- *  one-page review has no strip. */
-export function bottomFit(o: { width: number; pages: number; frames: number; strip: number; pill: number }): BottomFit {
+ *  verdict pill `pill` px wide with its labels and `compact` px with its glyphs only (unmeasured: taken to fit). Under 720 px
+ *  the strip gives way to the count button; when the strip (or the count) plus the pill plus 48 px do not fit between
+ *  the row's 24 px edges, the ghosts drop their labels first - and when even the compact pill leaves the strip no room,
+ *  the strip gives way to the count button, so the verdicts never leave the window. A one-page review has no strip. */
+export function bottomFit(o: { width: number; pages: number; frames: number; strip: number; pill: number; compact?: number }): BottomFit {
   if (o.pages <= 1) return { strip: 'none', count: false, glyphs: o.pill + 2 * STRIP.edge > o.width }
   const room = o.width - 2 * STRIP.edge
-  if (o.width < STRIP.narrow) return { strip: 'count', count: true, glyphs: STRIP.count + o.pill + STRIP.between > room }
+  const counted = { strip: 'count', count: true, glyphs: STRIP.count + o.pill + STRIP.between > room } as const
+  if (o.width < STRIP.narrow) return counted
   const long = longStrip(o.frames)
   const strip = long ? stripView() + STRIP.gap + STRIP.count : o.strip
-  return { strip: 'film', count: long, glyphs: strip + o.pill + STRIP.between > room }
+  if (strip + o.pill + STRIP.between <= room) return { strip: 'film', count: long, glyphs: false }
+  if (o.compact === undefined || strip + o.compact + STRIP.between <= room) return { strip: 'film', count: long, glyphs: true }
+  return counted
 }

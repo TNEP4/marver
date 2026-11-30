@@ -75,4 +75,21 @@ describe('the focus review filmstrip (spec 41)', () => {
     expect(long).toEqual({ strip: 'film', count: true, glyphs: false })
     expect(bottomFit({ width: 1280, pages: 16, frames: 15, strip: 9999, pill }).glyphs).toBe(stripView() + STRIP.gap + STRIP.count + pill + 48 > 1280 - 48)
   })
+
+  it('between 720 and 1100 px, a strip that leaves the compact pill no room gives way to the count button (Codex P2)', () => {
+    const pill = 560, compact = 300
+    // fifteen frames at 800: the long strip's view and count (718) + the compact pill + 48 > 752 - the count alone
+    // (78 + 560 + 48 = 686 fits: the count keeps the labels)
+    expect(bottomFit({ width: 800, pages: 16, frames: 15, strip: 9999, pill, compact })).toEqual({ strip: 'count', count: true, glyphs: false })
+    for (let w = 720; w <= 1100; w += 20) {
+      const f = bottomFit({ width: w, pages: 16, frames: 15, strip: 9999, pill, compact })
+      const used = (f.strip === 'film' ? stripView() + STRIP.gap + STRIP.count : STRIP.count) + (f.glyphs ? compact : pill) + (f.strip === 'film' ? STRIP.between : 0)
+      if (f.strip === 'film') expect(used, `width ${w}`).toBeLessThanOrEqual(w - 2 * STRIP.edge)
+    }
+    // seven frames at 1000: labels go, the strip stays (568 + 300 + 48 = 916 <= 952)
+    const strip = stripTiles(desk(7), true).width
+    expect(bottomFit({ width: 1000, pages: 8, frames: 7, strip, pill, compact })).toEqual({ strip: 'film', count: false, glyphs: true })
+    // and at 900 even the compact pill leaves no room (916 > 852): the count
+    expect(bottomFit({ width: 900, pages: 8, frames: 7, strip, pill, compact }).strip).toBe('count')
+  })
 })
