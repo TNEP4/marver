@@ -16,7 +16,7 @@ import { useJamQueue, type JamCard } from './jam-queue.ts'
 import { endOnOk, useJamUi } from './jam-state.ts'
 import { cmd, endAfterFrames, keysOf, type CmdHandle, type CmdOpts } from './commands.ts'
 import { JamStateIcon } from './jam-ui.tsx'
-import { Marver, moreDraftOf, setMoreDraft } from './jam-panel.tsx'
+import { BoltGlyph, ChecksGlyph, ClockGlyph, Marver, moreDraftOf, setMoreDraft } from './jam-panel.tsx'
 import { useJamVoice, voiceSession, voiceSessionEnd, voiceSessionId } from './jam-voice.ts'
 import { HARNESS } from './Comments.tsx'
 import { ArrowRightIcon, CaretIcon, CommentIcon, KeyboardIcon, LinkIcon, MicrophoneIcon, MicrophoneSlashIcon, NotebookIcon, UserIcon, WarningIcon, WaveformIcon } from './icons.tsx'
@@ -423,10 +423,15 @@ export function RecordDetail({ card, agent, more, onMore, onMoreOpen, onGood, on
           <button className="jm-send" disabled={!note.trim()} onClick={() => onMore(note.trim(), CLICK)}>Send <kbd>⏎</kbd></button>
         </div>
       ) : (
-        <div className="actions">
-          <button className="jm-btn primary" onClick={() => onGood(CLICK)}>Looks good <kbd>⏎</kbd></button>
-          <button className="jm-btn" onClick={() => { const h = cmd('jam-more', CLICK); onMoreOpen(true); endAfterFrames(h) }}>More work <kbd>⇧⏎</kbd></button>
-          <button className="jm-btn ghost" onClick={() => onLater(CLICK)}>Later <kbd>→</kbd></button>
+        // the review card's verdict row (spec 41): keys only in the tooltips; no Give feedback - a capture never improves a record
+        <div className="jm-rv-verdicts" data-jam-verdicts="">
+          <Tip label="Quick fix" keys="⇧⏎" delay={700}>
+            <button className="jm-btn ghost" data-verdict="quick" onClick={() => { const h = cmd('jam-more', CLICK); onMoreOpen(true); endAfterFrames(h) }}><BoltGlyph />Quick fix</button></Tip>
+          <span className="sp" />
+          <Tip label="Keep for later" keys="→" delay={700}>
+            <button className="jm-btn ghost" data-verdict="later" onClick={() => onLater(CLICK)}><ClockGlyph />Keep for later</button></Tip>
+          <Tip label="Approve all changes" keys="⏎" delay={700}>
+            <button className="jm-btn ghost" data-verdict="good" onClick={() => onGood(CLICK)}><ChecksGlyph />Approve all changes</button></Tip>
         </div>
       ))}
     </div>

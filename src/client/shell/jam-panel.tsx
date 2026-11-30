@@ -378,9 +378,9 @@ export function AsksAnswer({ question, onAnswer, tag = true }: { question?: stri
 const vg = (d: ReactNode) => ({ size = 14 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{d}</svg>
 )
-const BoltGlyph = vg(<path d="M9.2 1.5 3.5 9h4.3l-1 5.5L12.5 7H8.2z" />)
-const ClockGlyph = vg(<><circle cx="8" cy="8" r="6.25" /><path d="M8 4.6V8l2.4 1.5" /></>)
-const ChecksGlyph = vg(<><path d="m1.2 8.6 3 3 6.3-6.6" /><path d="m8.2 11.3.3.3 6.3-6.6" /></>)
+export const BoltGlyph = vg(<path d="M9.2 1.5 3.5 9h4.3l-1 5.5L12.5 7H8.2z" />)
+export const ClockGlyph = vg(<><circle cx="8" cy="8" r="6.25" /><path d="M8 4.6V8l2.4 1.5" /></>)
+export const ChecksGlyph = vg(<><path d="m1.2 8.6 3 3 6.3-6.6" /><path d="m8.2 11.3.3.3 6.3-6.6" /></>)
 const DotsGlyph = ({ size = 18 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 256 256" fill="currentColor" aria-hidden><circle cx="60" cy="128" r="14" /><circle cx="128" cy="128" r="14" /><circle cx="196" cy="128" r="14" /></svg>
 )
