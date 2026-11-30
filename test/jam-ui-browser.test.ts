@@ -474,8 +474,11 @@ describe('spec 41: the lane and the edge', () => {
     expect(Math.abs(cap.x - notes.x)).toBeLessThanOrEqual(0.5)
     expect(Math.abs(cap.x - (await box('.jm-chip.rec')).x)).toBeLessThanOrEqual(0.5)
     expect(Math.round(notes.y - cap.bottom)).toBe(8)
-    // its footer went: the keys are in the field's tooltip
+    // its footer went: the keys are in the field's tooltip, on hover - never from the field's own focus
     expect(await browser!.eval(s, `document.querySelectorAll('.jm-notes .foot').length`)).toBe(0)
+    await new Promise((r) => setTimeout(r, 800))
+    expect(await browser!.eval(s, `[document.activeElement?.className, !!document.querySelector('.sh-tip')]`)).toEqual(['jm-notefield', false])
+    expect(await hoverTip('.jm-notefield-at')).toBe('Add the note⏎ · esc closes')
   })
 
   skippable('the ring: top 0, three layers; between captures the line only; recording the gradient breathes; the bottom corners faded in a browser, all four in the app', async () => {

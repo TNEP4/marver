@@ -552,7 +552,9 @@ export function NotesCard({ notes, draft, onDraft, onAdd, onClose, style }: {
       <div className="top"><PencilSimpleIcon size={14} style={{ color: 'var(--glass-ink-3)' }} /><h3>Notes</h3><span className="dim">in the timeline</span></div>
       {notes.length > 0 && <div className="jm-notelist">{notes.map((n, i) => <div key={i}><span className="ts">{n.t}</span><span>{n.text}</span></div>)}</div>}
       {/* the keys live in the field's tooltip (spec 41: the "⏎ add · esc close" footer went) */}
-      <Tip label={<b>Add it to the timeline</b>} keys="⏎ · esc closes" delay={700}>
+      {/* on a wrapper: the hover shows it, never the field's own focus (it would sit over the words while you type) */}
+      <Tip label={<b>Add the note</b>} keys="⏎ · esc closes" delay={700}>
+      <div className="jm-notefield-at">
       <textarea ref={field} className="jm-notefield" rows={2} value={draft} placeholder="Write a note…"
         onChange={(e) => onDraft(e.target.value)}
         onKeyDown={(e) => {
@@ -562,6 +564,7 @@ export function NotesCard({ notes, draft, onDraft, onAdd, onClose, style }: {
           // the note step is added in this turn
           else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (draft.trim()) { const h = cmd('jam-capture-note', { via: 'key', in: 'shell', keys: keysOf(e) }); onAdd(); h.done() } }
         }} />
+      </div>
       </Tip>
     </div>
   )
