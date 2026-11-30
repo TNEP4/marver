@@ -13,15 +13,26 @@
  * `jobs` > 1 plants that many mentions on DIFFERENT frames at once - the concurrency
  * proof: N parallel instances of the same CLI must all edit their own file and reply
  * (CLIs can fight over local locks/session state in ways a single run never shows).
+ *
+ *   node scripts/jam-live.ts <agent> feedback
+ *
+ * Spec 41's feedback on a run: a first run (a stand-in agent, no tokens) is reviewed with a RED before picture and a
+ * BLUE after picture of its frame; a capture made on that review is confirmed and the REAL agent runs it, asked what
+ * colour the frame was before and after. It passes when its reply names both colours - it opened the reviewed run's
+ * pictures from the packet.
  */
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { deflateSync } from 'node:zlib'
 import { appendEvents, readLog, replay, type CommentEvent } from '../src/server/comments.ts'
 import { createJam } from '../src/server/jam/daemon.ts'
 import { adapters } from '../src/server/jam/adapter/index.ts'
+import { claudeAdapter } from '../src/server/jam/adapter/claude.ts'
+import { addPicture } from '../src/server/jam/capture.ts'
 import { record } from '../src/server/jam/ledger.ts'
+import type { CaptureRecord, JamAdapter } from '../src/server/jam/types.ts'
 import type { JamConfig } from '../src/server/config.ts'
 
 const which = process.argv[2] as keyof typeof adapters
@@ -30,7 +41,8 @@ if (!which || !adapters[which]) {
   process.exit(2)
 }
 
-const jobs = Math.max(1, Math.min(16, Number(process.argv[3]) || 1))
+const feedback = process.argv[3] === 'feedback'
+const jobs = feedback ? 1 : Math.max(1, Math.min(16, Number(process.argv[3]) || 1))
 
 const root = mkdtempSync(join(tmpdir(), 'mv-jam-live-'))
 const dir = join(root, 'design', 'comments')
@@ -38,12 +50,15 @@ mkdirSync(join(root, 'design', '.local'), { recursive: true })
 writeFileSync(join(root, 'design', '.local', 'profile.json'), JSON.stringify({ name: 'Live check', email: 'live@local' }))
 
 const cfg: JamConfig = { agent: which, concurrency: 6, subagents: false, proactive: false, chime: true, capture: 'confirm', loc: true, names: true, runner: 'background', session: false, context: 'fresh', mcp: true, skills: true, others: true, sessionMax: 3 }
+let feedbackCapture = ''
+if (feedback) await feedbackRun()
 const jam = createJam(root, cfg, adapters[which], (m) => console.log(' ', m.trim()))
 
 const frameFile = (i: number) => join(root, 'design', 'scenes', 'demo', `hero-${i}.tsx`)
 mkdirSync(join(root, 'design', 'scenes', 'demo'), { recursive: true })
 for (let i = 0; i < jobs; i++) {
   writeFileSync(frameFile(i), 'export default function Hero() {\n  return <h1>Welcome to the demo</h1>\n}\n')
+  if (feedback) continue
   const id = randomUUID()
   const ev: CommentEvent = {
     id, ts: Date.now(), type: 'create', commentId: id, frame: `demo/hero-${i}`, nodeKey: `demo/hero-${i}`,
@@ -58,12 +73,21 @@ console.log(`jam-live: spawning ${which} x${jobs} in ${root} (this runs the real
 await jam.tick()
 jam.stop()
 
-const replies = replay(readLog(dir, 'home')).flatMap((t) => t.replies.filter((r) => r.agent))
-const edits = Array.from({ length: jobs }, (_, i) => readFileSync(frameFile(i), 'utf8').includes('Design is live'))
+// (feedback: the real agent's replies only, in the feedback capture's thread - not the stand-in's)
+const replies = replay(readLog(dir, 'home')).filter((t) => !feedback || t.id === `cap-${feedbackCapture}`).flatMap((t) => t.replies.filter((r) => r.agent))
+const edits = Array.from({ length: jobs }, (_, i) => feedback || readFileSync(frameFile(i), 'utf8').includes('Design is live'))
 const edited = edits.every(Boolean)
 const finals = replies.filter((r) => !/^jam-e\d+-/.test(r.id ?? ''))   // early acks have jam-e<attempt>- ids
 for (const r of replies) console.log(`  reply [${r.agentMeta?.harness}${r.agentMeta?.model ? '/' + r.agentMeta.model : ''}] ${(r.body ?? '').slice(0, 160)}`)
-const ok = edited && finals.length >= jobs && replies.every((r) => r.agentMeta?.harness === which)
+const said = finals.map((r) => r.body ?? '').join('\n')
+const ok = feedback
+  ? /\bred\b/i.test(said) && /\bblue\b/i.test(said) && replies.every((r) => r.agentMeta?.harness === which)
+  : edited && finals.length >= jobs && replies.every((r) => r.agentMeta?.harness === which)
+if (feedback) {
+  const packet = readdirSync(join(root, 'design', '.local', 'jam', 'packets')).map((f) => JSON.parse(readFileSync(join(root, 'design', '.local', 'jam', 'packets', f), 'utf8'))).find((p) => p.members?.some((m: { card: string }) => m.card === feedbackCapture))
+  const pics = packet?.members.flatMap((m: { pictures?: { file: string; kind?: string; reviewed?: boolean }[] }) => m.pictures ?? []).filter((x: { reviewed?: boolean }) => x.reviewed) ?? []
+  console.log(`  the packet's reviewed pictures: ${pics.map((x: { file: string; kind?: string }) => `${x.kind} ${x.file}`).join('; ') || 'none'}`)
+}
 
 if (ok) {
   console.log(`JAM-LIVE PASS (${which}${jobs > 1 ? ` x${jobs} parallel` : ''})`)
@@ -74,4 +98,59 @@ if (ok) {
   try { for (const f of readdirSync(logs)) console.log(`  raw agent output: ${join(logs, f)}`) } catch { /* none written */ }
   console.log(`  workspace kept for inspection: ${root}`)
   process.exit(1)
+}
+
+/** A solid 64 x 40 PNG of one colour (8-bit RGB), written whole with no library. */
+function solidPng(rgb: [number, number, number]): Buffer {
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0 })
+  const crc = (b: Buffer) => { let c = 0xffffffff; for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0 }
+  const chunk = (type: string, data: Buffer) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]) }
+  const w = 64, h = 40
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: w }, () => rgb).flat())])
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: h }, () => row)))), chunk('IEND', Buffer.alloc(0))])
+}
+
+/**
+ * Spec 41: the run being reviewed, made with a stand-in agent (no tokens) and pictured RED before and BLUE after; then
+ * a capture made on that review, confirmed - the real agent below runs it, with the reviewed run's pictures in its packet.
+ */
+async function feedbackRun() {
+  const shots = join(root, 'design', '.local', 'shots')
+  mkdirSync(shots, { recursive: true })
+  writeFileSync(join(shots, 'red.png'), solidPng([220, 30, 30]))
+  writeFileSync(join(shots, 'blue.png'), solidPng([30, 60, 220]))
+  const taken = new Map<string, number>()
+  const standIn: JamAdapter = {
+    name: 'claude', supportsSubagents: true,
+    spawnArgs() { return { cmd: process.execPath, args: ['-e', `process.stdout.write(JSON.stringify({result:'Done: the hero background is now the new colour.'}))`] } },
+    parse: claudeAdapter.parse,
+  }
+  const first = createJam(root, { ...cfg, names: false }, standIn, () => {}, {
+    shoot: async (frame, _theme, entry) => { const n = taken.get(frame) ?? 0; taken.set(frame, n + 1); return addPicture(root, join('design', '.local', 'shots', n === 0 ? 'red.png' : 'blue.png'), { frame, ...entry }) },
+  })
+  const capture = (words: string, reviewing?: { card: string; batch: string; rev: number }): CaptureRecord => ({
+    format: 'marver.jam.capture', v: 1, id: `cap-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    context: { canvas: 'jam-live', board: 'home', ...(reviewing ? { reviewing } : {}) },
+    view: { board: 'home', frames: ['demo/hero-0'], theme: 'light' },
+    timeline: [{ at: 1_000, event: 'view', view: { frames: ['demo/hero-0'] } }, { at: 2_000, event: 'words', text: words }],
+    pictures: [],
+  })
+  const r = capture('change the hero background colour')
+  const a = await first.capture(r)
+  await first.act(r.id, a.card!.rev, 'confirm')
+  await first.tick()
+  first.stop()
+  const reviewed = first.snapshot().cards.find((c) => c.id === r.id)
+  const batch = first.snapshot().batches.find((b) => b.batchId === reviewed?.batch)
+  if (reviewed?.state !== 'review' || !batch?.shots?.some((x) => x.before && x.after && !x.same)) { console.log(`JAM-LIVE FAIL (${which}): the run to review did not reach review with a before and an after (${reviewed?.state})`); process.exit(1) }
+  console.log(`jam-live: the run to review is ready (${r.id}), pictured red before, blue after`)
+  // the feedback capture, as Give feedback records it - confirmed, so the real agent's job is waiting
+  const second = createJam(root, { ...cfg, names: false }, adapters[which], () => {})
+  const f = capture('Look at the run I was reviewing, before and after it. In one line, tell me what colour the hero frame was in its BEFORE picture and in its AFTER picture. Change nothing.', { card: reviewed.id, batch: reviewed.batch!, rev: reviewed.rev })
+  const fa = await second.capture(f)
+  const ok = await second.act(f.id, fa.card!.rev, 'confirm')
+  second.stop()
+  if (!ok.ok) { console.log(`JAM-LIVE FAIL (${which}): the feedback capture was not queued: ${ok.error}`); process.exit(1) }
+  feedbackCapture = f.id
 }
