@@ -2490,3 +2490,121 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 
 
 /* == spec 41 C: focus review == */
+/* the whole window, black in both themes, over play (30), the lane and the panels (31) and the toasts' row (32); the
+   strip folded to its band above it when main grants the wish (--mv-play-top 0), under the strip when it refuses */
+.jf-at { position: absolute; inset: 0; z-index: 34; outline: 0 }
+:root.mv-focus-review .sh-toasts { z-index: 35 }
+:root.mv-focus-review .jm-edge { display: none }
+.jf { position: absolute; inset: 0; display: flex; flex-direction: column; padding-top: var(--mv-play-top, 0px);
+  background: #0a0a0c; color: #f5f5f7; font-family: -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased }
+.jf button { font-family: inherit; cursor: pointer }
+.jf button:focus-visible { outline: 2px solid var(--mv-blue); outline-offset: 2px }
+/* the bar: 52 px; only it fades, after 2 s still (the filmstrip and the verdicts stay) */
+.jf-bar { position: relative; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 14px 0 20px; flex: none; transition: opacity .3s ease }
+.jf-bar.idle:not(:focus-within) { opacity: 0 }
+@media (prefers-reduced-motion: reduce) { .jf-bar.idle:not(:focus-within) { opacity: 1 } }
+.jf-bar h3 { margin: 0 0 0 4px; font: 600 14px -apple-system, system-ui, sans-serif; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 28vw }
+.jf .dim { font: 500 12px -apple-system, system-ui, sans-serif; color: rgba(245,245,247,.5); font-variant-numeric: tabular-nums; white-space: nowrap }
+.jf-bar .sp, .jf-sheet .hd .sp { flex: 1 }
+.jf-dot { flex: none; display: block }
+.jf-bar .mid { position: absolute; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 8px; max-width: 36vw;
+  font: 600 13px -apple-system, system-ui, sans-serif; color: #f5f5f7; white-space: nowrap }
+.jf-bar .mid .nm { overflow: hidden; text-overflow: ellipsis; min-width: 0 }
+.jf .new { padding: 1px 7px; border-radius: 999px; background: rgba(0,136,255,.28); color: #7cc4ff; font: 600 10px/14px -apple-system, system-ui, sans-serif; flex: none }
+.jf-ib { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 999px; border: 0; padding: 0;
+  background: none; color: rgba(245,245,247,.7); flex: none }
+.jf-ib:hover, .jf-ib.on { background: rgba(255,255,255,.12); color: #fff }
+.jf-ib.sm { width: 26px; height: 26px }
+/* Both / Before / After, dark; dimmed and inert where there is nothing to switch (page 0, a new frame) */
+.jf-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255,255,255,.08); flex: none }
+.jf-seg button { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 0; border-radius: 999px; background: none;
+  font: 500 11.5px -apple-system, system-ui, sans-serif; color: rgba(245,245,247,.66); white-space: nowrap }
+.jf-seg button:hover { color: #fff }
+.jf-seg button.on { background: rgba(255,255,255,.16); color: #fff }
+.jf-seg.off { opacity: .3; pointer-events: none }
+/* the stage: page 0's reply and grid, or a frame's pictures */
+.jf-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden }
+.jf-pics { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center }
+.jf-lab { display: flex; flex-direction: column; gap: 8px; flex: none }
+.jf-lab > b { font: 600 11px/13px -apple-system, system-ui, sans-serif; letter-spacing: .05em; text-transform: uppercase; color: rgba(245,245,247,.5) }
+.jf-lab.after > b { color: rgba(245,245,247,.85) }
+.jf-pic { position: relative; display: block; overflow: hidden; border-radius: 10px; background: #fff; box-shadow: 0 0 0 1px rgba(255,255,255,.08) }
+.jf-pic.phone { border-radius: 18px }
+.jf-pic img, .jf-thumb .pic img, .jf-film img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top }
+.jf .none { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; background: rgba(255,255,255,.05);
+  color: rgba(245,245,247,.45); font: 500 12px -apple-system, system-ui, sans-serif }
+.jf-pic:has(.none) { background: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,.1) }
+/* page 0: the reply large and centred, who ran it, the changed frames under it */
+.jf-big { display: flex; flex-direction: column; align-items: center; gap: 30px; max-width: 900px; max-height: 100%; overflow-y: auto; padding: 24px; scrollbar-width: none }
+.jf-big .reply { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center }
+.jf-big .reply p { margin: 0; font: 400 21px/1.5 -apple-system, system-ui, sans-serif; letter-spacing: -.01em; color: rgba(245,245,247,.92); max-width: 780px; white-space: pre-wrap }
+.jf-big .reply .who { font: 500 12.5px -apple-system, system-ui, sans-serif; color: rgba(245,245,247,.45) }
+.jf-grid { display: grid; gap: 14px 12px; align-content: start; justify-content: center }
+.jf-thumb { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 0; border: 0; background: none; text-align: left; color: inherit }
+.jf-thumb .pic { position: relative; display: block; overflow: hidden; border-radius: 8px; background: #fff; box-shadow: 0 0 0 1px rgba(255,255,255,.1) }
+.jf-thumb .pic:has(.none) { background: none }
+.jf-thumb.on .pic { box-shadow: 0 0 0 2px var(--mv-blue), 0 0 0 5px rgba(0,136,255,.3) }
+.jf-thumb .nm { display: flex; align-items: center; gap: 6px; min-width: 0; font: 500 12px/16px -apple-system, system-ui, sans-serif; color: rgba(245,245,247,.72) }
+.jf-thumb .nm > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.jf-thumb.on .nm { color: #fff; font-weight: 600 }
+.jf-thumb:hover .nm { color: #fff }
+.jf .tick { position: absolute; right: 5px; bottom: 5px; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(10,10,12,.66); color: #fff }
+/* All frames: the stage fully dark under a named sheet */
+.jf-sheet { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; background: rgba(10,10,12,.95); backdrop-filter: blur(8px); padding: 16px 24px }
+.jf-sheet .in { display: flex; flex-direction: column; gap: 16px; max-height: 100%; padding: 20px 22px 22px; border-radius: 24px; background: #1a1a20;
+  box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 30px 80px -20px rgba(0,0,0,.8) }
+.jf-sheet .jf-grid { overflow-y: auto; scrollbar-width: none; padding: 5px }
+.jf-sheet .hd { display: flex; align-items: center; gap: 8px; font: 600 13px -apple-system, system-ui, sans-serif; color: #f5f5f7 }
+.jf-sheet .hd .dim { font-weight: 500 }
+/* the bottom: the filmstrip at the far left, the verdicts at the far right, on the stage's 24 px edges */
+.jf-bottom { position: relative; display: flex; align-items: center; gap: 14px; height: 92px; flex: none; padding: 0 24px 4px }
+.jf-bottom > .jf-vpill { margin-left: auto }
+.jf-strip { position: relative; flex: none; height: 72px; display: flex; align-items: center; overflow: hidden }
+.jf-strip.long { -webkit-mask-image: linear-gradient(to right, transparent 0, #000 40px, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, transparent 0, #000 40px, #000 calc(100% - 40px), transparent) }
+.jf-strip .in { display: flex; align-items: center; gap: 6px; transition: transform .2s cubic-bezier(.2, .8, .2, 1) }
+.jf-film { position: relative; flex: none; padding: 0; border: 0; border-radius: 7px; overflow: hidden; opacity: .55; background: #1c1c22;
+  box-shadow: 0 0 0 1px rgba(255,255,255,.12); transition: transform .15s, opacity .15s }
+.jf-film:hover { opacity: .85 }
+.jf-film.seen { opacity: .8 }
+.jf-film.on { opacity: 1; transform: translateY(-6px) scale(1.12); box-shadow: 0 0 0 2px #fff, 0 8px 18px -6px rgba(0,0,0,.8); z-index: 1; margin: 0 5px }
+.jf-film .tick { right: 3px; bottom: 3px; width: 13px; height: 13px; background: rgba(10,10,12,.78) }
+.jf-film.ans { display: grid; place-items: center; opacity: .7 }
+.jf-film.ans.on { opacity: 1; background: #22222a }
+.jf-film.ans .cm-avatar { pointer-events: none }
+.jf-count { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 11px 0 9px; border: 0; border-radius: 999px; background: rgba(255,255,255,.08);
+  font: 600 12px -apple-system, system-ui, sans-serif; color: rgba(245,245,247,.75); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none }
+.jf-count:hover { color: #fff }
+.jf-count.on { background: #fff; color: #18181b }
+/* the verdict pill: 32 px buttons, Give feedback the one primary */
+.jf-vpill { display: flex; align-items: center; gap: 2px; padding: 5px; border-radius: 999px; background: rgba(255,255,255,.08); flex: none }
+.jf-vpill button { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 11px; border: 0; border-radius: 999px; background: none;
+  font: 500 12.5px -apple-system, system-ui, sans-serif; color: rgba(245,245,247,.84); white-space: nowrap }
+.jf-vpill button:hover:not(:disabled) { background: rgba(255,255,255,.1); color: #fff }
+.jf-vpill button svg { color: rgba(245,245,247,.56); flex: none }
+.jf-vpill button.give { gap: 7px; padding: 0 14px 0 12px; background: var(--jm-rec); color: #fff; font-weight: 600; box-shadow: inset 0 1px 0 rgba(255,255,255,.25) }
+.jf-vpill button.give:hover:not(:disabled) { background: color-mix(in srgb, var(--jm-rec) 86%, #000) }
+.jf-vpill button:disabled { opacity: .45; cursor: default }
+.jf-vpill.glyphs button:not(.give) { width: 32px; padding: 0; justify-content: center }
+.jf-vpill .sep { width: 1px; height: 18px; background: rgba(255,255,255,.14); margin: 0 3px; flex: none }
+.jf-rec { width: 8px; height: 8px; border-radius: 50%; background: #fff; flex: none }
+.jf-menu .jf-rec { background: var(--jm-rec); margin: 0 3px }
+.jf-measure { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none }
+/* the ⋯ menu: the shell's dark dropdown, round, under ⋯ */
+.jf-menu { top: calc(var(--mv-play-top, 0px) + 47px); right: 54px; min-width: 214px; border-radius: 18px; padding: 5px; animation: none;
+  box-shadow: 0 0 0 1px rgba(255,255,255,.1), 0 10px 24px -10px rgba(0,0,0,.7) }
+.jf-menu button { border-radius: 999px; padding: 0 12px 0 10px }
+.jf-menu button span { text-transform: none }
+.jf-menu button svg { color: rgba(245,245,247,.55) }
+/* All reviewed */
+.jf-done { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; padding: 0 24px }
+.jf-done .ok { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: rgba(255,255,255,.08); color: #f5f5f7; margin-bottom: 8px }
+.jf-done h2 { margin: 0; font: 600 26px -apple-system, system-ui, sans-serif; letter-spacing: -.02em; color: #f5f5f7 }
+.jf-done p { margin: 0; font: 400 14px/1.5 -apple-system, system-ui, sans-serif; color: rgba(245,245,247,.55) }
+.jf-donebtn { display: inline-flex; align-items: center; gap: 8px; height: 36px; margin-top: 18px; padding: 0 16px; border: 0; border-radius: 999px;
+  background: rgba(255,255,255,.1); font: 600 13px -apple-system, system-ui, sans-serif; color: #f5f5f7 }
+.jf-donebtn:hover { background: rgba(255,255,255,.16) }
+.jf-donebtn kbd { font: 500 11px -apple-system, system-ui, sans-serif; color: rgba(245,245,247,.5); background: none; border: 0; padding: 0 }
+@media (prefers-reduced-motion: reduce) {
+  .jf-film, .jf-strip .in, .jf-bar { transition: none }
+}
