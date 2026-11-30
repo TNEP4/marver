@@ -242,8 +242,18 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
   const onCanvas = useMemo(() => new Set(nodes.map((n) => n.frame)), [nodes])
   // a Quick fix draft goes once its card leaves review (spec 41)
   useEffect(() => { if (cards) dropMoreDrafts((id) => cards.some((c) => c.id === id && c.state === 'review')) }, [cards])
+  const pageFrame = panelCard && ui.panel?.kind === 'review' ? pagesOf(panelCard, panelCard.shots, (f) => onCanvas.has(f))[ui.page] : undefined
+  // Quick fix (spec 41): the canvas fits the frame on screen in the room right of the panel, and follows as you step
+  const fixFrame = ui.moreOpen && pageFrame && pageFrame !== 'answer' && !pageFrame.gone ? pageFrame.frame : null
+  useEffect(() => {
+    if (!fixFrame) return
+    const k = useStore.getState().nodes.find((n) => n.frame === fixFrame)?.key
+    if (!k) return
+    let raf = 0
+    void import('./canvas/ctl.ts').then(({ canvasCtl }) => { raf = requestAnimationFrame(() => { raf = requestAnimationFrame(() => canvasCtl.fitNodes([k])) }) })
+    return () => cancelAnimationFrame(raf)
+  }, [fixFrame])
   // the frame pages shown, per card: the name popover's ticks (and focus review's)
-  const pageFrame = panelCard && ui.panel?.kind === 'review' ? pagesOf(panelCard)[ui.page] : undefined
   useEffect(() => {
     if (!panelCard || !pageFrame || pageFrame === 'answer') return
     const was = useJamUi.getState().seen[panelCard.id] ?? []
