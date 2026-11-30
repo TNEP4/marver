@@ -677,14 +677,15 @@ export const CaptureBlock = ({ id, facts, words }: { id: string; facts?: string;
  *  that never moves, the 14 px gradient (0 between captures, breathing while one records) and the 26 px voice glow
  *  (`data-voice`) - plus four masked edge spans that stand in for the line where the corners are unknown (no
  *  `mv-corners` from the app: a browser fades the two bottom corners, the app fades all four). It reads its own state:
- *  `data-state` between or recording, and nothing at all while focus review is open. `state` pins it (the gallery). */
-export function EdgeRing({ style, state }: { style?: CSSProperties; state?: 'between' | 'recording' }) {
+ *  `data-state` between or recording, and nothing at all while focus review is open. `state` and `app` pin it (the
+ *  gallery). */
+export function EdgeRing({ style, state, app }: { style?: CSSProperties; state?: 'between' | 'recording'; app?: boolean }) {
   const focus = useJamUi((s) => s.focus)
   const recording = useJamCapture((s) => !!s.current)
   if (focus) return null
-  return <Ring style={style} state={state ?? (recording ? 'recording' : 'between')} />
+  return <Ring style={style} state={state ?? (recording ? 'recording' : 'between')} app={app ?? !!APP} />
 }
-function Ring({ style, state }: { style?: CSSProperties; state: 'between' | 'recording' }) {
+function Ring({ style, state, app }: { style?: CSSProperties; state: 'between' | 'recording'; app: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
   // the voice step it may have missed: read on mount and whenever the page shows again
   useLayoutEffect(() => {
@@ -695,7 +696,7 @@ function Ring({ style, state }: { style?: CSSProperties; state: 'between' | 'rec
     return () => document.removeEventListener('visibilitychange', show)
   }, [])
   return (
-    <div ref={ref} className={`jm-edge${APP ? ' app' : ''}`} data-jam-edge="" data-state={state} style={style} aria-hidden="true">
+    <div ref={ref} className={`jm-edge${app ? ' app' : ''}`} data-jam-edge="" data-state={state} style={style} aria-hidden="true">
       <i className="grad" /><i className="voice" /><i className="line" />
       <span className="e t" /><span className="e b" /><span className="e l" /><span className="e r" />
     </div>

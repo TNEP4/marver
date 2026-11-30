@@ -2289,7 +2289,7 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 .jm-bars[data-voice="2"] i:nth-child(3) { height: 8px } .jm-bars[data-voice="2"] i:nth-child(4) { height: 9px }
 .jm-bars[data-voice="3"] i:nth-child(1) { height: 8px } .jm-bars[data-voice="3"] i:nth-child(2) { height: 14px }
 .jm-bars[data-voice="3"] i:nth-child(3) { height: 11px } .jm-bars[data-voice="3"] i:nth-child(4) { height: 13px }
-@media (prefers-reduced-motion: reduce) { .jm-bars i, .jm-bars[data-voice] i { height: 3px; transition: none } }
+@media (prefers-reduced-motion: reduce) { .jm-bars i, .jm-bars[data-voice] i:nth-child(n) { height: 3px; transition: none } }
 
 /* the ring (spec 41 section 2): the whole window from top 0, its radius from the app's corners when it sends them. Three
    layers inherit the radius: the 2 px line (never moves), the 14 px gradient (by state), the 26 px voice glow. */
@@ -2313,7 +2313,7 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 @media (prefers-reduced-motion: reduce) {
   .jm-edge .grad, .jm-edge .voice { transition: none }
   .jm-edge[data-state="recording"] .grad, .jm-edge[data-state="recording"][data-voice] .grad { animation: none; opacity: .7 }
-  .jm-edge[data-state] .voice { opacity: 0 }
+  .jm-edge .voice, .jm-edge[data-state][data-voice] .voice { opacity: 0 }
 }
 /* a live picture being taken (live-picture.ts): the glow goes at once, the line stays */
 .jm-edge[data-shoot] .grad, .jm-edge[data-shoot] .voice { opacity: 0 !important; transition: none !important; animation: none !important }

@@ -181,7 +181,8 @@ describe('Jam V2 gallery: the panels', () => {
       await open(`scene=marks&theme=${theme}`)
       await shot(`marks-${theme}`)
     }
-    expect(await browser!.eval(s, `getComputedStyle(document.querySelector('.jm-edge')).boxShadow`)).toContain('rgb(0, 210, 224)')
+    // spec 41: the line is the ring's own layer (its faded spans in a browser), teal in dark too
+    expect(await browser!.eval(s, `getComputedStyle(document.querySelector('.jm-edge .e.t')).backgroundColor`)).toBe('rgb(0, 210, 224)')
     await open('scene=thread')
     expect(await browser!.eval(s, `document.querySelector('.jm-capcm .hd').textContent`)).toBe('Capture 7f3a· 0:19 · 2 points · 2 notes')
     expect(await browser!.eval(s, `getComputedStyle(document.querySelector('.jm-capcm .hd svg')).color`)).toBe('rgb(0, 195, 208)')
@@ -236,17 +237,21 @@ describe('the capture tile (spec 40 5c)', () => {
       expect(await look('.jm-chip.between')).toEqual(rec)
       expect(rec).toMatchObject({ h: 44, r: '22px' })
     }
-    // its content: the dot, "Jam on" and the clock, what it hears, Capture with its key
-    expect(await browser!.eval(s, `document.querySelector('.jm-chip.between').textContent`)).toBe('Jam on1mListening between capturesCaptureS')
+    // its content: the dot, "Jam on" and the clock, Capture with its key - no words for what it hears (spec 41)
+    expect(await browser!.eval(s, `document.querySelector('.jm-chip.between').textContent`)).toBe('Jam on1mCaptureS')
     expect(await browser!.eval(s, `!!document.querySelector('.jm-chip.between .live .jm-live-dot')`)).toBe(true)
     // one line: every part on the tile's middle
     const mids = await browser!.eval(s, `[...document.querySelector('.jm-chip.between').children].map((e) => { const r = e.getBoundingClientRect(); return Math.round(r.y + r.height / 2) })`)
     expect(new Set(mids).size).toBe(1)
-    expect(await browser!.eval(s, `[...document.querySelectorAll('.jm-chip.between .sep')].map((e) => e.getBoundingClientRect().height)`)).toEqual([24, 24])
+    expect(await browser!.eval(s, `[...document.querySelectorAll('.jm-chip.between .sep')].map((e) => e.getBoundingClientRect().height)`)).toEqual([24])
+    expect(await browser!.eval(s, `document.querySelectorAll('.jm-chip.between .mic').length`)).toBe(0)
     await clickOn('.jm-chip.between .go')
     expect(await browser!.eval(s, `window.__ended.capture`)).toBe(1)
+    // the microphone off: a crossed mic alone after the clock, its tooltip says so
     await open('scene=between&mic=off')
-    expect(await browser!.eval(s, `document.querySelector('.jm-chip.between .stats').textContent`)).toBe('Between captures')
+    expect(await browser!.eval(s, `document.querySelector('.jm-chip.between').textContent`)).toBe('Jam on1mCaptureS')
+    expect(await browser!.eval(s, `!!document.querySelector('.jm-chip.between .live > .time + .mic[data-jam-mic="off"] svg')`)).toBe(true)
+    expect(await hoverOn('.jm-chip.between .mic')).toEqual(['Microphone off - click to use it'])
   })
 
   skippable('counts appear only once they are not zero, each in its fixed place - laser, target, clicks, comments, pictures - and "12 · max" at the cap', async () => {
@@ -370,5 +375,218 @@ describe('the capture tile (spec 40 5c)', () => {
     expect(await browser!.eval(s, `getComputedStyle(document.querySelector('.jm-chip.rec')).borderRadius`)).toBe('999px')
     expect(await hoverOn('.jm-chip.rec .send')).toEqual(['Stop and send it - the agent starts on it', 'E'])
     expect(await browser!.eval(s, `document.querySelector('.sh-tip').classList.contains('inv')`)).toBe(true)
+  })
+})
+
+// spec 41 sections 1 and 2 (frames 10, 11, 12, 28, 32): the lane's look, the feedback rows, the transcript, the ring and
+// the voice level - each in light and dark
+describe('spec 41: the lane and the edge', () => {
+  const hoverTip = async (sel: string) => {
+    await browser!.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 640, y: 5 }, s)
+    await browser!.until(s, `!document.querySelector('.sh-tip')`, 3000)
+    const b = await box(sel)
+    await browser!.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: b.x + b.w / 2, y: b.y + b.h / 2 }, s)
+    await browser!.until(s, `!!document.querySelector('.sh-tip')`, 3000)
+    return browser!.eval(s, `document.querySelector('.sh-tip').textContent`)
+  }
+  const css = (sel: string, prop: string) => browser!.eval(s, `(() => { const e = document.querySelector(${JSON.stringify(sel)}); return e ? getComputedStyle(e)[${JSON.stringify(prop)}] : null })()`)
+  const ringLook = () => browser!.eval(s, `(() => { const e = document.querySelector('[data-jam-edge]'); const c = (x) => getComputedStyle(e.querySelector(x)); return { top: getComputedStyle(e).top, state: e.dataset.state, voice: e.dataset.voice, grad: +c('.grad').opacity, voiceOp: +c('.voice').opacity, anim: c('.grad').animationName, line: c('.line').display, edge: c('.e.b').display, r: getComputedStyle(e).borderTopLeftRadius } })()`)
+
+  skippable('tiles: title and status 15 + 13 px, 0 apart; the review glyph a blue dot, no mask; no shared-file glyph in any state', async () => {
+    for (const theme of ['light', 'dark']) {
+      await open(`scene=lane&theme=${theme}`)
+      const lines = await browser!.eval(s, `[...document.querySelectorAll('.jm-lane .jm-card:not(.group) .tx')].map((e) => { const t = e.querySelector('.t').getBoundingClientRect(), m = e.querySelector('.m').getBoundingClientRect(); return [t.height, m.height, Math.round((m.top - t.bottom) * 10) / 10] })`)
+      expect(lines.length).toBe(9)
+      expect(lines.every(([t, m, gap]: number[]) => t === 15 && m === 13 && gap === 0)).toBe(true)
+      expect(await css('.jm-chip .tx', 'rowGap') ?? '0px').toBe('0px')
+      // the blue dot: two circles in --mv-blue, the outer at 24 %, no mask
+      const dot = await browser!.eval(s, `(() => { const g = document.querySelector('.jm-card[data-tile="b"] svg.jm-st'); return { masks: g.querySelectorAll('mask, [mask]').length, circles: [...g.querySelectorAll('circle')].map((c) => [c.getAttribute('r'), c.getAttribute('fill-opacity')]), fill: getComputedStyle(g.querySelector('circle')).fill } })()`)
+      expect(dot).toEqual({ masks: 0, circles: [['7', '.24'], ['4', null]], fill: 'rgb(0, 136, 255)' })
+      expect(await browser!.eval(s, `document.querySelectorAll('[aria-label="changes a shared file"], .jm-card .x').length`)).toBe(0)
+    }
+  })
+
+  skippable('the Done fold opened: a 44 px circle, the fold glyph alone, tooltip "Fold done"; a click folds it', async () => {
+    for (const theme of ['light', 'dark']) {
+      await open(`scene=fold-open&theme=${theme}`)
+      await shot(`s41-fold-open-${theme}`)
+      const lead = await browser!.eval(s, `(() => { const e = document.querySelector('[data-jam-done="open"]'); const r = e.getBoundingClientRect(); const c = getComputedStyle(e); return { w: r.width, h: r.height, r: c.borderRadius, text: e.textContent, svg: e.querySelectorAll('svg').length, label: e.getAttribute('aria-label'), first: e === document.querySelector('.jm-lane-in').firstElementChild } })()`)
+      expect(lead).toEqual({ w: 44, h: 44, r: '50%', text: '', svg: 1, label: 'Fold the done captures', first: true })
+    }
+    expect(await hoverTip('[data-jam-done="open"]')).toBe('Fold done')
+    await browser!.eval(s, `document.querySelector('[data-jam-done="open"]').click(), 1`)
+    await browser!.until(s, `!!document.querySelector('[data-jam-done="folded"]')`, 3000)
+  })
+
+  skippable('a feedback capture: "Feedback on" over the run\'s title after the clock, 0 px apart, at most 140 px; the pair it leaves reads as spec 1', async () => {
+    for (const theme of ['light', 'dark']) {
+      await open(`scene=feedback&theme=${theme}`)
+      await shot(`s41-feedback-${theme}`)
+    }
+    const rows = await browser!.eval(s, `(() => { const f = document.querySelector('.jm-chip.rec [data-jam-feedback-on]'); const sm = f.querySelector('small').getBoundingClientRect(), b = f.querySelector('b').getBoundingClientRect(); return { after: f.previousElementSibling.previousElementSibling.matches('.live'), small: f.querySelector('small').textContent, title: f.querySelector('b').textContent, gap: b.top - sm.bottom, h: [sm.height, b.height], w: f.getBoundingClientRect().width } })()`)
+    expect(rows).toMatchObject({ after: true, small: 'Feedback on', title: 'Vote section compaction', gap: 0, h: [13, 15] })
+    expect(rows.w).toBeLessThanOrEqual(140)
+    expect(await browser!.eval(s, `[...document.querySelectorAll('.jm-lane .jm-card .m')].map((e) => e.textContent)`)).toEqual(['Done · feedback in "Avatars overlap"', 'Feedback on "Vote section compaction"'])
+    // a long title is cut with an ellipsis at 140 px; its tooltip says it whole
+    await open('scene=feedback&long=1')
+    expect((await box('.jm-chip.rec [data-jam-feedback-on]')).w).toBe(140)
+    expect(await css('.jm-chip.rec [data-jam-feedback-on] b', 'textOverflow')).toBe('ellipsis')
+    expect(await hoverTip('.jm-chip.rec [data-jam-feedback-on]')).toBe('Feedback on Vote section compaction with every avatar on the row')
+  })
+
+  skippable('the transcript: one line a full pill 44 px high, more lines 24 px ends; as wide as its words, never wider than the tile; on top of the notes card', async () => {
+    for (const theme of ['light', 'dark']) {
+      await open(`scene=caption-two-lines&theme=${theme}&words=one`)
+      await shot(`s41-caption-one-${theme}`)
+      await open(`scene=caption-two-lines&theme=${theme}&words=two`)
+      await shot(`s41-caption-two-${theme}`)
+      await open(`scene=caption-two-lines&theme=${theme}&words=two&notes=1`)
+      await shot(`s41-caption-notes-${theme}`)
+    }
+    await open('scene=caption-two-lines&words=one')
+    const tile = await box('.jm-chip.rec')
+    let cap = await box('.jm-caption')
+    expect(cap.h).toBe(44)
+    expect(parseFloat(await css('.jm-caption', 'borderTopLeftRadius'))).toBeGreaterThanOrEqual(22)
+    expect(cap.w).toBeLessThan(tile.w)                              // as wide as its words
+    expect(Math.abs(cap.x - tile.x)).toBeLessThanOrEqual(0.5)       // its left edge on the tile's
+    expect(Math.round(tile.y - cap.bottom)).toBe(12)                // 12 px above the tile
+    // more words: it wraps inside the tile's width, 24 px ends, the pill measured again
+    await browser!.eval(s, `window.__words(${JSON.stringify('um like company. Logos on the right of the name but being handpicked by the agent, and the rows a little tighter.')})`)
+    await browser!.until(s, `!document.querySelector('.jm-caption').classList.contains('one')`, 3000)
+    cap = await box('.jm-caption')
+    expect(cap.h).toBeGreaterThan(44)
+    expect(await css('.jm-caption', 'borderTopLeftRadius')).toBe('24px')
+    expect(cap.w).toBeLessThanOrEqual(tile.w + 0.5)
+    // back to one line: a pill again
+    await browser!.eval(s, `window.__words('Tighter')`)
+    await browser!.until(s, `document.querySelector('.jm-caption').classList.contains('one')`, 3000)
+    // a wider tile (the counts): the words' room grows with it
+    await open('scene=caption-two-lines&words=two&counts=1')
+    const wide = await box('.jm-chip.rec')
+    expect(wide.w).toBeGreaterThan(tile.w)
+    expect((await box('.jm-caption')).w).toBeGreaterThan(tile.w)
+    expect((await box('.jm-caption')).w).toBeLessThanOrEqual(wide.w + 0.5)
+    // the notes card open: the words on top of it, left edges on the card's and the tile's, 8 px above it
+    await open('scene=caption-two-lines&words=two&notes=1')
+    const notes = await box('.jm-notes')
+    cap = await box('.jm-caption')
+    expect(Math.abs(cap.x - notes.x)).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(cap.x - (await box('.jm-chip.rec')).x)).toBeLessThanOrEqual(0.5)
+    expect(Math.round(notes.y - cap.bottom)).toBe(8)
+    // its footer went: the keys are in the field's tooltip
+    expect(await browser!.eval(s, `document.querySelectorAll('.jm-notes .foot').length`)).toBe(0)
+  })
+
+  skippable('the ring: top 0, three layers; between captures the line only; recording the gradient breathes; the bottom corners faded in a browser, all four in the app', async () => {
+    for (const theme of ['light', 'dark']) {
+      for (const st of ['between', 'recording']) {
+        await open(`scene=edge-browser&theme=${theme}&state=${st}`)
+        await shot(`s41-edge-${st}-${theme}`)
+      }
+    }
+    await open('scene=edge-browser&state=between')
+    expect(await ringLook()).toMatchObject({ top: '0px', state: 'between', grad: 0, voiceOp: 0, line: 'none', edge: 'block', r: '0px' })
+    expect(await css('[data-jam-edge]', 'bottom')).toBe('0px')
+    // the browser: the bottom line masked at both ends, the sides toward the bottom, the top line whole
+    const masks = await browser!.eval(s, `['t', 'b', 'l', 'r'].map((k) => { const c = getComputedStyle(document.querySelector('.jm-edge .e.' + k)); return c.maskImage || c.webkitMaskImage })`)
+    expect(masks[0]).toBe('none')
+    expect(masks[1]).toContain('rgba(0, 0, 0, 0) 20px')
+    expect(masks[1]).toContain('calc(100% - 20px)')
+    expect(masks[2]).toMatch(/^linear-gradient\(rgb\(0, 0, 0\) calc\(100% - 48px\)/)
+    await open('scene=edge-browser')
+    const rec = await ringLook()
+    expect(rec).toMatchObject({ state: 'recording', anim: 'jm-breathe', voiceOp: 0 })
+    expect(rec.grad).toBeGreaterThanOrEqual(0.55)
+    expect(rec.grad).toBeLessThanOrEqual(0.85)
+    // the glow is the teal token mixed in, so dark has its own teal
+    expect(await css('.jm-edge .grad', 'boxShadow')).toMatch(/inset/)
+    // the app without corners: all four faded
+    await open('scene=edge-app-corners')
+    const app = await browser!.eval(s, `['t', 'l'].map((k) => { const c = getComputedStyle(document.querySelector('.jm-edge .e.' + k)); return c.maskImage || c.webkitMaskImage })`)
+    expect(app[0]).toContain('rgba(0, 0, 0, 0) 20px')
+    expect(app[1]).toMatch(/^linear-gradient\(rgba?\(0, 0, 0(, 0)?\) 20px/)
+    await shot('s41-edge-app-faded')
+  })
+
+  skippable('the app\'s corners: 16 draws 17 px, 0 stays square, a bad value or null clears them and the faded ring comes back', async () => {
+    await open('scene=edge-app-corners')
+    expect(await browser!.eval(s, `window.__corners({ tl: 16, tr: 16, br: 16, bl: 16 })`)).toBe(true)
+    expect(await ringLook()).toMatchObject({ r: '17px', line: 'block', edge: 'none' })
+    expect(await browser!.eval(s, `document.documentElement.classList.contains('mv-corners')`)).toBe(true)
+    await shot('s41-edge-app-corners')
+    await browser!.eval(s, `window.__corners({ tl: 0, tr: 0, br: 0, bl: 0 })`)
+    expect(await ringLook()).toMatchObject({ r: '0px', line: 'block' })
+    for (const bad of ['{ tl: NaN, tr: 16, br: 16, bl: 16 }', 'null', '{ tl: 16, tr: 16, br: 16 }', '{ tl: 65, tr: 16, br: 16, bl: 16 }', '{ tl: -1, tr: 0, br: 0, bl: 0 }', '{ tl: "16", tr: 16, br: 16, bl: 16 }']) {
+      await browser!.eval(s, `window.__corners({ tl: 10, tr: 10, br: 10, bl: 10 })`)
+      expect(await browser!.eval(s, `window.__corners(${bad})`)).toBe(false)
+      expect(await browser!.eval(s, `[document.documentElement.classList.contains('mv-corners'), document.documentElement.style.getPropertyValue('--mv-corner-tl')]`)).toEqual([false, ''])
+      expect(await ringLook()).toMatchObject({ r: '0px', line: 'none', edge: 'block' })
+    }
+  })
+
+  skippable('the voice: step 3 sets data-voice on the ring and the bars, the glow at full and the gradient held; a hidden page writes nothing; a ring mounted later shows the step; reduced motion stills it at once', async () => {
+    await open('scene=caption-two-lines&words=one')
+    await browser!.eval(s, `window.__voice(0)`)
+    // the bars: step 0 are 3 px each; step 3 are 8 14 11 13
+    const bars = () => browser!.eval(s, `[...document.querySelectorAll('.jm-bars i')].map((e) => e.getBoundingClientRect().height)`)
+    expect(await bars()).toEqual([3, 3, 3, 3])
+    expect(await browser!.eval(s, `window.__voice(3)`)).toBe(3)
+    expect(await browser!.eval(s, `document.querySelector('.jm-bars').dataset.voice`)).toBe('3')
+    await new Promise((r) => setTimeout(r, 150))
+    expect(await bars()).toEqual([8, 14, 11, 13])
+    expect(await browser!.eval(s, `getComputedStyle(document.querySelector('.jm-bars i')).animationName`)).toBe('none')
+    await browser!.eval(s, `window.__voice(0)`)
+
+    for (const theme of ['light', 'dark']) {
+      await open(`scene=edge-browser&theme=${theme}`)
+      await browser!.eval(s, `window.__voice(3)`)
+      await new Promise((r) => setTimeout(r, 200))
+      await shot(`s41-edge-speaking-${theme}`)
+      await browser!.eval(s, `window.__voice(0)`)
+    }
+    await open('scene=edge-browser')
+    await browser!.eval(s, `window.__voice(3)`)
+    await new Promise((r) => setTimeout(r, 200))
+    expect(await ringLook()).toMatchObject({ voice: '3', voiceOp: 1, grad: 0.85, anim: 'none' })
+    await browser!.eval(s, `window.__voice(1)`)
+    await new Promise((r) => setTimeout(r, 200))
+    expect(await ringLook()).toMatchObject({ voice: '1', voiceOp: 0.4 })
+    // hidden: nothing written; shown again, the ring reads the step
+    await browser!.eval(s, `(() => { Object.defineProperty(document, 'visibilityState', { get: () => 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); return 1 })()`)
+    expect(await browser!.eval(s, `document.documentElement.classList.contains('mv-page-hidden')`)).toBe(true)
+    expect(await css('.jm-edge .grad', 'animationPlayState')).toBe('paused')
+    await browser!.eval(s, `window.__voice(2)`)
+    expect(await browser!.eval(s, `document.querySelector('[data-jam-edge]').dataset.voice`)).toBe('1')
+    await browser!.eval(s, `(() => { delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); return 1 })()`)
+    expect(await browser!.eval(s, `[document.querySelector('[data-jam-edge]').dataset.voice, document.documentElement.classList.contains('mv-page-hidden')]`)).toEqual(['2', false])
+    // a ring mounted after the step reached 2 shows 2 (focus review hides the ring; closing it mounts it again)
+    await browser!.eval(s, `window.__focus(true)`)
+    await browser!.until(s, `!document.querySelector('[data-jam-edge]')`, 3000)
+    await browser!.eval(s, `window.__voice(0)`)
+    await browser!.eval(s, `window.__voice(2)`)
+    await browser!.eval(s, `window.__focus(false)`)
+    await browser!.until(s, `!!document.querySelector('[data-jam-edge]')`, 3000)
+    expect(await browser!.eval(s, `document.querySelector('[data-jam-edge]').dataset.voice`)).toBe('2')
+    // reduced motion turned on mid-recording: the breathing and the voice glow stop at once, the gradient still at .7
+    await browser!.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, s)
+    try {
+      await new Promise((r) => setTimeout(r, 100))
+      expect(await ringLook()).toMatchObject({ anim: 'none', grad: 0.7, voiceOp: 0 })
+      await open('scene=edge-reduced&state=between')
+      expect(await ringLook()).toMatchObject({ grad: 0, voiceOp: 0 })
+      await open('scene=caption-two-lines&words=one')
+      await browser!.eval(s, `window.__voice(3)`)
+      expect(await bars()).toEqual([3, 3, 3, 3])
+      await browser!.eval(s, `window.__voice(0)`)
+    } finally { await browser!.send('Emulation.setEmulatedMedia', { features: [] }, s) }
+  })
+
+  skippable('no ring while focus review is open', async () => {
+    await open('scene=edge-browser')
+    expect(await browser!.eval(s, `!!document.querySelector('[data-jam-edge]')`)).toBe(true)
+    await browser!.eval(s, `window.__focus(true)`)
+    await browser!.until(s, `!document.querySelector('[data-jam-edge]')`, 3000)
+    await browser!.eval(s, `window.__focus(false)`)
   })
 })
