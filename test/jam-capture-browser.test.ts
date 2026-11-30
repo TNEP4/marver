@@ -876,7 +876,7 @@ describe('captures in the browser: the first trial', () => {
     await until(`window.__mvJamUi.getState().panel === null && window.__mvJamUi.getState().selected === null`, 3000)
     await browser!.eval(s, `window.__mvComments.getState().setActive(null), 1`)
     for (const id of ids) await decide(id, 'drop')
-    // More work words survive a click elsewhere: back on the review, the composer is open with them
+    // Quick fix words survive a click elsewhere: back on the review, Quick fix (⇧⏎) opens with them (spec 41)
     agentMode({})
     await key('s'); await until(`!!window.__mvJamCapture.getState().current`)
     const r = await browser!.eval(s, `window.__mvJamCapture.getState().current`)
@@ -895,7 +895,9 @@ describe('captures in the browser: the first trial', () => {
     await browser!.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: empty.x, y: empty.y, button: 'left', clickCount: 1 }, s)
     await until(`window.__mvJamUi.getState().panel === null`, 3000)
     await key('v')
-    await until(`window.__mvJamUi.getState().panel?.kind === 'review' && document.querySelector('.jm-more textarea')?.value === 'and a bit darker'`, 5000)
+    await until(`window.__mvJamUi.getState().panel?.kind === 'review'`, 5000)
+    await browser!.eval(s, `window.__mvJamUi.getState().setMoreOpen(true), 1`)
+    await until(`document.querySelector('.jm-more textarea')?.value === 'and a bit darker'`, 5000)
     await browser!.eval(s, `window.__mvJamQueue.getState().act(window.__mvJamQueue.getState().cards.find((c) => c.id === ${JSON.stringify(r)}), 'good')`)
     await browser!.eval(s, `window.__mvJamUi.getState().close(), 1`)
   }, 150_000)
@@ -987,7 +989,8 @@ describe('captures in the browser: the first trial', () => {
     // the review: the new frame, tagged New, no Before/After
     await click(`.jm-lane [data-tile="${id}"]`)
     await until(`!!document.querySelector('[data-jam-review]') && /New/.test(document.querySelector('[data-jam-review] .jm-fbar')?.textContent ?? '')`, 10_000)
-    expect(await browser!.eval(s, `!!document.querySelector('[data-jam-review] [data-jam-new]') && !document.querySelector('[data-jam-review] [data-jam-flip]')`)).toBe(true)
+    // spec 41: a new frame shows its After alone and the switch dimmed and inert
+    expect(await browser!.eval(s, `!!document.querySelector('[data-jam-review] [data-jam-new]') && document.querySelector('[data-jam-review] [data-jam-flip]')?.getAttribute('aria-disabled') === 'true'`)).toBe(true)
     // its thread is on the new frame now
     await until(`(window.__mvComments.getState().threads ?? []).some((t) => t.id === ${JSON.stringify('cap-' + id)} && t.frame === 'spec/fresh')`, 30_000)
     await browser!.eval(s, `window.__mvJamUi.getState().close(), 1`)

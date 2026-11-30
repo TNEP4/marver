@@ -41,6 +41,8 @@ const goal = process.argv[process.argv.indexOf('-p') + 1] || ''
 const file = (/design\\/\\.local\\/jam\\/packets\\/[\\w-]+\\.json/.exec(goal) || [])[0]
 if (!file) process.exit(1)
 const p = JSON.parse(fs.readFileSync(file, 'utf8'))
+// spec 41: a run that changes nothing has no frame pages - so the run changes its frames' words (new pixels after)
+for (const f of ['phone', 'laptop']) { const t = 'design/scenes/spec/' + f + '.tsx'; try { fs.writeFileSync(t, fs.readFileSync(t, 'utf8').replace(/A line[^<]*/, 'A line ' + Date.now())) } catch {} }
 const F = '\`\`\`'
 process.stdout.write(JSON.stringify({ type: 'result', result: p.members.map((m) => F + 'marver-reply ' + m.id + '\\nDone.\\n' + F).join('\\n') }) + '\\n')
 `
@@ -136,7 +138,7 @@ describe('the review shows before and after at once, by the frame\'s shape (0.26
   let phone = '', laptop = ''
   // Nic, 29 Oct: "when the user clicks on a review card, the images should be preloaded ... it collapses and then expands
   // back to the size of the frame because it doesn't have the exact width of the picture before it's effectively loaded"
-  skippable('a phone frame: side by side, the panel wider than 580 px - as wide as two pictures at the well\'s height; its pictures load as it is ready to review, so its review opens that way from its first frame, never stacked at 580 px and then grown', async () => {
+  skippable('a phone frame: side by side in the 560 px card (spec 41: the panel no longer widens for its pictures); its pictures load as it is ready to review, so its review opens that way from its first frame, at one width', async () => {
     // every picture the page loads, from here on (an observer: the timing buffer may be full of the page's modules)
     await ev(`(window.__pics = [], new PerformanceObserver((l) => { for (const e of l.getEntries()) if (e.name.includes('/api/jam/picture')) window.__pics.push(e.name) }).observe({ type: 'resource' }), 1)`)
     phone = await reviewOf('spec/phone')
@@ -150,39 +152,36 @@ describe('the review shows before and after at once, by the frame\'s shape (0.26
     await openReview(phone)
     await until(`window.__frames.length >= 40`, 10_000)
     const frames: { w: number; pair: string | null }[] = await ev(`window.__frames`)
-    expect(frames.filter((f) => f.pair !== 'side')).toEqual([])
-    expect([...new Set(frames.map((f) => f.w))]).toEqual([frames[frames.length - 1].w])
-    expect(frames[0].w).toBeGreaterThan(580)
+    expect(frames.filter((f) => f.pair !== 'side' && f.pair !== null)).toEqual([])
+    expect([...new Set(frames.map((f) => f.w))]).toEqual([560])
     await until(`document.querySelector('[data-jam-pair]')?.getAttribute('data-jam-pair') === 'side'`, 10_000)
-    await sleep(400)   // the panel takes its width
-    const shots = await ev(`[...document.querySelectorAll('[data-jam-review] .jm-big .jm-shot')].map((e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y } })`)
+    const shots = await ev(`[...document.querySelectorAll('[data-jam-review] .jm-big .jm-shot')].map((e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, right: r.right, h: r.height } })`)
     expect(shots.length).toBe(2)
     expect(Math.abs(shots[0].y - shots[1].y)).toBeLessThan(2)            // one row
     expect(shots[1].x).toBeGreaterThan(shots[0].x)                        // Before left, After right
+    expect(Math.round(shots[1].x - shots[0].right)).toBe(32)              // phones 32 px apart
     await pic('review-phone')
     const caps = await ev(`[...document.querySelectorAll('[data-jam-review] .jm-big .cap')].map((e) => e.textContent)`)
     expect(caps).toEqual(['Before', 'After'])
-    const panel = await rect('[data-jam-focus]')
-    expect(panel.w).toBeGreaterThan(580)
-    expect(panel.x + panel.w).toBeLessThanOrEqual(1600)
-    // the width two pictures need at the well's height (390x844 at 2x), give or take the rounding
+    // as large as the well allows (390 x 844 at 2x): its height, or half its width less the 32 px gap
     const well = await rect('[data-jam-review] .jm-big')
-    const want = (panel.w - well.w) + 2 * (well.h - 20 - 18) * (390 / 844) + 10 + 20
-    expect(Math.abs(panel.w - Math.min(1600 - panel.x - 12, Math.max(580, want)))).toBeLessThan(24)
+    expect(Math.abs(shots[0].h - Math.min(well.h - 20, ((well.w - 20 - 32) / 2) * (844 / 390)))).toBeLessThan(3)
   })
 
-  skippable('a laptop frame: stacked, Before above After, the panel as wide as half the well\'s height allows', async () => {
+  skippable('a laptop frame: stacked in the 560 px card, Before above After, each as wide as half the well\'s height allows', async () => {
     laptop = await reviewOf('spec/laptop')
     await openReview(laptop)
     await until(`document.querySelector('[data-jam-pair]')?.getAttribute('data-jam-pair') === 'stack'`, 10_000)
-    await sleep(400)
-    const shots = await ev(`[...document.querySelectorAll('[data-jam-review] .jm-big .jm-shot')].map((e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y } })`)
+    await sleep(300)
+    const shots = await ev(`[...document.querySelectorAll('[data-jam-review] .jm-big .jm-shot')].map((e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } })`)
     expect(Math.abs(shots[0].x - shots[1].x)).toBeLessThan(2)            // one column
     expect(shots[1].y).toBeGreaterThan(shots[0].y)                        // Before above, After below
     await pic('review-laptop')
     const panel = await rect('[data-jam-focus]'), well = await rect('[data-jam-review] .jm-big')
-    const want = (panel.w - well.w) + ((well.h - 20 - 10 - 36) / 2) * (1280 / 800) + 20
-    expect(Math.abs(panel.w - Math.min(1600 - panel.x - 12, Math.max(580, want)))).toBeLessThan(24)
+    expect(panel.w).toBe(560)
+    // bestLayout in the well: the smaller of (width) and (half the height, 1280 x 800)
+    const want = Math.min(well.w - 20, ((well.h - 20 - 10) / 2) * (1280 / 800))
+    expect(Math.abs(shots[0].w - want)).toBeLessThan(3)
   })
 
   skippable('the switch: Both, Before and After each chosen from each other; B steps Both -> Before -> After -> Both', async () => {
@@ -220,8 +219,9 @@ describe('the review shows before and after at once, by the frame\'s shape (0.26
     await until(`!!document.querySelector('[data-jam-done="folded"]')`, 5000)
     await pic('done-folded')
     expect(await ev(`document.querySelector('[data-jam-done="folded"] .t').textContent`)).toBe('Done')
-    // three captures that changed nothing (the fake agent edits no file): no frames counted
-    expect(await ev(`document.querySelector('[data-jam-done="folded"] .m').textContent`)).toBe('3 captures')
+    // three captures whose runs changed their frame (the fake agent edits it - spec 41: a run that changes nothing has no
+    // frame pages): the two frames counted once each
+    expect(await ev(`document.querySelector('[data-jam-done="folded"] .m').textContent`)).toBe('3 captures · 2 frames changed')
     for (const id of [phone, laptop, third]) expect(await ev(`!!document.querySelector('.jm-lane [data-tile="${id}"]')`)).toBe(false)
     // open, then fold back
     await ev(`document.querySelector('[data-jam-done="folded"]').click(), 1`)
