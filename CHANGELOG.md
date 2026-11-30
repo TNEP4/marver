@@ -2,6 +2,62 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
+## Unreleased
+
+### Highlights
+
+- **Review fast.** The review card is 560 px wide and runs the window's full height. When a run changed two frames or
+  more it opens on the answer: the agent's reply in full, "by Claude Code · 0:47" (the agent that did the run and how
+  long it worked), and every changed frame as a thumbnail; then one page per frame with its before and after. One row
+  of verdicts acts on the whole run: **Give feedback** (`S`), **Quick fix** (`⇧⏎`), **Keep for later** (`→`) and
+  **Approve all changes** (`⏎`). After each one the next review opens, by click as by key, and after the last the card
+  closes. See [docs/jam-session.md](docs/jam-session.md#review).
+- **Focus review.** `F` shows the same pages full screen on black to scan and decide: a filmstrip bottom left, the
+  verdicts bottom right, hold Space for the before, `G` for all frames, `V` back to the canvas. After the last review,
+  All reviewed sums up what you decided. In the Mac app the tab strip folds away while it is open. See
+  [docs/jam-session.md](docs/jam-session.md#focus-review).
+- **Feedback on a run, on the canvas.** **Give feedback** folds the review to a small head, fits every frame the run
+  changed, turns Live Jam on and records a capture linked to the run. Your agent gets the run's ask, its reply and its
+  before and after pictures, so "it was better before" has something to point at. See
+  [docs/jam-session.md](docs/jam-session.md#feedback-on-a-run).
+- **The ring round the whole window.** Live Jam's edge now starts at the very top of the window: one thin teal line,
+  quiet between captures, with a soft glow that breathes while a capture records and brightens as you speak. Its
+  corners fade out where the window's real corners are not known. See [docs/jam-session.md](docs/jam-session.md#the-ring).
+
+### Added
+
+- **Quick fix knows the frame.** Its field opens on the frame you are on, with a chip "on 03-votes-view"; stepping
+  frames (`⌥←` `⌥→` at the start or end of your words) adds each one, and the Target (`T`) adds elements you pick in
+  them. The reply names those frames and the run starts again with them.
+- On the review card: `‹ 3 of 5 ›` steps through the reviews waiting; the frame's name opens all of them at once, the
+  ones you have seen ticked; **Both · Before · After** (`B`) stays as you move to the next frame and the next review;
+  **⋯** holds Show capture, Open thread, Feedback capture and Focus review. "No picture", "No before picture" and "Not on
+  the canvas now" say what is missing.
+- Reviews you kept for later come back the next time you open the reviews.
+- A feedback capture says so on the lane: `Feedback on "<run>"` on its tile, and `Done · feedback in "<capture>"` on the
+  run once you send it. Its recording tile shows "Feedback on" over the run's name.
+- The words over the recording tile are a round pill on one line, never wider than the tile, and grow with it; the
+  bars beside them follow your voice.
+
+### Changed
+
+- **The verdicts are renamed:** Looks good is **Approve all changes**, More work is **Quick fix**, Later is **Keep for
+  later**. The keys are the same (`⏎`, `⇧⏎`, `→`), and only the tooltips show them now - on the review card, the
+  read-back and the notes card.
+- **`Esc` in Quick fix keeps what you wrote**: open Quick fix again on that review and your words and frames are back.
+  It is cleared when you send it or the review leaves.
+- A verdict now waits for the canvas to take it: if it does not go through, the review stays and says "that did not go
+  through - look again".
+- The lane: a run ready to review wears a blue dot; each tile's title and state sit close together; the opened Done
+  group folds back with a round **Fold done** button; between captures the tile no longer says "Listening", and a
+  crossed microphone shows only when the microphone is off. The shared-file mark on tiles is gone.
+- Live pictures in the Mac app keep a wider margin from the window's edge, and never show the ring's glow.
+
+### Upgrading
+
+- Run `npx marver init`: the managed instructions (`design/instructions/jam.md`) now tell your agent about a feedback
+  capture's before and after pictures and a Quick fix's frames.
+
 ## 0.40.0 - 2026-11-29
 
 ### Highlights

@@ -203,6 +203,13 @@ The View menu's **Laser (L)** turns the laser on or off at once (in the window, 
 strip, which is how you move between canvases; a shared canvas's tab keeps the strip too. This needs app 1.2 and a
 canvas on Marver 0.32 or later. In a browser, or with an older app or canvas, Hide UI works as before: the strip stays.
 
+**Focus review** (a canvas on Marver 0.41) folds the strip the same way while it is open: the run's pictures take the
+whole window on black, and the strip comes back when you leave it (`Esc`, `F` or View). If the app cannot fold it - the
+tab is not in front, say - focus review opens under the strip. Play and Hide UI are left as they were.
+
+**Live Jam's ring** runs round the whole window from its top (Marver 0.41). This app does not tell the canvas its
+window's corners, so the ring fades out at all four of them; app 1.3.1 brings the exact corners.
+
 ## What it asks, and when
 
 - **Notices.** Nothing touches macOS's notices or the Dock before you choose. The first time a canvas needs you while

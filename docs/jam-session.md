@@ -11,8 +11,8 @@ uses. Nothing needs setting up; the microphone is optional.
 
 ## A capture: `S` ... `E`
 
-`S` starts a capture. A teal ring runs round the canvas and the Jam button shows a pulsing
-dot. While it records, everything you do is part of it:
+`S` starts a capture. A teal ring runs round the whole window (see [The ring](#the-ring)) and the Jam button shows a
+pulsing dot. While it records, everything you do is part of it:
 
 - **what you say**, transcribed on this Mac (see [Words](#words-on-this-mac));
 - **what you point at**: a click on an element numbers it on the frame, and holding the
@@ -47,12 +47,29 @@ Two ways to end it: **Send** (`E`) stops it and sends it to the agent - it start
 **Review** (`⇧E`) stops it so you look it over first: its read-back opens so you can check it and add to it. `Esc`
 throws it away. One capture records at a time.
 
+### The ring
+
+While Live Jam is on, a ring runs round the whole window, from its very top (0.41): one thin teal line and a soft
+glow inside it.
+
+- **Between captures** (a session on, nothing recording) only the line shows.
+- **While a capture records** the glow breathes slowly, and while you speak it brightens with your voice - louder,
+  brighter. With the microphone off, or typed notes only, it breathes.
+- **Corners**: the window's real corners are not known to a page, so the line fades out near them - at the two bottom
+  corners in a browser, at all four in the Mac app. (The app tells the canvas its exact corners from app 1.3.1.)
+- With **reduced motion** the glow stays still while a capture records and is off between captures.
+- A live picture never shows the glow: it is hidden for the moment the picture is taken.
+
+Focus review shows no ring, and a published canvas has no Live Jam at all.
+
 ### The capture tile
 
 While a capture records, its tile is the last on the lane: one round line (0.40).
 
 - **The dot and the time** (`1:24`). A crossed microphone follows only when the microphone is off - click it to be
   asked again. While it hears you there is no mic icon: the words over the tile show it.
+- **Feedback on**, over the run's name, on a capture recorded as feedback on a run (see
+  [Feedback on a run](#feedback-on-a-run)).
 - **What you did,** each count only once it happened, always in this order: laser strokes, Target picks, clicks,
   comments, pictures (`9 · max` once `I` and picks take no more - three are kept for the end - then `12 · max` with
   the end pictures; stroke pictures are not counted). Hover a count for what it counts. UI steps (a frame selected, a device,
@@ -66,8 +83,12 @@ There are no keys on the tile: hover a button and its tooltip says what it does 
 `Stop and look it over first ⇧E`, `Stop and send it - the agent starts on it E`. In play the same tile sits on the
 stage's dark glass.
 
-Between captures in a session the lane's last tile is the same round line: the dot, **Jam on** and the session's
-clock, whether it listens, and **Capture** (`S`).
+**Your words** show above the tile as you speak: on one line a round pill, over more lines a rounded box, never wider
+than the tile - as the tile grows, they get more room. The small bars beside them move with your voice. With the notes
+card open, the words sit on top of it.
+
+Between captures in a session the lane's last tile is the same round line: the dot, **Jam on**, the session's clock
+and **Capture** (`S`). With the microphone off, a crossed microphone follows the clock: click it to use it.
 
 After `E` the tile reads **Sending** while its last words and pictures come in, then Queued or the agent's state;
 nothing opens and the canvas stays where it is. If the queue cannot take it (rare: another comment already sits
@@ -104,20 +125,25 @@ mistranscribed word in place, and decide:
 | `R` **Resume** | it ended too soon: carry on recording into the same capture |
 | `Esc` **Drop** | throw it away |
 
-A draft's read-back also takes notes after the fact: type in **Add a note** and they are
-logged under "Added after", in the timeline's style, and go to the agent with the rest.
+A draft's read-back also takes notes after the fact: type in **Add a note** (at the bottom) and they are
+logged under "Added after", in the timeline's style, and go to the agent with the rest. Its buttons carry no keys:
+their tooltips name them. On a feedback capture it says which run it goes with: "Feedback on **X** - it goes with that
+run's before and after".
 
 
 ## The lane
 
 Captures line up along the bottom of the canvas in the order you made them, newest on the
-right - drafts, queued, working, ready to review, done. Each tile says where it is. `Q` gives
-the lane the keyboard: `←` `→` move, `⏎` opens, `⌘⏎` runs a queued one next, `K` keeps,
-`⌫` drops, `Esc` hands the keys back. Right-click a tile to rename it.
+right - drafts, queued, working, ready to review, done. Each tile says where it is, its title and its state on two
+close lines; one ready to review wears a blue dot. `Q` gives the lane the keyboard: `←` `→` move, `⏎` opens, `⌘⏎` runs
+a queued one next, `K` keeps, `⌫` drops, `Esc` hands the keys back. Right-click a tile to rename it.
+
+A capture recorded as feedback on a run says so on both tiles: the new one reads `Feedback on "Vote section
+compaction"`, and the run, once done, reads `Done · feedback in "Avatars overlap"`.
 
 Once two or more captures are done, they fold into one **Done** tile at the left end - "4
 captures · 6 frames changed" - so the lane keeps its room for what still needs you. Click it
-(or `⏎` on it) to open them in place, behind a narrow collapse tile that folds them back.
+(or `⏎` on it) to open them in place, behind a round button (**Fold done**) that folds them back.
 
 Your agent works on up to `jam.concurrency` captures at once (6 by default), each in its own
 run - your Claude Code session up to 8 more, each in a background subagent of its own - but
@@ -131,23 +157,94 @@ your own session's run is working goes to that session at once, which decides ho
 When a run finishes, its tile turns to **Ready to review**, with a soft chime (`jam: { chime:
 false }` silences it). In the Mac app, with notices on, a canvas you are not looking at sends a
 notice too, and clicking it opens the review ([what needs you](boards-and-folders.md#what-is-new-what-needs-you)).
-`V` opens the next one to review:
+`V` opens the next one to review.
 
-- **Review** shows the agent's reply beside each frame it changed, **before and after at
-  once**: side by side for a tall frame (a phone), one above the other for a wide one (a
-  laptop), the panel as wide as that takes. **Both · Before · After** shows one alone; `B`
-  steps through them. `⌥←` `⌥→` move between frames. A frame the run made is marked **New**,
-  with no before.
-- **Capture** (the tab at the top) shows the capture as you made it: its pictures and timeline.
+The review card is 560 px wide and runs the full height of the window (0.41). Its head holds the run's name, `‹ 3 of
+5 ›` to step through the reviews waiting (`←` `→`), **⋯** and **×**. Below it, one page at a time:
 
-`⏎` **Looks good** closes it; `⇧⏎` **More work** sends it back with what is still wrong;
-`→` leaves it for later, `←` goes back. A capture started while a review is open follows that
-run - "and this too".
+- **The answer** - when the run changed two frames or more, the first page is the agent's reply in full, "by Claude
+  Code · 0:47" (the agent that did the run and how long it worked), and every changed frame as a thumbnail. Click one
+  to open its page.
+- **A page per changed frame** - the frame's **before and after** in a dark well: one above the other for a wide frame
+  (a laptop), side by side for a tall one (a phone), whichever shows each larger. **Both · Before · After** shows one
+  alone, and `B` steps through them; your choice stays as you move to the next frame and the next review. `⌥←` `⌥→`
+  move between frames; click the frame's name for all of them at once, the ones you have seen ticked. A frame the run
+  made is marked **New** and shows its after only. "No picture" means its picture could not be taken; "Not on the
+  canvas now" means the frame was removed since.
+- One changed frame has no answer page: its reply sits above the pictures on two lines, with **more** to read the
+  rest. A run that changed no frame shows its reply alone.
+
+Under the pages, one row of verdicts acts on the whole run:
+
+| | | |
+|---|---|---|
+| **Give feedback** | `S` | records a capture about this run, on the canvas - see [Feedback on a run](#feedback-on-a-run) |
+| **Quick fix** | `⇧⏎` | type what should change; it goes back to the agent, first in line |
+| **Keep for later** | `→` | leaves it in review and moves on |
+| **Approve all changes** | `⏎` | done, and its thread resolved |
+
+The buttons carry no keys: hold the pointer on one and its tooltip names it with its key. After each verdict the next
+review waiting opens, by click as by key; after the last, the card closes. A verdict waits for the canvas to take it:
+if it does not go through, the review stays and says "that did not go through - look again". Reviews you kept for
+later come back the next time you open the reviews.
+
+**Quick fix** opens a field in place of the verdicts, about the frame you are on: a chip "on 03-votes-view" leads it,
+and stepping frames with `⌥←` `⌥→` (with the cursor at the start or end of your words) adds each frame you reach. With
+the Target (`T`) you can also pick elements in those frames; each becomes a chip too. Send it and it goes back to the
+agent as one reply naming those frames, and the run starts again with them. `Esc` closes the field and keeps what you
+wrote: open Quick fix again on that review and it is all still there.
+
+**⋯** holds **Show capture** (the capture as you made it: its pictures and timeline - ⋯ then reads **Show review**),
+**Open thread** (the run's thread on the canvas), **Feedback capture** (`S`) and **Focus review** (`F`).
+
+A capture started while a review is open follows that run - "and this too".
 
 When a capture asked for something new beside a frame - "a laptop version of this, next to
 it" - the frame it pointed at was only where the new one goes. If the run made a new frame
 and left the one you pointed at unchanged, the capture's thread moves onto the new frame
 (when that capture ran alone, or its run put the frame on the board with `--run`, so the new frame is surely its own).
+
+## Focus review
+
+`F` on the review card (or its expand button, or ⋯ Focus review) shows the same pages full screen on black, to scan a
+run quickly and decide (0.41). It opens on the page you were on; `F` or `Esc` takes you back to the card there. In the
+Mac app the tab strip folds away to its thin band while it is open, as in play with Hide UI, and comes back when it
+closes.
+
+- **The pictures** take the whole stage: two wide frames side by side edge to edge, phones centred. **Hold Space** to
+  see every before in place of the after; let go for your view again. `B` switches Both · Before · After.
+- **The filmstrip**, bottom left, has a tile for the answer and one per changed frame, the one you are on raised, the
+  ones you have seen ticked. `↑` `↓` or `⌥←` `⌥→` step pages. With many frames, `G` (or the count button) opens **All
+  frames**: every changed frame at once - click one to go there.
+- **The verdicts**, bottom right: Give feedback, Quick fix, Keep for later, Approve all changes, the same keys as on
+  the card, then **View** (`V`): back to the canvas with every frame the run changed in view.
+- The top bar fades after two seconds without the pointer moving; the filmstrip and verdicts stay.
+
+After a verdict the next review opens in focus review. After the last, **All reviewed** sums up what you decided - "5
+reviews · 3 approved · 1 kept for later · 1 quick fix sent to Claude Code" - and `Esc` takes you back to the canvas.
+
+## Feedback on a run
+
+Sometimes a run needs more than a line of text: you want to point, circle and talk it through on the canvas itself.
+**Give feedback** (`S` on the review card or in focus review) does that in one step (0.41):
+
+1. the review folds to a small head at the top - "Reviewing **Vote section compaction** · 7 changed frames";
+2. the canvas fits every frame the run changed;
+3. Live Jam turns on - a session starts if none runs - and a capture starts recording, linked to the run. Its tile
+   reads "Feedback on" over the run's name, and the head "Recording feedback on ...".
+
+Talk, point, use the laser and the Target as in any capture; clicking frames and opening comments leaves the head where
+it is. Send it (`E`) and the run goes to done ("Done · feedback in ..."), and your capture goes to the agent with the
+run's ask, its reply and **its before and after pictures**, so "this was better before" has something to point at.
+`Esc` (or the head's **×**) drops the capture and keeps the head.
+
+From focus review, **View** (`V`) folds the review the same way without recording: the canvas shows every frame the run
+changed, and the head offers **Capture feedback** (`S`), **Back to review** (`F`, to where you were) and **×** to close
+the review.
+
+If a capture is already recording, Give feedback says "a capture is recording - press E to end it first" and nothing
+changes. If the run changed again before you sent your feedback, your capture goes in as its own job and the head says
+so.
 
 ## A session: `J`
 
@@ -167,9 +264,8 @@ session's context** (on - off means no session and no copy take work, only fresh
 **collaborators' comments** (off - only your own words reach the agent). They are kept for this
 machine in `design/.local/jam/prefs.json`.
 
-While a session runs, the canvas keeps its glowing edge and the Jam button its dot and
-clock - seconds the first minute, then minutes - and the lane shows **Jam on**, listening
-between captures. `S` starts the next capture.
+While a session runs, the window keeps its thin teal line and the Jam button its dot and
+clock - seconds the first minute, then minutes - and the lane shows **Jam on**. `S` starts the next capture.
 
 `J` again wraps up. The wrap-up sheet lists every capture of the session with its state, and
 a box for your instructions on how to take the session in - "prioritise the checkout fixes",
@@ -215,8 +311,12 @@ goes straight there) - or, on a drawing, the element's id. Its laser strokes com
 said around them and their pictures; the brief names at most eight pictures to open first, stroke pictures newest
 first, then the end pictures. It
 reads each distinct ask, acts on the reserved frames only, and replies per ask; the reply
-shows in the review, beside the before and after pictures. The managed instructions
-(`design/instructions/jam.md`, refreshed by `npx marver init`) spell this out for the agent.
+shows in the review, beside the before and after pictures.
+
+Feedback on a run (0.41) also brings that run: its ask, the agent's reply and the before and after pictures of the
+frames it changed, as files the agent opens. A Quick fix names the frames it is about, one "on <frame>" line each, and
+those frames are reserved for the run it starts. The managed instructions (`design/instructions/jam.md`, refreshed by
+`npx marver init`) spell this out for the agent.
 
 ## Configuration
 
@@ -242,7 +342,9 @@ A bad value says so at boot and takes the default; nothing here turns Jam off.
 | Anywhere on the canvas | `S` capture · `J` session · `Q` the lane · `V` next to review |
 | A capture recording | `E` send (stop, the agent starts) · `⇧E` review (stop, look it over first) · `N` note · `I` picture · `T` Target · `⌥T` inspect · `L` the laser · `Esc` drop |
 | A read-back | `⏎` add to queue · `K` keep · `R` resume · `Esc` drop |
-| A review | `⏎` looks good · `⇧⏎` more work · `→` later · `←` back · `B` both/before/after · `⌥←` `⌥→` frames · `Esc` leave |
+| A review | `⏎` approve all changes · `⇧⏎` quick fix · `→` keep for later · `←` previous review · `S` give feedback · `F` focus review · `B` both/before/after · `⌥←` `⌥→` frames · `Esc` leave (in Quick fix, close it and keep your words) |
+| Focus review | the review's keys, and `↑` `↓` pages · Space (hold) before · `G` all frames · `V` view on the canvas · `F` or `Esc` back to the card |
+| A review folded to its head | `S` capture feedback · `F` back to review · `Esc` drop the feedback capture while it records |
 | The lane (`Q`) | `←` `→` move · `⏎` open (or open/fold the Done tile) · `⌘⏎` do next · `K` keep · `⌫` drop · `Esc` leave |
 | The Target on | `T` Target · `⌥T` inspect · `Esc` off (before it closes or drops anything) |
 | The laser on | `L` off (or, held, the end of the hold) · `Esc` off, after an open comment card or draft |
