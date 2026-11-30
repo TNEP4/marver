@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { laneLine, laneTip, lineText, pictureCaption, runnerLine, statusLines, timelineLines, type LaneCard } from '../src/client/shell/jam-lines.ts'
+import { feedbackLinks, laneLine, laneTip, lineText, pictureCaption, runnerLine, statusLines, timelineLines, type LaneCard } from '../src/client/shell/jam-lines.ts'
 import type { CaptureRecord } from '../src/server/jam/types.ts'
 
 const card = (o: Partial<LaneCard>): LaneCard => ({ id: 'cap-1', kind: 'capture', board: 'home', frames: [], events: [], state: 'queued', rev: 1, made: 0, order: 0, at: 0, ...o })
@@ -41,6 +41,44 @@ describe('the lane: a tile\'s status line', () => {
   it('one with no frame while your session holds all the runs it can says so - a request after it may start first (Codex\'s review: it read "Queued · next")', () => {
     expect(laneLine(card({ state: 'queued', waiting: 'session' }))).toBe('Waits · your session is full')
     expect(statusLines(card({ state: 'queued', waiting: 'session' }), 'claude', {})).toEqual({ head: 'Queued · waits - your session is full', detail: 'Your session holds all the runs it can - this one goes to it when one of them ends' })
+  })
+})
+
+describe('spec 41: the two feedback lines', () => {
+  const run = card({ id: 'run-1', state: 'done', title: 'Vote section compaction', shots: [{ frame: 'a' }, { frame: 'b' }, { frame: 'c' }], made: 1 })
+  const fb = (o: Partial<LaneCard> = {}) => card({ id: 'cap-2', state: 'queued', title: 'Avatars overlap', made: 2, reviewing: { card: 'run-1', batch: 'b1', rev: 3 }, ...o })
+
+  it('feedbackLinks: the run reads "in" its follow-up\'s title, the follow-up reads "on" the run\'s; nothing for the rest', () => {
+    const other = card({ id: 'cap-3', state: 'review', title: 'Footer' })
+    expect(feedbackLinks([run, fb(), other])).toEqual({ 'run-1': { in: 'Avatars overlap' }, 'cap-2': { on: 'Vote section compaction' } })
+    expect(feedbackLinks([run, other])).toEqual({})
+    // the run not in the list: no "on", no "in"
+    expect(feedbackLinks([fb(), other])).toEqual({})
+    // a dropped follow-up links nothing; a card never links to itself
+    expect(feedbackLinks([run, fb({ state: 'dropped' })])).toEqual({})
+    expect(feedbackLinks([card({ id: 'x', reviewing: { card: 'x', batch: 'b', rev: 1 } })])).toEqual({})
+    // two follow-ups: the run names the newest; each follow-up names the run
+    const later = fb({ id: 'cap-4', title: 'Logo size', made: 5 })
+    expect(feedbackLinks([run, later, fb()])).toEqual({ 'run-1': { in: 'Logo size' }, 'cap-2': { on: 'Vote section compaction' }, 'cap-4': { on: 'Vote section compaction' } })
+    // a capture with no title is "Capture"
+    expect(feedbackLinks([run, fb({ title: undefined })])['run-1']).toEqual({ in: 'Capture' })
+  })
+
+  it('the lines read exactly as spec 1: "Done · feedback in" the capture, "Feedback on" the run - a queued card\'s waiting reason wins', () => {
+    const l = feedbackLinks([run, fb()])
+    const tile = (c: LaneCard) => laneLine({ ...c, ...(l[c.id]?.in ? { feedbackIn: l[c.id].in } : {}), ...(l[c.id]?.on ? { feedbackOn: l[c.id].on } : {}) }, 10_000)
+    expect(tile(run)).toBe('Done · feedback in "Avatars overlap"')
+    expect(tile(fb())).toBe('Feedback on "Vote section compaction"')
+    expect(laneLine(card({ state: 'draft', feedbackOn: 'Vote section compaction' }))).toBe('Feedback on "Vote section compaction"')
+    expect(laneLine(card({ state: 'working', at: 0, feedbackOn: 'Vote section compaction' }), 47_000)).toBe('Feedback on "Vote section compaction"')
+    // the waiting reason wins for a queued card
+    expect(laneLine(card({ state: 'queued', waiting: 'alone', feedbackOn: 'Vote section compaction' }))).toBe('Waits to run alone')
+    expect(laneLine(card({ state: 'queued', waitsFor: { frame: 'deck/01-slide', by: 'x' }, feedbackOn: 'Vote section compaction' }))).toBe('Waits for 01-slide')
+    // a session not holding the run yet still says so; a draft the queue refused says so
+    expect(laneLine(card({ state: 'working', feedbackOn: 'V', runner: { batch: 'x', agent: 'claude', kind: 'session', state: 'stalled', gen: 1 } }))).toBe('Stalled · choose')
+    expect(laneLine(card({ state: 'draft', note: 'conflict', feedbackOn: 'V' }))).toBe('Not queued')
+    // without links, as before
+    expect(laneLine(run)).toBe('Done · 3 frames')
   })
 })
 
