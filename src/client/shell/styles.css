@@ -1597,7 +1597,7 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
   --jm-tile-blur: blur(18px) saturate(180%);
   --jm-tile-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .75), inset 0 1px 0 rgba(255, 255, 255, .9),
     0 0 0 .5px rgba(24, 24, 27, .09), 0 1px 1.5px rgba(24, 24, 27, .06), 0 3px 8px -4px rgba(24, 24, 27, .14);
-  --jm-r: 11px }
+  --jm-r: 22px }   /* every lane tile is fully round: half its 44 px height (the jam bar's shape) */
 .sh-app.dark, .jm-stage {
   --jm-tile: rgba(34, 34, 42, .62);
   --jm-tile-hover: rgba(52, 52, 62, .76);
@@ -1647,10 +1647,10 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
 .jm-clock { font: 600 12px -apple-system, system-ui, sans-serif; font-variant-numeric: tabular-nums }
 .sh-pill-btn.jm-jam .jm-nomic { color: var(--glass-ink-2) }
 
-/* ---- a capture's tile (round 3): two lines, a little squarer - glyph | title over a status line
+/* ---- a capture's tile (round 3; fully round since 0.40.1, as the jam bar): two lines - glyph | title over a status line
    ("Ready to review", "Claude Code is working · 0:41", "Done · 1 frame changed"). Colour only in the glyph. ---- */
-.jm-card { display: inline-flex; align-items: center; gap: 10px; height: 44px; width: 216px; flex: none;   /* one width: a tile never resizes */
-  padding: 0 14px 0 12px; border-radius: 10px; color: var(--glass-ink); text-align: left; cursor: pointer }
+.jm-card { display: inline-flex; align-items: center; gap: 10px; height: 44px; width: 220px; flex: none;   /* one width: a tile never resizes (220: the round ends take 4 px, the clock stays whole) */
+  padding: 0 16px 0 14px; color: var(--glass-ink); text-align: left; cursor: pointer }
 .jm-card .jm-st { flex: none }
 .jm-card .tx { display: flex; flex-direction: column; gap: 1px; min-width: 0 }
 .jm-card .t { min-width: 0; font: 500 12.5px/16px -apple-system, system-ui, sans-serif; letter-spacing: -.005em;
@@ -1660,7 +1660,7 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
 .jm-card .x { flex: none; display: inline-flex; color: var(--glass-ink-3); margin-left: auto }
 .jm-card.review .m { color: var(--glass-ink-2) }
 /* the Done fold (0.26.1): the group tile, the narrow collapse tile that leads the opened done tiles, and their slide */
-.jm-card.close { width: auto; gap: 6px; padding: 0 12px; color: var(--glass-ink-2) }
+.jm-card.close { width: auto; gap: 6px; padding: 0 15px; color: var(--glass-ink-2) }
 .jm-card.close .t { font: 600 12px -apple-system, system-ui, sans-serif }
 .jm-card.unfold { animation: jm-unfold .16s cubic-bezier(.2, .7, .3, 1) both }
 @keyframes jm-unfold { from { transform: translateX(-14px); opacity: 0 } }
@@ -1671,7 +1671,7 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
 .jm-card.held .jm-st { opacity: .55 }
 .jm-card.ghost { opacity: .35 }
 /* selected (clicked, or Q's focus): the ONE place blue shows on the lane - a 2px accent ring round the tile */
-.jm-card.focus { color: var(--glass-ink); border-radius: 10px;
+.jm-card.focus { color: var(--glass-ink);
   box-shadow: var(--jm-tile-shadow), 0 0 0 2px var(--accent), 0 0 0 5px var(--accent-ring) }
 
 /* a tile's Rename, in place of its menu */
@@ -1685,7 +1685,7 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
   box-shadow: inset 0 0 0 2px var(--jm-rec), inset 0 0 0 6px var(--jm-rec-ring) }
 /* the capture recording NOW (round 3): the last tile of the lane, two lines like the others - a pulsing
    teal dot, "Capturing" and the timer over what it holds so far - then Stop. A little wider, never cut. */
-.jm-chip { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 6px 0 12px; flex: none; border-radius: 10px;
+.jm-chip { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 6px 0 16px; flex: none;
   font: 500 12px -apple-system, system-ui, sans-serif; color: var(--glass-ink-2); white-space: nowrap }
 .jm-chip .tx { display: flex; flex-direction: column; gap: 1px; min-width: 0 }
 .jm-chip .lead { display: inline-flex; align-items: center; gap: 7px; font: 600 12.5px/16px -apple-system, system-ui, sans-serif; color: var(--glass-ink) }
@@ -1698,14 +1698,14 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
 .jm-chip .stat.warn svg { color: var(--glass-warn) }
 /* a session between captures (trial 2): still on - the same dot - and Capture (S) starts the next. One line, as the
    recording tile it turns into (spec 40 5c): fully round, the same glass, short dividers */
-.jm-chip.between { gap: 10px; padding: 0 7px 0 18px; border-radius: 22px }
+.jm-chip.between { gap: 10px; padding: 0 7px 0 18px }
 .jm-chip.between .live { display: inline-flex; align-items: center; gap: 8px; flex: none }
 .jm-chip.between .lead { gap: 0 }
 .jm-chip.between .time { font: 600 12.5px/16px -apple-system, system-ui, sans-serif; font-variant-numeric: tabular-nums }
 .jm-chip.between .sep { margin: 0 }
 .jm-chip.between .stats { gap: 5px }
 .jm-chip .go { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 9px; flex: none; border: 0;
-  border-radius: 7px; background: none; font: 600 12px -apple-system, system-ui, sans-serif; color: var(--glass-ink); cursor: pointer }
+  border-radius: 999px; background: none; font: 600 12px -apple-system, system-ui, sans-serif; color: var(--glass-ink); cursor: pointer }
 .jm-chip .go::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--jm-rec); flex: none }
 .jm-chip .go kbd { font: 500 10.5px -apple-system, system-ui, sans-serif; color: var(--glass-ink-3); background: none; border: 0; padding: 0 }
 .jm-chip .go:hover { background: var(--glass-hover) }
@@ -1853,7 +1853,7 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
 /* ---- the capture tile, cleaned up (spec 40 5c, frames 05b, 05c "Picked", 05d): one line, 44 px, fully round, four
    groups split by short dividers - live (the dot, the time; a crossed mic only when off) | the counts that are not
    zero | Note | Review (the stop square) and Send, the primary: round, filled in the Jam turquoise. No keys on it. ---- */
-.jm-chip.rec { gap: 10px; padding: 0 7px 0 18px; border-radius: 22px }
+.jm-chip.rec { gap: 10px; padding: 0 7px 0 18px }
 .jm-chip.rec .live { display: inline-flex; align-items: center; gap: 8px; color: var(--glass-ink-3); flex: none }
 .jm-chip.rec .clock { font: 600 12.5px/16px -apple-system, system-ui, sans-serif; color: var(--glass-ink); font-variant-numeric: tabular-nums }
 .jm-chip.rec .sep { margin: 0 }
@@ -1879,7 +1879,7 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
 .jm-chip.rec .stat.more { color: var(--glass-ink-2); font-weight: 600 }
 .jm-chip.rec .ends { display: inline-flex; align-items: center; gap: 4px; flex: none }
 .jm-chip.rec .stop { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 9px; flex: none; border: 0;
-  border-radius: 7px; background: none; color: var(--glass-ink-2); cursor: pointer; font: 500 12px -apple-system, system-ui, sans-serif }
+  border-radius: 999px; background: none; color: var(--glass-ink-2); cursor: pointer; font: 500 12px -apple-system, system-ui, sans-serif }
 .jm-chip.rec .stop:hover { background: var(--glass-hover); color: var(--glass-ink) }
 .jm-chip.rec .sq { width: 8px; height: 8px; border-radius: 2px; background: var(--jm-rec); flex: none }
 .jm-chip.rec .send { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 13px 0 10px; flex: none; border: 0; border-radius: 999px;
@@ -1914,7 +1914,7 @@ body.sh-commenting .sh-sticky-body { cursor: crosshair }
 
 
 /* the capture tile's Note button */
-.jm-chip .notebtn { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 9px; border: 0; border-radius: 7px; background: none;
+.jm-chip .notebtn { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 9px; border: 0; border-radius: 999px; background: none;
   color: var(--glass-ink-2); font: 500 12px -apple-system, system-ui, sans-serif; cursor: pointer; flex: none }
 .jm-chip .notebtn svg { color: var(--glass-ink-3) }
 .jm-chip .notebtn b { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center;
