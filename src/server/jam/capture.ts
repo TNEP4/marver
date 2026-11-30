@@ -416,7 +416,8 @@ export function sweepPictures(root: string, now = Date.now()) {
  *  id that no longer resolves is left out; `live` for the owner's screen in play, `drawing` for a drawing's own export.
  *  Spec 40 10.14: each says what it is (`kind`: a stroke's picture, with its number, or an end picture), and the
  *  member's own capture names at most 8 to open first (`first`) - its stroke pictures newest first, then its end
- *  pictures - listed ahead of the rest in that order. */
+ *  pictures - listed ahead of the rest in that order. Spec 41: then the reviewed run's pictures (`reviewed.shots`), each
+ *  `kind: before|after, reviewed: true`. */
 export function packetPictures(root: string, brief: Brief): PacketPicture[] {
   const own = brief.capture?.record
   const records = [own, brief.capture?.reviewed?.capture?.record, ...(brief.wrapup?.content.captures ?? []).map((c) => c.record)]
@@ -432,7 +433,21 @@ export function packetPictures(root: string, brief: Brief): PacketPicture[] {
     out.push({ id, frame: p.entry.frame, file: ['design', '.local', 'jam', ...p.entry.file.split(/[\\/]/)].join('/'), ...(p.entry.source === 'live' ? { live: true as const } : {}),
       ...(p.entry.source === 'drawing-export' ? { drawing: true as const } : {}), ...(kind ? { kind } : {}), ...(kind === 'stroke' && s?.n !== undefined ? { stroke: s.n } : {}) })
   }
-  return readingOrder(out, own)
+  // spec 41: the run the capture reviewed - its changed frames before and after it, after everything else and never
+  // among the first to open (a picture whose file is gone is left out)
+  const listed = new Set(out.map((p) => p.id))
+  const reviewed: PacketPicture[] = []
+  for (const s of brief.capture?.reviewed?.shots ?? []) {
+    for (const kind of ['before', 'after'] as const) {
+      const id = s[kind]
+      if (!id || listed.has(id)) continue
+      const p = picturePath(root, id)
+      if (!p) continue
+      listed.add(id)
+      reviewed.push({ id, frame: s.frame, file: ['design', '.local', 'jam', ...p.entry.file.split(/[\\/]/)].join('/'), kind, reviewed: true })
+    }
+  }
+  return [...readingOrder(out, own), ...reviewed]
 }
 
 /** The pictures to open first (spec 40 10.14): the member's own capture's stroke pictures, newest first, then its end

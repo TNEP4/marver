@@ -267,6 +267,9 @@ export interface Batch {
    *  with a new `gen`, stamps again), and when a background runner (fork or fresh) takes its process slot and runs it.
    *  Never while it forms, is offered or waits for a slot (jam.concurrency); a stall and its resume under one claim keep it. Absent from an older journal: read `claim.at` */
   runAt?: number
+  /** spec 41: when its run's results were written (the run finished its work) - the review's "by <agent> · <time>" counts
+   *  from `runAt` to here. Absent from an older journal and on a run that failed */
+  doneAt?: number
   claim?: { conn: string; inc: string; pid?: number; gen: number; at: number; progress: number; stalled?: boolean; stalls?: number; stopping?: 'background' | 'drop'
     /** its final message, stored at `done` under the lock: the completion boundary (a restart delivers it from here) */
     result?: string
@@ -355,8 +358,9 @@ export interface PacketDraw {
   comment?: { rev: number; epoch?: string }; now: { rev: number; epoch?: string }; since?: number
 }
 /** `kind`: a laser stroke's picture or an end picture (spec 40 10.14), `stroke` the stroke's number, `drawing` a drawing's
- *  own export; `first`: among the pictures to open first (at most 8: stroke pictures newest first, then end pictures) */
-export interface PacketPicture { id: string; frame: string; file: string; live?: true; drawing?: true; kind?: 'stroke' | 'end'; stroke?: number; first?: true }
+ *  own export; `first`: among the pictures to open first (at most 8: stroke pictures newest first, then end pictures).
+ *  Spec 41: `reviewed` - a picture of the run the capture reviewed, `kind` before or after that run (never `first`) */
+export interface PacketPicture { id: string; frame: string; file: string; live?: true; drawing?: true; kind?: 'stroke' | 'end' | 'before' | 'after'; stroke?: number; first?: true; reviewed?: true }
 
 export interface JobPacket {
   v: 2

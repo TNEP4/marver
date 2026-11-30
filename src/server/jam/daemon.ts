@@ -35,7 +35,7 @@ import { buildPacket, goalText, packetBrief, packetPath, parseAgentText, parseMe
 import { isDrawAnchor, uncheckedAnchor, type AnchorCheck, type AnchorLook, type AnchorTarget } from '../../shared/anchor.ts'
 import { deletedEvents, dropDeleted, liveThreads, tombstonesOf, withdrawnCaptures, ownerOnly, act, addCapture, addWrapup, endSession, moreWrapup, startSession, textOf, wrapupIntact, wrapupOf, answeredSince, captureIntact, beginStep, captureComment, conflictStep, createQueue, ctxFor, endStep, looksGood, payloadKey, redelivering, requeue, joinAlone, runsAlone, sameComment, stillOwned, undelivered, fail, failCard, form, pending, prune, settle, type Queue, type Settled } from './queue.ts'
 import { jamReservations, restoreHolds } from './reserve.ts'
-import { jamLive, type QueueView } from './live.ts'
+import { FRAME_NOT_IN_RUN, jamLive, type QueueView } from './live.ts'
 import type { Batch, Brief, Card, JamAdapter, JobPacket, Journal, Msg, Reanchor, Result } from './types.ts'
 import { CAPTURE_ID, captureFrames, captureWords, checkRecord, continues, firstPoint, packetPictures, picturePath, readCapture, storeCapture } from './capture.ts'
 import { createHash } from 'node:crypto'
@@ -56,6 +56,8 @@ import type { SpawnOpts } from './types.ts'
 const LEASE_MS = 12 * 60_000
 const JOB_TIMEOUT_MS = 10 * 60_000   // high-fi rebuilds legitimately run 5-8 min; 5 min was fencing good work
 const MAX_ATTEMPTS = 2
+/** spec 41 (Quick fix): is this frame one of the run's - the card's own, or one its last run pictured? */
+const inRun = (j: Journal, c: Card, frame: string): boolean => c.frames.includes(frame) || !!(c.batch && j.batches.find((b) => b.batchId === c.batch)?.shots?.some((s) => s.frame === frame))
 const MAX_OUT = 2_000_000
 const RESCAN_MS = 5_000
 /** How often the queue looks again while a card waits in it - held by a chat agent's `work start`, or by anything else. */
@@ -69,7 +71,9 @@ export interface JamCore {
   view(): QueueView
   /** the threads at work now (queue.ts liveThreads), read synchronously */
   busy(): Set<string>
-  act(id: string, rev: number, action: string, body?: string): Promise<{ ok: boolean; card?: Card; error?: string }>
+  /** `extra.frames` (spec 41, Quick fix with `more`): the frames the follow-up is about - each in the card's frames or its
+   *  run's shots, else refused (`FRAME_NOT_IN_RUN`); new ones join the card's reservation and the reply says "on <frame>" */
+  act(id: string, rev: number, action: string, body?: string, extra?: { frames?: string[] }): Promise<{ ok: boolean; card?: Card; error?: string }>
   /** A sealed capture from the page (POST /jam/capture): stored once - ended with E, its card made queued; with ⇧E, a
    *  draft. `held`: an E capture the queue would not take, left a draft (why, in words). */
   capture(record: unknown): Promise<{ ok: boolean; card?: Card; error?: string; held?: string }>
@@ -1141,6 +1145,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       }
       await q.lock(() => {
         b.results = results
+        b.doneAt = Date.now()   // spec 41: the run's working time ends here (its review says "by <agent> · <time>")
         if (run.reanchors.length) b.reanchors = run.reanchors
         if (hosts.length) b.hosts = hosts
         if (early) b.early = early
@@ -1246,11 +1251,15 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
   }
 
   /** More work on a review: your words post as an @marver reply in the capture's thread (a ledgered
-   *  `mw-` reply that mints no tag card) and the SAME card goes round again, first. Recoverable. */
-  const moreWork = async (id: string, rev: number, words: string) => {
+   *  `mw-` reply that mints no tag card) and the SAME card goes round again, first. Recoverable.
+   *  `frames` (spec 41, Quick fix): the frames it is about - each one the card's or one its run pictured, else refused;
+   *  the new ones join the card's frames (its reservation when it runs again) and the reply names each, "on <frame>". */
+  const moreWork = async (id: string, rev: number, words: string, frames?: string[]) => {
     const c0 = q.j.cards.find((x) => x.id === id)
     if (c0?.pending?.op === 'more') return { ok: true, card: await finishStep(id) }
     if (!words.trim()) return { ok: false, card: c0 && structuredClone(c0), error: 'say what more to do' }
+    const on = [...new Set(frames ?? [])]
+    if (on.length && c0 && !on.every((f) => inRun(q.j, c0, f))) return { ok: false, card: structuredClone(c0), error: FRAME_NOT_IN_RUN }
     // a session record has no thread: More work is a new record job from the same content, your note added
     if (c0?.kind === 'wrapup') {
       // your note is sealed and ledgered too, in a wrap-up of its own - from the first one's content, checked
@@ -1272,9 +1281,13 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     }
     const began = await q.lock((j) => {
       const c = j.cards.find((x) => x.id === id)
-      if (!c || c.state !== 'review' || c.rev !== rev || !c.thread) return null
+      if (!c || c.state !== 'review' || c.rev !== rev || !c.thread || !on.every((f) => inRun(j, c, f))) return null
       const who = me()
-      beginStep(j, c, 'more', { id: `mw-${c.id}-${c.rev}`, ts: Date.now(), type: 'reply', commentId: `mw-c-${c.id}-${c.rev}`, parentId: c.thread, board: c.board, author: who, body: `@marver ${words.trim()}`.slice(0, 20_000) })
+      // (spec 41: the frames named join its reservation before it goes round again, and the reply names each)
+      const add = on.filter((f) => !c.frames.includes(f))
+      if (add.length) c.frames = [...c.frames, ...add]
+      const body = [`@marver ${words.trim()}`, ...on.map((f) => `on ${f}`)].join('\n')
+      beginStep(j, c, 'more', { id: `mw-${c.id}-${c.rev}`, ts: Date.now(), type: 'reply', commentId: `mw-c-${c.id}-${c.rev}`, parentId: c.thread, board: c.board, author: who, body: body.slice(0, 20_000) })
       q.persist()
       return true
     })
@@ -1741,6 +1754,15 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     const queued = j.cards.filter((c) => c.state === 'queued' && !busyFrame(c) && !full(c)).sort((a, b) => a.order - b.order || a.made - b.made)
     const shown = j.cards.filter((c) => pending(c) || c.at > Date.now() - 60_000 || (!!j.run && c.kind !== 'comment' && c.made >= j.run.since))
     const exclusiveAhead = jamReservations.exclusive
+    // spec 41: who ran a card's last run and for how long - its batch's runner, from its start (`runAt`, else an older
+    // journal's claim time) to its results (`doneAt`); none for an older journal's batch with no runner
+    const ranOf = (c: Card): { ran?: { agent: string; ms?: number } } => {
+      const b = c.batch ? j.batches.find((x) => x.batchId === c.batch) : undefined
+      if (!b?.runner?.agent) return {}
+      const from = b.runAt ?? b.claim?.at
+      const ms = typeof b.doneAt === 'number' && typeof from === 'number' && b.doneAt >= from ? b.doneAt - from : undefined
+      return { ran: { agent: b.runner.agent, ...(ms !== undefined ? { ms } : {}) } }
+    }
     return {
       agent: adapter.name, seq: { boot, n: ++viewN },
       ...(q.j.run ? { run: q.j.run } : {}),
@@ -1763,6 +1785,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
           ...(c.follows ? { follows: c.follows } : {}), ...(c.reply ? { reply: c.reply } : {}), ...(c.batch ? { batch: c.batch } : {}),
           ...(position ? { position } : {}), ...(waitsFor ? { waitsFor } : {}), ...(waiting ? { waiting } : {}), ...(c.exclusive ? { exclusive: true } : {}),
           ...(c.kind !== 'comment' ? captureView(c) : {}),
+          ...(c.state === 'review' || c.state === 'done' ? ranOf(c) : {}),
           ...(c.state === 'working' ? (() => {
             const b = j.batches.find((x) => x.batchId === c.batch)
             // spec 32 F2: a background run waiting for a process slot is waiting, not working - and has no start yet
@@ -1905,7 +1928,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       }
     },
 
-    async act(id, rev, action, body) {
+    async act(id, rev, action, body, extra) {
       const c = q.j.cards.find((x) => x.id === id)
       // a run your session went quiet on (spec 29b, Part 7): give it back, run it in the background, or drop it -
       // through its card, at the run's current generation (the run API names both)
@@ -1921,7 +1944,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       if (action === 'good' && c && c.kind !== 'comment') return good(id, rev)
       // a More-work note that only approves ("looks good") settles the review - it never runs the work again
       if (action === 'more' && c && c.kind !== 'comment' && c.state === 'review' && isApproval(body ?? '')) return good(id, rev)
-      if (action === 'more' && c && c.kind !== 'comment') return moreWork(id, rev, body ?? '')
+      if (action === 'more' && c && c.kind !== 'comment') return moreWork(id, rev, body ?? '', extra?.frames)
       // Retry on a card whose results are saved but were never posted posts them - it never reruns
       const saved = await q.lock((j) => {
         const c = j.cards.find((x) => x.id === id)
@@ -2008,7 +2031,7 @@ export function startJam(root: string, cfg: JamConfig, log: (m: string) => void 
     const shown = core.view().cards.find((c) => c.id === id)
     return { ...rest, ...(shown ? { card: shown } : {}) } as R
   }
-  jamLive.act = async (id, rev, action, body) => asPage(await core.act(id, rev, action, body))
+  jamLive.act = async (id, rev, action, body, extra) => asPage(await core.act(id, rev, action, body, extra))
   jamLive.capture = async (record) => asPage(await core.capture(record))
   jamLive.sealed = (id) => core.sealed(id)
   jamLive.session = async (op) => asPage(await core.session(op))

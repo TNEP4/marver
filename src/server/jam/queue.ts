@@ -367,7 +367,8 @@ export function dropDeleted(brief: Brief | undefined, board: string, t: Tombston
   // deleted request is never risked for a reviewed one's context (Codex r7)
   const rb = cap?.reviewed ? cap.reviewed.board ?? t.reviewedBoard?.(cap.record.id) : undefined
   const reviewed = cap?.reviewed ? { ...cap.reviewed, asks: rb ? keep(cap.reviewed.asks, t.gone(rb)) : [] } : undefined
-  if (reviewed?.capture && t.captures.has(reviewed.capture.record.id)) delete reviewed.capture
+  // (spec 41: its before and after pictures go with it)
+  if (reviewed?.capture && t.captures.has(reviewed.capture.record.id)) { delete reviewed.capture; delete reviewed.shots }
   const { capture: _c, ...rest } = brief
   const out: Brief = {
     ...rest, asks: keep(brief.asks), history: keep(brief.history),
@@ -456,7 +457,7 @@ export function freezeBrief(j: Journal, ctx: Ctx, c: Card, events: CommentEvent[
     if (cap && capCard?.payload) {
       const note = capCard !== c && capCard.state === 'kept' ? 'kept - not an ask' : capCard !== c && capCard.state === 'dropped' ? 'dropped - not an ask' : undefined
       brief.capture = { record: cap.record, recordHash: cap.hash, ...(capCard.payload.edited !== undefined ? { edited: capCard.payload.edited, ...(capCard.payload.editedAt ? { editedAt: capCard.payload.editedAt } : {}) } : {}), ...(capCard.payload.added?.length ? { added: capCard.payload.added } : {}),
-        ...(capCard.payload.reviewed ? { reviewed: (() => { const rv = capCard.payload.reviewed!; const rb = rv.board ?? ts.reviewedBoard?.(capCard.id); const r = { ...rv, asks: rb ? rv.asks.filter((a) => !ts.gone(rb).has(a.id)) : [] }; if (r.capture && ts.captures.has(r.capture.record.id)) delete r.capture; return r })() } : {}), ...(note ? { note } : {}) }
+        ...(capCard.payload.reviewed ? { reviewed: (() => { const rv = capCard.payload.reviewed!; const rb = rv.board ?? ts.reviewedBoard?.(capCard.id); const r = { ...rv, asks: rb ? rv.asks.filter((a) => !ts.gone(rb).has(a.id)) : [] }; if (r.capture && ts.captures.has(r.capture.record.id)) { delete r.capture; delete r.shots } return r })() } : {}), ...(note ? { note } : {}) }
     }
   }
   if (c.kind === 'wrapup') {
@@ -989,8 +990,11 @@ export function beginStep(j: Journal, c: Card, op: 'confirm' | 'more', event: Co
     // the run this capture reviewed, frozen once into its payload (`payload.reviewed`)
     const r = c.reviewing && j.batches.find((b) => b.batchId === c.reviewing!.batch)
     const m = r && r.members.find((x) => x.card === c.reviewing!.card)
+    // spec 41: and its changed frames' before and after pictures, each bound to the run that took them
+    const shots = (r ? r.shots ?? [] : []).filter((s) => !s.same && (s.before || s.after)).map((s) => ({ frame: s.frame, ...(s.before ? { before: s.before } : {}), ...(s.after ? { after: s.after } : {}), ...(s.new ? { new: true } : {}), batch: r!.batchId }))
     if (m && !c.payload?.reviewed) c.payload = { ...c.payload!, reviewed: { asks: m.brief?.asks ?? [], board: m.board, result: resultText(j, r!.batchId, m.card, r!.note ?? ''),
-      ...(m.brief?.capture ? { capture: { record: m.brief.capture.record, recordHash: m.brief.capture.recordHash, ...(m.brief.capture.edited !== undefined ? { edited: m.brief.capture.edited } : {}), ...(m.brief.capture.added?.length ? { added: m.brief.capture.added } : {}) } } : {}) } }
+      ...(m.brief?.capture ? { capture: { record: m.brief.capture.record, recordHash: m.brief.capture.recordHash, ...(m.brief.capture.edited !== undefined ? { edited: m.brief.capture.edited } : {}), ...(m.brief.capture.added?.length ? { added: m.brief.capture.added } : {}) } } : {}),
+      ...(shots.length ? { shots } : {}) } }
   }
   c.rev += 1; c.at = now
 }

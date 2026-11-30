@@ -1382,12 +1382,14 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
         if (raw == null) return json(res, 400, { error: 'body too large' })
         let b: any; try { b = JSON.parse(raw) } catch { return json(res, 400, { error: 'malformed JSON' }) }
         const { ACTIONS } = await import('./jam/queue.ts')
-        if (!b || typeof b.id !== 'string' || !Number.isInteger(b.rev) || !ACTIONS.includes(b.action) || (b.body !== undefined && typeof b.body !== 'string')) return json(res, 400, { error: 'expected { id, rev, action, body? }' })
+        // `frames` (spec 41, Quick fix): the frames a `more` is about, full frame ids
+        const framesOk = b?.frames === undefined || (Array.isArray(b.frames) && b.frames.length <= 50 && b.frames.every((f: unknown) => typeof f === 'string' && f.length > 0 && f.length <= 300))
+        if (!b || typeof b.id !== 'string' || !Number.isInteger(b.rev) || !ACTIONS.includes(b.action) || (b.body !== undefined && typeof b.body !== 'string') || !framesOk) return json(res, 400, { error: 'expected { id, rev, action, body?, frames? }' })
         if ('kind' in b) return json(res, 400, { error: 'a capture has no category' })
-        const { jamLive } = await import('./jam/live.ts')
+        const { jamLive, FRAME_NOT_IN_RUN } = await import('./jam/live.ts')
         if (!jamLive.act) return json(res, 409, { error: 'jam is not running here' })
-        const r = await jamLive.act(b.id, b.rev, b.action, b.body)
-        return json(res, r.ok ? 200 : 409, r)
+        const r = await jamLive.act(b.id, b.rev, b.action, b.body, b.frames?.length ? { frames: b.frames } : undefined)
+        return json(res, r.ok ? 200 : r.error === FRAME_NOT_IN_RUN ? 400 : 409, r)
       }
       if (path === 'jam/audio-ticket' && req.method === 'POST') {
         // a single-use ticket (30 s) for the audio socket - owner only (spec 27 Part 4)

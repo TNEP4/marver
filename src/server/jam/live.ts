@@ -56,6 +56,9 @@ export interface QueueView {
   seq?: { boot: string; n: number }
 }
 
+/** spec 41: a Quick fix naming a frame outside the run it follows up (the route answers 400) */
+export const FRAME_NOT_IN_RUN = 'that frame is not in this run'
+
 export const jamLive: {
   poke?: () => void
   view?: () => QueueView
@@ -63,7 +66,7 @@ export const jamLive: {
   busy?: () => Set<string>
   /** a capture whose own comment was deleted (spec 31 C.5): its record is no page's to read any more */
   withdrawn?: (id: string) => boolean
-  act?: (id: string, rev: number, action: string, body?: string) => Promise<{ ok: boolean; card?: unknown; error?: string }>
+  act?: (id: string, rev: number, action: string, body?: string, extra?: { frames?: string[] }) => Promise<{ ok: boolean; card?: unknown; error?: string }>
   capture?: (record: unknown) => Promise<{ ok: boolean; card?: unknown; error?: string; held?: string }>
   sealed?: (id: string) => boolean
   session?: (op: any) => Promise<{ ok: boolean; session?: unknown; card?: unknown; error?: string }>
