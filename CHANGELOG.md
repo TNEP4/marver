@@ -2,7 +2,7 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
-## Unreleased
+## 0.41.0 - 2026-11-30
 
 ### Highlights
 
@@ -42,15 +42,16 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 ### Changed
 
 - **The verdicts are renamed:** Looks good is **Approve all changes**, More work is **Quick fix**, Later is **Keep for
-  later**. The keys are the same (`⏎`, `⇧⏎`, `→`), and only the tooltips show them now - on the review card, the
-  read-back and the notes card.
+  later**. The keys are the same (`⏎`, `⇧⏎`, `→`), and only the tooltips show them now - on the review card, a
+  session record, the read-back and the notes card.
 - **`Esc` in Quick fix keeps what you wrote**: open Quick fix again on that review and your words and frames are back.
   It is cleared when you send it or the review leaves.
 - A verdict now waits for the canvas to take it: if it does not go through, the review stays and says "that did not go
   through - look again".
-- The lane: a run ready to review wears a blue dot; each tile's title and state sit close together; the opened Done
-  group folds back with a round **Fold done** button; between captures the tile no longer says "Listening", and a
-  crossed microphone shows only when the microphone is off. The shared-file mark on tiles is gone.
+- The lane: every tile is fully round, like the Live Jam bar; a run ready to review wears a blue dot; each tile's
+  title and state sit close together; the opened Done group folds back with a round **Fold done** button; between
+  captures the tile no longer says "Listening", and a crossed microphone shows only when the microphone is off. The
+  shared-file mark on tiles is gone.
 - Live pictures in the Mac app keep a wider margin from the window's edge, and never show the ring's glow.
 
 ### Upgrading
