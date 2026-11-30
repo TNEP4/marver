@@ -357,7 +357,7 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
           onPrev={step(-1)} onNext={step(1)} pending={pendingEdit(panelCard.id)} locked={cap.settling === panelCard.id}
           onDecide={(v, o, more) => void decideAndNext(panelCard.id, v, o, more)} busy={ui.deciding === panelCard.id}
           review={panel.kind === 'review' ? {
-            page: ui.page, onPage: (i, o) => toPage(i, pagesOf(panelCard).length, o), seen: ui.seen[panelCard.id] ?? [],
+            page: ui.page, onPage: (i, o, thumb) => toPage(i, pagesOf(panelCard).length, o, thumb ? 'jam-frame-tab' : 'jam-page'), seen: ui.seen[panelCard.id] ?? [],
             pane: ui.pane, onPane: (pane, o) => { const h = cmd('jam-pane', { ...o, arg: pane }); ui.setPane(pane); endAfterFrames(h) },
             menu: ui.menu, onMenu: (on, o) => reviewMenu(on, o), pop: ui.pop, onPop: (on, o) => { const h = cmd('jam-frames', o); ui.setPop(on); endAfterFrames(h) },
             ...(panelCard.kind === 'capture' ? { onFeedback: (o: CmdOpts) => void giveFeedback(panelCard.id, o) } : {}),

@@ -90,7 +90,7 @@ export function FocusPanelView(p: {
   onDecide?(verdict: 'good' | 'later' | 'more', o: CmdOpts, more?: { text: string; frames?: string[] }): void; busy?: boolean
   /** spec 41: the review card's own state and moves (the shell's useJamUi and jam-keys) */
   review?: {
-    page: number; onPage(i: number, o: CmdOpts): void; seen: string[]
+    page: number; onPage(i: number, o: CmdOpts, thumb?: boolean): void; seen: string[]
     pane: 'review' | 'capture'; onPane(pane: 'review' | 'capture', o: CmdOpts): void
     menu: boolean; onMenu(on: boolean, o: CmdOpts): void; pop: boolean; onPop(on: boolean, o: CmdOpts): void
     onFeedback?(o: CmdOpts): void; onFocus(o: CmdOpts): void; onThread?(o: CmdOpts): void; onClose(o: CmdOpts): void

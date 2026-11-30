@@ -584,8 +584,8 @@ export function stepReview(step: 1 | -1, h: CmdHandle): boolean {
 }
 
 /** A review page (page 0 the answer, then a page per changed frame): at the ends nothing moves. */
-export function toPage(i: number, count: number, from: CmdOpts): void {
-  const h = cmd('jam-page', from)
+export function toPage(i: number, count: number, from: CmdOpts, name: 'jam-page' | 'jam-frame-tab' = 'jam-page'): void {
+  const h = cmd(name, from)
   const ui = useJamUi.getState()
   const to = Math.min(Math.max(1, count) - 1, Math.max(0, i))
   if (to === ui.page) h.noop('end'); else sync(h, () => ui.setPage(to))

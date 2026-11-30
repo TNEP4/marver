@@ -196,13 +196,6 @@
     "reason": "the flip records jam-before-after before calling it"
   },
   {
-    "file": "src/client/shell/JamSurface.tsx",
-    "fn": "ThreadPanel",
-    "prop": "onAnswer",
-    "label": "",
-    "reason": "AsksAnswer records jam-answer and passes the text; this sends it"
-  },
-  {
     "file": "src/client/shell/Play.tsx",
     "fn": "BoardMenu",
     "prop": "onClick",
@@ -264,13 +257,6 @@
     "prop": "onBlur",
     "label": "data-jam-shortcuts=",
     "reason": "closes a focus tooltip, not a command"
-  },
-  {
-    "file": "src/client/shell/jam-surface-parts.tsx",
-    "fn": "FocusPanelView",
-    "prop": "onFit",
-    "label": "title",
-    "reason": "sizes the panel to its picture, no input"
   },
   {
     "file": "src/client/shell/Comments.tsx",
@@ -446,5 +432,138 @@
     "prop": "addEventListener:keyup",
     "label": "",
     "reason": "forwards an owned key's release as sh:keyup (spec 40 10.1); laser.ts records the hold's end as laser-pen"
+  },
+  {
+    "file": "src/client/shell/jam-panel.tsx",
+    "fn": "ReviewDetail",
+    "prop": "onClick",
+    "label": "More",
+    "reason": "opens the review's ⋯ menu through onMenu, which records jam-menu (jam-keys reviewMenu)"
+  },
+  {
+    "file": "src/client/shell/jam-panel.tsx",
+    "fn": "ReviewDetail",
+    "prop": "onClick",
+    "label": "Close",
+    "reason": "onClose records jam-close (JamSurface) before the card closes"
+  },
+  {
+    "file": "src/client/shell/jam-panel.tsx",
+    "fn": "ReviewDetail",
+    "prop": "onClick",
+    "label": "more",
+    "reason": "unclamps the one-frame reply in place - no state outside the card"
+  },
+  {
+    "file": "src/client/shell/jam-panel.tsx",
+    "fn": "ReviewDetail",
+    "prop": "onClick",
+    "label": "Focus review",
+    "reason": "onFocus records jam-focus (jam-keys openFocus)"
+  },
+  {
+    "file": "src/client/shell/jam-panel.tsx",
+    "fn": "ReviewDetail",
+    "prop": "onClick",
+    "label": "`Remove ${frameLabel(f)}`",
+    "reason": "edits the Quick fix draft, as typing does; its Send records jam-more-send"
+  },
+  {
+    "file": "src/client/shell/jam-panel.tsx",
+    "fn": "ReviewDetail",
+    "prop": "onClick",
+    "label": "`Remove ${x.name}`",
+    "reason": "edits the Quick fix draft, as typing does; its Send records jam-more-send"
+  },
+  {
+    "file": "src/client/shell/jam-panel.tsx",
+    "fn": "ReviewDetail",
+    "prop": "onChange",
+    "label": "",
+    "reason": "typing the Quick fix words: keeps the draft; Send records jam-more-send"
+  },
+  {
+    "file": "src/client/shell/jam-panel.tsx",
+    "fn": "ReviewDetail",
+    "prop": "onClick",
+    "label": "data-verdict=feedback",
+    "reason": "onFeedback is giveFeedback, which records jam-give-feedback"
+  },
+  {
+    "file": "src/client/shell/jam-surface-parts.tsx",
+    "fn": "FocusPanelView",
+    "prop": "onBack",
+    "label": "",
+    "reason": "PaneBack records jam-menu, then onPane records jam-pane"
+  },
+  {
+    "file": "src/client/shell/jam-surface-parts.tsx",
+    "fn": "FocusPanelView",
+    "prop": "onClose",
+    "label": "",
+    "reason": "the review's onClose records jam-close (JamSurface)"
+  },
+  {
+    "file": "src/client/shell/jam-surface-parts.tsx",
+    "fn": "FocusPanelView",
+    "prop": "onPage",
+    "label": "title",
+    "reason": "toPage records jam-page (or jam-frame-tab from a thumbnail)"
+  },
+  {
+    "file": "src/client/shell/jam-surface-parts.tsx",
+    "fn": "FocusPanelView",
+    "prop": "onFeedback",
+    "label": "title",
+    "reason": "giveFeedback records jam-give-feedback"
+  },
+  {
+    "file": "src/client/shell/jam-surface-parts.tsx",
+    "fn": "FocusPanelView",
+    "prop": "onFocus",
+    "label": "title",
+    "reason": "openFocus records jam-focus"
+  },
+  {
+    "file": "src/client/shell/jam-surface-parts.tsx",
+    "fn": "FocusPanelView",
+    "prop": "onShowCapture",
+    "label": "title",
+    "reason": "onPane records jam-pane"
+  },
+  {
+    "file": "src/client/shell/jam-surface-parts.tsx",
+    "fn": "FocusPanelView",
+    "prop": "onThread",
+    "label": "title",
+    "reason": "threadFromReview records jam-thread"
+  },
+  {
+    "file": "src/client/shell/jam-surface-parts.tsx",
+    "fn": "FocusPanelView",
+    "prop": "onCanvas",
+    "label": "title",
+    "reason": "a query (is the frame on the canvas), no input"
+  },
+  {
+    "file": "src/client/shell/jam-surface-parts.tsx",
+    "fn": "FocusPanelView",
+    "prop": "onClose",
+    "label": "title",
+    "reason": "the review's onClose records jam-close (JamSurface)"
+  },
+  {
+    "file": "src/client/shell/jam-surface-parts.tsx",
+    "fn": "FocusPanelView",
+    "prop": "onMenu",
+    "label": "title",
+    "reason": "reviewMenu records jam-menu"
+  },
+  {
+    "file": "src/client/shell/jam-surface-parts.tsx",
+    "fn": "FocusPanelView",
+    "prop": "onPop",
+    "label": "title",
+    "reason": "the popover toggle records jam-frames (JamSurface)"
   }
 ]

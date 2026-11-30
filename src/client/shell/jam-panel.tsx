@@ -521,7 +521,8 @@ export function ReviewDetail(p: {
   /** "by Claude Code · 0:47" - the run's agent and working time (card.ran); absent: left out */
   by?: string
   page?: number
-  onPage?(i: number, o: CmdOpts): void
+  /** `thumb`: a frame picked from page 0's grid or the name popover (jam-frame-tab), else a step (jam-page) */
+  onPage?(i: number, o: CmdOpts, thumb?: boolean): void
   view: View
   onFlip(view: View): void
   more?: boolean
@@ -563,7 +564,7 @@ export function ReviewDetail(p: {
   const frame = cur && cur !== 'answer' ? cur : undefined
   const fi = frame ? frames.indexOf(frame) : -1
   const seen = p.seen ?? []
-  const goPage = (i: number, o: CmdOpts) => { if (p.onPage) p.onPage(i, o); else { const h = cmd('jam-page', o); p.onTab?.(i); endAfterFrames(h) } }
+  const goPage = (i: number, o: CmdOpts, thumb = false) => { if (p.onPage) p.onPage(i, o, thumb); else { const h = cmd(thumb ? 'jam-frame-tab' : 'jam-page', o); p.onTab?.(i); endAfterFrames(h) } }
   const decide = (v: 'good' | 'later', o: CmdOpts) => {
     if (p.busy) return
     if (p.onDecide) p.onDecide(v, o)
@@ -693,7 +694,7 @@ export function ReviewDetail(p: {
         </div>
       ) : null}
 
-      {answer && at === 0 && <Overview pages={frames} cols={narrow ? 2 : 3} seen={seen} onOpen={(i) => goPage(i, CLICK)} />}
+      {answer && at === 0 && <Overview pages={frames} cols={narrow ? 2 : 3} seen={seen} onOpen={(i) => goPage(i, CLICK, true)} />}
 
       {frame && (
         <>
@@ -724,7 +725,7 @@ export function ReviewDetail(p: {
             <div className="jm-rv-pop" data-jam-pop="" style={{ top: (bar.current?.offsetTop ?? 0) + 32 + 6, left: bar.current?.offsetLeft ?? 16, width: bar.current?.offsetWidth ?? 0 }}>
               <div className="jm-rv-grid" style={{ gridTemplateColumns: `repeat(4, ${Math.floor(((bar.current?.offsetWidth ?? 400) - 40 - 36) / 4)}px)` }}>
                 {frames.map((f, i) => <Thumb key={f.frame} page={f} w={Math.floor(((bar.current?.offsetWidth ?? 400) - 40 - 36) / 4)} on={i === fi} seen={seen.includes(f.frame)}
-                  onClick={() => { goPage(answer ? i + 1 : i, CLICK); p.onPop?.(false, CLICK) }} />)}
+                  onClick={() => { goPage(answer ? i + 1 : i, CLICK, true); p.onPop?.(false, CLICK) }} />)}
               </div>
             </div>
           )}
