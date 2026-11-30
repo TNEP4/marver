@@ -227,6 +227,8 @@ describe('the review shows before and after at once, by the frame\'s shape (0.26
     await ev(`document.querySelector('[data-jam-done="folded"]').click(), 1`)
     await until(`!!document.querySelector('[data-jam-done="open"]')`, 3000)
     await sleep(300); await pic('done-open')
+    // spec 41: the opened fold's lead is a 44 px circle holding the fold glyph alone
+    expect(await ev(`(() => { const e = document.querySelector('[data-jam-done="open"]'); const r = e.getBoundingClientRect(); return [r.width, r.height, getComputedStyle(e).borderRadius, e.textContent] })()`)).toEqual([44, 44, '50%', ''])
     for (const id of [phone, laptop, third]) expect(await ev(`!!document.querySelector('.jm-lane [data-tile="${id}"]')`)).toBe(true)
     await ev(`document.querySelector('[data-jam-done="open"]').click(), 1`)
     await until(`!!document.querySelector('[data-jam-done="folded"]')`, 3000)

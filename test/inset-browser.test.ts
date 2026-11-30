@@ -335,12 +335,12 @@ describe('every other screen of the shell at TOP 44 (A3.8 #31: "the builder chec
     } finally { rmSync(log, { force: true }) }
   })
 
-  it('a Jam session\'s edge ring starts below the strip; the focus panel at 44 px; the sheet at 98 px', async (ctx) => {
+  it('a Jam session\'s edge ring runs from the very top, under the strip (spec 41); the focus panel at 44 px; the sheet at 98 px', async (ctx) => {
     skip(ctx)
     const s = await open({ on: true, inset: 44, present: true })
     await ev(s, `__mvJamQueue.setState({ session: { id: 'ses-inset', since: Date.now() } }), 1`)
     await until(s, `!!document.querySelector('.jm-edge')`)
-    expect(await rect(s, '.jm-edge')).toMatchObject({ top: 44, bottom: H })
+    expect(await rect(s, '.jm-edge')).toMatchObject({ top: 0, bottom: H })
     await ev(s, `__mvJamQueue.setState({ session: null }), 1`)
     // the focus panel and the sheet's anchor, as their rules place them inside the app (each needs a Jam with
     // frames to render; the rule is what the inset changes)
