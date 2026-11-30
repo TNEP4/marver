@@ -439,7 +439,7 @@ function keepFocusIn(verdict?: string) {
  * review that leaves focus open with no panel: All reviewed). True when the decision went through.
  */
 export async function decideAndNext(card: string, verdict: Decision, from: CmdOpts, more?: { text: string; frames?: string[] }): Promise<boolean> {
-  const busy = !!useJamUi.getState().deciding
+  const busy = reviewBusy()
   // a Quick fix's Send is disabled while busy: no command of its own to no-op
   if (busy && verdict === 'more') return false
   const h = cmd(DECIDE_CMD[verdict], from)
@@ -494,6 +494,9 @@ function foldToHead(c: JamCard) {
 
 /** Give feedback in flight: a second call is a no-op until it settles (spec 41 section 5, step 2). */
 let feedbackBusy = false
+/** One verdict at a time, whichever its entry (a key, a click, the card, focus review, the folded head): a decision
+ *  awaiting the server or a Give feedback starting its capture - every other verdict is a no-op until it settles. */
+export const reviewBusy = (): boolean => !!useJamUi.getState().deciding || feedbackBusy
 /** The capture recording now is feedback on `card`. */
 export const feedbackRecording = (card: string): boolean => {
   const cap = useJamCapture.getState()
@@ -510,7 +513,7 @@ export const feedbackRecording = (card: string): boolean => {
  */
 export async function giveFeedback(card: string, from: CmdOpts): Promise<boolean> {
   const h = cmd('jam-give-feedback', from)
-  if (feedbackBusy) { h.noop('busy'); return false }
+  if (reviewBusy()) { h.noop('busy'); return false }
   const c = cardById(card)
   const link = c?.kind === 'capture' && c.batch ? { card: c.id, batch: c.batch, rev: c.rev } : undefined
   if (!c || !link) { h.fail('refused'); return false }
@@ -715,7 +718,7 @@ const rows = (): Row[] => {
           if (ui.moreOpen) { cmd('jam-good', o).noop('more-open'); return }
           void decideAndNext(panelCard!.id, 'good', o)
         },
-        'Shift+Enter': (o) => { const h = cmd('jam-more', o); if (ui.deciding) { h.noop('busy'); return } sync(h, () => ui.setMoreOpen(true)) },
+        'Shift+Enter': (o) => { const h = cmd('jam-more', o); if (reviewBusy()) { h.noop('busy'); return } sync(h, () => ui.setMoreOpen(true)) },
         ArrowRight: (o) => void decideAndNext(panelCard!.id, 'later', o),
         ArrowLeft: (o) => { stepReview(-1, cmd('jam-back', o)) },
         b: (o) => sync(cmd('jam-before-after', o), () => ui.flip()),

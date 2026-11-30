@@ -201,6 +201,33 @@ describe('decisions wait for the server and walk the review round (spec 41 secti
   })
 })
 
+describe('one verdict at a time, whichever its entry (Codex P1)', () => {
+  skippable('S and ⇧⏎ while an Approve awaits the server do nothing: no capture, no session, no composer - and the refused Approve keeps the review', async () => {
+    await ev(`window.__mvJamUi.getState().open({ kind: 'review', id: ${JSON.stringify(r3)} }), 1`)
+    await until(`!!document.querySelector('[data-verdict="feedback"]')`, 5000)
+    expect(await ev(`!!window.__mvJamQueue.getState().session || !!window.__mvJamCapture.getState().current`)).toBe(false)
+    // a stale rev, answered slowly: the Approve is in flight, then refused (r3 stays in review for the cases below)
+    await ev(`(() => { const f = window.fetch; window.__slowFetch = f; window.fetch = async (u, init) => { if (String(u).includes('/api/jam/card')) await new Promise((r) => setTimeout(r, 900)); return f(u, init) }; return 1 })()`)
+    try {
+      await ev(`(() => { const q = window.__mvJamQueue; q.setState({ cards: q.getState().cards.map((c) => c.id === ${JSON.stringify(r3)} ? { ...c, rev: c.rev + 50 } : c) }); return 1 })()`)
+      await enter()
+      await until(`window.__mvJamUi.getState().deciding === ${JSON.stringify(r3)}`, 3000)
+      await key('s')
+      await shiftEnter()
+      await sleep(200)
+      expect(await ev(`[!!window.__mvJamCapture.getState().current, window.__mvJamUi.getState().fold, window.__mvJamUi.getState().moreOpen, window.__mvJamUi.getState().feedback]`)).toEqual([false, null, false, null])
+      await until(`window.__mvJamUi.getState().deciding === null`, 10_000)
+      await until(`/did not go through/.test(document.body.textContent ?? '')`, 5000)
+      await sleep(300)
+      expect(await ev(`[!!window.__mvJamQueue.getState().session, !!window.__mvJamCapture.getState().current, window.__mvJamUi.getState().panel?.id ?? null, window.__mvJamUi.getState().fold]`)).toEqual([false, false, r3, null])
+      expect((await ui('round')).items.some((i: any) => i.card === r3)).toBe(false)
+      expect(await stateOf(r3)).toBe('review')
+    } finally { await ev(`(window.fetch = window.__slowFetch, 1)`) }
+    await until(`(window.__mvJamQueue.getState().cards ?? []).some((c) => c.id === ${JSON.stringify(r3)} && c.state === 'review')`, 5000)
+    await ev(`window.__mvJamUi.getState().close(), 1`)
+  })
+})
+
 describe('Quick fix gathers frames; Esc keeps the draft (spec 41 section 3)', () => {
   skippable('opened on frame 1, ⌥→ to frame 2, send: one reply naming both frames, sent without @marver; Esc then ⇧⏎ brings the words and chips back', async () => {
     const r4 = await reviewOf('spec/a', 'spec/b')

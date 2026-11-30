@@ -9,7 +9,7 @@
  */
 import { create } from 'zustand'
 import { cmd, type CmdOpts } from './commands.ts'
-import { decideAndNext, giveFeedback, stepReview, sync, threadFromReview, toPage, viewOnCanvas, type Row } from './jam-keys.ts'
+import { decideAndNext, giveFeedback, reviewBusy, stepReview, sync, threadFromReview, toPage, viewOnCanvas, type Row } from './jam-keys.ts'
 import { useJamUi } from './jam-state.ts'
 import { useJamQueue, type JamCard } from './jam-queue.ts'
 import { useStore } from './store.ts'
@@ -66,6 +66,7 @@ export function focusDecide(verdict: 'good' | 'later', o: CmdOpts): void {
 /** Quick fix (⇧⏎): back to the card, its composer open on this frame */
 export function focusQuickFix(o: CmdOpts): void {
   const h = cmd('jam-more', o)
+  if (reviewBusy()) { h.noop('busy'); return }
   if (!focusCard()) { h.fail('refused'); return }
   sync(h, () => { const ui = useJamUi.getState(); ui.setFocus(false); ui.setMoreOpen(true) })
 }
