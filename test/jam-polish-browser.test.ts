@@ -266,6 +266,9 @@ describe('the lane is readable over whatever is under it (0.26.1)', () => {
     await sleep(300)
     for (let i = 0; i < 4; i++) { await key('s'); await until(`!!window.__mvJamCapture.getState().current`); await key('e', { shift: true }); await until(`!window.__mvJamCapture.getState().current && Object.keys(window.__mvJamCapture.getState().caps).length === 0`, 60_000) }
     await until(`document.querySelector('.jm-lane-in').scrollWidth > document.querySelector('.jm-lane-in').clientWidth + 10`, 10_000)
+    // the last ⇧E's read-back closed: its full-height panel would cover the open stripes measured below
+    await ev(`(window.__mvJamUi.getState().close(), 1)`)
+    await until(`!document.querySelector('.jm-focus')`, 3000)
     // nothing above a tile carries a mask (a mask would make it the tiles' backdrop root: no blur)
     const masked = await ev(`(() => { let el = document.querySelector('.jm-lane .jm-card'); const out = []; while (el) { const c = getComputedStyle(el); if ((c.maskImage && c.maskImage !== 'none') || (c.webkitMaskImage && c.webkitMaskImage !== 'none')) out.push(el.className); el = el.parentElement } return out })()`)
     expect(masked).toEqual([])
