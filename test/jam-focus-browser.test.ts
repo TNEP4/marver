@@ -222,6 +222,36 @@ describe('focus review on a real canvas (spec 41 section 4)', () => {
     await until(`!document.querySelector('[data-jam-focus-review]')`, 5000)
   })
 
+  skippable('a control reached by Tab owns ⏎ and Space: a filmstrip tile opens its page and nothing is decided (Codex P1)', async () => {
+    await openReview(many)
+    await ev(`window.__mvJamUi.getState().setPage(1), 1`)
+    await press('f')
+    await until(`!!document.querySelector('.jf-strip')`, 5000)
+    let on = false
+    for (let i = 0; i < 40 && !on; i++) { await tab(); on = await ev(`!!document.activeElement?.matches('.jf-film:not(.on):not(.ans)')`) }
+    expect(on).toBe(true)
+    const want = Number(await ev(`document.activeElement.dataset.page`))
+    expect(want).not.toBe(1)
+    await enter()
+    await until(`window.__mvJamUi.getState().page === ${want}`, 3000)
+    // Space on the next tile Tabbed to: pressed too, never the hold
+    await tab()
+    const next = Number(await ev(`document.activeElement?.dataset.page ?? -1`))
+    if (next >= 0) {
+      await keyEvent({ key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' })
+      await until(`window.__mvJamUi.getState().page === ${next}`, 3000)
+      expect(await ev(`window.__mvFocusUi.getState().hold`)).toBe(false)
+    }
+    await sleep(300)
+    expect(await ui('deciding')).toBe(null)
+    expect(await ev(`(window.__mvJamUi.getState().round?.items ?? []).length`)).toBe(0)
+    expect(await ev(`window.__mvJamQueue.getState().cards.find((c) => c.id === ${JSON.stringify(many)}).state`)).toBe('review')
+    // a click puts the focus on a tile too: then ⏎ is Approve all changes again (checked by the next case's ⏎)
+    await escape()
+    await until(`!document.querySelector('[data-jam-focus-review]')`, 5000)
+    await ev(`(window.__mvJamUi.getState().close(), 1)`)
+  })
+
   skippable('one ⏎ decides exactly one review - from the window and from a key a frame forwards - and the next opens in focus review; after the last, All reviewed with the round\'s line; Esc lands on the canvas', async () => {
     await openReview(one)
     await press('f')

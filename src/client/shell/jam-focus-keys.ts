@@ -136,6 +136,20 @@ export function focusThread(o: CmdOpts): void {
   threadFromReview(c.id, o)
 }
 
+/** The keyboard's way into the overlay: a control reached by Tab (not by a click) owns ⏎ and Space - they press it, as
+ *  a button's own keys do - so a Tab to a tile, Quick fix or the menu never approves the run by the way. A click puts the
+ *  focus on a button too; then ⏎ stays Approve all changes and Space the hold, as the spec's keys say. */
+let tabbed = false
+if (typeof window !== 'undefined') {
+  window.addEventListener('keydown', (e) => { if (e.key === 'Tab') tabbed = true }, true)
+  window.addEventListener('pointerdown', () => { tabbed = false }, true)
+}
+export function tabbedControl(): HTMLElement | null {
+  const a = document.activeElement
+  if (!tabbed || !(a instanceof HTMLElement) || a.classList.contains('jf-at') || !a.closest('.jf-at')) return null
+  return a.matches('button:not(:disabled), a[href], [role="button"], [role="menuitem"]') ? a : null
+}
+
 /** Keys with no use in focus review are taken and do nothing (never a canvas shortcut behind it) - but Tab moves
  *  between the overlay's buttons, and ⌘ / Ctrl keys stay the browser's and the app's. */
 const passes = (d: string) => d === 'Tab' || d === 'Shift+Tab' || d.startsWith('Ctrl+') || d.startsWith('Meta+')
@@ -149,11 +163,13 @@ export function focusRow(ui: Ui): Row {
   // the sheet or the menu open: Esc closes that first
   const escape = (o: CmdOpts) => (f.menu ? focusMenu(false, o) : f.frames ? focusFrames(false, o) : focusClose(o))
   // All reviewed (no review left): Esc to the canvas, nothing else
-  if (!card) return { on: () => ui.focus, keys: swallow({ Escape: escape, f: (o) => focusClose(o) }) }
+  const press = () => { tabbedControl()?.click() }
+  if (!card) return { on: () => ui.focus, keys: swallow({ Escape: escape, f: (o) => focusClose(o), Enter: press, ' ': press }) }
   return {
     on: () => ui.focus,
     keys: swallow({
-      Enter: (o) => focusDecide('good', o),
+      // a control Tabbed to: ⏎ and Space press it (its click records its own command), never a verdict
+      Enter: (o) => { const b = tabbedControl(); if (b) b.click(); else focusDecide('good', o) },
       'Shift+Enter': (o) => focusQuickFix(o),
       ArrowRight: (o) => focusDecide('later', o),
       ArrowLeft: (o) => focusPrevious(o),
@@ -162,7 +178,7 @@ export function focusRow(ui: Ui): Row {
       'Alt+ArrowRight': (o) => focusStep(1, o),
       'Alt+ArrowLeft': (o) => focusStep(-1, o),
       b: (o) => focusFlip(o),
-      ' ': (o) => focusHold(o),
+      ' ': (o) => { const b = tabbedControl(); if (b) b.click(); else focusHold(o) },
       g: (o) => focusFrames(!f.frames, o),
       v: (o) => focusView(o),
       s: (o) => focusFeedback(o),
