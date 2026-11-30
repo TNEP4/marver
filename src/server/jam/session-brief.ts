@@ -6,7 +6,7 @@
  */
 import { drawingSubject } from './drawing.ts'
 import { captureWords, madeOf, wordsSince, wordsUntil } from './capture.ts'
-import { openFirst, packetPath, sanitize } from './packet.ts'
+import { openFirst, packetPath, reviewedPictures, sanitize } from './packet.ts'
 import type { JobPacket, PacketMember } from './types.ts'
 
 const clip = (s: string, n: number) => { const t = sanitize(s, 4096).replace(/^\s*@marver\b\s*/i, '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t }
@@ -91,6 +91,8 @@ export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: 
     `The thread, ${packet.members.some((m) => m.brief.capture) ? 'the capture\'s picks and pictures, ' : ''}and what earlier runs did: ${packetPath(packet.batchId)}`,
     // spec 40 10.14: its laser strokes' pictures (newest first) and its end pictures, at most 8
     ...openFirst(packet),
+    // spec 41: a feedback capture's run - its before and after pictures
+    ...reviewedPictures(packet),
   ]
   const reply = [
     `Write your reply to a file, one block per request, plain text, about as long as the ask:`,

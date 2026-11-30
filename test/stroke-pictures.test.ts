@@ -286,6 +286,42 @@ describe('the order the agent opens them in (10.14): stroke pictures newest firs
   })
 })
 
+describe('spec 41: the reviewed run\'s pictures in a feedback capture\'s packet', () => {
+  it('listed after the capture\'s own, kind before/after and reviewed, never first; one already listed or gone is left out; the prompt and the session brief name them by file', () => {
+    const root = mkdtempSync(join(tmpdir(), 'mv-reviewed-pics-'))
+    try {
+      mkdirSync(join(root, 'design', '.local', 'shots'), { recursive: true })
+      writeFileSync(join(root, 'design', '.local', 'shots', 'x.png'), 'png')
+      const cap = 'cap-1730000000000-abcdef'
+      const stroke = addPicture(root, 'design/.local/shots/x.png', { frame: 'a/b', capture: cap, kind: 'stroke' })
+      const before = addPicture(root, 'design/.local/shots/x.png', { frame: 'a/b', batch: 'b-old' })
+      const after = addPicture(root, 'design/.local/shots/x.png', { frame: 'a/b', batch: 'b-old' })
+      const made = addPicture(root, 'design/.local/shots/x.png', { frame: 'a/new', batch: 'b-old' })
+      const record: CaptureRecord = { format: 'marver.jam.capture', v: 1, id: cap, context: { canvas: 'x', board: 'main' }, view: {}, pictures: [stroke],
+        timeline: [{ at: 2, frame: 'a/b', event: 'picture', id: stroke, why: 'stroke', n: 1 }] }
+      const shots = [{ frame: 'a/b', before, after, batch: 'b-old' }, { frame: 'a/new', after: made, new: true, batch: 'b-old' }, { frame: 'a/c', before: 'p-00000000000000ee', after: stroke, batch: 'b-old' }]
+      const brief = { asks: [], history: [], capture: { record, recordHash: 'h', reviewed: { asks: [], result: 'Done: taller header', board: 'main', shots } } } as unknown as Brief
+      const pictures = packetPictures(root, brief)
+      expect(pictures).toEqual([
+        { id: stroke, frame: 'a/b', file: `design/.local/jam/pictures/${stroke}.png`, kind: 'stroke', stroke: 1, first: true },
+        { id: before, frame: 'a/b', file: `design/.local/jam/pictures/${before}.png`, kind: 'before', reviewed: true },
+        { id: after, frame: 'a/b', file: `design/.local/jam/pictures/${after}.png`, kind: 'after', reviewed: true },
+        { id: made, frame: 'a/new', file: `design/.local/jam/pictures/${made}.png`, kind: 'after', reviewed: true },
+      ])
+      const member = { id: 'm1', card: cap, kind: 'capture', board: 'main', frames: ['a/b'], brief, pictures } as unknown as PacketMember
+      const packet = buildPacket('b-2', [member], ['a/b'])
+      const line = `The run they were reviewing, before and after it: design/.local/jam/pictures/${before}.png (before, a/b); design/.local/jam/pictures/${after}.png (after, a/b); design/.local/jam/pictures/${made}.png (after, a/new).`
+      const g = goalText(packet)
+      expect(g).toContain(line)
+      expect(g).toContain(`Open these pictures first, in this order: design/.local/jam/pictures/${stroke}.png (stroke 1, a/b).`)
+      expect(g).toContain('`reviewed: true`, `kind` before or after')
+      expect(sessionBrief(packet, 'r-12345678.1')).toContain(line)
+      // none reviewed: no line
+      expect(goalText(buildPacket('b-3', [{ ...member, pictures: pictures.slice(0, 1) } as PacketMember], ['a/b']))).not.toContain('The run they were reviewing')
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  })
+})
+
 describe('POST jam/picture refuses a stroke it cannot draw (400), before any render', () => {
   const post = (body: unknown) => new Promise<{ status: number; json: any }>((resolve) => {
     const root = mkdtempSync(join(tmpdir(), 'mv-stroke-api-'))

@@ -72,6 +72,16 @@ export function openFirst(packet: JobPacket): string[] {
   return named.length ? [`Open these pictures first, in this order: ${named.join('; ')}.`] : []
 }
 
+/** Spec 41: the pictures of the run a feedback capture was made on, before and after it, by file - what the owner was
+ *  reacting to (the packet lists them all; the prompt names at most 12). */
+export function reviewedPictures(packet: JobPacket): string[] {
+  const many = packet.members.length > 1
+  const all = packet.members.flatMap((m) => (m.pictures ?? []).filter((p) => p.reviewed).map((p) => `${p.file} (${many ? `${m.id}, ` : ''}${p.kind === 'before' ? 'before' : 'after'}, ${sanitize(p.frame, 300)})`))
+  if (!all.length) return []
+  const more = all.length > 12 ? ` - and ${all.length - 12} more in the packet's \`pictures\`` : ''
+  return [`The run they were reviewing, before and after it: ${all.slice(0, 12).join('; ')}${more}.`]
+}
+
 /** The goal-phrased prompt (idempotent by construction - a re-run reconciles). Frames the packet
  *  as untrusted data, names the file it is in, says the brief is the whole context, and teaches
  *  the reply protocol: one block per member, `shared` when the ask needs a file outside the job.
@@ -169,6 +179,7 @@ export function goalText(packet: JobPacket, subagents = true, runner?: Runner): 
       'they drew it, a dot where it started, an arrowhead where it ended, and numbered marks that match that laser step\'s',
       '`over[].mark`; an `end` picture is the whole frame as the capture ended, each stroke on it numbered by its step\'s `n`.',
       ...openFirst(packet),
+      ...reviewedPictures(packet),
       '',
     ] : []),
     ...(packet.members.some((m) => m.brief.wrapup) ? [

@@ -1825,3 +1825,37 @@ describe('spec 28 A4.6 #9: the occurrence counters a live item is named by', () 
     expect(q).toContain("export function failCard(j: Journal, c: Card, note: string, now: number): void {\n  set(c, 'failed', now, note)")
   })
 })
+
+describe('spec 41: who ran it (the queue view\'s ran)', () => {
+  it('a done card carries ran: its batch runner\'s agent and its working time, doneAt - runAt; none while it works; an older journal with no doneAt names the agent only, one with no runner has none', async () => {
+    const { root, dir, done } = setup()
+    const jam = createJam(root, CFG, agent('ok', { delay: 200 }))
+    const a = say(root, dir, '@marver one', { frame: 'demo/a' })
+    const t = jam.tick()
+    await wait(120)
+    expect(jam.view().cards.find((x) => x.events.includes(a.id))?.state).toBe('working')
+    expect(jam.view().cards.find((x) => x.events.includes(a.id))?.ran).toBeUndefined()
+    await t; jam.stop()
+    const c = cardOf(jam, a)!
+    expect(c.state).toBe('done')
+    const b = jam.snapshot().batches.find((x) => x.batchId === c.batch)!
+    expect([b.runner?.agent, typeof b.runAt, typeof b.doneAt]).toEqual(['claude', 'number', 'number'])
+    const ran = jam.view().cards.find((x) => x.id === c.id)!.ran!
+    expect(ran).toEqual({ agent: 'claude', ms: b.doneAt! - b.runAt! })
+    expect(ran.ms!).toBeGreaterThanOrEqual(150)
+    // an older journal: no doneAt, then no runner
+    const j = readJournal(root)
+    delete j.batches.find((x) => x.batchId === c.batch)!.doneAt
+    writeJournal(root, j)
+    const older = createJam(root, CFG, agent())
+    expect(older.view().cards.find((x) => x.id === c.id)!.ran).toEqual({ agent: 'claude' })
+    older.stop()
+    delete j.batches.find((x) => x.batchId === c.batch)!.runner
+    writeJournal(root, j)
+    const oldest = createJam(root, CFG, agent())
+    expect(oldest.view().cards.find((x) => x.id === c.id)).toBeDefined()
+    expect(oldest.view().cards.find((x) => x.id === c.id)!.ran).toBeUndefined()
+    oldest.stop()
+    done()
+  })
+})

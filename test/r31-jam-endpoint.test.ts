@@ -59,4 +59,16 @@ describe('jam/card answers after a capture is withdrawn (spec 31 C.5, Codex r10)
     expect([200, 409]).toContain(current.status)
     expect(current.text).not.toMatch(/withdrawn (words|edit)/)
   })
+
+  it('spec 41 Quick fix frames: a malformed `frames` is a 400; a frame outside the run is a 400 that says so, and still carries no withdrawn words', async () => {
+    for (const frames of ['spec/alpha', [1], [''], Array.from({ length: 51 }, (_, i) => `f/${i}`)]) {
+      const bad = await post({ id: CAP, rev: 3, action: 'more', body: 'bolder', frames })
+      expect(bad.status).toBe(400)
+      expect(bad.text).toContain('frames?')
+    }
+    const outside = await post({ id: CAP, rev: 3, action: 'more', body: 'bolder', frames: ['spec/zzz'] })
+    expect(outside.status).toBe(400)
+    expect(JSON.parse(outside.text).error).toBe('that frame is not in this run')
+    expect(outside.text).not.toMatch(/withdrawn (words|edit)/)
+  })
 })

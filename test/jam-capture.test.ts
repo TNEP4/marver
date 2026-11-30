@@ -8,9 +8,9 @@ import { createJam } from '../src/server/jam/daemon.ts'
 import { claudeAdapter } from '../src/server/jam/adapter/claude.ts'
 import { has, record } from '../src/server/jam/ledger.ts'
 import { read as readJournal, write as writeJournal } from '../src/server/jam/journal.ts'
-import { addPicture, addPictureBytes, captureWords, checkRecord, factsOf, picturePath, readCapture } from '../src/server/jam/capture.ts'
+import { addPicture, addPictureBytes, captureWords, checkRecord, factsOf, packetPictures, picturePath, readCapture } from '../src/server/jam/capture.ts'
 import { speechLines } from '../src/shared/speech.ts'
-import { addCapture, merge, payloadKey, prune, sameComment, touchRun } from '../src/server/jam/queue.ts'
+import { addCapture, dropDeleted, merge, payloadKey, prune, sameComment, touchRun } from '../src/server/jam/queue.ts'
 import { sessionBrief } from '../src/server/jam/session-brief.ts'
 import { goalText } from '../src/server/jam/packet.ts'
 import { captureFrames } from '../src/server/jam/capture.ts'
@@ -409,6 +409,130 @@ describe('captures: review', () => {
     // the reviewed capture's own instructions survive: its record (words, notes, points) and edit
     expect(d.payload.reviewed.capture.record.id).toBe(r.id)
     expect(JSON.stringify(d.payload.reviewed.capture.record.timeline)).toContain('the outline one')
+    done()
+  })
+
+  it('spec 41: a card in review says who ran it and for how long (ran: its batch runner, doneAt - runAt)', async () => {
+    const { root, done } = setup()
+    const { jam, r } = await reviewed(root)
+    jam.stop()
+    const c = card(jam, r.id)
+    const b = jam.snapshot().batches.find((x: any) => x.batchId === c.batch)!
+    expect(typeof b.doneAt).toBe('number')
+    expect(typeof b.runAt).toBe('number')
+    expect(jam.view().cards.find((x) => x.id === r.id)!.ran).toEqual({ agent: 'claude', ms: b.doneAt! - b.runAt! })
+    done()
+  })
+
+  it('spec 41 Quick fix: more with frames - one outside the run is refused (nothing written); the card\'s frame and one its run pictured join its frames, the reply names each after one @marver, and the run reserves them', async () => {
+    const { root, dir, done } = setup()
+    const { jam, r } = await reviewed(root)
+    const c = card(jam, r.id)
+    expect(c.frames).toEqual(['demo/a'])
+    const out = await jam.act(r.id, c.rev, 'more', 'make it bolder', { frames: ['demo/zzz'] })
+    expect([out.ok, out.error]).toEqual([false, 'that frame is not in this run'])
+    expect([card(jam, r.id).state, card(jam, r.id).rev, card(jam, r.id).frames]).toEqual(['review', c.rev, ['demo/a']])
+    expect(readLog(dir, 'home').some((e) => e.id.startsWith('mw-'))).toBe(false)
+    jam.stop()
+    // a frame its run pictured that is not the card's own (a frame it made)
+    const j = readJournal(root)
+    j.batches.find((b) => b.batchId === c.batch)!.shots = [{ frame: 'demo/a', before: 'p-0000000000000001', after: 'p-0000000000000002' }, { frame: 'demo/b', after: 'p-0000000000000003', new: true }]
+    writeJournal(root, j)
+    const again = createJam(root, CFG, agent())
+    const n = packets(root).length
+    expect((await again.act(r.id, card(again, r.id).rev, 'more', '  make it bolder ', { frames: ['demo/a', 'demo/b', 'demo/b'] })).ok).toBe(true)
+    const mw = readLog(dir, 'home').filter((e) => e.id.startsWith('mw-'))
+    expect(mw.map((e) => e.body)).toEqual(['@marver make it bolder\non demo/a\non demo/b'])
+    expect(card(again, r.id).frames).toEqual(['demo/a', 'demo/b'])
+    expect(card(again, r.id).state).toBe('queued')
+    await again.tick(); again.stop()
+    expect(packets(root).length).toBe(n + 1)
+    const p = packets(root).at(-1)
+    expect(p.frames).toEqual(['demo/a', 'demo/b'])
+    expect(p.members[0].brief.asks.map((a: any) => a.body)).toContain('@marver make it bolder\non demo/a\non demo/b')
+    done()
+  })
+
+  it('spec 41: a feedback capture freezes the reviewed run\'s changed shots (bound to its batch) and the packet lists their pictures as before/after, reviewed - never first, a missing file left out', async () => {
+    const { root, done } = setup()
+    const { jam, r } = await reviewed(root)
+    jam.stop()
+    mkdirSync(join(root, 'design', '.local', 'shots'), { recursive: true })
+    writeFileSync(join(root, 'design', '.local', 'shots', 'x.png'), 'png')
+    const c = card(jam, r.id)
+    const pic = (frame: string) => addPicture(root, 'design/.local/shots/x.png', { frame, batch: c.batch })
+    const [a0, a1, b0, b1, n1, d1] = [pic('demo/a'), pic('demo/a'), pic('demo/b'), pic('demo/b'), pic('demo/new'), pic('demo/d')]
+    const j = readJournal(root)
+    j.batches.find((b) => b.batchId === c.batch)!.shots = [
+      { frame: 'demo/a', before: a0, after: a1 },
+      { frame: 'demo/b', before: b0, after: b1, same: true },            // unchanged: not a page, not a picture
+      { frame: 'demo/new', after: n1, new: true },
+      { frame: 'demo/d', before: 'p-00000000000000ee', after: d1 },      // its before is gone
+      { frame: 'demo/e' },                                               // no picture at all
+    ]
+    writeJournal(root, j)
+    const again = createJam(root, CFG, agent())
+    const k = card(again, r.id)
+    const during = rec({ words: 'the header is still too tall', context: { canvas: 'test', board: 'home', reviewing: { card: r.id, batch: k.batch, rev: k.rev } } })
+    const d = await again.capture(during)
+    await again.act(during.id, d.card!.rev, 'confirm')
+    expect(card(again, during.id).payload.reviewed.shots).toEqual([
+      { frame: 'demo/a', before: a0, after: a1, batch: c.batch },
+      { frame: 'demo/new', after: n1, new: true, batch: c.batch },
+      { frame: 'demo/d', before: 'p-00000000000000ee', after: d1, batch: c.batch },
+    ])
+    await again.tick(); again.stop()
+    const m = packets(root).at(-1).members.find((x: any) => x.card === during.id)
+    const reviewedPics = m.pictures.filter((x: any) => x.reviewed)
+    expect(reviewedPics).toEqual([
+      { id: a0, frame: 'demo/a', file: `design/.local/jam/pictures/${a0}.png`, kind: 'before', reviewed: true },
+      { id: a1, frame: 'demo/a', file: `design/.local/jam/pictures/${a1}.png`, kind: 'after', reviewed: true },
+      { id: n1, frame: 'demo/new', file: `design/.local/jam/pictures/${n1}.png`, kind: 'after', reviewed: true },
+      { id: d1, frame: 'demo/d', file: `design/.local/jam/pictures/${d1}.png`, kind: 'after', reviewed: true },
+    ])
+    for (const x of reviewedPics) expect(existsSync(join(root, x.file))).toBe(true)
+    expect(m.pictures.some((x: any) => x.reviewed && x.first)).toBe(false)
+    expect(goalText(packets(root).at(-1))).toContain('`reviewed: true`, `kind` before or after')
+    done()
+  })
+
+  it('spec 41: withdrawing the reviewed capture takes its before and after pictures with it - from a fresh packet and from a frozen brief', async () => {
+    const { root, dir, done } = setup()
+    const { jam, r } = await reviewed(root)
+    jam.stop()
+    mkdirSync(join(root, 'design', '.local', 'shots'), { recursive: true })
+    writeFileSync(join(root, 'design', '.local', 'shots', 'x.png'), 'png')
+    const c = card(jam, r.id)
+    const [a0, a1] = [addPicture(root, 'design/.local/shots/x.png', { frame: 'demo/a', batch: c.batch }), addPicture(root, 'design/.local/shots/x.png', { frame: 'demo/a', batch: c.batch })]
+    const j = readJournal(root)
+    j.batches.find((b) => b.batchId === c.batch)!.shots = [{ frame: 'demo/a', before: a0, after: a1 }]
+    writeJournal(root, j)
+    const again = createJam(root, CFG, agent())
+    const k = card(again, r.id)
+    const during = rec({ words: 'the header is still too tall', context: { canvas: 'test', board: 'home', reviewing: { card: r.id, batch: k.batch, rev: k.rev } } })
+    const d = await again.capture(during)
+    await again.act(during.id, d.card!.rev, 'confirm')
+    const frozen = structuredClone(card(again, during.id).payload)
+    expect(frozen.reviewed.shots).toHaveLength(1)
+    // the reviewed capture's own comment is deleted: it is withdrawn
+    const del = `del-${Math.random().toString(36).slice(2, 10)}`
+    appendEvents(dir, 'home', [{ id: del, ts: Date.now(), type: 'delete', commentId: `cap-${r.id}`, board: 'home', author: OWNER }])
+    record(root, 'home', del)
+    await again.tick(); again.stop()
+    const m = packets(root).at(-1).members.find((x: any) => x.card === during.id)
+    expect(m.brief.capture.reviewed).not.toHaveProperty('capture')
+    expect(m.brief.capture.reviewed).not.toHaveProperty('shots')
+    expect((m.pictures ?? []).filter((x: any) => x.reviewed)).toEqual([])
+    expect(JSON.stringify(m)).not.toContain(a0)
+    // a brief frozen before the withdrawal loses them too
+    const brief = { asks: [], history: [], capture: { record: during, recordHash: 'h', reviewed: frozen.reviewed } } as never
+    const out = dropDeleted(brief, 'home', { gone: () => new Set(), captures: new Set([r.id]) }) as any
+    expect(out.capture.reviewed).not.toHaveProperty('shots')
+    expect(out.capture.reviewed).not.toHaveProperty('capture')
+    expect(packetPictures(root, out)).toEqual([])
+    // and kept while the reviewed capture stands
+    const kept = dropDeleted(brief, 'home', { gone: () => new Set(), captures: new Set() }) as any
+    expect(packetPictures(root, kept).map((x) => [x.id, x.kind])).toEqual([[a0, 'before'], [a1, 'after']])
     done()
   })
 
