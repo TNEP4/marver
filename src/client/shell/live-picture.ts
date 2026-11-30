@@ -28,8 +28,9 @@ import type { StageRecord } from '../stage/main.tsx'
 export const STAGE_SETTLE_MS = 1000
 /** The capture call and the upload together, at most; then the render (#36). */
 export const LIVE_PICTURE_MS = 5000
-/** The Jam ring's width at the view's edge (styles.css `.jm-edge`): the stage lies inside it. */
-const RING = 6
+/** The Jam ring's margin at the view's edge (styles.css `.jm-edge`, spec 41): the 2 px line and its anti-aliasing at top 0
+ *  - the stage lies inside it. The glow reaches further in (about 21 and 39 px): `takeLive` hides it while it captures. */
+export const RING = 16
 
 const csrf = () => /(?:^|;\s*)mv_c=([\w-]+)/.exec(document.cookie)?.[1] ?? ''
 
@@ -107,6 +108,14 @@ export function stillHolds(a: LiveAsk): boolean {
     && near(b.rect.x, a.rect.x) && near(b.rect.y, a.rect.y) && near(b.rect.width, a.rect.width) && near(b.rect.height, a.rect.height)
 }
 
+/** Two animation frames drawn (the ring's glow gone before the readback). */
+const frames = (n: number): Promise<void> => new Promise((done) => {
+  // never longer than 100 ms: a page that draws no frames (hidden) still goes on
+  const t = setTimeout(done, 100)
+  const f = (k: number) => (k <= 0 ? (clearTimeout(t), done()) : requestAnimationFrame(() => f(k - 1)))
+  f(n)
+})
+
 /** `p`, or null once `signal` aborts (a capture call cannot be cancelled: its late answer is dropped). */
 const until = <T>(p: Promise<T>, signal: AbortSignal): Promise<T | null> => new Promise((done) => {
   if (signal.aborted) return done(null)
@@ -123,7 +132,16 @@ export async function takeLive(a: LiveAsk, capture: string, open: () => boolean,
   try {
     const app = APP
     if (!app?.capture) return null
-    const answer = await until(app.capture({ rect: a.rect }), signal)
+    // the ring's glow goes for the picture (spec 41 section 2): set, two frames drawn, then the capture; cleared on its
+    // answer, its failure or the abort
+    const ring = document.querySelector<HTMLElement>('[data-jam-edge]')
+    ring?.setAttribute('data-shoot', '')
+    let answer: Awaited<ReturnType<NonNullable<typeof app.capture>>> | null
+    try {
+      await until(frames(2), signal)
+      if (signal.aborted) return null
+      answer = await until(app.capture({ rect: a.rect }), signal)
+    } finally { ring?.removeAttribute('data-shoot') }
     if (!answer || !answer.ok || !(answer.png instanceof Uint8Array) || !answer.png.length) return null
     if (signal.aborted || !open() || !stillHolds(a)) return null
     const r = await api(`jam/picture/live?capture=${encodeURIComponent(capture)}&frame=${encodeURIComponent(a.frame)}`, {

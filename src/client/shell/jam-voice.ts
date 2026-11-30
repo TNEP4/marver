@@ -170,7 +170,78 @@ let takenOver = false
 /** when the speech engine last answered (words or a final): a final still to come is waited for longer while it works */
 let engineAt = 0
 
-const setLive = () => useJamVoice.setState({ live: !!mic && !mic.closed, hearing: mic && !mic.closed && mic.seg?.owner.kind === 'capture' ? mic.seg.owner.id : null })
+const setLive = () => {
+  const hearing = mic && !mic.closed && mic.seg?.owner.kind === 'capture' ? mic.seg.owner.id : null
+  // a change of whom it hears starts the level over: a last loud chunk never stays lit (spec 41 section 2)
+  if (hearing !== useJamVoice.getState().hearing) resetVoiceLevel()
+  useJamVoice.setState({ live: !!mic && !mic.closed, hearing })
+}
+
+// ---- the voice level (spec 41 section 2): the ring's voice glow and the caption's bars ------------------------------
+
+/** The level's constants, in one place - tuned during the RC (spike 3). dBFS mapped from `floorDb` (nothing) to `ceilDb`
+ *  (full); under `gateDb` a chunk counts as silence; the level rises over about `attackMs` and falls over `releaseMs`;
+ *  `steps` are where 1, 2 and 3 begin on the 0-1 level. */
+export const VOICE = { floorDb: -50, ceilDb: -18, gateDb: -46, attackMs: 70, releaseMs: 400, steps: [0.12, 0.42, 0.72] } as const
+export type VoiceStep = 0 | 1 | 2 | 3
+
+/** A chunk's loudness in dBFS: the signed Int16 samples scaled to -1..1 (/ 32768), then their RMS. Silence: -Infinity. */
+export function dbfsOf(pcm: Int16Array): number {
+  if (!pcm.length) return -Infinity
+  let sum = 0
+  for (let i = 0; i < pcm.length; i++) { const v = pcm[i] / 32768; sum += v * v }
+  const rms = Math.sqrt(sum / pcm.length)
+  return rms > 0 ? 20 * Math.log10(rms) : -Infinity
+}
+
+/** The level (0-1) after one chunk: its dBFS mapped `floorDb`..`ceilDb`, gated, then eased from `prev` - quickly up,
+ *  slowly down. `ms` is the chunk's length (100 ms; a mark's partial chunk is shorter). Pure. */
+export function levelOf(pcm: Int16Array, prev: number, ms = (pcm.length / RATE) * 1000): number {
+  const db = dbfsOf(pcm)
+  const target = !(db >= VOICE.gateDb) ? 0 : Math.max(0, Math.min(1, (db - VOICE.floorDb) / (VOICE.ceilDb - VOICE.floorDb)))
+  if (!(ms > 0)) return prev
+  const k = 1 - Math.exp(-ms / (target > prev ? VOICE.attackMs : VOICE.releaseMs))
+  return prev + (target - prev) * k
+}
+
+/** The level quantised to the four steps the ring and the bars draw. */
+export const stepOf = (level: number): VoiceStep => (level >= VOICE.steps[2] ? 3 : level >= VOICE.steps[1] ? 2 : level >= VOICE.steps[0] ? 1 : 0)
+
+let level = 0
+let voiceAt: VoiceStep = 0
+/** The step now - read by the ring and the bars when they mount and when the page shows again (they can miss a write). */
+export const voiceStep = (): VoiceStep => voiceAt
+const hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
+/** Writes the step on the ring and the bars (`data-voice`). */
+export function paintVoice(el?: Element | null): void {
+  if (typeof document === 'undefined') return
+  const v = String(voiceAt)
+  for (const e of el ? [el] : document.querySelectorAll('[data-jam-edge], .jm-bars')) if (e.getAttribute('data-voice') !== v) e.setAttribute('data-voice', v)
+}
+/** The step: written only when it changes, and only while the page is visible (hidden, nothing is written; the ring
+ *  and the bars read it again when it shows). */
+export function setVoiceLevel(n: VoiceStep): void {
+  if (n === voiceAt) return
+  voiceAt = n
+  if (!hidden()) paintVoice()
+}
+/** Back to 0, and written: the recording capture changed, whom the microphone hears changed, or it stopped or failed. */
+export function resetVoiceLevel(): void { level = 0; setVoiceLevel(0) }
+/** A chunk the microphone heard: it moves the level only while it hears the capture recording now. */
+function heardChunk(owner: Owner | undefined, pcm: unknown): void {
+  if (!(pcm instanceof Int16Array) || owner?.kind !== 'capture' || owner.id !== capture?.id) return
+  level = levelOf(pcm, level)
+  setVoiceLevel(stepOf(level))
+}
+let watching = false
+/** Once: `:root.mv-page-hidden` while the page is hidden (the breathing pauses), and the step written again when it shows. */
+export function watchVoicePage(): void {
+  if (watching || typeof document === 'undefined') return
+  watching = true
+  const sync = () => { document.documentElement.classList.toggle('mv-page-hidden', hidden()); if (!hidden()) paintVoice() }
+  document.addEventListener('visibilitychange', sync)
+  sync()
+}
 
 function socket(reclaim = false): Promise<WebSocket | null> {
   if (ws && ws.readyState === WebSocket.OPEN) return Promise.resolve(ws)
@@ -239,7 +310,7 @@ function lost(owner: Owner, seg: string, why: string) {
   if (m && !m.closed && m.seg?.seg === seg) { closeNow(m); mic = null; setLive() }
   useStore.getState().toast(`${why} - the words so far are kept`)
 }
-const closeNow = (m: Mic) => { m.closed = true; m.node.port.onmessage = null; m.stream.getTracks().forEach((t) => t.stop()); void m.ctx.close().catch(() => {}) }
+const closeNow = (m: Mic) => { m.closed = true; m.node.port.onmessage = null; m.stream.getTracks().forEach((t) => t.stop()); void m.ctx.close().catch(() => {}); resetVoiceLevel() }
 
 /** One audio connection per canvas: a capture in another tab takes it over. The session's tab (the one
  *  hearing its talk) then asks the server every two seconds whether the connection is still busy - a
@@ -300,12 +371,12 @@ function mark(m: Mic, s: Segment | null): Promise<{ start: number; pcm: Int16Arr
     const t = setTimeout(() => res(null), 500)
     m.node.port.onmessage = (e) => {
       if ((e.data as any).mark !== undefined) { clearTimeout(t); res(e.data) }
-      else if (s) sendChunk(s, e.data.start, e.data.pcm)
+      else if (s) { sendChunk(s, e.data.start, e.data.pcm); heardChunk(s.owner, e.data.pcm) }
     }
     m.node.port.postMessage('mark')
   })
 }
-const listenTo = (m: Mic) => { m.node.port.onmessage = (e) => { if (!m.closed && m.seg && (e.data as any).mark === undefined) sendChunk(m.seg, e.data.start, e.data.pcm) } }
+const listenTo = (m: Mic) => { m.node.port.onmessage = (e) => { if (!m.closed && m.seg && (e.data as any).mark === undefined) { sendChunk(m.seg, e.data.start, e.data.pcm); heardChunk(m.seg.owner, e.data.pcm) } } }
 
 /** End a segment at a mark: what it holds up to the mark, then `end`; its final is awaited by its owner. */
 function endSegment(s: Segment, at: { start: number; pcm: Int16Array; mark: number } | null) {
@@ -416,7 +487,7 @@ async function open(owner: Owner) {
     const seg = segmentFor(owner, -1)
     m.seg = seg
     // the first mark sets where the segment starts; chunks before it are not its
-    node.port.onmessage = (e) => { if ((e.data as any).mark !== undefined && seg.from < 0) { seg.from = e.data.mark; listenTo(m) } }
+    node.port.onmessage = (e) => { if ((e.data as any).mark !== undefined && seg.from < 0) { seg.from = e.data.mark; listenTo(m) } else heardChunk(seg.owner, (e.data as any).pcm) }
     node.port.postMessage('mark')
     useJamVoice.setState({ denied: false })
     setLive()
@@ -474,6 +545,7 @@ async function settled(owner: string): Promise<boolean> {
 /** A capture starts: the microphone hears it (from the session's talk at the same instant, or opened now). */
 export async function voiceBegin(id: string, t0: number) {
   capture = { id, t0 }
+  resetVoiceLevel()
   accepting.add(id)
   if (mic && !mic.closed) { await reconcile(); return }
   await begin()
@@ -482,7 +554,7 @@ export async function voiceBegin(id: string, t0: number) {
 /** A capture ends: its audio cut at this instant (in a session the talk goes on from it), its words awaited
  *  (jam-voice-wait.ts). Resolves true when the words are complete, false when they may not be. */
 export async function voiceEnd(id: string): Promise<boolean> {
-  if (capture?.id === id) capture = null
+  if (capture?.id === id) { capture = null; resetVoiceLevel() }
   useJamVoice.setState((st) => ({ asking: st.asking && st.choice === null && !session ? false : st.asking }))
   await settle()
   return settled(id)
@@ -490,7 +562,7 @@ export async function voiceEnd(id: string): Promise<boolean> {
 
 /** A capture dropped: what was heard for it is discarded - nothing of it is transcribed. */
 export async function voiceDrop(id: string) {
-  if (capture?.id === id) capture = null
+  if (capture?.id === id) { capture = null; resetVoiceLevel() }
   accepting.delete(id)
   useJamVoice.setState((st) => { const heard = { ...st.heard }; delete heard[id]; return { heard } })
   await settle()

@@ -230,6 +230,23 @@ function onAppState(s: AppState): void {
 
 let started = false
 
+const CORNERS = ['tl', 'tr', 'br', 'bl'] as const
+/** The window's corners from the app (spec 41 section 2, `mv:corners` from app 1.3.1): `--mv-corner-tl|tr|br|bl` on
+ *  `:root`, each drawn `r === 0 ? 0 : r + 1` (a full screen's square corner stays square), and the `mv-corners` class
+ *  that turns the ring's faded spans into its one round line. A value that is not a finite number from 0 to 64, a
+ *  missing key, or `null` clears all four and the class: the faded ring comes back and no stale corner stays. */
+export function applyCorners(c: unknown): boolean {
+  const root = document.documentElement
+  const v = c && typeof c === 'object' ? (c as Record<string, unknown>) : null
+  const ok = !!v && CORNERS.every((k) => typeof v[k] === 'number' && Number.isFinite(v[k]) && (v[k] as number) >= 0 && (v[k] as number) <= 64)
+  for (const k of CORNERS) {
+    if (ok) { const r = v![k] as number; root.style.setProperty(`--mv-corner-${k}`, `${r === 0 ? 0 : r + 1}px`) }
+    else root.style.removeProperty(`--mv-corner-${k}`)
+  }
+  root.classList.toggle('mv-corners', ok)
+  return ok
+}
+
 /** main.tsx, before the first render: hello, theme, busy, menu - then each again on its change. Nothing without
  *  `window.marverApp`. */
 export function startAppBridge(): void {
@@ -252,6 +269,8 @@ export function startAppBridge(): void {
   if (TOP) call(() => { answerPresents(app, call) })
   // spec 32 C1: immersive play's wish, sent on every change, and main's answers (an app without `immersive` gets none)
   call(() => startImmersive())
+  // spec 41: the window's exact corners (app 1.3.1); an app without `onCorners` leaves the ring faded at all four
+  if (typeof app.onCorners === 'function') call(() => { app.onCorners!((c) => { applyCorners(c) }) })
 
   // 1. hello, first (A2.14 #9)
   call(() => app.hello(helloNow()))
