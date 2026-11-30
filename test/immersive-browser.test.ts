@@ -18,7 +18,11 @@ import { MOTION } from '../src/shared/immersive.ts'
  * only, `.dev`'s own transition off, a reversal ending at the right size); the minimal deck's strip fades centred; the
  * play pills fade rather than vanish; canvas-mode Hide UI sends nothing; a board with no way out shows the UI on
  * Escape; the recorder's `immersive` mode (C11): an enter at main's grant (never at the wish or a refusal), an exit with
- * its heldMs at the revoke, and a grant standing when the signals start held from there. Skips without Chrome.
+ * its heldMs at the revoke, and a grant standing when the signals start held from there. Spec 41's focus review wishes
+ * immersive too: outside play it asks, an `end` restores the inset with Hide UI left alone and no new ask until it
+ * closes, reopening asks again; from play with Hide UI it sends nothing and leaves the grant to play; a refusal keeps
+ * the inset; a hidden tab in focus leaves Hide UI; the theme sent is dark; the recorder's mark is play's alone.
+ * Skips without Chrome.
  */
 
 const FRAME = (t: string, vp: string, bg: string) => `export const meta = { title: '${t}', viewport: '${vp}' }\nexport default () => <main style={{ background: '${bg}', width: '100%', height: '100vh', margin: 0 }} />\n`
@@ -79,6 +83,7 @@ const FAKE = (cfg: Fake) => `(() => {
   window.marverApp = Object.freeze(api)
   window.__fake = {
     wishes: () => log.filter(([c]) => c === 'immersive').map(([, p]) => p),
+    themes: () => log.filter(([c]) => c === 'theme').map(([, p]) => p),
     answer: (s) => { for (const f of answers) f(s) },
     appState: (s) => { for (const f of states) f(s) },
   }
@@ -543,5 +548,84 @@ describe('the recorder\'s immersive mode (C11)', () => {
     expect(exits).toHaveLength(3)
     expect(exits.slice(1).every((r) => r.heldMs >= 300)).toBe(true)
     expect(recs(page, 'immersive', 'enter')).toHaveLength(2)
+  })
+})
+
+describe('focus review wishes immersive (spec 41 section 4)', () => {
+  const focus = (s: string, on: boolean) => ev(s, `(__mvJamUi.getState().setFocus(${on}), 1)`)
+
+  it('outside play: opening sends {on: true}, the grant drops the play inset; an end restores it, leaves Hide UI, and nothing more is sent until focus closes; closing sends {on: false}; reopening asks again; the theme goes dark and back', { timeout: 60_000 }, async (ctx) => {
+    skip(ctx)
+    const s = await open({ on: true, immersive: true }, '#/b/main')
+    expect(await wishes(s)).toEqual([])
+    // the canvas in its light theme: focus review sends dark, its close sends light again
+    await ev(s, `(__mvStore.getState().viewTheme === 'dark' && __mvStore.getState().setTheme('light'), 1)`)
+    await until(s, `__fake.themes().at(-1)?.dark === false`)
+    await focus(s, true)
+    await until(s, `__fake.wishes().length === 1`)
+    expect(await wishes(s)).toEqual([{ on: true }])
+    await until(s, `__fake.themes().at(-1).dark === true`)
+    await answer(s, { on: true })
+    await until(s, `document.documentElement.style.getPropertyValue('--mv-play-top') === '0px'`)
+    // focus's own grant is not play's: the recorder's mark and play's margins never follow it
+    expect([await ev(s, `__mvImmersive.granted()`), await ev(s, `__mvImmersive.tight()`), await hidden(s)]).toEqual([false, false, false])
+    // main ends it: the inset is back, Hide UI as it was, and focus does not ask again
+    await answer(s, { on: false, end: true })
+    await until(s, `document.documentElement.style.getPropertyValue('--mv-play-top') === '44px'`)
+    await wait(400)
+    expect([await hidden(s), (await wishes(s)).length]).toEqual([false, 1])
+    // closing: the wish goes false; reopening asks again
+    await focus(s, false)
+    await until(s, `__fake.wishes().length === 2`)
+    expect((await wishes(s))[1]).toEqual({ on: false })
+    await until(s, `__fake.themes().at(-1).dark === false`)
+    await focus(s, true)
+    await until(s, `__fake.wishes().length === 3`)
+    expect((await wishes(s))[2]).toEqual({ on: true })
+    await focus(s, false)
+    await until(s, `__fake.wishes().length === 4`)
+  })
+
+  it('a refusal keeps the 44 px inset: focus review opens under the strip', { timeout: 45_000 }, async (ctx) => {
+    skip(ctx)
+    const s = await open({ on: true, immersive: true }, '#/b/main')
+    await focus(s, true)
+    await until(s, `__fake.wishes().length === 1`)
+    await answer(s, { on: false })
+    await wait(200)
+    expect([await rootVar(s, '--mv-play-top'), await ev(s, `__mvJamUi.getState().focus`)]).toEqual(['44px', true])
+    await focus(s, false)
+  })
+
+  it('from play with Hide UI granted: opening sends nothing, closing keeps play\'s grant; an end or a hidden tab in focus leaves Hide UI on', { timeout: 60_000 }, async (ctx) => {
+    skip(ctx)
+    const s = await open({ on: true, immersive: true }, '#/p/main?at=demo/big')
+    await grant(s)
+    const n = (await wishes(s)).length
+    await focus(s, true)
+    await wait(300)
+    await focus(s, false)
+    await wait(300)
+    expect([(await wishes(s)).length, await ev(s, `__mvImmersive.granted()`), await hidden(s), await rootVar(s, '--mv-play-top')]).toEqual([n, true, true, '0px'])
+    // a hidden tab while focus is open: Hide UI is play's, focus never changes it
+    await focus(s, true)
+    await ev(s, `(__fake.appState('hidden'), 1)`)
+    await wait(300)
+    expect(await hidden(s)).toBe(true)
+    // main ends it in focus: the inset comes back, Hide UI stays
+    await answer(s, { on: false, end: true })
+    await until(s, `document.documentElement.style.getPropertyValue('--mv-play-top') === '44px'`)
+    await wait(200)
+    expect([await hidden(s), (await wishes(s)).length]).toEqual([true, n])
+    await focus(s, false)
+  })
+
+  it('canvas mode without focus still sends nothing (Hide UI alone)', { timeout: 45_000 }, async (ctx) => {
+    skip(ctx)
+    const s = await open({ on: true, immersive: true }, '#/b/main')
+    await key(s, 'h')
+    await until(s, `document.body.classList.contains('sh-hide-ui')`)
+    await wait(200)
+    expect(await wishes(s)).toEqual([])
   })
 })

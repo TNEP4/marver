@@ -134,7 +134,7 @@ describe('focus review: the look (spec 41 section 4)', () => {
     await click('.jf-film[data-page="4"]')
     expect(await ev(`__focus.calls.page`)).toBeGreaterThanOrEqual(1)
     expect(await ev(`document.querySelector('.jf-film.on').dataset.page`)).toBe('4')
-    expect(await ev(`document.querySelector('[data-jam-focus-mid]').textContent`)).toBe('04-vote-cardNew4 / 7')
+    expect(await ev(`document.querySelector('[data-jam-focus-mid]').textContent`)).toBe('05-resultsNew4 / 7')
   })
 
   skippable('fifteen frames: about nine tiles show, the active one in the middle; the count opens All frames · 15 changed; a frame closes it on that page', async () => {
@@ -157,13 +157,13 @@ describe('focus review: the look (spec 41 section 4)', () => {
     await sleep(250)
     // the count button: "7 / 15", the bar's own count hidden
     expect(await ev(`document.querySelector('[data-jam-focus-count]').textContent`)).toBe('7 / 15')
-    expect(await ev(`document.querySelector('[data-jam-focus-mid]').textContent`)).toBe('07-empty-state')
+    expect(await ev(`document.querySelector('[data-jam-focus-mid]').textContent`)).toBe('08-footer')
     await click('[data-jam-focus-count]')
     await browser!.until(s, `!!document.querySelector('[data-jam-focus-sheet]')`, 3000)
     expect(await ev(`document.querySelector('[data-jam-focus-sheet] .hd').textContent`)).toBe('All frames15 changed')
     expect(await ev(`document.querySelector('[data-jam-focus-count]').classList.contains('on')`)).toBe(true)
     expect(await ev(`document.querySelectorAll('[data-jam-focus-sheet] .jf-thumb').length`)).toBe(15)
-    expect(await ev(`document.querySelector('[data-jam-focus-sheet] .jf-thumb.on').dataset.frame`)).toBe('vote/07-empty-state')
+    expect(await ev(`document.querySelector('[data-jam-focus-sheet] .jf-thumb.on').dataset.frame`)).toBe('vote/08-footer')
     expect(await ev(`document.querySelectorAll('[data-jam-focus-sheet] .tick').length`)).toBe(6)
     expect(await ev(`document.querySelectorAll('[data-jam-focus-sheet] .new').length`)).toBe(1)
     expect(await ev(`getComputedStyle(document.querySelector('.jf-sheet')).backgroundColor`)).toBe('rgba(10, 10, 12, 0.95)')
@@ -222,7 +222,7 @@ describe('focus review: the look (spec 41 section 4)', () => {
     await open('scene=focus-done')
     expect(await ev(`document.querySelector('.jf-done h2').textContent`)).toBe('All reviewed')
     expect(await ev(`document.querySelector('[data-jam-summary]').textContent`)).toBe('5 reviews · 3 approved · 1 kept for later · 1 quick fix sent to Claude Code')
-    expect(await ev(`document.querySelector('.jf-donebtn').textContent`)).toBe('Back to the canvasEsc')
+    expect(await ev(`document.querySelector('.jf-donebtn').textContent`)).toBe('Back to the canvas Esc')
     expect((await box('.jf-done .ok'))!.w).toBe(56)
     expect(await ev(`!!document.querySelector('.jf-strip, [data-jam-focus-verdicts]')`)).toBe(false)
     await click('.jf-donebtn')
