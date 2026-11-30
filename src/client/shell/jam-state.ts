@@ -17,8 +17,29 @@ interface JamUi {
   laneKeys: boolean
   /** the review: Both (before and after at once - 0.26.1) | Before | After, the frame tab, the More work composer */
   view: 'both' | 'before' | 'after'
+  /** the review's page (spec 41: page 0 the answer when 2 or more frames changed, then a page per changed frame) */
+  page: number
+  /** @deprecated `page`'s old name, kept equal to it until its readers move (package B) */
   tab: number
   moreOpen: boolean
+  /** the frames whose page was shown, per card (the name popover's and the filmstrip's ticks) */
+  seen: Record<string, string[]>
+  /** the card shows its pages, or the capture's read-back (⋯ Show capture) */
+  pane: 'review' | 'capture'
+  /** focus review is open (spec 41 section 4) */
+  focus: boolean
+  /** the review folded to its head (View, Give feedback, Open thread - spec 41 section 5) */
+  fold: null | 'head'
+  /** where the fold came from: Back to review returns there */
+  foldFrom: 'card' | 'focus'
+  /** the review's ⋯ menu is open */
+  menu: boolean
+  /** the frame name popover is open */
+  pop: boolean
+  /** the review round (spec 41 section 3): the decisions recorded since a review opened, keyed by card + batch */
+  round: { items: { card: string; batch: string; verdict: 'good' | 'later' | 'more' | 'feedback' }[] } | null
+  /** the card whose decision is in flight - one at a time */
+  deciding: string | null
   /** bumps when the lane should come back to its right end (a new capture or draft) */
   followEnd: number
   /** the lane's done tiles shown (the Done group opened) - folded into one tile by default (0.26.1) */
@@ -37,7 +58,16 @@ interface JamUi {
   /** a choice in the review's switch: Both, Before or After */
   setView(view: JamUi['view']): void
   setTab(i: number): void
+  setPage(i: number): void
   setMoreOpen(on: boolean): void
+  setSeen(card: string, frames: string[]): void
+  setPane(pane: JamUi['pane']): void
+  setFocus(on: boolean): void
+  setFold(fold: JamUi['fold'], from?: JamUi['foldFrom']): void
+  setMenu(on: boolean): void
+  setPop(on: boolean): void
+  setRound(round: JamUi['round']): void
+  setDeciding(card: string | null): void
   follow(): void
   /** a card's status icon asked to open its popover once (A4.6 #30): the first `TagStatus` drawing that card takes it */
   statusFor: { card: string; n: number } | null
@@ -48,13 +78,14 @@ interface JamUi {
 
 let asked = 0
 export const useJamUi = create<JamUi>((set, get) => ({
-  panel: null, selected: null, laneKeys: false, view: 'both', tab: 0, moreOpen: false, followEnd: 0, sheet: null, doneOpen: false, statusFor: null,
+  panel: null, selected: null, laneKeys: false, view: 'both', page: 0, tab: 0, moreOpen: false, followEnd: 0, sheet: null, doneOpen: false, statusFor: null,
+  seen: {}, pane: 'review', focus: false, fold: null, foldFrom: 'card', menu: false, pop: false, round: null, deciding: null,
   askStatus(card) { set({ statusFor: card ? { card, n: ++asked } : null }) },
   tookStatus(n) { if (get().statusFor?.n === n) set({ statusFor: null }) },
   setSheet(s) { set({ sheet: s }) },
-  // the next card opens on Both, its first frame
+  // the next card opens on its first page; B's view carries across reviews (spec 41)
   // a thread panel names a thread, never a tile: the lane's selection stays
-  open(panel) { set({ panel, selected: panel && panel.kind !== 'thread' ? panel.id : get().selected, view: 'both', tab: 0, moreOpen: false }) },
+  open(panel) { set({ panel, selected: panel && panel.kind !== 'thread' ? panel.id : get().selected, page: 0, tab: 0, moreOpen: false }) },
   close() { set({ panel: null, moreOpen: false }) },
   setLaneKeys(on) { set({ laneKeys: on }) },
   // folding: a done tile that was selected hands its selection to the group
@@ -70,7 +101,16 @@ export const useJamUi = create<JamUi>((set, get) => ({
   select(id) { set({ selected: id }) },
   // B: Both -> Before -> After -> Both
   flip() { set((s) => ({ view: s.view === 'both' ? 'before' : s.view === 'before' ? 'after' : 'both' })) },
-  setTab(i) { set({ tab: i }) },
+  setTab(i) { set({ tab: i, page: i }) },
+  setPage(i) { set({ page: i, tab: i }) },
+  setSeen(card, frames) { set((s) => ({ seen: { ...s.seen, [card]: frames } })) },
+  setPane(pane) { set({ pane }) },
+  setFocus(on) { set({ focus: on }) },
+  setFold(fold, from) { set({ fold, ...(from ? { foldFrom: from } : {}) }) },
+  setMenu(on) { set({ menu: on }) },
+  setPop(on) { set({ pop: on }) },
+  setRound(round) { set({ round }) },
+  setDeciding(card) { set({ deciding: card }) },
   setView(view) { set({ view }) },
   setMoreOpen(on) { set({ moreOpen: on }) },
   follow() { set((s) => ({ followEnd: s.followEnd + 1 })) },

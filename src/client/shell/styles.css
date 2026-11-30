@@ -691,6 +691,8 @@ body.sh-space .sh-node { pointer-events: none }                   /* space-drag 
 .sh-tip b { font-weight: 600 }
 .sh-tip span { opacity: .55; font-size: 11px; margin-left: auto }
 .sh-tip span.k { opacity: .4; margin-left: 0; font-weight: 600 }
+/* spec 41: a tooltip's key after its label (Tip `keys`) */
+.sh-tip span.sh-tip-keys { opacity: .55; margin-left: 8px; font-size: 11px; font-weight: 500 }
 
 .sh-banner { position: absolute; bottom: var(--edge); right: var(--edge); z-index: 10; font: 500 12px/16px -apple-system, system-ui, sans-serif;
   color: var(--glass-warn); border-radius: 16px; padding: 8px 14px;
@@ -2271,3 +2273,11 @@ body.sh-laser-pen.sh-space .sh-laser-layer { pointer-events: none }
 /* over a comment control of the canvas (a pin, a card, a composer: under the layer, in the world) the layer lets the
    pointer go - laser-layer.ts sets it while the pointer is over one */
 body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
+
+/* == spec 41 A: lane + edge == */
+
+
+/* == spec 41 B: review card == */
+
+
+/* == spec 41 C: focus review == */

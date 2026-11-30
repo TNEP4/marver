@@ -31,6 +31,9 @@ export interface JamCard {
    *  failed, and its batch's failures. Absent reads 0 */
   att?: number
   fails?: number
+  /** spec 41: who ran its last run and for how long (its working time), on a card in review or done; absent on an
+   *  older journal, `ms` absent when unknown */
+  ran?: { agent: string; ms?: number }
 }
 /** `stalls`: how many times its claim went quiet (A4.6 #9; absent reads 0) */
 export interface JamRunner { kind: 'session' | 'fork' | 'fresh'; agent: string; state?: 'offered' | 'claimed' | 'stalled' | 'stopping' | 'waiting'; why?: string; batch: string; gen?: number; stalls?: number }
@@ -59,7 +62,9 @@ interface QueueState {
   apply(view: unknown): void
   /** A session this page ended (the server said so): gone at once, and no view shows it again */
   forget(session: string): void
-  act(card: JamCard, action: JamAction, body?: string): Promise<boolean>
+  /** `extra.frames` (spec 41, Quick fix): the frames the follow-up is about, sent as `frames` (the server adds them to
+   *  the requeued card's reservation) */
+  act(card: JamCard, action: JamAction, body?: string, extra?: { frames?: string[] }): Promise<boolean>
   /** a session run's choice (spec 29b): give it back, run it in the background, drop it - at its generation */
   runAct(card: JamCard, action: 'again' | 'background' | 'drop'): Promise<boolean>
   /** the start sheet's switches, and which session takes the work */
@@ -145,10 +150,10 @@ export const useJamQueue = create<QueueState>((set, get) => {
       over.add(session)
       if (get().session?.id === session) set({ session: null })
     },
-    async act(card, action, body) {
+    async act(card, action, body, extra) {
       const res = await api('jam/card', {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-mv-c': csrf() },
-        body: JSON.stringify({ id: card.id, rev: card.rev, action, ...(body !== undefined ? { body } : {}) }),
+        body: JSON.stringify({ id: card.id, rev: card.rev, action, ...(body !== undefined ? { body } : {}), ...(extra?.frames?.length ? { frames: extra.frames } : {}) }),
       }).catch(() => null)
       await get().load()   // the card as it is now (its new rev) before the caller acts again
       return !!res?.ok

@@ -58,8 +58,9 @@ import { navigatedByHand } from './goto.ts'
 import { appStateEnds, startImmersive } from './immersive.ts'
 import { laserOn, useLaser } from './laser.ts'
 
-/** The ground under the strip (A2.14 #26): the shell's own - never a frame's pinned theme. */
-export const shellDark = (): boolean => { const s = useStore.getState(); return !!s.play || s.viewTheme === 'dark' }
+/** The ground under the strip (A2.14 #26): the shell's own - never a frame's pinned theme. Focus review (spec 41) is
+ *  black in both themes, as play is. */
+export const shellDark = (): boolean => { const s = useStore.getState(); return !!s.play || s.viewTheme === 'dark' || useJamUi.getState().focus }
 
 /** `mv:hello`: within the contract's bounds, or the honest fallback (an unknown version, no board). */
 export function helloNow(): Hello {
@@ -260,6 +261,7 @@ export function startAppBridge(): void {
   const sendTheme = () => { const dark = shellDark(); if (dark === lastDark) return; lastDark = dark; call(() => app.theme({ dark })) }
   sendTheme()
   useStore.subscribe((s, p) => { if (!!s.play !== !!p.play || s.viewTheme !== p.viewTheme) sendTheme() })
+  useJamUi.subscribe((s, p) => { if (s.focus !== p.focus) sendTheme() })
 
   // 3. busy: the unsaved reasons every browser registers, and the three only the app hears
   busyWhen('jam-session', () => !!useJamQueue.getState().session)

@@ -466,7 +466,15 @@ export interface MarverAppV1 {
   immersive?(p: { on: boolean }): void
   /** spec 32 C2 (app 1.2): main's answer to the latest wish, for this document alone; an answer to an older wish is dropped */
   onImmersive?(fn: (s: { on: boolean; end?: boolean }) => void): () => void
+  /**
+   * spec 41 section 2 (app 1.3.1): the window's corner radii in CSS px, so the edge ring follows them exactly; null when
+   * they are unknown. Main sends the value on every change and replays the last one to a late listener
+   */
+  onCorners?(fn: (c: Corners | null) => void): void
 }
+
+/** spec 41 section 2: the window's corner radii, CSS px, each 0 to 64 (0: a square corner, as in full screen). */
+export interface Corners { tl: number; tr: number; br: number; bl: number }
 
 import type { ShowTarget } from './deep-link.ts'
 

@@ -227,9 +227,10 @@ export const COMMANDS = {
   // `nothing-to-review` (not in R12's table): V's toast
   'jam-next-review': se('jam', { noop: ['nothing-to-review'], failed: REFUSED }),
   // `more-open` (not in R12's table): ⏎ with the composer open, its field not focused
-  'jam-good': se('jam', { noop: ['more-open'], failed: REFUSED }),
-  'jam-more': se('jam', { failed: REFUSED }),
-  'jam-later': se('jam', { failed: REFUSED }),
+  // `busy` (spec 41): a decision on a review is in flight - one at a time
+  'jam-good': se('jam', { noop: ['more-open', 'busy'], failed: REFUSED }),
+  'jam-more': se('jam', { noop: ['busy'], failed: REFUSED }),
+  'jam-later': se('jam', { noop: ['busy'], failed: REFUSED }),
   // `end` (not in R12's table): no review left to step back to
   'jam-back': se('jam', { noop: ['end'], failed: REFUSED }),
   'jam-before-after': se('jam', { failed: REFUSED }),
@@ -273,6 +274,22 @@ export const COMMANDS = {
   'jam-background': se('answer', { deadlineMs: S30, cancelled: true, failed: REFUSED }),
   'jam-reply': se('answer', { deadlineMs: S30, cancelled: true, failed: REFUSED }),
   'jam-thread': se('answer', { deadlineMs: S30, cancelled: true, failed: REFUSED }),
+  // spec 41: the review card, focus review and feedback on a run
+  // Give feedback: a capture linked to the run (a session first when none runs); `busy` - one already on its way
+  'jam-give-feedback': se('jam', { noop: ['busy'], failed: REFUSED }),
+  'jam-focus': se('2raf'),
+  'jam-focus-close': se('2raf'),
+  // View on canvas: focus review closes, the canvas shows the run's frames
+  'jam-view': se('2raf', { failed: REFUSED }),
+  // the All frames sheet opened or closed
+  'jam-frames': se('2raf'),
+  'jam-menu': se('2raf'),
+  // Back to review from the folded head
+  'jam-unfold': se('2raf'),
+  // a Target pick into the Quick fix composer; `outside` - its frame is not in the run
+  'jam-pick': se('2raf', { noop: ['outside'] }),
+  // a review page (⌥← ⌥→, ↑ ↓, a filmstrip tile, an overview thumbnail); `end` - no page that way
+  'jam-page': se('2raf', { noop: ['end'] }),
   // drawings (spec 38)
   'new-drawing': se('2raf'),
   'draw-cmd': se('2raf'),

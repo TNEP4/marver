@@ -63,7 +63,15 @@ export function statusLines(c: JamCard, agent: string | null, harness: Record<st
 // ---- the lane --------------------------------------------------------------------------------------
 
 /** A card as the lane reads it: the queue's card, with its last run's shots when the view has them. */
-export type LaneCard = JamCard & { shots?: { frame: string; before?: string; after?: string }[] }
+export type LaneCard = JamCard & { shots?: { frame: string; before?: string; after?: string }[]
+  /** spec 41: the run this capture is feedback on (its title), and the capture a run's feedback went into (its title) */
+  feedbackOn?: string; feedbackIn?: string }
+
+/** Spec 41 section 1: each card's feedback links, by id - `on`: the title of the run a capture is feedback on; `in`: the
+ *  title of the capture a run's feedback went into. */
+export function feedbackLinks(_cards: readonly JamCard[]): Record<string, { in?: string; on?: string }> {
+  return {}
+}
 
 /** A tile's status line (spec 27 Part 1): "To confirm", "Queued · 2nd", "Queued · next", "Claude Code
  *  is working · 0:41", "Dispatching", "Asks you", "Ready to review", "Done · 2 frames", "Kept, not sent", "Failed ·

@@ -43,8 +43,10 @@ async function post(body: Record<string, unknown>, onAnswer?: (ok: boolean) => v
   return !!r?.ok
 }
 
-/** Start a session: the dev server holds it (it survives a reload); the microphone hears its talk. */
-export async function startSession(): Promise<boolean> {
+/** Start a session: the dev server holds it (it survives a reload); the microphone hears its talk. `reviewing`
+ *  (spec 41, Give feedback): the run its first capture is feedback on, snapshotted by the caller - passed to that
+ *  capture as it is, instead of whatever review is open when the server answers. */
+export async function startSession(opts?: { reviewing?: { card: string; batch: string; rev: number } }): Promise<boolean> {
   if (stoppedFor('Jam needs the canvas running')) return false   // spec 28 A1.11
   const id = `ses-${Date.now()}-${Math.random().toString(36).slice(2, 8).padEnd(6, '0')}`
   // this tab holds the session's microphone (a reload of it takes it back; other tabs never take it) - from
@@ -59,7 +61,7 @@ export async function startSession(): Promise<boolean> {
     // the session starts capturing at once - its first capture is under way as soon as it starts (its talk
     // begins when that capture ends)
     // (over an open review it follows that review, as S does)
-    if (!useJamCapture.getState().current) startCapture(id)
+    if (!useJamCapture.getState().current) { if (opts?.reviewing) useJamCapture.getState().start(opts.reviewing, id); else startCapture(id) }
     hear()
   })
   if (!ok) { useStore.getState().toast('the session could not start - look again'); return false }

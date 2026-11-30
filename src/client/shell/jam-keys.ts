@@ -40,6 +40,7 @@ import { holdsReload } from './api.ts'
 import { navigated, switchFor } from './goto.ts'
 import { unsavedWhen, workChanged } from './unsaved.ts'
 import { cmd, endAfterFrames, type CmdHandle, type CmdOpts } from './commands.ts'
+import { focusRow } from './jam-focus-keys.ts'
 import { laserKeyDown, laserOffBy, laserOn, useLaser } from './laser.ts'
 import { useDrawPlay } from './draw/play-state.ts'
 import { commentsEscape } from './comment-keys.ts'
@@ -396,10 +397,10 @@ const act = (c: JamCard | undefined, action: Parameters<ReturnType<typeof useJam
   c ? useJamQueue.getState().act(c, action, body) : Promise.resolve(false)
 
 /** A state, and what each of its keys does: given how the key arrived, each names its command (spec 30). */
-interface Row { on(): boolean; keys: Record<string, (o: CmdOpts) => void> }
+export interface Row { on(): boolean; keys: Record<string, (o: CmdOpts) => void> }
 
 /** A key's effect that is state set in this turn: its `h` ends on the Jam state's transition, two frames on. */
-const sync = (h: CmdHandle, change: () => void) => { change(); endAfterFrames(h) }
+export const sync = (h: CmdHandle, change: () => void) => { change(); endAfterFrames(h) }
 
 /** The run on screen, when a review is open: a capture started now binds it. */
 function reviewNow(): { card: string; batch: string; rev: number } | undefined {
@@ -407,6 +408,75 @@ function reviewNow(): { card: string; batch: string; rev: number } | undefined {
   const c = cardById(ui.panel?.id)
   // a capture's review only: a session record is improved through its own More work, never by a capture
   return ui.panel?.kind === 'review' && c?.kind === 'capture' && c.batch ? { card: c.id, batch: c.batch, rev: c.rev } : undefined
+}
+
+// ---- spec 41: the review's moves, shared by the card (jam-panel.tsx) and focus review (jam-focus.tsx) -------------
+// P0 bodies run today's paths; package B gives them spec 41's behaviour (decisions wait for success, the round).
+
+/** Decide a review - Approve all changes (`good`) or Keep for later (`later`) - then open the next one. The one path for
+ *  clicks and keys, on the card and in focus review. True when the decision went through. */
+export async function decideAndNext(card: string, verdict: 'good' | 'later', from: CmdOpts): Promise<boolean> {
+  const ui = useJamUi.getState()
+  const c = cardById(card)
+  const h = cmd(verdict === 'good' ? 'jam-good' : 'jam-later', from)
+  const n = nextReview(card)
+  const ok = await endOnOk(h, act(c, verdict))
+  if (ok && useJamUi.getState().panel?.id === card) {
+    if (n && n.id !== card) { ui.open({ kind: 'review', id: n.id }); reveal(n) } else ui.close()
+  }
+  return ok
+}
+
+/** Give feedback on a run (spec 41 section 5): a capture linked to the run - a session starts first when none runs.
+ *  True once a capture records. */
+export async function giveFeedback(card: string, from: CmdOpts): Promise<boolean> {
+  const h = cmd('jam-give-feedback', from)
+  const c = cardById(card)
+  const link = c?.kind === 'capture' && c.batch ? { card: c.id, batch: c.batch, rev: c.rev } : undefined
+  if (!link) { h.fail('refused'); return false }
+  if (!useJamQueue.getState().session) return endOnOk(h, startSession({ reviewing: link }))
+  useJamCapture.getState().start(link)
+  endOnRecording(h)
+  return !!useJamCapture.getState().current
+}
+
+/** View on canvas (V in focus review): focus review closes and the canvas shows the run's frames, `frame` selected. */
+export function viewOnCanvas(card: string, frame: string | null, from: CmdOpts): void {
+  const h = cmd('jam-view', from)
+  const c = cardById(card)
+  if (!c) { h.fail('refused'); return }
+  // P0: the run's frames fitted; package B fits the round and selects `frame`
+  void frame
+  sync(h, () => { useJamUi.getState().setFocus(false); reveal(c) })
+}
+
+/** Back to review from the folded head: the card or focus review, as it was left. */
+export function foldBack(from: CmdOpts): void {
+  const ui = useJamUi.getState()
+  sync(cmd('jam-unfold', from), () => { if (ui.foldFrom === 'focus') ui.setFocus(true); ui.setFold(null) })
+}
+
+/** Focus review opened from the card (F, expand, ⋯ Focus review) - on the same page. */
+export function openFocus(from: CmdOpts): void {
+  sync(cmd('jam-focus', from), () => useJamUi.getState().setFocus(true))
+}
+
+/** A review page (page 0 the answer, then a page per changed frame): at the ends nothing moves. */
+export function toPage(i: number, count: number, from: CmdOpts): void {
+  const h = cmd('jam-page', from)
+  const ui = useJamUi.getState()
+  const to = Math.min(Math.max(1, count) - 1, Math.max(0, i))
+  if (to === ui.page) h.noop('end'); else sync(h, () => ui.setPage(to))
+}
+
+/** The review's ⋯ menu opened or closed. */
+export function reviewMenu(on: boolean, from: CmdOpts): void {
+  sync(cmd('jam-menu', from), () => useJamUi.getState().setMenu(on))
+}
+
+/** A Target pick taken into the Quick fix composer: its command, started (package B adds the chip). */
+export function pickForFix(from: CmdOpts): CmdHandle {
+  return cmd('jam-pick', from)
 }
 
 /** Esc while a laser (pointer or inspect) is on turns it off, and that is all it does: the shell's `escape`. */
@@ -464,6 +534,8 @@ const rows = (): Row[] => {
     if (to === ui.tab) h.noop('end'); else sync(h, () => ui.setTab(to))
   }
   return [
+    // focus review (spec 41): its own row, first - the review row below is off while it is open
+    focusRow(ui),
     penRow,
     laserRow,
     { // a session sheet open: the start sheet's ⏎ starts; Esc closes either (the wrap-up's field keeps its own keys)
@@ -517,7 +589,7 @@ const rows = (): Row[] => {
       },
     },
     { // a review open
-      on: () => ui.panel?.kind === 'review' && !!panelCard,
+      on: () => ui.panel?.kind === 'review' && !!panelCard && !ui.focus,
       keys: {
         Enter: (o) => {
           const h = cmd('jam-good', o)

@@ -6,7 +6,6 @@
  * them from the three stores and turns their clicks into queue actions.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ROUTE } from '../const.ts'
 import { captureCounts, discardRefused, endedToReview, saveRefused, useJamCapture } from './jam-capture.ts'
 import { useJamVoice, voiceSession, voiceSessionEnd, voiceSessionId, type Heard } from './jam-voice.ts'
 import { holdsSessionMic, PlayCounter, RecordDetail, StartSheet, WrapSheet } from './jam-session.tsx'
@@ -14,7 +13,7 @@ import { AsksAnswer, FocusPanel, Marver, VoiceAsk } from './jam-panel.tsx'
 import { addNote, decideDraft, endOnRecording, laneCards, openThread, openTile, pendingEdit, refusedTiles, resumeDraft, reveal, saveEdit, shownLane, startCapture } from './jam-keys.ts'
 import { ContextMenu, useContextMenu, type MenuItem } from './ContextMenu.tsx'
 import { ArrowBendUpLeftIcon, ArrowLineUpIcon, ArrowUpIcon, CheckSquareOffsetIcon, CommentIcon, ExportIcon, EyeIcon, NotebookIcon, PencilSimpleIcon, PlayIcon, ReloadIcon, XIcon } from './icons.tsx'
-import { laneLine, laneTip, pictureCaption, timelineLines } from './jam-lines.ts'
+import { feedbackLinks, laneLine, laneTip, pictureCaption, timelineLines, type LaneCard } from './jam-lines.ts'
 import { changedShots, useJamQueue, type JamAction, type JamCard } from './jam-queue.ts'
 import { DONE_GROUP, doneFold, endOnOk, jamSurface, letGoOfTile, useJamUi } from './jam-state.ts'
 import { cmd, COMMANDS, endAfterFrames, keysOf, type CmdHandle, type CmdName, type CmdOpts } from './commands.ts'
@@ -24,12 +23,11 @@ import { useComments } from './comments-store.ts'
 import { Avatar, HARNESS } from './Comments.tsx'
 import { TagStatus } from './jam-ui.tsx'
 import { PUBLISHED, useStore } from './store.ts'
-import { api, withWs } from './api.ts'
+import { api } from './api.ts'
 import type { CaptureRecord } from '../../server/jam/types.ts'
+import { csrf, picture } from './jam-pictures.ts'
+import { JamFocus } from './jam-focus.tsx'
 
-const csrf = () => /(?:^|;\s*)mv_c=([\w-]+)/.exec(document.cookie)?.[1] ?? ''
-/** An <img> cannot send a header: its URL names the workspace, which the server's guard reads (A1.11). */
-const picture = (id?: string) => (id ? withWs(`${ROUTE}/api/jam/picture?id=${encodeURIComponent(id)}`) : undefined)
 
 /** A lane tile clicked: its command (spec 30) ends once its surface is drawn, or could not be. */
 const openFromLane = (id: string, h: CmdHandle) => void endOnOk(h, openTile(id))
@@ -199,7 +197,8 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
     if (sel?.thread === s.active) { if (st.panel) st.close() } else letGoOfTile()
   }), [])
   const tool = (a: string): string | undefined => HARNESS[a]
-  const withMade = list.map((c) => { const tip = laneTip(c, tool); return { made: c.made, tile: { id: c.id, state: c.state, title: c.title ?? 'Capture', line: laneLine(c, Date.now(), tool), ...(tip ? { tip } : {}), ...(c.exclusive ? { exclusive: true } : {}), ...(c.state === 'done' && c.shots?.some((x) => !x.same) ? { frames: c.shots.filter((x) => !x.same).map((x) => x.frame) } : {}), ...(c.kind === 'wrapup' ? { record: true } : {}) } as { id: string; state: JamCard['state']; title: string; line: string; tip?: string; exclusive?: boolean; frames?: string[]; record?: boolean } } })
+  const links = feedbackLinks(list)
+  const withMade = list.map((c0) => { const l = links[c0.id]; const c: LaneCard = { ...c0, ...(l?.in ? { feedbackIn: l.in } : {}), ...(l?.on ? { feedbackOn: l.on } : {}) }; const tip = laneTip(c, tool); return { made: c.made, tile: { id: c.id, state: c.state, title: c.title ?? 'Capture', line: laneLine(c, Date.now(), tool), ...(tip ? { tip } : {}), ...(c.exclusive ? { exclusive: true } : {}), ...(c.state === 'done' && c.shots?.some((x) => !x.same) ? { frames: c.shots.filter((x) => !x.same).map((x) => x.frame) } : {}), ...(c.kind === 'wrapup' ? { record: true } : {}) } as { id: string; state: JamCard['state']; title: string; line: string; tip?: string; exclusive?: boolean; frames?: string[]; record?: boolean } } })
   // captures the server does not hold yet: sealing (pictures and flushes still out) or waiting to send -
   // each in its place by when it started, so one sealing late never swaps with a newer one. Stopped with E it is
   // being sent to the queue ("Sending", the spinning glyph of work under way - never To confirm); stopped to review
@@ -322,6 +321,7 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
           onPrev={step(-1)} onNext={step(1)} pending={pendingEdit(panelCard.id)} locked={cap.settling === panelCard.id}
         />
       )}
+      <JamFocus />
       <ContextMenu menu={cm.menu} close={cm.close} />
     </>
   )
