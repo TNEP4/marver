@@ -202,7 +202,8 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
     if (sel?.thread === s.active) { if (st.panel) st.close() } else letGoOfTile()
   }), [])
   const tool = (a: string): string | undefined => HARNESS[a]
-  const links = feedbackLinks(list)
+  // over every card, so a capture still reads "Feedback on" once its run left the lane shown
+  const links = feedbackLinks(cards ?? list)
   const withMade = list.map((c0) => { const l = links[c0.id]; const c: LaneCard = { ...c0, ...(l?.in ? { feedbackIn: l.in } : {}), ...(l?.on ? { feedbackOn: l.on } : {}) }; const tip = laneTip(c, tool); return { made: c.made, tile: { id: c.id, state: c.state, title: c.title ?? 'Capture', line: laneLine(c, Date.now(), tool), ...(tip ? { tip } : {}), ...(c.exclusive ? { exclusive: true } : {}), ...(c.state === 'done' && c.shots?.some((x) => !x.same) ? { frames: c.shots.filter((x) => !x.same).map((x) => x.frame) } : {}), ...(c.kind === 'wrapup' ? { record: true } : {}) } as { id: string; state: JamCard['state']; title: string; line: string; tip?: string; exclusive?: boolean; frames?: string[]; record?: boolean } } })
   // captures the server does not hold yet: sealing (pictures and flushes still out) or waiting to send -
   // each in its place by when it started, so one sealing late never swaps with a newer one. Stopped with E it is
@@ -235,6 +236,8 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
   const between = session && !cap.current ? {
     since: session.since, mic: voice.live,
     onCapture: (h: CmdHandle) => { startCapture(); endOnRecording(h) },   // as S: one started over an open review follows it
+    // the crossed mic asks again, as the recording tile's does
+    onMic: (h: CmdHandle) => { useJamVoice.setState({ asking: true, choice: null }); endAfterFrames(h) },
   } : undefined
 
   const panelCard = ui.panel && ui.panel.kind !== 'thread' ? cards?.find((c) => c.id === ui.panel!.id) : undefined

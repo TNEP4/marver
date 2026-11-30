@@ -129,39 +129,14 @@ describe('Jam V2 gallery: the panels', () => {
     expect(panel.w).toBeGreaterThanOrEqual(520)
     const foot = await box('.jm-readback .actions')
     expect(foot.bottom).toBeLessThanOrEqual(panel.bottom)
-    expect(await browser!.eval(s, `[...document.querySelectorAll('.jm-readback .actions button')].map((b) => b.textContent)`)).toEqual(['Drop esc', 'Keep K', 'Add to queue ⏎'])
+    expect(await browser!.eval(s, `[...document.querySelectorAll('.jm-readback .actions button')].map((b) => b.textContent)`)).toEqual(['Drop', 'Keep', 'Add to queue'])   // spec 41: the keys are in the tooltips
     expect(await browser!.eval(s, `document.querySelectorAll('.jm-lines > div').length`)).toBe(14)
     // click the words to edit them
     await browser!.eval(s, `document.querySelector('.jm-editable').click(), 1`)
     expect(await browser!.until(s, `document.querySelector('textarea.jm-edit')?.value`)).toContain('this card field never says which cards we take')
   })
 
-  skippable('the review shows before and after at once - Both first, Before and After alone, tabs step the frames, a missing After reads "No picture" beside its Before; More work becomes a composer', async () => {
-    for (const theme of ['light', 'dark']) {
-      await open(`scene=review&theme=${theme}`)
-      await shot(`review-${theme}`)
-    }
-    const pics = () => browser!.eval(s, `[...document.querySelectorAll('.jm-big img, .jm-big .pic.none')].map((e) => e.getAttribute('alt') ?? e.textContent)`)
-    const choose = (i: number) => browser!.eval(s, `[...document.querySelectorAll('.jm-fbar .jm-ftabs')].pop().querySelectorAll('button')[${i}].click(), 1`)
-    expect(await pics()).toEqual(['confirm before', 'confirm after'])
-    await choose(1)   // Before
-    await browser!.until(s, `document.querySelectorAll('.jm-big img').length === 1 && document.querySelector('.jm-big img').getAttribute('alt') === 'confirm before'`)
-    await browser!.eval(s, `document.querySelector('.jm-fbar [role=tab]:nth-child(2)').click(), 1`)
-    await browser!.until(s, `document.querySelector('.jm-big img')?.getAttribute('alt') === 'plans before'`)
-    await choose(2)   // After: plans has none
-    await browser!.until(s, `document.querySelector('.jm-big .pic.none')?.textContent === 'No picture'`)
-    // Both: the Before still shows, the missing After beside it says so
-    await choose(0)
-    await browser!.until(s, `document.querySelectorAll('.jm-big img').length === 1 && document.querySelectorAll('.jm-big .pic.none').length === 1`)
-    expect(await pics()).toEqual(['plans before', 'No picture'])
-    await shot('review-nopicture')
-    await browser!.eval(s, `[...document.querySelectorAll('.jm-review .actions button')].find((b) => b.textContent.startsWith('More work')).click(), 1`)
-    await browser!.until(s, `document.activeElement?.matches('.jm-more textarea')`)
-    await shot('review-more')
-    const panel = await box('.jm-focus')
-    const foot = await box('.jm-more')
-    expect(foot.bottom).toBeLessThanOrEqual(panel.bottom)
-  })
+  // the review card's look (pages, Both / Before / After, No picture, Quick fix) is spec 41's: test/jam-review-ui-browser.test.ts
 
   skippable('the notes card: its field takes the keys (E, S, L, I type letters), Enter adds, Escape closes', async () => {
     for (const theme of ['light', 'dark']) {
