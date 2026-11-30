@@ -1,5 +1,5 @@
 import { frameReady, onFrameMessage, recordCopy } from './jam-capture.ts'
-import { jamKey } from './jam-keys.ts'
+import { jamKey, jamRepeat } from './jam-keys.ts'
 import { letGoOfTile } from './jam-state.ts'
 import { JamSurface, useLaneLift } from './JamSurface.tsx'
 import { JamButton } from './jam-session.tsx'
@@ -892,7 +892,8 @@ export function App() {
       const key = e.altKey && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key
       // a Mac app menu item's replayed key says so (`menu`): the laser toggles directly then (spec 40 10.1)
       const menu = !!(e as KeyboardEvent & { menu?: boolean }).menu
-      if (!e.repeat && jamKey({ key, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey, ctrl: e.ctrlKey, menu })) { e.preventDefault(); return }
+      const jk = { key, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey, ctrl: e.ctrlKey, menu }
+      if (e.repeat ? jamRepeat(jk) : jamKey(jk)) { e.preventDefault(); return }
       // how this input arrived, for each command below (#50); a relayed menu item (#51) is told apart by cmd() itself
       const how = (k = e.key): CmdOpts => ({ via: 'key', in: 'shell', keys: keysOf(e, k) })
       if ((e.metaKey || e.ctrlKey) && e.key === '\\') { e.preventDefault(); cmd('panel', how()); togglePanel(); return }

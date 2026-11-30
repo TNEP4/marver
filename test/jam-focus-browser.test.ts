@@ -222,7 +222,7 @@ describe('focus review on a real canvas (spec 41 section 4)', () => {
     await until(`!document.querySelector('[data-jam-focus-review]')`, 5000)
   })
 
-  skippable('a control reached by Tab owns ⏎ and Space: a filmstrip tile opens its page and nothing is decided (Codex P1)', async () => {
+  skippable('a control reached by Tab owns ⏎ and Space: a filmstrip tile opens its page and nothing is decided (Codex P1); a held key\'s repeats do nothing behind it', async () => {
     await openReview(many)
     await ev(`window.__mvJamUi.getState().setPage(1), 1`)
     await press('f')
@@ -246,6 +246,12 @@ describe('focus review on a real canvas (spec 41 section 4)', () => {
     expect(await ui('deciding')).toBe(null)
     expect(await ev(`(window.__mvJamUi.getState().round?.items ?? []).length`)).toBe(0)
     expect(await ev(`window.__mvJamQueue.getState().cards.find((c) => c.id === ${JSON.stringify(many)}).state`)).toBe('review')
+    // a held key's repeats stay in focus review too: a held P never enters play behind it (Codex P2)
+    await keyEvent({ key: 'p', code: 'KeyP', windowsVirtualKeyCode: 80, text: 'p' })
+    await keyEvent({ key: 'p', code: 'KeyP', windowsVirtualKeyCode: 80, text: 'p', autoRepeat: true })
+    await sleep(300)
+    expect(await ev(`!!window.__mvStore.getState().play`)).toBe(false)
+    expect(await ui('focus')).toBe(true)
     // a click puts the focus on a tile too: then ⏎ is Approve all changes again (checked by the next case's ⏎)
     await escape()
     await until(`!document.querySelector('[data-jam-focus-review]')`, 5000)

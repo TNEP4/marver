@@ -827,6 +827,14 @@ export function jamKey(k: KeyIn, from: CmdIn = 'shell'): boolean {
   return false
 }
 
+/** A key's auto-repeat, which the window's handlers never give `jamKey`: while focus review is open it is taken and
+ *  does nothing (a held U or G never reaches Tidy or next-new behind it, held arrows never step play's screens; the
+ *  first press already did what the key does). Tab and ⌘ / Ctrl keys pass, as in its row. */
+export function jamRepeat(k: KeyIn): boolean {
+  if (PUBLISHED || !useJamUi.getState().focus) return false
+  return !!focusRow(useJamUi.getState()).keys[descriptor(k)]
+}
+
 /** Mirror the keys owned right now into the frames. Called whenever a state may have changed. */
 export function syncOwned() {
   const owned = new Set<string>()

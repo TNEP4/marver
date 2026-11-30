@@ -15,7 +15,7 @@ import { onTopChange, usable } from './inset.ts'
 import { onImmersiveChange, tight as tightNow } from './immersive.ts'
 import { MOTION } from '../../shared/immersive.ts'
 import { frameLoaded, frameReady, onFrameMessage, stageNavigated } from './jam-capture.ts'
-import { jamKey } from './jam-keys.ts'
+import { jamKey, jamRepeat } from './jam-keys.ts'
 import { letGoOfTile } from './jam-state.ts'
 import { JamButton } from './jam-session.tsx'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -650,7 +650,8 @@ function PlayInner() {
       // with Option a Mac types a symbol (⌥T is "†"): an Alt shortcut is named by the key pressed
       const key = e.altKey && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key
       const menu = !!(e as KeyboardEvent & { menu?: boolean }).menu   // a Mac app menu item's replay (spec 40 10.1)
-      if (!e.repeat && jamKey({ key, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey, ctrl: e.ctrlKey, menu })) { e.preventDefault(); return }
+      const jk = { key, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey, ctrl: e.ctrlKey, menu }
+      if (e.repeat ? jamRepeat(jk) : jamKey(jk)) { e.preventDefault(); return }
       if ((e.metaKey || e.ctrlKey) && e.key === '/') { e.preventDefault(); cmd('toolbar', { via: 'key', in: 'shell', keys: keysOf(e) }); toggleCollapse(); return }
       // ⌘A in the open thread's card selects its words, never the whole page (spec 31 C.1)
       if ((e.metaKey || e.ctrlKey) && e.key === 'a' && cardSelectAll()) { e.preventDefault(); cmd('thread-select-all', { via: 'key', in: 'shell', keys: keysOf(e) }); return }
