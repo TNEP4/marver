@@ -252,6 +252,20 @@
     "reason": "ends focus review's Space hold (spec 41 section 4) - its keydown in the focus row recorded jam-before-after (arg hold); blur and a hidden tab end it the same way"
   },
   {
+    "file": "src/client/shell/jam-focus-keys.ts",
+    "fn": "(top)",
+    "prop": "addEventListener:keydown",
+    "label": "",
+    "reason": "focus review's input modality (spec 41, Codex P1): Tab arms a Tabbed control's own Enter and Space - their press records the control's command"
+  },
+  {
+    "file": "src/client/shell/jam-focus-keys.ts",
+    "fn": "(top)",
+    "prop": "addEventListener:pointerdown",
+    "label": "",
+    "reason": "focus review's input modality: any pointer disarms it, so Enter stays Approve all changes after a click"
+  },
+  {
     "file": "src/client/shell/jam-panel.tsx",
     "fn": "ReadBack",
     "prop": "onClick",
