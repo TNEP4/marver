@@ -346,7 +346,9 @@ function Filmstrip({ frames, answer, page, seen, long, aspect, onPage }: {
   const view = long ? stripView() : width
   const scroll = long ? stripScroll(tileCentre(tiles, page), view, width) : 0
   return (
-    <div className={`jf-strip${long ? ' long' : ''}`} style={{ width: view }} data-jam-focus-strip="">
+    // a masked end only where tiles go on past it
+    <div className={`jf-strip${long ? ' long' : ''}`} data-jam-focus-strip=""
+      style={{ width: view, '--ml': scroll > 0.5 ? '40px' : '0px', '--mr': scroll < width - view - 0.5 ? '40px' : '0px' } as CSSProperties}>
       <div className="in" style={{ transform: `translateX(${-scroll}px)` }}>
         {tiles.map((t, i) => {
           const f = answer ? (i === 0 ? null : frames[i - 1]) : frames[i]

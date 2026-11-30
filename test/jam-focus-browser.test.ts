@@ -245,15 +245,22 @@ describe('focus review on a real canvas (spec 41 section 4)', () => {
     expect(await ev(`!document.activeElement?.closest('.jf-at')`)).toBe(true)
   })
 
-  skippable('the verdict pill: ⏎ while a decision is in flight does nothing more; View leaves for the canvas with the review folded to its head', async () => {
+  skippable('a second ⏎ while a decision is in flight decides nothing more; View leaves for the canvas, the review folded to its head and its frame selected', async () => {
     await openReview(many)
-    await ev(`window.__mvJamUi.getState().setPage(2), 1`)
     await press('f')
     await until(`!!document.querySelector('[data-jam-focus-verdicts]')`, 5000)
     expect(await ev(`[...document.querySelectorAll('[data-jam-focus-verdicts] button')].map((b) => b.textContent)`)).toEqual(['Give feedback', 'Quick fix', 'Keep for later', 'Approve all changes', 'View'])
+    await enter()
+    await enter()
+    // a new round (the last one ended with the panel and focus closed): the run kept for later comes back
+    await until(`window.__mvJamUi.getState().panel?.id === ${JSON.stringify(two)} && !window.__mvJamUi.getState().deciding`, 20_000)
+    expect(await ev(`window.__mvJamUi.getState().round.items.map((i) => i.card + ':' + i.verdict)`)).toEqual([`${many}:good`])
+    expect([await ui('focus'), await ev(`window.__mvJamQueue.getState().cards.find((c) => c.id === ${JSON.stringify(two)}).state`)]).toEqual([true, 'review'])
     await press('v')
     await until(`!window.__mvJamUi.getState().focus && window.__mvJamUi.getState().fold === 'head'`, 5000)
+    await until(`window.__mvStore.getState().selection.length === 1`, 5000)
     expect(await ev(`window.__mvStore.getState().selection.map((k) => window.__mvStore.getState().nodes.find((n) => n.key === k).frame)`)).toEqual(['f/f02'])
+    expect(await ev(`!!document.querySelector('.jf-at')`)).toBe(false)
     await ev(`(window.__mvJamUi.getState().close(), 1)`)
   })
 })

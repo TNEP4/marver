@@ -2561,7 +2561,7 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 .jf-bottom { position: relative; display: flex; align-items: center; gap: 14px; height: 92px; flex: none; padding: 0 24px 4px }
 .jf-bottom > .jf-vpill { margin-left: auto }
 .jf-strip { position: relative; flex: none; height: 72px; display: flex; align-items: center; overflow: hidden }
-.jf-strip.long { -webkit-mask-image: linear-gradient(to right, transparent 0, #000 40px, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, transparent 0, #000 40px, #000 calc(100% - 40px), transparent) }
+.jf-strip.long { -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--ml, 40px), #000 calc(100% - var(--mr, 40px)), transparent); mask-image: linear-gradient(to right, transparent 0, #000 var(--ml, 40px), #000 calc(100% - var(--mr, 40px)), transparent) }
 .jf-strip .in { display: flex; align-items: center; gap: 6px; transition: transform .2s cubic-bezier(.2, .8, .2, 1) }
 .jf-film { position: relative; flex: none; padding: 0; border: 0; border-radius: 7px; overflow: hidden; opacity: .55; background: #1c1c22;
   box-shadow: 0 0 0 1px rgba(255,255,255,.12); transition: transform .15s, opacity .15s }
