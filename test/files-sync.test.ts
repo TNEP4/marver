@@ -16,10 +16,12 @@ const MB = 2 ** 20
 let clock = Date.now() - 3_600_000
 const tick = () => (clock += 10)
 const ref = (n: number, size = 1000): FileRef => ({ id: `f-${n.toString(16).padStart(64, '0')}`, name: `shot-${n}.png`, type: 'image/png', size, w: 64, h: 64 })
-const create = (id: string, o: Partial<CommentEvent> = {}): CommentEvent => ({ id: `ev-${id}`, ts: tick(), type: 'create', commentId: id, frame: 'demo/hero', board: 'main', author: { email: owner.email, name: owner.name }, body: `about ${id}`, ...o })
-const reply = (id: string, parent: string, o: Partial<CommentEvent> = {}): CommentEvent => ({ id: `ev-${id}`, ts: tick(), type: 'reply', commentId: id, parentId: parent, board: 'main', author: { email: owner.email, name: owner.name }, body: `re ${id}`, ...o })
-const edit = (msg: string, o: Partial<CommentEvent> = {}): CommentEvent => ({ id: `ed-${msg}-${Math.random().toString(36).slice(2, 8)}`, ts: tick(), type: 'edit', commentId: msg, author: { email: owner.email, name: owner.name }, ...o })
-const resolve = (thread: string): CommentEvent => ({ id: `rs-${thread}-${Math.random().toString(36).slice(2, 8)}`, ts: tick(), type: 'resolve', commentId: thread })
+// ids as the published validator takes them (8-64 char tokens): `m('t1')` is message t1's id, `ev-…` its event's
+const m = (id: string) => `msg-${id}-0000`
+const create = (id: string, o: Partial<CommentEvent> = {}): CommentEvent => ({ id: `ev-${m(id)}`, ts: tick(), type: 'create', commentId: m(id), frame: 'demo/hero', board: 'main', author: { email: owner.email, name: owner.name }, body: `about ${id}`, ...o })
+const reply = (id: string, parent: string, o: Partial<CommentEvent> = {}): CommentEvent => ({ id: `ev-${m(id)}`, ts: tick(), type: 'reply', commentId: m(id), parentId: m(parent), board: 'main', author: { email: owner.email, name: owner.name }, body: `re ${id}`, ...o })
+const edit = (msg: string, o: Partial<CommentEvent> = {}): CommentEvent => ({ id: `ed-${msg}-${Math.random().toString(36).slice(2, 8)}`, ts: tick(), type: 'edit', commentId: m(msg), author: { email: owner.email, name: owner.name }, ...o })
+const resolve = (thread: string): CommentEvent => ({ id: `rs-${thread}-${Math.random().toString(36).slice(2, 8)}`, ts: tick(), type: 'resolve', commentId: m(thread) })
 const me = { email: owner.email }
 const whys = (held: { id: string; why: string }[]) => Object.fromEntries(held.map((h) => [h.id, h.why]))
 
@@ -108,7 +110,7 @@ describe('unauthorized: files', () => {
     expect(whys(unauthorized([t, long, after], [], me, { operator: true }))).toEqual({ [long.id]: 'body-refused', [after.id]: 'depends-on-held' })
   })
   it("files checks win over the author checks' early continues: Marver's publishable reply, and no account known", () => {
-    const t = create('t1', { agent: true, agentMeta: { devUser: 'Nic' }, author: { email: owner.email, name: owner.name } })
+    const t = create('t1')
     const marver = reply('r1', 't1', { agent: true, agentMeta: { devUser: 'Nic' }, files: [ref(1)] })
     const log = [t]
     expect(whys(unauthorized([marver], log, me, { operator: true, agentEvents: true }))).toEqual({ [marver.id]: 'no-files' })
@@ -132,8 +134,9 @@ describe('syncOnce: files never reach a server without them', () => {
         const withFiles = i >= 98 && i <= 103
         evs.push(create(`t${i}`, withFiles ? { files: [ref(i)] } : {}))
       }
-      evs.push(reply('rf', 't10', { body: '', files: [ref(500)] }), reply('rok', 't10'))
-      evs.push(reply('dep', 't100'))                                   // a reply in a held thread
+      const rok = reply('rok', 't10'), dep = reply('dep', 't100')
+      evs.push(reply('rf', 't10', { body: '', files: [ref(500)] }), rok)
+      evs.push(dep)                                                     // a reply in a held thread
       const fe = edit('t20', { files: [ref(501)] }), empty = edit('t20', { body: '' })
       evs.push(fe, empty)                                               // an edit after a held files edit
       appendEvents(dir, 'main', evs)
@@ -143,8 +146,8 @@ describe('syncOnce: files never reach a server without them', () => {
       expect(remote.batches.length).toBe(2)
       expect(sent.some((e) => e.files !== undefined)).toBe(false)
       expect(sent.map((e) => e.id)).not.toContain(empty.id)
-      expect(sent.map((e) => e.id)).not.toContain('ev-dep')
-      expect(sent.map((e) => e.id)).toContain('ev-rok')
+      expect(sent.map((e) => e.id)).not.toContain(dep.id)
+      expect(sent.map((e) => e.id)).toContain(rok.id)
       // 6 creates + the files reply + the reply in a held thread + the files edit + the edit after it
       expect(out.main).toEqual({ pulled: 0, pushed: 144 + 1, held: 10 })
       expect(new Set(readHeld(root).main.map((h) => h.why))).toEqual(new Set(['no-files', 'thread-kept-here', 'depends-on-held']))
