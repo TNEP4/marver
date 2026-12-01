@@ -15,7 +15,7 @@ import { ALL_SCENES } from '../../shared/board-tree.ts'
 import { UNPLACED } from './hash.ts'
 import { api as request, canvasStopped, scoped, stoppedLink, useLink } from './api.ts'
 import type { CmdHandle } from './commands.ts'
-import { clearSent, draftsVolatile } from './drafts.ts'
+import { clearSent, clearSentFiles, draftsVolatile } from './drafts.ts'
 import * as outbox from './outbox.ts'
 import { commentsStored } from './comment-stored.ts'
 import type { Pending } from './outbox.ts'
@@ -178,6 +178,9 @@ const now = () => Date.now() + skew
 const clearDraftIf = (key: string | undefined, events: CommentEvent[]) => {
   const body = events.find((e) => e.body !== undefined)?.body?.trim()
   if (key && body !== undefined) clearSent(key, body)
+  // ...and its files beside them (0.42), only if they are still these files
+  const files = events.find((e) => e.files !== undefined)?.files
+  if (key && files) clearSentFiles(key, files)
 }
 /** An identity write and the command behind it (spec 30's `sign-in`, `claim`, `profile-save`): ok → done, the answer
  *  said no → `rejected`, no answer → `api`. */

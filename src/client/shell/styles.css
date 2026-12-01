@@ -1294,9 +1294,6 @@ body.sh-hide-ui .sh-slides-strip { transform: translateX(-50%) translateY(6px) }
 /* the draft composer is JUST the pill - no card chrome around a single input */
 .cm-draft { padding: 0; width: 272px; background: none; border: none; box-shadow: none; outline: none;
   backdrop-filter: none; -webkit-backdrop-filter: none }
-.cm-draft textarea, .cm-draft .cm-hl { min-height: 40px; padding-top: 10px; padding-bottom: 10px }   /* 1+10+18+10+1 = 40, same closed math */
-.cm-draft textarea { box-shadow: 0 2px 6px rgba(24,24,27,.15), 0 12px 32px -8px rgba(24,24,27,.35) }
-.cm-draft .cm-send { right: 6px; bottom: 6px }   /* (40 - 28) / 2 for the taller draft pill */
 
 /* Live Jam: @marver mention styling. Owner-authored = a live trigger (bold accent-blue);
    anyone else's = plain-weight, read like any comment, with a teaching tooltip (§1). */
@@ -2614,6 +2611,155 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 
 
 /* == 0.42 C: composer, chips, sent files, lightbox, drop == */
+/* One composer (spec 41 section 6, frames live-jam-v2/30-38, values from the kit _composer.tsx): the comment input's
+   pill (38 px closed, radius 19) grown into a box when chips or lines come. The textarea and its mirror (.cm-hl) sit in
+   the row between the + (top-left) and Send (bottom-right); the field box paints the surface, the edge and the ring. */
+.cm-comp { position: relative; display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; padding: 5px; box-sizing: border-box;
+  border-radius: 19px; background: var(--cm-field); box-shadow: inset 0 0 0 1px var(--glass-brd); font-family: -apple-system, system-ui, sans-serif;
+  transition: box-shadow .15s }
+.cm-comp:focus-within { box-shadow: inset 0 0 0 1px var(--cm-line, var(--comment)), 0 0 0 3px var(--cm-line-ring, var(--comment-ring)) }
+.cm-comp.off { opacity: .6 }
+.cm-frow { display: flex; align-items: flex-start; gap: 2px; min-height: 28px }
+.cm-frow > .cm-send { align-self: flex-end }
+/* the + floats: no ring, no fill at rest - only the glyph; its 28 px circle appears on hover */
+.cm-plus { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; border: 0; padding: 0; flex: none; align-self: flex-start;
+  background: none; color: var(--glass-ink-2); cursor: pointer; transition: background .12s, color .12s }
+.cm-plus:hover, .cm-plus.hov { background: var(--glass-hover); color: var(--glass-ink) }
+.cm-plus.off { color: var(--glass-ink-3); opacity: .5; cursor: default }
+.cm-plus.off:hover { background: var(--glass-hover); color: var(--glass-ink-3) }
+/* the words: 400 13px/18px from one left edge; top 5 keeps the first line centred on the 28 px +, the foot 3 */
+.cm-comp .cm-inputwrap { flex: 1; min-width: 0; position: relative }
+.cm-comp .cm-inputwrap textarea, .cm-comp .cm-hl { min-height: 26px; max-height: 120px; padding: 5px 6px 3px 4px; border: 0; border-radius: 0;
+  font: 400 13px/18px -apple-system, system-ui, sans-serif; text-align: left }
+.cm-comp .cm-inputwrap.np textarea, .cm-comp .cm-inputwrap.np .cm-hl { padding-left: 10px }
+.cm-comp .cm-hl { background: none }
+.cm-comp .cm-inputwrap textarea { box-shadow: none; transition: none }
+.cm-comp .cm-inputwrap textarea:focus { box-shadow: none; border-color: transparent }
+.cm-comp .cm-inputwrap textarea:disabled { opacity: 1 }
+/* the @marver that leads (Quick fix, an answer): in the mirror, the words' first line indented past it */
+.cm-comp { --cm-tag-w: 62px }
+.cm-hl .cm-tag { display: inline-block; width: var(--cm-tag-w); -webkit-text-stroke: 0; font-weight: 700 }
+/* the real send, set into the row instead of absolutely */
+.cm-comp .cm-send { position: static; flex: none }
+.cm-comp .cm-mentionlist { left: -5px; bottom: calc(100% + 11px) }
+/* the draft: just the pill, floating on the canvas */
+.cm-draft .cm-comp { box-shadow: inset 0 0 0 1px var(--glass-brd), 0 2px 6px rgba(24,24,27,.12), 0 12px 32px -8px rgba(24,24,27,.3) }
+.cm-draft .cm-comp:focus-within { box-shadow: inset 0 0 0 1px var(--cm-line, var(--comment)), 0 0 0 3px var(--cm-line-ring, var(--comment-ring)), 0 12px 32px -8px rgba(24,24,27,.3) }
+.cm-editing .cm-comp { margin-top: 4px }
+
+/* the chips: 28 px pills inside the field, above the words; they wrap rather than cut */
+.cm-fchips { display: flex; flex-wrap: wrap; gap: 4px; position: relative }
+.cm-fchip { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 28px; max-width: 100%; padding: 0 11px 0 4px;
+  box-sizing: border-box; border-radius: 999px; background: var(--glass-hover); color: var(--glass-ink); flex: none;
+  font: 500 12px/1 -apple-system, system-ui, sans-serif; white-space: nowrap; user-select: none; -webkit-user-select: none }
+.cm-fchip.rm { padding-right: 5px }
+/* the thumb is a circle in the pill's round end, 4 px from its edge all round */
+.cm-fchip .th { position: relative; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; overflow: hidden; flex: none; background: var(--node-bg) }
+.cm-fchip .th::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 .5px var(--glass-brd) }
+.cm-fchip .th img { width: 100%; height: 100%; object-fit: cover; display: block }
+.cm-fchip .gl { position: relative; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; flex: none; overflow: hidden; background: var(--solid);
+  box-shadow: inset 0 0 0 .5px var(--glass-brd); color: var(--glass-ink-2); font: 700 6px/1 -apple-system, system-ui, sans-serif; letter-spacing: .01em }
+/* the name on a 16 px line box, nudged 0.5 px down so its x-height centres on the thumb and the x; cut past 160 px, its extension kept */
+.cm-fchip .nm { display: flex; min-width: 0; max-width: 160px; line-height: 16px; transform: translateY(.5px) }
+.cm-fchip .nm .s { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 }
+.cm-fchip .nm .e { flex: none }
+.cm-fchip .why { flex: none; font-weight: 500; color: #e5484d; line-height: 16px; transform: translateY(.5px) }
+.cm-fchip .x { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; flex: none; border: 0; padding: 0; background: none;
+  color: var(--glass-ink-3); cursor: pointer }
+.cm-fchip .x:hover { background: color-mix(in srgb, var(--glass-ink) 12%, transparent); color: var(--glass-ink) }
+/* uploading: a 62 % veil and an indeterminate 18 px ring on the thumbnail; failed: a red outline and veil, click retries;
+   refused: a red chip naming why - never sent */
+.cm-fchip .veil { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--node-bg) 62%, transparent) }
+.cm-fchip .cm-ring { animation: cm-spin 1s linear infinite }
+@keyframes cm-spin { to { transform: rotate(360deg) } }
+.cm-fchip.failed { box-shadow: inset 0 0 0 1.5px #e5484d; cursor: pointer }
+.cm-fchip.failed .veil { background: rgba(229,72,77,.82); color: #fff }
+.cm-fchip.error { background: rgba(229,72,77,.08); box-shadow: inset 0 0 0 1px rgba(229,72,77,.32); padding-left: 8px }
+.cm-fchip.error .gl { width: 14px; background: none; box-shadow: none; color: #e5484d; overflow: visible }
+.cm-fchip.hov, .cm-fchip.dm:hover { background: color-mix(in srgb, var(--glass-ink) 10%, transparent) }
+/* a chip's hover: a 240 px preview over it (pictures only - the server's type says so) */
+.cm-prev { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 20; display: none; width: 240px; padding: 4px; box-sizing: border-box; border-radius: 14px;
+  background: var(--solid); box-shadow: 0 0 0 .5px var(--glass-brd), 0 12px 32px -8px rgba(24,24,27,.35); pointer-events: none; white-space: normal }
+.cm-fchip:hover > .cm-prev, .cm-fchip.open > .cm-prev { display: block }
+.cm-prev .im { display: block; border-radius: 10px; overflow: hidden }
+.cm-prev .im img { display: block; object-fit: cover }
+.cm-prev .cap { display: flex; gap: 6px; padding: 7px 6px 4px; font: 500 11.5px/1.2 -apple-system, system-ui, sans-serif; color: var(--glass-ink-2) }
+.cm-prev .cap b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 }
+.cm-prev .cap span { color: var(--glass-ink-3); flex: none }
+/* a sent chip under the pointer: its ⋯ at the far right */
+.cm-fchip.dm { padding-right: 4px }
+.cm-fchip .dots { display: grid; place-items: center; width: 20px; height: 20px; margin-left: 2px; border-radius: 50%; flex: none; border: 0; padding: 0;
+  background: none; color: var(--glass-ink-2); cursor: pointer; opacity: 0 }
+.cm-fchip:hover .dots, .cm-fchip .dots.on, .cm-fchip .dots:focus-visible { opacity: 1 }
+.cm-fchip .dots.on, .cm-fchip .dots:hover { background: color-mix(in srgb, var(--glass-ink) 12%, transparent); color: var(--glass-ink) }
+/* a file not here: a server without files (a published canvas in 0.42), or a clone without the blob (plan D1) */
+.cm-fchip.absent { padding-right: 11px }
+.cm-fchip.absent .gl { background: none; box-shadow: none; color: var(--glass-ink-2) }
+.cm-fchip.absent .on { flex: none; color: var(--glass-ink-3); line-height: 16px; transform: translateY(.5px) }
+.cm-fmenu { position: absolute; left: 0; top: calc(100% + 6px); z-index: 25; display: flex; flex-direction: column; min-width: 176px; padding: 5px; box-sizing: border-box;
+  border-radius: 14px; background: var(--solid); box-shadow: 0 0 0 .5px var(--glass-brd), 0 12px 32px -8px rgba(24,24,27,.35); font: 500 12.5px -apple-system, system-ui, sans-serif }
+.cm-fmenu.up { top: auto; bottom: calc(100% + 6px) }
+.cm-fmenu button { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 10px; border: 0; border-radius: 999px; background: none;
+  color: var(--glass-ink); font: inherit; text-align: left; white-space: nowrap; cursor: pointer }
+.cm-fmenu button svg { color: var(--glass-ink-3); flex: none }
+.cm-fmenu button:hover { background: var(--glass-hover) }
+.cm-card:has(.cm-fmenu), .cm-card .cm-scroll:has(.cm-fmenu) { overflow: visible }
+
+/* a sent message's files, under its words: one picture up to the width (240 tall at most), 2-4 in tiles sharing it */
+.cm-files { padding-left: 33px; margin-top: 6px }
+.cm-sent { display: flex; flex-direction: column; gap: 6px; align-items: flex-start }
+.cm-sent .one, .cm-sent .grid > button { position: relative; display: block; padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: var(--node-bg);
+  box-shadow: 0 0 0 .5px var(--glass-brd); cursor: zoom-in }
+.cm-sent img { display: block; width: 100%; height: 100%; object-fit: cover }
+.cm-sent .grid { display: grid; gap: 4px }
+.cm-sent .grid .n { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(10,10,12,.5); color: #fff; font: 600 15px -apple-system, system-ui, sans-serif }
+.cm-sent .chips { display: flex; flex-wrap: wrap; gap: 4px }
+
+/* the drop: over the whole panel or card (never the canvas) a soft veil, a dashed outline inset 6 px, the label in the
+   middle. Blue everywhere; teal only on a Jam note during a capture. */
+.cm-veil { --vc: var(--mv-blue); --vc-ink: var(--glass-accent, var(--mv-blue)); --vc-ring: var(--accent-ring);
+  position: absolute; inset: 0; z-index: 30; border-radius: inherit; display: grid; place-items: center; pointer-events: none;
+  background: color-mix(in srgb, var(--vc) 7%, color-mix(in srgb, var(--solid) 80%, transparent)) }
+.cm-veil.teal { --vc: var(--jm-rec); --vc-ink: var(--jm-rec-strong); --vc-ring: var(--jm-rec-ring) }
+.cm-veil::before { content: ''; position: absolute; inset: 6px; border-radius: max(0px, calc(var(--vr, 20px) - 6px)); border: 1.5px dashed var(--vc) }
+.cm-veil b { position: relative; display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 15px 0 8px; border-radius: 999px; background: var(--solid);
+  color: var(--vc-ink); font: 600 12.5px -apple-system, system-ui, sans-serif; box-shadow: 0 0 0 1px var(--vc-ring), 0 6px 18px -6px rgba(24,24,27,.3) }
+.cm-veil b i { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--vc); color: #fff }
+/* the catcher: only while a file is dragged over the window - the frames' documents never see it */
+.cm-catcher { position: fixed; inset: 0; z-index: 2147483000; background: transparent }
+
+/* a reader without comment rights (a published canvas): one quiet row in place of the composer */
+.cm-ro { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 5px 0 14px; border-radius: 19px; box-sizing: border-box;
+  background: color-mix(in srgb, var(--glass-ink) 4%, transparent); font: 500 12.5px -apple-system, system-ui, sans-serif; color: var(--glass-ink-3) }
+.cm-ro .sp { flex: 1 }
+.cm-ro button { height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--solid); color: var(--glass-ink); cursor: pointer;
+  font: 600 12px -apple-system, system-ui, sans-serif; box-shadow: 0 0 0 .5px var(--glass-brd), 0 1px 2px rgba(24,24,27,.08) }
+
+/* the lightbox (frame 37): over the canvas from the app's strip down, the shell's black */
+.cm-lightbox { position: fixed; left: 0; right: 0; top: var(--mv-top, 0px); bottom: 0; z-index: 400; display: flex; flex-direction: column;
+  background: rgba(10,10,12,.96); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); color: #f5f5f7; font-family: -apple-system, system-ui, sans-serif }
+.cm-lightbox .bar { position: relative; display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 14px 0 20px; flex: none }
+.cm-lightbox .bar b { font: 600 13.5px -apple-system, system-ui, sans-serif; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 36% }
+.cm-lightbox .bar .dim { font: 500 12px -apple-system, system-ui, sans-serif; color: rgba(245,245,247,.5); white-space: nowrap }
+.cm-lightbox .bar .sp { flex: 1 }
+.cm-lightbox .bar .mid { position: absolute; left: 50%; transform: translateX(-50%); font: 600 12.5px -apple-system, system-ui, sans-serif; color: rgba(245,245,247,.7); font-variant-numeric: tabular-nums }
+.cm-lightbox .ib { position: relative; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 999px; border: 0; padding: 0;
+  background: none; color: rgba(245,245,247,.78); cursor: pointer }
+.cm-lightbox .ib:hover { background: rgba(255,255,255,.12); color: #fff }
+.cm-lightbox .stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; padding: 0 92px }
+.cm-lightbox .pic { display: block; max-width: 100%; max-height: 100%; border-radius: 10px; object-fit: contain; box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 24px 60px -20px rgba(0,0,0,.8) }
+.cm-lightbox .nav { position: absolute; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 44px; height: 44px; border-radius: 999px;
+  border: 0; padding: 0; background: rgba(255,255,255,.1); color: #fff; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); cursor: pointer }
+.cm-lightbox .nav:hover:not(:disabled) { background: rgba(255,255,255,.16) }
+.cm-lightbox .nav:disabled { opacity: .35; cursor: default }
+.cm-lightbox .nav.l { left: 24px }
+.cm-lightbox .nav.r { right: 24px }
+.cm-lightbox .film { display: flex; justify-content: center; gap: 6px; height: 64px; align-items: center; flex: none }
+.cm-lightbox .film button { width: 48px; height: 32px; padding: 0; border: 0; border-radius: 6px; overflow: hidden; opacity: .5; background: #000; cursor: pointer;
+  box-shadow: 0 0 0 1px rgba(255,255,255,.12) }
+.cm-lightbox .film button img { display: block; width: 100%; height: 100%; object-fit: cover }
+.cm-lightbox .film button.on { opacity: 1; box-shadow: 0 0 0 2px #fff }
+@media (prefers-reduced-motion: reduce) { .cm-fchip .cm-ring { animation-duration: 3s } }
 
 
 /* == 0.42 J: jam files == */

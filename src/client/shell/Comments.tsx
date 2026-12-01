@@ -11,7 +11,7 @@ import { TOP } from './inset.ts'
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { avatarFallback, newDraftKey, replyDraftKey, useComments, type Pending } from './comments-store.ts'
-import { useDraft } from './drafts.ts'
+import { useDraft, useDraftFiles } from './drafts.ts'
 import { api } from './api.ts'
 import { CONFIG, PUBLISHED, useStore, type Node } from './store.ts'
 import { threadHostKey } from './keys.ts'
@@ -21,15 +21,18 @@ import { navigatedByHand } from './goto.ts'
 import { MARKER, placeMarkers, type Placed } from './pin-layout.ts'
 import { bootHash, buildHash, parseHash, writeHash } from './hash.ts'
 import { isLegacyLink } from './legacy-links.ts'
-import { ArrowUpIcon, CheckIcon, CheckSquareOffsetIcon, LinkIcon, MarverMark, PencilSimpleIcon, PlusIcon, XIcon } from './icons.tsx'
+import { CheckIcon, CheckSquareOffsetIcon, LinkIcon, MarverMark, PencilSimpleIcon, PlusIcon, XIcon } from './icons.tsx'
 import { Tip } from './Tip.tsx'
 import { TagStatus } from './jam-ui.tsx'
 import { CaptureBlock } from './jam-panel.tsx'
 import { useJamQueue } from './jam-queue.ts'
-import { mentionAlerts, mentionPeople, mentionQueryAt, parseBody, type MentionPerson } from './mentions.ts'
+import { mentionAlerts, mentionPeople, parseBody, type MentionPerson } from './mentions.ts'
 import { slideSize, stageFit } from '../const.ts'
 import { cmd, keysOf, type CmdHandle, type CmdOpts } from './commands.ts'
 import type { AgentMeta, Thread } from '../../shared/events.ts'
+import { sameFiles, type FileRef } from '../../shared/files.ts'
+import { chipsOf, Composer, forgetSent, markMissing, storedRefs, type ComposerFile } from './composer.tsx'
+import { SentFiles } from './file-chips.tsx'
 
 /** Tint the pin / composer / thread card EDGES (border, outline, focus ring) in the anchored
  *  element's own laser hue (captured at pick as anchor.el.hue) via --cm-line/--cm-line-ring.
@@ -482,15 +485,6 @@ export function CommentLayer({ node, frameId, iframe }: { node: Node; frameId: s
 
 const AT_TIP = "Read like any other comment. Marver won't act on this unless the owner promotes it."
 
-/** The mentionable set, derived from everything the client has seen (published:
- *  projected ids + names; dev: canonical emails). The viewer themself is out -
- *  this is the COMPOSER's set (you cannot mention yourself). */
-function usePeople(): MentionPerson[] {
-  const events = useComments((s) => s.events)
-  const me = useComments((s) => s.me)
-  return mentionPeople(events, me ?? undefined)
-}
-
 /** Everyone, self included - the RENDERING set: a mention of you must light up
  *  hardest of all, not disappear (the bug that shipped: the excluded self made
  *  your own mentions render as plain text exactly for the person they were for). */
@@ -588,102 +582,6 @@ function MessageHead({ author, agent, agentMeta, ts, board, eventId, edited, too
       <TagStatus board={board} eventId={eventId} harness={HARNESS} />
       {tools}
     </header>
-  )
-}
-
-/** An auto-growing composer with the full keybindings: Enter send, Shift+Enter newline,
- *  Cmd/Ctrl+Enter send, Escape cancel; IME-guarded, disabled while a send is in flight. */
-function CommentInput({ value, onChange, onSubmit, onCancel, placeholder, autoFocus, sendLabel, owner, sendCmd, frame }: {
-  value: string; onChange: (v: string) => void
-  /** ends `h` (spec 30): a person typing has got a draft, so the command starts here, at ⏎ or send */
-  onSubmit: (h: CmdHandle) => void | Promise<unknown>
-  onCancel: () => void; placeholder: string; autoFocus?: boolean; sendLabel: string; owner: boolean
-  sendCmd: 'comment-send' | 'comment-reply' | 'comment-edit-save'; frame?: string
-}) {
-  const ref = useRef<HTMLTextAreaElement>(null)
-  const hlRef = useRef<HTMLDivElement>(null)
-  const [busy, setBusy] = useState(false)
-  // ---- @-mention typeahead (v1.1): the token under the caret filters the people the
-  // client has seen; picking completes `@Label ` in place. Escape dismisses THIS token
-  // only (the composer keeps its own Escape = cancel semantics when no list is open).
-  const people = usePeople()
-  const [caret, setCaret] = useState(0)
-  const [pick, setPick] = useState(0)
-  const [dismissed, setDismissed] = useState<number | null>(null)
-  const q = mentionQueryAt(value, caret)
-  const matches = q && dismissed !== q.start
-    ? people.filter((p) => p.label.toLowerCase().startsWith(q.query.toLowerCase())).slice(0, 5)
-    : []
-  const listOpen = matches.length > 0
-  useEffect(() => { setPick(0) }, [q?.start, q?.query])
-  const track = () => setCaret(ref.current?.selectionStart ?? 0)
-  const choose = (p: MentionPerson, how: CmdOpts) => {
-    if (!q) return
-    cmd('mention-pick', how).done()
-    const pos = q.start + p.label.length + 2                        // '@' + label + ' '
-    onChange(value.slice(0, q.start) + '@' + p.label + ' ' + value.slice(caret))
-    setCaret(pos)
-    requestAnimationFrame(() => { const el = ref.current; if (el) { el.focus(); el.setSelectionRange(pos, pos) } })
-  }
-  // +2: scrollHeight excludes the 1px borders, but border-box height includes them - without
-  // it every line is squeezed 2px and the single-line pill renders off-center
-  const grow = () => { const el = ref.current; if (el) { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight + 2, 132) + 'px' } }
-  const syncScroll = () => { if (hlRef.current && ref.current) hlRef.current.scrollTop = ref.current.scrollTop }
-  useEffect(() => { if (autoFocus) ref.current?.focus() }, [autoFocus])
-  useEffect(grow, [value])
-  const submit = async (how: CmdOpts) => {
-    if (busy || !value.trim()) return
-    const h = cmd(sendCmd, { ...how, frame })
-    setBusy(true)
-    try { await onSubmit(h) } finally { setBusy(false) }
-  }
-  return (
-    <div className="cm-inputwrap">
-      {/* Live mention highlight: a mirror layer behind the transparent-text textarea, so @marver
-          shows its trigger colour AS YOU TYPE (owner = accent-blue "this will run"; else muted)
-          and a completed @Person wears the chip it will render with. */}
-      <div className="cm-hl" ref={hlRef} aria-hidden>
-        {parseBody(value, people).map((s, i) => s.person
-          ? <span key={i} className="cm-at person">{s.text}</span>
-          : s.marver
-            ? <span key={i} className={owner ? 'cm-at owner' : 'cm-at'}>{s.text}</span>
-            : <span key={i}>{s.text}</span>)}
-        {value.endsWith('\n') ? '​' : ''}
-      </div>
-      {listOpen && (
-        <div className="cm-mentionlist" role="listbox">
-          {matches.map((p, i) => (
-            <button key={p.id ?? p.email} type="button" className={i === pick ? 'on' : ''} role="option" aria-selected={i === pick}
-              onMouseDown={(e) => { e.preventDefault(); choose(p, { via: 'click', in: 'shell' }) }} onMouseEnter={() => setPick(i)}>
-              <Avatar author={{ ...p, name: p.label }} size={18} /><span>{p.label}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      <textarea ref={ref} rows={1} value={value} placeholder={placeholder} disabled={busy} spellCheck={false}
-        onChange={(e) => { onChange(e.target.value); setDismissed(null); setCaret(e.target.selectionStart ?? 0) }}
-        onInput={grow} onScroll={syncScroll} onClick={track} onKeyUp={track}
-        onKeyDown={(e) => {
-          e.stopPropagation()
-          if (listOpen) {
-            if (e.key === 'ArrowDown') { e.preventDefault(); setPick((v) => (v + 1) % matches.length); return }
-            if (e.key === 'ArrowUp') { e.preventDefault(); setPick((v) => (v + matches.length - 1) % matches.length); return }
-            if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); choose(matches[pick] ?? matches[0], { via: 'key', in: 'shell', keys: keysOf(e) }); return }
-            if (e.key === 'Escape') { cmd('mention-dismiss', { via: 'key', in: 'shell', keys: keysOf(e) }).done(); setDismissed(q!.start); return }
-          }
-          if (e.key === 'Escape') { cmd('draft-discard', { via: 'key', in: 'shell', keys: keysOf(e), frame }); onCancel(); return }
-          if (e.key === 'Enter') {
-            if ((e.nativeEvent as unknown as { isComposing?: boolean }).isComposing) return   // IME: mid-composition Enter must not send
-            if (e.shiftKey) return                                                            // newline
-            e.preventDefault(); void submit({ via: 'key', in: 'shell', keys: keysOf(e) })     // Enter / Cmd·Ctrl+Enter send
-          }
-        }} />
-      <Tip side="top" label={<b>⏎ send · ⇧⏎ new line</b>}>
-        <button className="cm-send" disabled={busy || !value.trim()} aria-label={sendLabel} onClick={() => void submit({ via: 'click', in: 'shell' })}>
-          <ArrowUpIcon size={15} />
-        </button>
-      </Tip>
-    </div>
   )
 }
 
@@ -785,6 +683,14 @@ export function ThreadCard({ thread, at, bounds, nodeKey, side = 'r', flank, sta
   const events = useComments((s) => s.events)
   const eventOf = (msg: string) => events.find((e) => (e.type === 'create' || e.type === 'reply') && e.commentId === msg && (!e.board || !thread.board || e.board === thread.board))?.id
   const [text, setText] = useDraft(replyDraftKey(thread.id))
+  // files (0.42): kept beside the words; sent only to a server that stores them (no `files`: no +, and a message's
+  // files are chips "Not on this canvas", nothing requested)
+  const filesCap = useComments((s) => s.caps.files)
+  const [files, setFiles] = useDraftFiles(replyDraftKey(thread.id), thread.board)
+  const myBoards = useComments((s) => s.myBoards)
+  // a published reader without comment rights on this board: the quiet View only row, not a composer (spec 41 frame 38)
+  const viewOnly = !local && !!me && !!thread.board && myBoards?.[thread.board] === 'view'
+  const asked = useRef(0)
   // what the server has not stored yet says so (spec 36), under the message it touches: its words, an edit, a delete -
   // and under the first message, a resolve or reopen of the thread
   const pending = useComments((s) => s.pending)
@@ -796,25 +702,36 @@ export function ThreadCard({ thread, at, bounds, nodeKey, side = 'r', flank, sta
   const [copied, setCopied] = useState(false)
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   // your own messages (spec 31 C.3-C.4): the one being edited, with its words; the one asking "delete?"
-  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
+  const [editing, setEditing] = useState<{ id: string; text: string; files: ComposerFile[] } | null>(null)
   const [asking, setAsking] = useState<string | null>(null)
   useComments((s) => s.ownership)                         // a read of who owns what redraws the tools
   const canDelete = useComments((s) => s.local || s.caps.delete)   // an older published server takes no delete
   const mine = (m: { id: string; author?: { id?: string }; agent?: boolean }) => canComment && useComments.getState().isMine(thread.board, m)
   const how = (): CmdOpts => ({ via: 'click', in: 'shell', frame: thread.frame })
-  const tools = (m: { id: string; author?: { id?: string }; agent?: boolean; body?: string }) => !mine(m) || editing?.id === m.id ? null : (
+  const tools = (m: { id: string; author?: { id?: string }; agent?: boolean; body?: string; files?: FileRef[] }) => !mine(m) || editing?.id === m.id ? null : (
     <span className="cm-tools">
-      {!(m.id === thread.id && thread.capture) && <button className="cm-tool" data-edit={m.id} onClick={() => { cmd('comment-edit', how()); setAsking(null); setEditing({ id: m.id, text: m.body ?? '' }) }}>Edit</button>}
+      {!(m.id === thread.id && thread.capture) && <button className="cm-tool" data-edit={m.id} onClick={() => { cmd('comment-edit', how()); setAsking(null); setEditing({ id: m.id, text: m.body ?? '', files: chipsOf(m.files) }) }}>Edit</button>}
       {canDelete && <button className="cm-tool" data-delete={m.id} onClick={() => { cmd('comment-delete-ask', how()); setEditing(null); setAsking(m.id) }}>Delete</button>}
     </span>
   )
-  /** A message's words: as they are, in their editor, or under the "delete?" question. */
-  const words = (m: { id: string; body?: string; author?: Thread['author'] }, root: boolean, shown: ReactNode) => {
+  /** A message's words: as they are, in their editor (its files as chips), or under the "delete?" question. */
+  const words = (m: { id: string; body?: string; author?: Thread['author']; files?: FileRef[] }, root: boolean, shown: ReactNode) => {
     if (editing?.id === m.id) return (
       <div className="cm-editing">
-        <CommentInput value={editing.text} onChange={(v) => setEditing({ id: m.id, text: v })} placeholder="Edit your comment…" autoFocus sendLabel="Save" owner={local} sendCmd="comment-edit-save" frame={thread.frame}
-          onSubmit={async (h) => { const sent = editing.text; if (sent.trim() === (m.body ?? '').trim()) { h.done(); setEditing(null); return } if (await useComments.getState().edit(thread.id, m.id, sent, h)) setEditing((cur) => (cur?.id === m.id ? null : cur)) }}
+        <Composer place="edit" value={editing.text} onChange={(v) => setEditing((cur) => (cur?.id === m.id ? { ...cur, text: v } : cur))} placeholder="Edit your comment…" autoFocus sendLabel="Save" save owner={local} sendCmd="comment-edit-save" frame={thread.frame}
+          files={filesCap ? editing.files : undefined} onFiles={(next) => setEditing((cur) => (cur?.id === m.id ? { ...cur, files: next } : cur))} board={thread.board ?? null}
+          onSubmit={async (h) => {
+            const sent = editing.text
+            const refs = storedRefs(editing.files)
+            const filesChanged = !!filesCap && !sameFiles(refs, m.files ?? [])
+            if (sent.trim() === (m.body ?? '').trim() && !filesChanged) { h.done(); setEditing(null); return }
+            const ok = await useComments.getState().edit(thread.id, m.id, sent, h, filesChanged ? refs : undefined, {
+              onRefused: (r) => setEditing((cur) => (cur?.id === m.id ? { ...cur, files: markMissing(cur.files, r.missing) } : cur)),
+            })
+            if (ok) { forgetSent(editing.files); setEditing((cur) => (cur?.id === m.id ? null : cur)) }
+          }}
           onCancel={() => setEditing(null)} />
+        {!filesCap && m.files?.length ? <SentFiles files={m.files} board={thread.board ?? ''} width={sentW} absent /> : null}
       </div>
     )
     if (asking !== m.id) return shown
@@ -830,6 +747,11 @@ export function ThreadCard({ thread, at, bounds, nodeKey, side = 'r', flank, sta
     )
   }
   useEffect(() => () => clearTimeout(copyTimer.current), [])
+  // a message's files under its words: the card's inner width (320 less its padding and the 33 px indent)
+  const sentW = (nodeKey || stage ? 320 : 300) - 32 - 33
+  const sent = (m: { files?: FileRef[]; author?: Thread['author']; ts: number; agent?: boolean }) => !m.files?.length ? null : (
+    <div className="cm-files"><SentFiles files={m.files} board={thread.board ?? ''} width={sentW} absent={!filesCap} who={m.agent ? { name: 'Marver' } : { name: m.author?.name, avatar: m.author?.avatar }} ts={m.ts} /></div>
+  )
   // Canvas: the card is a WORLD OBJECT parked beside its frame - it stays put (panning moves
   // frame + card together, never following the viewport). Zoom scales it with a CLAMP
   // (0.9..1.35 of screen-constant), so it reads steady at working zooms yet never dwarfs the
@@ -948,8 +870,17 @@ export function ThreadCard({ thread, at, bounds, nodeKey, side = 'r', flank, sta
   // clear only after the server took it - a failed send must not eat the words,
   // and text typed WHILE the request was in flight must survive the clear
   const submit = async (h: CmdHandle) => {
-    const sent = text
-    if (await useComments.getState().replyOk(thread.id, sent, h)) setText((cur) => (cur === sent ? '' : cur))
+    const words = text
+    const took = filesCap ? files : []
+    const refs = storedRefs(took)
+    const ok = await useComments.getState().replyOk(thread.id, words, h, refs.length ? refs : undefined, {
+      onRefused: (r) => { if (r.missing?.length) setFiles((cur) => markMissing(cur, r.missing)) },
+    })
+    if (ok) {
+      setText((cur) => (cur === words ? '' : cur))
+      setFiles((cur) => (sameFiles(storedRefs(cur), refs) && !cur.some((f) => f.state !== 'stored') ? [] : cur))
+      forgetSent(took)
+    }
   }
   const closeCard = () => setActive(null)
   const card = (
@@ -995,6 +926,7 @@ export function ThreadCard({ thread, at, bounds, nodeKey, side = 'r', flank, sta
             {words(thread, true, thread.capture
               ? <CaptureBlock id={thread.capture} facts={thread.facts} words={thread.body ?? ''} />
               : <CommentBody body={thread.body} owner={isOwner(thread.author)} />)}
+            {editing?.id !== thread.id && sent(thread)}
           </>}
         {/* the thread's own pending writes (its first message, a resolve, a reopen) - shown whatever its first message
             became, a deleted one included, so their reason, Retry and Discard are always reachable */}
@@ -1004,16 +936,30 @@ export function ThreadCard({ thread, at, bounds, nodeKey, side = 'r', flank, sta
           <div key={r.id} className="cm-msg" data-msg={r.id}>
             <MessageHead author={r.author} agent={r.agent} agentMeta={r.agentMeta} ts={r.ts} board={thread.board} eventId={eventOf(r.id)} edited={r.edited} tools={tools(r)} />
             {words(r, false, <CommentBody body={r.body} owner={isOwner(r.author)} />)}
+            {editing?.id !== r.id && sent(r)}
             {unsent(r.id)}
             {/* a jam job changed a shared file it was not given: one line, so the reply says it (spec 27) */}
             {r.agent && r.alsoChanged?.length ? <div className="cm-also">Also changed {r.alsoChanged.map((f) => f.split('/').pop()).join(', ')}</div> : null}
           </div>
         ))}
       </div>
-      {canComment ? (
+      {viewOnly ? (
+        <div className="cm-ro" data-view-only="">View only<span className="sp" />
+          <button type="button" onClick={() => {
+            const h = cmd('ask-to-comment', { via: 'click', in: 'shell' })
+            if (Date.now() - asked.current < 8000) { h.noop('too-soon'); return }
+            asked.current = Date.now()
+            void useComments.getState().askToComment().then((ok) => {
+              if (ok) h.done(); else h.fail('api')
+              useStore.getState().toast(ok ? 'asked the owner for comment access - they decide' : 'could not send the request - try again')
+            }, (e: unknown) => { h.fail('api'); throw e })
+          }}>Ask to comment</button>
+        </div>
+      ) : canComment ? (
         <div className="cm-compose">
           <ComposeAvatar />
-          <CommentInput value={text} onChange={setText} onSubmit={submit} onCancel={closeCard} placeholder="Reply…" sendLabel="Send" owner={local} sendCmd="comment-reply" frame={thread.frame} />
+          <Composer place="reply" value={text} onChange={setText} onSubmit={submit} onCancel={closeCard} placeholder="Reply…" sendLabel="Send" owner={local} sendCmd="comment-reply" frame={thread.frame}
+            files={filesCap ? files : undefined} onFiles={setFiles} board={thread.board ?? null} />
         </div>
       ) : (
         <button className="cm-signin-cta" onClick={() => { cmd('identity-open', { via: 'click', in: 'shell' }); useComments.getState().signInAgain() }}>
@@ -1035,15 +981,24 @@ export function DraftComposer({ at, bounds, hue }: { at: { x: number; y: number 
   // kept per element picked (spec 36): picked again after a board switch or a reload, its words are still there.
   // Taken, they leave the drafts in the same step as they enter the outbox (the store does it) - never in neither.
   const [text, setText] = useDraft(draft ? newDraftKey(draft) : 'n:')
+  const filesCap = useComments((s) => s.caps.files)
+  const [files, setFiles] = useDraftFiles(draft ? newDraftKey(draft) : 'n:', draft?.board)
   const flip = at.x > bounds.w * 0.55
-  const send = (h: CmdHandle) => create(text, h)
-  const discard = () => { setText(''); setDraft(null) }   // Escape: the words go with the composer, on purpose
+  const send = async (h: CmdHandle) => {
+    const took = filesCap ? files : []
+    const refs = storedRefs(took)
+    await create(text, h, refs.length ? refs : undefined, { onRefused: (r) => { if (r.missing?.length) setFiles((cur) => markMissing(cur, r.missing)) } })
+    if (!useComments.getState().draft) forgetSent(took)
+  }
+  // Escape in an empty field: the composer goes (words or files in it stay kept, spec 41 section 6 Keys)
+  const discard = () => { setText(''); setFiles([]); setDraft(null) }
   return (
     <div data-sh-wheel-local className={`cm-card cm-draft sh-no-pan${flip ? ' flip' : ''}`} style={{ left: at.x, top: Math.min(at.y + 14, bounds.h - 40), ...hueVars(hue) }}
       onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
       {/* the draft is JUST the tight pill - no avatar chrome on a first comment */}
       <div className="cm-compose">
-        <CommentInput value={text} onChange={setText} onSubmit={send} onCancel={discard} placeholder={(useComments.getState().draft?.anchor as any)?.el?.draw?.at ? 'Comment here…' : 'Comment on this element…'} autoFocus sendLabel="Comment" owner={local} sendCmd="comment-send" frame={frame} />
+        <Composer place="comment" value={text} onChange={setText} onSubmit={send} onCancel={discard} placeholder={(useComments.getState().draft?.anchor as any)?.el?.draw?.at ? 'Comment here…' : 'Comment on this element…'} autoFocus sendLabel="Comment" owner={local} sendCmd="comment-send" frame={frame}
+          files={filesCap ? files : undefined} onFiles={setFiles} board={draft?.board ?? null} />
       </div>
     </div>
   )

@@ -91,8 +91,8 @@
     "reason": "the same button by key; opens the name field"
   },
   {
-    "file": "src/client/shell/Comments.tsx",
-    "fn": "CommentInput",
+    "file": "src/client/shell/composer.tsx",
+    "fn": "Composer",
     "prop": "onClick",
     "label": "",
     "reason": "caret tracking for the @ list, not a command"
@@ -593,5 +593,47 @@
     "prop": "onPop",
     "label": "title",
     "reason": "the popover toggle records jam-frames (JamSurface)"
+  },
+  {
+    "file": "src/client/shell/Comments.tsx",
+    "fn": "words",
+    "prop": "onFiles",
+    "label": "",
+    "reason": "keeps an edit's chips; each chip's own action records file-attach, file-remove or file-retry in the composer"
+  },
+  {
+    "file": "src/client/shell/Comments.tsx",
+    "fn": "ThreadCard",
+    "prop": "onFiles",
+    "label": "",
+    "reason": "keeps the reply's chips beside its words; each chip's own action records file-attach, file-remove or file-retry in the composer"
+  },
+  {
+    "file": "src/client/shell/Comments.tsx",
+    "fn": "DraftComposer",
+    "prop": "onFiles",
+    "label": "",
+    "reason": "keeps the first comment's chips beside its words; each chip's own action records file-attach, file-remove or file-retry in the composer"
+  },
+  {
+    "file": "src/client/shell/file-chips.tsx",
+    "fn": "SentChip",
+    "prop": "onClose",
+    "label": "",
+    "reason": "puts the file menu away; its items record file-open, file-download, file-copy, and the dots record file-menu"
+  },
+  {
+    "file": "src/client/shell/file-chips.tsx",
+    "fn": "SentFiles",
+    "prop": "onOpen",
+    "label": "",
+    "reason": "the file menu's Open records file-open before calling it"
+  },
+  {
+    "file": "src/client/shell/file-chips.tsx",
+    "fn": "SentFiles",
+    "prop": "onClose",
+    "label": "",
+    "reason": "the lightbox records lightbox-close (its button and esc) before calling it"
   }
 ]

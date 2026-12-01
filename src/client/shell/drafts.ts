@@ -5,6 +5,8 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import { scoped } from './api.ts'
+import { FILE_LIMITS, validFileRefs, type FileRef } from '../../shared/files.ts'
+import type { ComposerFile } from './composer.tsx'
 
 const PREFIX = 'mv-draft:'
 const mem = new Map<string, string>()
@@ -50,4 +52,73 @@ export function useDraft(key: string): [string, (next: string | ((cur: string) =
     })
   }, [key])
   return [text, set]
+}
+
+// ---- the files beside the words (0.42, plan specs/42-files-build-plan.md section 8 package C) -----------------------
+// `mv-draft-files:<key>` beside `mv-draft:<key>`: `{ v: 1, account: 'local', board, files }` - the stored files only (a
+// file still on its way lives in this page alone, with its upload). A record for another board or account is dropped
+// when read. Published accounts come with 0.43 (the field is already there).
+
+const FILES_PREFIX = 'mv-draft-files:'
+const filesKey = (key: string) => scoped(FILES_PREFIX + key)
+/** This page's chips per draft, every state (an upload's chip included) - the record while the page lives. */
+const chipsMem = new Map<string, ComposerFile[]>()
+const chipsSubs = new Map<string, Set<() => void>>()
+const told = (key: string) => { for (const f of chipsSubs.get(key) ?? []) f() }
+const ACCOUNT = 'local'
+
+/** The chips kept for `key`: this page's own, else the stored files on disk - only a record of this board and account. */
+export function readDraftFiles(key: string, board: string | null | undefined): ComposerFile[] {
+  if (chipsMem.has(key)) return chipsMem.get(key)!
+  let raw: string | null = null
+  try { raw = localStorage.getItem(filesKey(key)) } catch { return [] }
+  if (!raw) return []
+  try {
+    const d = JSON.parse(raw) as { v?: unknown; account?: unknown; board?: unknown; files?: unknown }
+    if (d?.v !== 1 || d.account !== ACCOUNT || !board || d.board !== board || !validFileRefs(d.files, FILE_LIMITS.local.perMessage)) throw new Error('not ours')
+    return d.files.map((ref, i) => ({ key: `d:${i}:${ref.id}`, state: 'stored' as const, ref }))
+  } catch {
+    try { localStorage.removeItem(filesKey(key)) } catch { /* nothing to drop */ }
+    return []
+  }
+}
+/** Keep `files` as `key`'s chips: all of them in this page, the stored ones on disk under `board`. */
+export function writeDraftFiles(key: string, board: string | null | undefined, files: ComposerFile[]) {
+  if (files.length) chipsMem.set(key, files); else chipsMem.delete(key)
+  const refs = files.flatMap((f) => (f.state === 'stored' ? [f.ref] : []))
+  try {
+    if (refs.length && board) localStorage.setItem(filesKey(key), JSON.stringify({ v: 1, account: ACCOUNT, board, files: refs }))
+    else localStorage.removeItem(filesKey(key))
+  } catch { /* this page keeps them */ }
+  told(key)
+}
+/** These files were sent: the draft's chips go - only if they are still these files (newer ones stay). */
+export function clearSentFiles(key: string, sent: readonly FileRef[]) {
+  const cur = chipsMem.get(key)
+  const ids = (refs: readonly FileRef[]) => refs.map((r) => `${r.id}|${r.name}`).join(',')
+  const sentIds = ids(sent)
+  if (cur && ids(cur.flatMap((f) => (f.state === 'stored' ? [f.ref] : []))) === sentIds) chipsMem.delete(key)
+  try {
+    const raw = localStorage.getItem(filesKey(key))
+    const d = raw ? JSON.parse(raw) as { files?: FileRef[] } : null
+    if (d && Array.isArray(d.files) && ids(d.files) === sentIds) localStorage.removeItem(filesKey(key))
+  } catch { /* nothing on disk */ }
+  told(key)
+}
+
+/** A composer's chips, kept under `key` beside its words. The setter takes a list or an update, like useState's. */
+export function useDraftFiles(key: string, board: string | null | undefined): [ComposerFile[], (next: ComposerFile[] | ((cur: ComposerFile[]) => ComposerFile[])) => void] {
+  const [files, setFiles] = useState(() => readDraftFiles(key, board))
+  useEffect(() => {
+    setFiles(readDraftFiles(key, board))
+    const subs = chipsSubs.get(key) ?? new Set()
+    const re = () => setFiles(readDraftFiles(key, board))
+    subs.add(re); chipsSubs.set(key, subs)
+    return () => { subs.delete(re) }
+  }, [key, board])
+  const set = useCallback((next: ComposerFile[] | ((cur: ComposerFile[]) => ComposerFile[])) => {
+    const v = typeof next === 'function' ? next(readDraftFiles(key, board)) : next
+    writeDraftFiles(key, board, v)
+  }, [key, board])
+  return [files, set]
 }
