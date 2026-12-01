@@ -2,7 +2,7 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
-## Unreleased
+## 0.42.0 - 2026-12-01
 
 ### Highlights
 
@@ -26,6 +26,9 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 - A file dropped anywhere else on the canvas does nothing - it never opens in the tab or lands in a drawing.
 - Your agent gets each attached file's path in its Live Jam packet, checked first: yours to open, other people's as
   context only.
+- Live Jam: a note's file that was not stored by the time you stop recording is left out - the capture is always kept -
+  and the read-back says "1 file could not be kept". A **Quick fix** that carries a file always sends the run back to
+  work: with a file it is never read as "looks good".
 - `marver comments reply <thread> --file <path>` attaches files to a reply (repeat it; with or without `--body`). A
   refused file stops the command with its reason and nothing is written.
 - `marver comments list` names each message's files (`[2 files: hero.png, notes.md]`); `--json` adds `files` with each
@@ -47,8 +50,8 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 
 ### Upgrading
 
-- Run `npx marver init`: the managed instructions (`design/instructions/iterate.md`, `design/instructions/jam.md` and
-  `AGENTS.md`) now tell your agent how to open attached files and attach its own.
+- Run `npx marver init`: the managed instructions (`design/instructions/iterate.md`, `design/instructions/jam.md`,
+  `design/instructions/publish.md` and `AGENTS.md`) now tell your agent how to open attached files and attach its own.
 
 ## 0.41.0 - 2026-11-30
 
