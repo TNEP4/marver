@@ -506,6 +506,7 @@ export function packetFiles(root: string, member: { board: string; brief: Brief 
   }
   const msgs = (board: string | undefined, l: { id: string; owner?: boolean; files?: FileRef[] }[] | undefined) => { for (const m of l ?? []) add(board, m.files, 'message', !!m.owner, m.id) }
   const b = member.brief
+  if (!b) return out   // (a packet from an older journal may hold a member without its brief: it lists nothing)
   msgs(member.board, b.asks)
   msgs(member.board, b.history)
   msgs(member.board, b.follows?.asks)

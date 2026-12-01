@@ -471,7 +471,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
    *  a file can never outlive the message, note or capture that attached it. */
   const withFiles = <M extends { board: string; brief: Brief; files?: unknown }>(m: M): M => {
     const { files: _f, ...rest } = m
-    const files = packetFiles(root, { board: m.board, brief: m.brief })
+    const files = m.brief ? packetFiles(root, { board: m.board, brief: m.brief }) : []
     return { ...rest, ...(files.length ? { files } : {}) } as M
   }
   function scrubDeleted(j: Journal, b: Batch, packet: JobPacket | null): { changed: boolean; left: number } {

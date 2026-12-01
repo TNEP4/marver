@@ -1859,3 +1859,29 @@ describe('spec 41: who ran it (the queue view\'s ran)', () => {
     done()
   })
 })
+
+// 0.42 package J: textOf revisions with files, read-back note files (the full cases: test/files-jam.test.ts)
+describe('files in the queue (0.42)', () => {
+  const FILE = { id: `f-${'b'.repeat(64)}`, name: 'plan.md', type: 'text/plain' as const, size: 12 }
+  it('an owner\'s files-only edit, ledgered, is a new revision the brief copies; one synced in is not', async () => {
+    const { root, dir, done } = setup()
+    const { textOf } = await import('../src/server/jam/queue.ts')
+    const ev = say(root, dir, '@marver use the plan')
+    const id = 'edfiles1'
+    appendEvents(dir, 'home', [{ id, ts: tick(), type: 'edit', commentId: ev.commentId, author: OWNER, files: [FILE] }])
+    expect(textOf(ctxFor(root), 'home', readLog(dir, 'home'), ev, true)).toEqual({ body: '@marver use the plan', files: [], rev: ev.id })
+    record(root, 'home', id)
+    expect(textOf(ctxFor(root), 'home', readLog(dir, 'home'), ev, true)).toEqual({ body: '@marver use the plan', files: [FILE], rev: id })
+    done()
+  })
+
+  it('a read-back note\'s file with no store check is refused 409 with its id, nothing kept; words alone are kept as before', () => {
+    const j = fresh()
+    j.cards.push({ id: 'cap-1', kind: 'capture', board: 'home', frames: [], capture: 'cap-1', events: [], state: 'draft', made: 1, order: 1, rev: 1, at: 1, payload: { recordHash: 'h' } } as Card)
+    const r = act(j, 'cap-1', 1, 'note', 2, JSON.stringify({ id: 'n-abcdef1', text: '' }), [FILE])
+    expect([r.ok, r.status, r.missing]).toEqual([false, 409, [FILE.id]])
+    expect(j.cards[0].rev).toBe(1)
+    expect(act(j, 'cap-1', 1, 'note', 2, JSON.stringify({ id: 'n-abcdef1', text: 'words' })).ok).toBe(true)
+    expect(j.cards[0].payload!.added).toEqual([{ at: 2, text: 'words', id: 'n-abcdef1' }])
+  })
+})

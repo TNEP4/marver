@@ -1414,3 +1414,37 @@ describe('captures: trial 2 (sizes, new frames, notes added after, names)', () =
     done()
   })
 })
+
+// 0.42 package J: files the store does not hold (the full cases, with a store, are test/files-jam.test.ts)
+describe('captures: files not stored (0.42)', () => {
+  const FILE = { id: `f-${'a'.repeat(64)}`, name: 'plan.md', type: 'text/plain' as const, size: 12 }
+  it('a note\'s file the store does not hold is dropped and counted at intake - the capture still lands, its words kept', async () => {
+    const { root, done } = setup()
+    const jam = createJam(root, CFG, agent())
+    const r = rec()
+    ;(r.timeline.find((s) => s.event === 'note') as any).files = [FILE]
+    const out = await jam.capture(r)
+    expect([out.ok, out.card?.state]).toEqual([true, 'draft'])
+    const note = readCapture(root, r.id)!.record.timeline.find((s) => s.event === 'note') as any
+    expect([note.text, note.files, note.filesDropped]).toEqual(['the outline one', undefined, 1])
+    jam.stop()
+    done()
+  })
+
+  it('a Quick fix whose file is not stored writes nothing (409 missing) - and "looks good" with a file never settles the review', async () => {
+    const { root, dir, done } = setup()
+    const jam = createJam(root, CFG, agent())
+    const r = rec()
+    const a = await jam.capture(r)
+    await jam.act(r.id, a.card!.rev, 'confirm')
+    await jam.tick()
+    const c = card(jam, r.id)
+    expect(c.state).toBe('review')
+    const out = await jam.act(r.id, c.rev, 'more', 'Looks good!', { files: [FILE] })
+    expect([out.ok, out.status, out.missing]).toEqual([false, 409, [FILE.id]])
+    expect([card(jam, r.id).state, card(jam, r.id).verdict]).toEqual(['review', undefined])
+    expect(readLog(dir, 'home').some((e) => e.id.startsWith('mw-'))).toBe(false)
+    jam.stop()
+    done()
+  })
+})
