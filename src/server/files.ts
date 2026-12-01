@@ -406,7 +406,7 @@ export async function filesRoute(root: string, req: any, res: any, path: string,
   }
   if (req.method === 'PUT') {
     const token = opts.workToken?.()
-    if (!ownerGated(req) && !(token && req.headers['x-mv-work'] === token)) { send(res, 403, { error: 'forbidden' }, true); return true }
+    if (!ownerGated(req) && !(token && req.headers['x-mv-work'] === token)) { early(req, res, 403, { error: 'forbidden' }); return true }
     await put(root, req, res, target.board, target.id, opts)
     return true
   }
