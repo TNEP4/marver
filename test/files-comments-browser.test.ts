@@ -248,13 +248,16 @@ describe('files in comments on a real marver dev (0.42)', () => {
     await until(`!![...document.querySelectorAll('.cm-card .cm-msg')].find((m) => m.textContent.includes('Two pictures'))?.querySelector('.cm-edited')`)
   }, 120_000)
 
-  it('stray file drops never navigate: on the canvas and on a frame (a real drag); the catcher lies over the canvas only while a file is dragged', async (ctx) => {
+  it('stray file drops never navigate: on the canvas and on a frame (a real drag) every drop is cancelled, in the shell and in a frame\'s own document; the catcher lies over the canvas only while a file is dragged', async (ctx) => {
     if (!b) return ctx.skip('no Chrome')
     await b.go(s, 'about:blank')
     await b.go(s, `${dev!.origin}/#/b/main`)
     await until(`!!document.querySelector('iframe[data-kind="draw"]') && !!document.querySelector('.sh-node iframe')`, 45_000)
     await sleep(800)
     await ev(`(window.__stay = 'here', 1)`)
+    // headless Chrome does not navigate on a file drop, so what is checked is the guard itself: every drop that reaches
+    // the shell's window is cancelled (a listener added after the shell's sees defaultPrevented)
+    await ev(`(window.__drops = [], addEventListener('drop', (e) => window.__drops.push(e.defaultPrevented)), 1)`)
     const href = await ev(`location.href`)
     const frameHref = await ev(`document.querySelector('.sh-node:not(.dk-draw) iframe').contentWindow.location.href`)
     const frame = await box('.sh-node:not(.dk-draw) iframe')
@@ -277,6 +280,16 @@ describe('files in comments on a real marver dev (0.42)', () => {
     expect(await ev(`location.href === ${JSON.stringify(href)} && window.__stay === 'here'`)).toBe(true)
     // the frame's own document stayed where it was (a navigation to the file would change it)
     expect(await ev(`document.querySelector('.sh-node:not(.dk-draw) iframe').contentWindow.location.href`)).toBe(frameHref)
+    // (over the catcher with no composer under it the drop is refused outright - dropEffect none, no drop event at all)
+    expect((await ev(`window.__drops`)).every(Boolean)).toBe(true)
+    // the guards with no catcher laid: a Files drop no page code takes is cancelled in the shell and in a frame's own
+    // document (bridge.js) - a drop of something else is left alone
+    const cancelled = (win: string, files: boolean) => ev(`(() => { const w = ${win}; const dt = new w.DataTransfer(); if (${files}) dt.items.add(new w.File(['x'], 'a.png', { type: 'image/png' })); else dt.setData('text/plain', 'words'); return !w.document.body.dispatchEvent(new w.DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })) })()`)
+    const FRAME = `document.querySelector('.sh-node:not(.dk-draw) iframe').contentWindow`
+    expect(await cancelled('window', true)).toBe(true)
+    expect(await cancelled(FRAME, true)).toBe(true)
+    expect(await cancelled('window', false)).toBe(false)
+    expect(await cancelled(FRAME, false)).toBe(false)
     // nothing was attached anywhere, and the catcher is gone
     expect(await ev(`document.querySelectorAll('.cm-fchip').length`)).toBe(0)
     expect(await ev(`!!document.querySelector('[data-drop-catcher]')`)).toBe(false)
