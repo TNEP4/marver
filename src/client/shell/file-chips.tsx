@@ -211,14 +211,12 @@ function FileMenu({ board, file: f, chip, onOpen, onClose, onMissing }: {
   board: string; file: FileRef; chip: RefObject<HTMLSpanElement | null>; onOpen?(): void; onClose(): void; onMissing?(): void
 }) {
   const menuRef = useRef<HTMLSpanElement>(null)
-  const close = useRef(onClose)
-  close.current = onClose
   useEffect(() => {
     const away = (e: PointerEvent) => {
       const t = e.target as Node
-      if (!menuRef.current?.contains(t) && !chip.current?.contains(t)) close.current()
+      if (!menuRef.current?.contains(t) && !chip.current?.contains(t)) onClose()
     }
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close.current() } }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
     document.addEventListener('pointerdown', away, true)
     window.addEventListener('keyup', key, true)
     return () => { document.removeEventListener('pointerdown', away, true); window.removeEventListener('keyup', key, true) }
@@ -234,7 +232,7 @@ function FileMenu({ board, file: f, chip, onOpen, onClose, onMissing }: {
       const r = c.getBoundingClientRect()
       const vis = visibleOf(c)
       // the chip scrolled (or was moved) out of sight: nothing left to point at
-      if (!r.width || r.bottom <= vis.top || r.top >= vis.bottom || r.right <= vis.left || r.left >= vis.right) { close.current(); return }
+      if (!r.width || r.bottom <= vis.top || r.top >= vis.bottom || r.right <= vis.left || r.left >= vis.right) { onClose(); return }
       const w = m.offsetWidth, h = m.offsetHeight
       const fits = (s: typeof side) => (s === 'below' ? r.bottom + GAP + h <= vis.bottom : r.top - GAP - h >= vis.top)
       const other = side === 'below' ? 'above' : 'below'
