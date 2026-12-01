@@ -12,9 +12,10 @@
  *                 "<selector or data-testid>") - Marver's voice, the owner's pill: what an agent
  *                 leaves where it needs the human's eyes. Checked against the rendered frame when
  *                 `dev` runs; it asks (--fyi: it does not). --thread <id> adds it to an open thread.
- * reply <thread>  append a reply (--body) - the agent's voice in the loop: Marver's on a thread
- *                 started here; on a collaborator's, Marver when the canvas accepts agent events, else the owner's;
- *                 --ask when the reply asks the human something
+ * reply <thread>  append a reply (--body, --file <path> repeatable: words, files or both) - the agent's voice in the
+ *                 loop: Marver's on a thread started here; on a collaborator's, Marver when the canvas accepts agent
+ *                 events, else the owner's; --ask when the reply asks the human something. Files are stored in
+ *                 design/.local/files/<board>/ (0.42, local canvases; published canvases take them from 0.43)
  * move <thread>   re-pin with --on / --at (screens), --element / --paper (drawings)
  * resolve <thread>  mark addressed (--addressed-in <frame> records WHICH variant)
  * resolve --all   every open thread in one scope (--board | --folder | --scene | --frame | --canvas; --dry-run counts) -
@@ -26,7 +27,8 @@ import { listedAnchor, anchorDescription, checkDrawingAnchor, drawingFile, readD
 import { ownsMessage } from '../server/own.ts'
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
-import { join } from 'node:path'
+import { statSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
 import { NAME } from './name.ts'
 import { appendEvents, listBoards, readLog, replay, type Thread } from '../server/comments.ts'
 import { connect, connectClaim, connectToken, identityBindings, loadCollab, serverCapabilities, syncOnce } from '../server/sync.ts'
@@ -34,6 +36,8 @@ import { localProfile } from '../server/profile.ts'
 import { runningAgent } from '../server/jam/agent.ts'
 import { readDevInfo } from '../server/work.ts'
 import { isDrawAnchor, readTarget, uncheckedAnchor, type Anchor, type AnchorCheck, type AnchorTarget } from '../shared/anchor.ts'
+import { FILE_LIMITS, filesPath, type FileRef } from '../shared/files.ts'
+import { checkMessageFiles, storeFile, verifyRef } from '../server/files.ts'
 
 const ask = (q: string, hide = false): Promise<string> => new Promise((done) => {
   const rl = createInterface({ input: process.stdin, output: process.stdout })
@@ -53,6 +57,8 @@ const allThreads = (root: string, board?: string): (Thread & { board: string })[
 }
 
 export async function commentsCommand(root: string, action: string, value: string | undefined, opts: any) {
+  // files go on a reply only (0.42): a new note, a move or a resolve takes none - said, never dropped silently
+  if (opts.file !== undefined && action !== 'reply') throw new Error(`--file attaches files to a reply only - \`${NAME} comments reply <thread-id> --file <path>\``)
   switch (action) {
     case 'connect': {
       if (!value) throw new Error('usage: comments connect <published-url>')
@@ -95,28 +101,57 @@ export async function commentsCommand(root: string, action: string, value: strin
     case 'list': {
       let threads = allThreads(root, opts.board)
       if (opts.open) threads = threads.filter((t) => !t.resolved)
-      if (opts.json) return void console.log(JSON.stringify(threads.map((t) => ({ ...t, ...(t.anchor ? { anchor: listedAnchor(root, t.frame, t.anchor) } : {}), element: anchorDescription(root, t.frame, t.anchor) })), null, 2))
+      if (opts.json) {
+        // files (0.42): each with its repo-relative path when the blob is on this machine and matches, else null
+        const listed = (t: Thread & { board: string }) => (files?: FileRef[]) => (files?.length ? { files: listedFiles(root, t.board, files) } : {})
+        return void console.log(JSON.stringify(threads.map((t) => ({
+          ...t, ...listed(t)(t.files), replies: t.replies.map((r) => ({ ...r, ...listed(t)(r.files) })),
+          ...(t.anchor ? { anchor: listedAnchor(root, t.frame, t.anchor) } : {}), element: anchorDescription(root, t.frame, t.anchor),
+        })), null, 2))
+      }
       if (!threads.length) return void console.log(`  no ${opts.open ? 'open ' : ''}comments`)
       for (const t of threads) {
         const element = anchorDescription(root, t.frame, t.anchor)
         const anchor = `${t.frame ? ` on ${t.frame}` : ''}${element ? ` · ${element}` : ''}`
-        console.log(`  ${t.resolved ? '✓' : '○'} ${t.id}${anchor} - ${t.deleted ? '(comment deleted)' : `${t.agent ? 'Marver' : t.author?.name ?? '?'}: ${t.body ?? ''}`}${t.replies.length ? ` (+${t.replies.length})` : ''}${t.addressedIn ? ` → ${t.addressedIn}` : ''}`)
+        console.log(`  ${t.resolved ? '✓' : '○'} ${t.id}${anchor} - ${t.deleted ? '(comment deleted)' : `${t.agent ? 'Marver' : t.author?.name ?? '?'}: ${t.body ?? ''}${filesNote(t.files)}`}${t.replies.length ? ` (+${t.replies.length})` : ''}${t.addressedIn ? ` → ${t.addressedIn}` : ''}`)
+        // a reply's files are named under its thread - its words are in --json, as before
+        for (const r of t.replies) if (r.files?.length) console.log(`      ↳ ${r.id} - ${r.agent ? 'Marver' : r.author?.name ?? '?'}:${filesNote(r.files)}`)
       }
       return
     }
     case 'reply': {
-      if (!value || !opts.body) throw new Error('usage: comments reply <thread-id> --body "..."')
+      const paths: string[] = opts.file === undefined ? [] : (Array.isArray(opts.file) ? opts.file : [opts.file]).map(String)
+      const body = opts.body === undefined || opts.body === true ? '' : String(opts.body)
+      if (!value || (!body.trim() && !paths.length)) throw new Error('usage: comments reply <thread-id> --body "..." [--file <path>]... (words, files or both)')
       const t = allThreads(root).find((t) => t.id === value)
       if (!t) throw new Error(`no thread ${value} in design/comments/`)
+      const dir = join(root, 'design', 'comments')
+      // every file stored (and checked) before anything is written to the log: a refusal stops here, nothing appended
+      const files = paths.length ? await storeAll(root, t.board, paths) : undefined
       const local = ownerThread(root, t)
       const collab = loadCollab(root)
       const asMarver = local || !!(collab && (await serverCapabilities(collab.url, { authorization: `Bearer ${collab.token}` })).agentEvents)
-      appendEvents(join(root, 'design', 'comments'), t.board, [{
-        id: randomUUID(), ts: Date.now(), type: 'reply', commentId: randomUUID(), parentId: t.id, board: t.board,
-        ...(asMarver ? marverAuthor(root) : { author: localAuthor(root) }), body: plainDashes(String(opts.body)), asks: !!opts.ask,
-      }])
+      const event = {
+        id: randomUUID(), ts: Date.now(), type: 'reply' as const, commentId: randomUUID(), parentId: t.id, board: t.board,
+        ...(asMarver ? marverAuthor(root) : { author: localAuthor(root) }), body: plainDashes(body), asks: !!opts.ask,
+        ...(files ? { files } : {}),
+      }
+      if (files) {
+        // the same checks the dev server's comment write runs: each ref a stored blob on THIS board, matching its sidecar
+        const refused = checkMessageFiles(root, t.board, [event], readLog(dir, t.board))
+        if (refused) throw new Error(`the reply was not written - ${refused.error}`)
+      }
+      appendEvents(dir, t.board, [event])
       await pushIfConnected(root)
-      return void console.log(asMarver ? `  replied to ${t.id} as Marver` : `  replied to ${t.id} in your voice - ${t.author?.name ?? 'its author'} sees it on the published canvas`)
+      const withFiles = files ? ` with ${files.length} file${files.length === 1 ? '' : 's'}` : ''
+      console.log(asMarver ? `  replied to ${t.id} as Marver${withFiles}` : `  replied to ${t.id} in your voice${withFiles} - ${t.author?.name ?? 'its author'} sees it on the published canvas`)
+      // files wait on this machine until the published canvas takes them (0.43): said where the push left them
+      if (files && collab) {
+        const { readHeld, heldWords } = await import('../server/sync.ts')
+        const mine = (readHeld(root)[t.board] ?? []).filter((h) => h.id === event.id)
+        if (mine.length) console.log(`  ${heldWords(mine).join('; ')}`)
+      }
+      return
     }
     case 'new': {
       if (opts.thread !== undefined) return addToThread(root, String(opts.thread), value, opts)
@@ -395,6 +430,34 @@ const marverAuthor = (root: string) => {
   const me = localProfile(root)
   const harness = runningAgent()
   return { author: me, agent: true as const, agentMeta: { devUser: me.name, ...(harness ? { harness } : {}) } }
+}
+
+/** `[2 files: hero.png, notes.md]` after a message's words - empty when it has none. */
+const filesNote = (files?: FileRef[]) => (files?.length ? ` [${files.length} file${files.length === 1 ? '' : 's'}: ${files.map((f) => f.name).join(', ')}]` : '')
+
+/** A message's files for `list --json`: each `FileRef` with `path`, repo-relative, when the blob is stored on that board
+ *  and matches the ref - null when it is missing (a clone of the repo has the comments, not their files) or changed. */
+const listedFiles = (root: string, board: string, files: FileRef[]) => files.map((f) => ({ ...f, path: verifyRef(root, board, f) ? filesPath(board, f) : null }))
+
+/** `reply --file`: each path stored through the store's own write path (size, hash, type, pixels - files.ts), in order;
+ *  the first refusal stops the command with its words and the file's name. Nothing is appended by this step. */
+const storeAll = async (root: string, board: string, paths: string[]): Promise<FileRef[]> => {
+  const max = FILE_LIMITS.local.perMessage
+  if (paths.length > max) throw new Error(`Over ${max} files - a reply takes ${max} at most`)
+  const out: FileRef[] = []
+  for (const p of paths) {
+    if (!p || p === 'true') throw new Error('--file needs a path')
+    const abs = resolve(p), name = basename(abs)
+    let size: number
+    try { const st = statSync(abs); if (!st.isFile()) throw new Error('not a file'); size = st.size } catch { throw new Error(`${p}: no file there`) }
+    if (size === 0) throw new Error(`${name}: the file is empty`)
+    if (size > FILE_LIMITS.local.max) throw new Error(`${name}: Over 25 MB`)
+    let ref: FileRef
+    try { ref = await storeFile(root, board, abs, name) } catch (err) { throw new Error(`${name}: ${(err as Error).message}`) }
+    if (out.some((f) => f.id === ref.id)) throw new Error(`${name}: the same file is named twice`)
+    out.push(ref)
+  }
+  return out
 }
 
 /** House style: never an em/en dash in a reply - a plain dash reads human (as Live Jam). */

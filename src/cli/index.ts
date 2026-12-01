@@ -127,7 +127,7 @@ cli
   })
 
 cli
-  .command('comments <action> [value]', 'Comment collaboration: connect <url> · sync · list · new <scene/frame> · reply <thread> · move <thread> · resolve <thread> | --all · invite <email> · revoke <email>. Nothing here edits or deletes a message: people do their own on the canvas, and Marver\'s have no Edit or Delete - correct a wrong note in its thread')
+  .command('comments <action> [value]', 'Comment collaboration: connect <url> · sync · list · new <scene/frame> · reply <thread> [--file <path>] · move <thread> · resolve <thread> | --all · invite <email> · revoke <email>. Nothing here edits or deletes a message: people do their own on the canvas, and Marver\'s have no Edit or Delete - correct a wrong note in its thread')
   .option('--root <dir>', 'Host repo root', { default: '.' })
   .option('--token <token>', 'connect: the canvas\'s MARVER_CLI_TOKEN (default $MARVER_CLI_TOKEN) - the identity-mode path')
   .option('--invite <token>', 'connect: claim this invite instead of signing in')
@@ -139,6 +139,7 @@ cli
   .option('--json', 'list: machine-readable output')
   .option('--board <board>', 'list: scope to one board · new: the board to pin on (default: the one its link opens) · resolve --all: the threads on frames this board shows')
   .option('--body <text>', 'new / reply: the text')
+  .option('--file <path>', 'reply: attach this file (repeat for more: 10 a reply, 25 MB each; images, PDF, ZIP and office files, MP4/MOV, text) - stored in design/.local/files on this machine; published canvases take files from 0.43', { type: [String] })
   .option('--on <text>', 'new / move: pin on the element showing these words')
   .option('--at <selector>', 'new / move: pin on the element this data-testid or CSS selector names (an element without words, like an icon)')
   .option('--element <id>', 'new / move: exact element id in a drawing (one of --on / --at / --element / --paper)')
@@ -164,6 +165,16 @@ cli
       if (opts.element !== undefined && !Array.isArray(opts.element)) {
         const at = process.argv.indexOf('--element')
         opts.element = at >= 0 ? process.argv[at + 1] : process.argv.find((s) => s.startsWith('--element='))?.slice(10) ?? opts.element
+      }
+      // file paths as typed: the parser makes `--file 001` the number 1 and a bare `--file` true - read them back
+      if (opts.file !== undefined) {
+        const argv = process.argv, paths: string[] = []
+        for (let i = 0; i < argv.length; i++) {
+          if (argv[i] === '--') break
+          if (argv[i] === '--file') paths.push(i + 1 < argv.length && !argv[i + 1].startsWith('--') ? argv[i + 1] : '')
+          else if (argv[i].startsWith('--file=')) paths.push(argv[i].slice(7))
+        }
+        if (paths.length) opts.file = paths
       }
       await commentsCommand(resolve(opts.root), action, value, opts)
     }
