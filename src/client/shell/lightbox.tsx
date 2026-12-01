@@ -1,18 +1,18 @@
 /**
  * The lightbox (spec 41 section 6, frame live-jam-v2/37): a message's pictures as large as the window allows, from
- * `--mv-top` (the app's strip stays), with ‹ › and ← →, a strip of thumbnails, Download and Close (esc). Images only -
+ * `--mv-top` (the app's strip stays), with ‹ › and ← →, a strip of thumbnails, Download, Copy and Close (esc). Images only -
  * a PDF downloads. Over the canvas, never a new tab: `rgba(10,10,12,.96)` with a 10 px blur.
  */
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { FileRef } from '../../shared/files.ts'
 import { avatarFallback } from './comments-store.ts'
-import { CaretIcon, XIcon } from './icons.tsx'
+import { CaretIcon, CopyIcon, XIcon } from './icons.tsx'
 import { Tip } from './Tip.tsx'
 import { mvFetch } from './api.ts'
 import { useStore } from './store.ts'
 import { fileUrl, previewUrl } from './file-upload.ts'
-import { DownloadSimpleIcon, fileCmd, fmtSize } from './file-chips.tsx'
+import { copyFile, DownloadSimpleIcon, fileCmd, fmtSize } from './file-chips.tsx'
 
 const rel = (ts: number) => {
   const m = Math.round((Date.now() - ts) / 60_000)
@@ -80,6 +80,10 @@ export function Lightbox({ files, board, at, who, ts, onClose }: { files: FileRe
         <span className="sp" />
         <Tip side="bottom" label={<b>Download</b>}>
           <button type="button" className="ib" aria-label="Download" onClick={() => void download()}><DownloadSimpleIcon size={17} /></button>
+        </Tip>
+        {/* the picture onto the clipboard as PNG - a sent picture's only Copy (it has no chip, so no ⋯) */}
+        <Tip side="bottom" label={<b>Copy</b>}>
+          <button type="button" className="ib" aria-label="Copy" data-lightbox-copy="" onClick={() => void copyFile(board, f, fileCmd('file-copy', { via: 'click', in: 'shell' }))}><CopyIcon size={16} /></button>
         </Tip>
         <Tip side="bottom" label={<b>Close</b>} keys="esc">
           <button type="button" className="ib" aria-label="Close" data-lightbox-close="" onClick={() => close()}><XIcon size={15} /></button>

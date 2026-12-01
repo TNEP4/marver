@@ -28,6 +28,7 @@ import { APP } from './marver-app.ts'
 import { useStore } from './store.ts'
 import { FileChips, fileCmd } from './file-chips.tsx'
 import { localPreview, forget, jobOf, OVER_COUNT, overSize, retryUpload, startUpload, UPLOAD_AGAIN, type UploadResult } from './file-upload.ts'
+import { patchDraftFiles } from './drafts.ts'
 
 export type ComposerPlace = 'comment' | 'reply' | 'edit' | 'note' | 'readback' | 'quick' | 'answer'
 
@@ -52,6 +53,9 @@ export interface ComposerProps {
   sendCmd: CmdName
   /** the board the files are stored under (plan D8); null: no +, paste and drop do nothing */
   board: string | null
+  /** the kept draft these chips are (drafts.ts `useDraftFiles` under this key): an upload's answer lands there even
+   *  when it comes after this composer closed or moved to another draft - absent, only while it is open */
+  draftKey?: string
   /** `@marver` leads the field (Quick fix, an answer on a Jam thread) */
   tag?: boolean
   /** the drop veil's colour: teal only on a Jam note during a capture */
@@ -83,6 +87,21 @@ export const markMissing = (files: readonly ComposerFile[], missing: readonly st
 /** Stored chips for files a message already carries (an edit opens with its files as chips). */
 export const chipsOf = (refs: readonly FileRef[] | undefined): ComposerFile[] =>
   (refs ?? []).map((ref, i) => ({ key: `m:${i}:${ref.id}`, state: 'stored' as const, ref }))
+/** An upload's answer for chip `key` in `files`: stored, refused or failed - or, when another chip already holds the same
+ *  file (identical bytes, whatever their names), this chip goes and the first one stays: one message never names a file
+ *  twice (the server refuses it, and so does a kept draft). Null: the chip is not there any more. */
+export function settle(files: readonly ComposerFile[], key: string, r: UploadResult): { next: ComposerFile[]; dup: boolean } | null {
+  const f = files.find((x) => x.key === key)
+  if (!f) return null
+  const name = f.state === 'stored' ? f.ref.name : f.name
+  const size = f.state === 'stored' ? f.ref.size : f.size
+  if (r.ok && files.some((x) => x.key !== key && x.state === 'stored' && x.ref.id === r.ref.id)) return { next: files.filter((x) => x.key !== key), dup: true }
+  const now: ComposerFile = r.ok ? { key, state: 'stored', ref: r.ref }
+    : r.refused ? { key, state: 'refused', name, size, why: r.why }
+    : { key, state: 'failed', name, size, why: 'Retry', ...(f.state !== 'stored' && f.state !== 'refused' && f.preview ? { preview: f.preview } : {}) }
+  return { next: files.map((x) => (x.key === key ? now : x)), dup: false }
+}
+
 /** After a send: the chips the message took leave the page's keeping (their bytes, their previews' owners). */
 export const forgetSent = (files: readonly ComposerFile[]) => { for (const f of files) forget(f.key) }
 
@@ -218,20 +237,36 @@ export function Composer(p: ComposerProps) {
   latest.current = files
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const draftNow = useRef(p.draftKey)
+  draftNow.current = p.draftKey
   const setFiles = (next: ComposerFile[]) => { latest.current = next; p.onFiles?.(next) }
-  const update = (key: string, fn: (f: ComposerFile) => ComposerFile) => {
-    if (!mounted.current || !latest.current.some((f) => f.key === key)) return false
-    setFiles(latest.current.map((f) => (f.key === key ? fn(f) : f)))
-    return true
+  /** Where a later answer for chips attached now goes: their kept draft (`draftKey`, taken now - the draft they were
+   *  attached to, whatever this composer shows or whether it is still open), else this composer's chips while it is
+   *  open. `fn` answers null when its chip is gone; the sink answers whether anything changed. */
+  type Sink = (fn: (cur: ComposerFile[]) => ComposerFile[] | null) => boolean
+  const sink = (): Sink => {
+    const dk = p.draftKey, board = p.board
+    if (dk) return (fn) => {
+      const next = patchDraftFiles(dk, board, fn)
+      if (next && mounted.current && draftNow.current === dk) latest.current = next
+      return !!next
+    }
+    return (fn) => {
+      if (!mounted.current) return false
+      const next = fn(latest.current)
+      if (!next) return false
+      setFiles(next)
+      return true
+    }
   }
-  const answer = (key: string, h?: CmdHandle) => (r: UploadResult) => {
-    const held = update(key, (f) => {
-      const name = f.state === 'stored' ? f.ref.name : f.name
-      const size = f.state === 'stored' ? f.ref.size : f.size
-      if (r.ok) return { key, state: 'stored', ref: r.ref }
-      if (r.refused) return { key, state: 'refused', name, size, why: r.why }
-      return { key, state: 'failed', name, size, why: 'Retry', ...(f.state !== 'stored' && f.state !== 'refused' && f.preview ? { preview: f.preview } : {}) }
-    })
+  const preview = (put: Sink, key: string) => (url: string) => {
+    put((cur) => (cur.some((f) => f.key === key && f.state === 'uploading') ? cur.map((f) => (f.key === key && f.state === 'uploading' ? { ...f, preview: url } : f)) : null))
+  }
+  const answer = (put: Sink, key: string, h?: CmdHandle) => (r: UploadResult) => {
+    let dup = false
+    const held = put((cur) => { const s = settle(cur, key, r); dup = !!s?.dup; return s?.next ?? null })
+    // a file already attached: this chip went, its bytes with it (the first chip keeps its own)
+    if (dup) forget(key)
     if (!h) return
     if (!held) h.cancel('gone')
     else if (r.ok) h.done()
@@ -245,7 +280,8 @@ export function Composer(p: ComposerProps) {
       const job = jobOf(f.key)
       if (!job) continue
       watched.current.add(f.key)
-      void job.then((r) => { watched.current.delete(f.key); answer(f.key)(r) })
+      const put = sink()
+      void job.then((r) => { watched.current.delete(f.key); answer(put, f.key)(r) })
     }
   })
 
@@ -254,6 +290,7 @@ export function Composer(p: ComposerProps) {
     if (!list.length) return
     if (!takes || !filesCap || !p.board) { fileCmd('file-attach', how).noop('no-files'); return }
     const board = p.board
+    const put = sink()
     let next = [...latest.current]
     const starts: (() => void)[] = []
     for (const file of list) {
@@ -267,8 +304,8 @@ export function Composer(p: ComposerProps) {
       next.push({ key, state: 'uploading', name, size: file.size })
       starts.push(() => {
         watched.current.add(key)
-        void startUpload(key, board, file, name, filesCap, (url) => update(key, (f) => (f.state === 'uploading' ? { ...f, preview: url } : f)))
-          .then((r) => { watched.current.delete(key); answer(key, h)(r) })
+        void startUpload(key, board, file, name, filesCap, preview(put, key))
+          .then((r) => { watched.current.delete(key); answer(put, key, h)(r) })
       })
     }
     setFiles(next)
@@ -287,7 +324,8 @@ export function Composer(p: ComposerProps) {
   }
   const retryChip = (key: string, how: CmdOpts) => {
     const h = fileCmd('file-retry', how)
-    const job = retryUpload(key, (url) => update(key, (f) => (f.state === 'uploading' ? { ...f, preview: url } : f)))
+    const put = sink()
+    const job = retryUpload(key, preview(put, key))
     if (!job) {
       // its bytes are not in this page any more (a reload since): choose it again
       h.fail('upload-failed')
@@ -295,9 +333,9 @@ export function Composer(p: ComposerProps) {
       pick(how)
       return
     }
-    update(key, (f) => (f.state === 'failed' ? { key, state: 'uploading', name: f.name, size: f.size, ...(f.preview ? { preview: f.preview } : {}) } : f))
+    put((cur) => (cur.some((f) => f.key === key) ? cur.map((f) => (f.key === key && f.state === 'failed' ? { key, state: 'uploading' as const, name: f.name, size: f.size, ...(f.preview ? { preview: f.preview } : {}) } : f)) : null))
     watched.current.add(key)
-    void job.then((r) => { watched.current.delete(key); answer(key, h)(r) })
+    void job.then((r) => { watched.current.delete(key); answer(put, key, h)(r) })
   }
 
   // ---- the drop on this composer's panel or card -------------------------------------------------------------------
