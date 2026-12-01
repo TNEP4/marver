@@ -261,8 +261,8 @@ describe('sent files (frames 30, 31): words then files', () => {
       await browser!.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY }, s)
       await sleep(400)
     }
-    /** every corner of the menu (2 px in) is the menu on screen: nothing covers it, nothing clips it */
-    const whole = () => ev(`(() => { const m = document.querySelector('[data-file-menu]'); const r = m.getBoundingClientRect(); return [[r.left + 2, r.top + 2], [r.right - 2, r.top + 2], [r.left + 2, r.bottom - 2], [r.right - 2, r.bottom - 2]].every(([x, y]) => m.contains(document.elementFromPoint(x, y))) })()`)
+    /** every corner of the menu (10 px in, inside its radius 14) is the menu on screen: nothing covers it, nothing clips it */
+    const whole = () => ev(`(() => { const m = document.querySelector('[data-file-menu]'); const r = m.getBoundingClientRect(); return [[r.left + 10, r.top + 10], [r.right - 10, r.top + 10], [r.left + 10, r.bottom - 10], [r.right - 10, r.bottom - 10]].every(([x, y]) => m.contains(document.elementFromPoint(x, y))) })()`)
     for (const theme of THEMES) {
       await open(`scene=files-long&theme=${theme}`)
       await ev(`(() => { window.__downloads = []; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.download) window.__downloads.push(this.download); else click.call(this) }; return 1 })()`)
@@ -289,15 +289,32 @@ describe('sent files (frames 30, 31): words then files', () => {
       // opening it moved nothing
       expect(await scrollTop()).toBe(atFoot)
       await shot(`menu-above-${theme}`, `menu-above-${theme}`)
-      // the thread still scrolls with the menu open - over the thread, and over the menu - and the menu keeps to its chip
-      await wheel(area.x + 60, area.y + 40, -60)
+      // the thread still scrolls with the menu open; this chip scrolls out of sight and takes its menu with it
+      await wheel(area.x + 60, area.y + 40, -80)
       expect(await scrollTop()).toBeLessThan(atFoot)
+      await until(`!document.querySelector('[data-file-menu]')`, 3000)
+      // a chip mid-thread: the menu follows it while the thread scrolls - a wheel over the thread or over the menu
+      const mid = '[data-msg="m-l5"] .cm-fchip'
+      await ev(`(() => { const e = document.querySelector('${sc}'), c = document.querySelector('${mid}').getBoundingClientRect(), a = e.getBoundingClientRect(); e.scrollTop += c.top - (a.top + a.height / 2); return 1 })()`)
+      await sleep(300)
+      await hover(mid)
+      await click(`${mid} .dots`)
+      await until(`!!document.querySelector('[data-file-menu]')`, 3000)
+      const attached = async () => {
+        const m = await box('[data-file-menu]'), c = await box(mid)
+        return await ev(`document.querySelector('[data-file-menu]').dataset.side`) === 'below' ? Math.abs(m.y - 6 - c.bottom) <= 1 : Math.abs(m.bottom + 6 - c.y) <= 1
+      }
+      expect(await attached()).toBe(true)
+      let was = await scrollTop()
+      await wheel(area.x + 60, area.y + 40, -40)
+      expect(await scrollTop()).toBeLessThan(was)
       expect(await ev(`!!document.querySelector('[data-file-menu]')`)).toBe(true)
-      menu = await box('[data-file-menu]'); chip = await box(last)
-      expect(Math.abs(menu.bottom + 6 - chip.y)).toBeLessThanOrEqual(1)
-      const before = await scrollTop()
+      expect(await attached()).toBe(true)
+      was = await scrollTop()
+      menu = await box('[data-file-menu]')
       await wheel(menu.x + menu.w / 2, menu.y + menu.h / 2, 30)
-      expect(await scrollTop()).toBeGreaterThan(before)
+      expect(await scrollTop()).toBeGreaterThan(was)
+      expect(await attached()).toBe(true)
       expect(await whole()).toBe(true)
       // Esc closes it
       await key('Escape', 'Escape', 27)
