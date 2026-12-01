@@ -2713,7 +2713,7 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 .cm-sent img { display: block; width: 100%; height: 100%; object-fit: cover }
 .cm-sent .grid { display: grid; gap: 4px }
 .cm-sent .grid .n { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(10,10,12,.5); color: #fff; font: 600 15px -apple-system, system-ui, sans-serif }
-.cm-sent .chips { display: flex; flex-wrap: wrap; gap: 4px }
+.cm-sent .chips { display: flex; flex-wrap: wrap; gap: 4px; width: 100% }
 
 /* the drop: over the whole panel or card (never the canvas) a soft veil, a dashed outline inset 6 px, the label in the
    middle. Blue everywhere; teal only on a Jam note during a capture. */

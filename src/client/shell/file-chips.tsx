@@ -231,8 +231,9 @@ export function SentFiles({ files, board, width, absent, who, ts, menuOpen }: {
   if (imgs.length === 1) {
     const f = imgs[0]
     const ar = f.w && f.h ? f.w / f.h : 1.6
+    // the card's width, unless 240 px tall comes first
     const h = Math.min(240, Math.round(width / ar))
-    const w = Math.min(width, Math.round(h * ar))
+    const w = h < 240 ? width : Math.min(width, Math.round(240 * ar))
     pics = (
       <button type="button" className="one" style={{ width: w, height: h }} data-sent-image={f.id} aria-label={`Open ${f.name}`} onClick={() => show(0)}>
         <img src={previewUrl(board, f)} alt="" draggable={false} onError={() => miss(f.id)} />

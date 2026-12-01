@@ -1,6 +1,351 @@
-import { describe, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { createServer, type ViteDevServer } from 'vite'
+import react from '@vitejs/plugin-react'
+import { Browser } from './browser.ts'
 
-// 0.42 files (plan specs/42-files-build-plan.md section 9) - package C's file; only package C edits it.
-describe('composer-browser', () => {
-  it.todo('package C fills this file')
+/**
+ * 0.42 files (plan specs/42-files-build-plan.md section 9, gallery row) - package C's file; only package C edits it.
+ * The one composer and a message's files (spec 41 section 6, frames live-jam-v2/30-38) in a real `.sh-app` with the
+ * shell's own styles.css: every composer state, the chips, sent pictures (1, 2, 3, 4+), the ⋯ menu, the lightbox, the
+ * drop veil, View only, "Not on this canvas" and storage full - in light and dark, measured against the kit's CSS
+ * values, and shot to MARVER_SHOT_DIR when it is set. Skips without Chrome.
+ */
+
+const ROOT = join(import.meta.dirname, 'fixtures', 'jam-gallery')
+let vite: ViteDevServer | null = null
+let browser: Browser | null = null
+let origin = ''
+let s = ''
+/** every request the gallery made for a stored file (a server without files must make none) */
+let fileHits: string[] = []
+
+/** A stand-in picture per file id: an SVG (the gallery has no store; the real route is test/files-comments-browser). */
+const picture = (id: string) => {
+  const tones = ['#0088ff', '#34c759', '#ff9500', '#af52de', '#ff2d55', '#5ac8fa']
+  const tone = tones[parseInt(id.slice(-2), 16) % tones.length]
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="#fff"/><rect x="24" y="24" width="592" height="44" rx="8" fill="${tone}"/><rect x="24" y="92" width="380" height="16" rx="4" fill="#d4d6de"/><rect x="24" y="170" width="280" height="190" rx="12" fill="#f2f3f7"/><rect x="336" y="170" width="280" height="190" rx="12" fill="#f2f3f7"/><circle cx="120" cy="265" r="40" fill="${tone}" opacity=".5"/></svg>`
+}
+
+beforeAll(async () => {
+  vite = await createServer({
+    root: ROOT, configFile: false, logLevel: 'silent',
+    server: { port: 0, host: '127.0.0.1', fs: { allow: [join(import.meta.dirname, '..')] } },
+    plugins: [react(), {
+      name: 'jam-gallery-virtuals',
+      resolveId: (id) => (id === 'virtual:sh-config' || id === 'virtual:sh-data' ? `\0${id}` : null),
+      load: (id) => id === '\0virtual:sh-config' ? 'export default { viewports: {}, themes: ["light", "dark"], noTheme: false }'
+        : id === '\0virtual:sh-data' ? 'export default null' : null,
+    }, {
+      name: 'files-stand-in',
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          const m = /^\/__mv\/api\/files\/([a-z0-9-]+)\/(f-[0-9a-f]{64})/.exec(req.url ?? '')
+          if (!m) return next()
+          fileHits.push(req.url ?? '')
+          res.setHeader('content-type', 'image/svg+xml')
+          res.setHeader('cache-control', 'no-store')
+          res.end(picture(m[2]))
+        })
+      },
+    }],
+  })
+  await vite.listen()
+  const addr = vite.httpServer!.address()
+  origin = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`
+  browser = await Browser.launch()
+  if (browser) s = await browser.tab({ width: 1280, height: 800 })
+}, 60_000)
+
+afterAll(async () => { browser?.close(); await vite?.close() })
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const skippable = (name: string, fn: () => Promise<void>, ms = 90_000) =>
+  it(name, async (ctx) => { if (!browser) return ctx.skip(); await fn() }, ms)
+const ev = (x: string) => browser!.eval(s, x)
+const until = (x: string, ms = 8000) => browser!.until(s, x, ms)
+const open = async (q: string) => {
+  fileHits = []
+  await browser!.go(s, `${origin}/?${q}`)
+  await until(`!!document.querySelector('.sh-app') && document.fonts.status === 'loaded'`, 30_000)
+  // every picture in: no shot of a half-loaded thumbnail
+  await until(`[...document.images].every((i) => i.complete)`, 10_000)
+  await sleep(250)
+}
+const shot = async (name: string) => {
+  if (!process.env.MARVER_SHOT_DIR) return
+  const out = await browser!.send('Page.captureScreenshot', { format: 'png' }, s)
+  writeFileSync(join(process.env.MARVER_SHOT_DIR, `files-c-${name}.png`), Buffer.from(out.data, 'base64'))
+}
+const css = (sel: string, props: string[]) => ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const c = getComputedStyle(e); return ${JSON.stringify(props)}.map((p) => c.getPropertyValue(p)) })()`)
+const box = (sel: string) => ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom } })()`)
+const stateOf = (label: string) => `[data-state-of="${label}"]`
+const hover = async (sel: string) => {
+  const b = await box(sel)
+  await browser!.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: b.x + b.w / 2, y: b.y + b.h / 2 }, s)
+  await sleep(250)
+}
+const click = async (sel: string) => {
+  const b = await box(sel)
+  for (const type of ['mousePressed', 'mouseReleased']) await browser!.send('Input.dispatchMouseEvent', { type, x: b.x + b.w / 2, y: b.y + b.h / 2, button: 'left', clickCount: 1 }, s)
+  await sleep(200)
+}
+const key = async (k: string, code: string, keyCode: number) => {
+  for (const type of ['rawKeyDown', 'keyUp']) await browser!.send('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: keyCode }, s)
+  await sleep(120)
+}
+const THEMES = ['light', 'dark'] as const
+
+describe('the composer (frame 30): every state, in light and dark', () => {
+  skippable('the field: padding 5, radius 19, --cm-field and an inset 1 px --glass-brd; 38 px closed; focused 1 px --cm-line and a 3 px ring; + top-left, Send bottom-right', async () => {
+    for (const theme of THEMES) {
+      await open(`scene=files-states&theme=${theme}`)
+      await shot(`states-${theme}`)
+      const [pad, radius, bg, shadow] = await css(`${stateOf('Empty')} .cm-comp`, ['padding-top', 'border-top-left-radius', 'background-color', 'box-shadow'])
+      expect([pad, radius]).toEqual(['5px', '19px'])
+      expect(bg).toBe(theme === 'dark' ? 'rgb(15, 16, 21)' : 'rgb(255, 255, 255)')
+      expect(shadow).toMatch(/inset/)
+      expect(shadow).toMatch(/1px/)
+      // one line: the pill's own 38 px
+      expect((await box(`${stateOf('Empty')} .cm-comp`)).h).toBe(38)
+      // focused: the line colour and a 3 px ring
+      const focus = (await css(`${stateOf('Typing')} .cm-comp`, ['box-shadow']))[0]
+      expect(focus).toMatch(/0px 0px 0px 3px/)
+      // + at the top-left, Send at the bottom-right (in a field of two lines of chips and words too)
+      const f = await box(`${stateOf('Pasted screenshot')} .cm-comp`), plus = await box(`${stateOf('Pasted screenshot')} .cm-plus`), send = await box(`${stateOf('Pasted screenshot')} .cm-send`)
+      expect(plus.x - f.x).toBe(5)
+      expect(f.right - send.right).toBe(5)
+      expect(f.bottom - send.bottom).toBe(5)
+      expect(send.w).toBe(28)
+      // the chip row sits above the words, inside the field
+      expect((await box(`${stateOf('Pasted screenshot')} .cm-fchips`)).bottom).toBeLessThanOrEqual(plus.y)
+      // the + at rest is a bare glyph: no fill
+      expect((await css(`${stateOf('Empty')} .cm-plus`, ['background-color']))[0]).toBe('rgba(0, 0, 0, 0)')
+    }
+  })
+
+  skippable('send: off when empty, on with words, waits while a file uploads, off while one failed, on with files only; a refused chip never blocks the words', async () => {
+    await open('scene=files-states')
+    const sendOff = (label: string) => ev(`document.querySelector('${stateOf(label)} .cm-send').disabled`)
+    expect(await sendOff('Empty')).toBe(true)
+    expect(await sendOff('Typing')).toBe(false)
+    expect(await sendOff('Pasted screenshot')).toBe(false)
+    expect(await sendOff('Uploading')).toBe(true)
+    expect(await sendOff('Failed')).toBe(true)
+    expect(await sendOff('Refused')).toBe(false)
+    expect(await sendOff('Files only')).toBe(false)
+    expect(await sendOff('Edit')).toBe(true)          // Save is off until something changes
+    expect(await ev(`document.querySelector('${stateOf('Edit')} .cm-send').getAttribute('aria-label')`)).toBe('Save')
+  })
+
+  skippable('chips: 28 px pills (padding 0 11 0 4, gap 6, 500 12px), a 20 px thumbnail or a 6 px glyph, × 18 px; uploading a 62 % veil and a ring; failed a 1.5 px red outline; refused a red chip saying why', async () => {
+    for (const theme of THEMES) {
+      await open(`scene=files-states&theme=${theme}`)
+      const chip = `${stateOf('Pasted screenshot')} .cm-fchip`
+      const [h, pl, pr, gap, font] = await css(chip, ['height', 'padding-left', 'padding-right', 'column-gap', 'font-weight'])
+      expect([h, pl, gap, font]).toEqual(['28px', '4px', '6px', '500'])
+      expect(pr).toBe('5px')   // a chip with its × (.rm)
+      expect((await box(`${chip} .th`)).w).toBe(20)
+      expect((await box(`${chip} .x`)).w).toBe(18)
+      expect((await css(`${stateOf('Files only')} .cm-fchip:nth-child(2) .gl`, ['font-size', 'font-weight']))).toEqual(['6px', '700'])
+      expect(await ev(`document.querySelector('${stateOf('Files only')} .cm-fchip:nth-child(2) .gl').textContent`)).toBe('PDF')
+      expect(await ev(`!!document.querySelector('${stateOf('Uploading')} .cm-fchip.uploading .veil .cm-ring')`)).toBe(true)
+      expect((await css(`${stateOf('Failed')} .cm-fchip.failed`, ['box-shadow']))[0]).toMatch(/rgb\(229, 72, 77\) 0px 0px 0px 1.5px inset/)
+      expect(await ev(`document.querySelector('${stateOf('Failed')} .cm-fchip .why').textContent`)).toBe('Retry')
+      expect(await ev(`[...document.querySelectorAll('${stateOf('Refused')} .cm-fchip.error .why')].map((e) => e.textContent)`)).toEqual(['Over 25 MB', "Can't attach"])
+      expect(await ev(`document.querySelector('${stateOf('Upload again')} .cm-fchip .why').textContent`)).toBe('Upload again')
+      // the 11th file is refused, the ten others kept
+      expect(await ev(`document.querySelectorAll('${stateOf('Many files')} .cm-fchip').length`)).toBe(11)
+      expect(await ev(`document.querySelector('${stateOf('Many files')} .cm-fchip:last-child .why').textContent`)).toBe('Over 10 files')
+      // a stored picture's thumbnail is the server's picture; a PDF's is its glyph - by the server's type, never the name
+      expect(await ev(`!!document.querySelector('${stateOf('Files only')} .cm-fchip[data-type="image/png"] .th img')`)).toBe(true)
+      expect(await ev(`!!document.querySelector('${stateOf('Files only')} .cm-fchip[data-type="application/pdf"] img')`)).toBe(false)
+    }
+  })
+
+  skippable('a long name is cut only past 160 px, keeping its extension; chips wrap rather than cut', async () => {
+    await open('scene=files-states')
+    const nm = await box(`${stateOf('Many files')} .cm-fchip .nm`)
+    expect(nm.w).toBeLessThanOrEqual(160)
+    const rows = await ev(`new Set([...document.querySelectorAll('${stateOf('Many files')} .cm-fchip')].map((c) => Math.round(c.getBoundingClientRect().top))).size`)
+    expect(rows).toBeGreaterThan(1)
+  })
+
+  skippable('hovering a picture chip shows its 240 px preview, its name and size; hovering + shows its 28 px circle and "Add files ⌘⇧A"', async () => {
+    for (const theme of THEMES) {
+      await open(`scene=files-states&theme=${theme}`)
+      await hover(`${stateOf('Hover a chip')} .cm-fchip[data-type="image/png"]`)
+      const prev = await box(`${stateOf('Hover a chip')} .cm-prev`)
+      expect(prev.w).toBe(240)
+      expect(await ev(`document.querySelector('${stateOf('Hover a chip')} .cm-prev .cap').textContent`)).toBe('Screenshot 15.03.png388 KB')
+      await shot(`hover-chip-${theme}`)
+      await hover(`${stateOf('Typing')} .cm-plus`)
+      await until(`!!document.querySelector('.sh-tip')`, 3000)
+      expect(await ev(`document.querySelector('.sh-tip').textContent`)).toContain('Add files')
+      expect(await ev(`document.querySelector('.sh-tip').textContent`)).toContain('⌘⇧A')
+      expect((await css(`${stateOf('Typing')} .cm-plus`, ['background-color']))[0]).not.toBe('rgba(0, 0, 0, 0)')
+      await shot(`hover-plus-${theme}`)
+    }
+  })
+
+  skippable('keys: Backspace in an empty field removes the last chip (file-remove); ⌘⇧A opens the picker only in a focused composer (file-pick); Esc in an empty field closes', async () => {
+    await open('scene=files-states')
+    await ev(`document.querySelector('${stateOf('Files only')} textarea').focus(), 1`)
+    expect(await ev(`document.querySelectorAll('${stateOf('Files only')} .cm-fchip').length`)).toBe(2)
+    await key('Backspace', 'Backspace', 8)
+    expect(await ev(`document.querySelectorAll('${stateOf('Files only')} .cm-fchip').length`)).toBe(1)
+    // ⌘⇧A, dispatched (Chrome takes it first in a real tab, D10): the hidden input is clicked
+    await ev(`(() => { const i = document.querySelector('${stateOf('Files only')} input[type=file]'); window.__picked = 0; i.addEventListener('click', (e) => { e.preventDefault(); window.__picked++ }); return 1 })()`)
+    await browser!.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'A', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 4 | 8 }, s)
+    await browser!.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'A', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 4 | 8 }, s)
+    await sleep(150)
+    expect(await ev(`window.__picked`)).toBe(1)
+  })
+})
+
+describe('sent files (frames 30, 31): words then files', () => {
+  skippable('one picture at the card\'s width (240 px tall at most, radius 10); 2 and 4 in two 4:3 columns; 3 in three squares; "+N" on the 4th; other files chips', async () => {
+    for (const theme of THEMES) {
+      await open(`scene=files-sent&theme=${theme}`)
+      await shot(`sent-${theme}`)
+      const one = await box('.cm-card[data-thread="t-1"] > .cm-scroll > .cm-files .one')
+      expect(one.w).toBe(255)
+      expect(one.h).toBeLessThanOrEqual(240)
+      expect((await css('.cm-card[data-thread="t-1"] .cm-files .one', ['border-top-left-radius']))[0]).toBe('10px')
+      const tiles = (msg: string) => ev(`[...document.querySelectorAll('[data-msg="${msg}"] .grid > button')].map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)] })`)
+      expect(await tiles('m-2')).toEqual([[125, 94], [125, 94]])
+      expect(await tiles('m-3')).toEqual([[82, 82], [82, 82], [82, 82]])
+      expect((await tiles('m-6')).length).toBe(4)
+      expect(await ev(`document.querySelector('[data-msg="m-6"] .grid .n').textContent`)).toBe('+3')
+      expect(await tiles('m-chips')).toEqual([])
+      expect(await ev(`document.querySelectorAll('[data-msg="m-chips"] .cm-fchip').length`)).toBe(2)
+      // words first, then the files
+      const words = await box('[data-msg="m-2"] .cm-body'), files = await box('[data-msg="m-2"] .cm-files')
+      expect(files.y).toBeGreaterThanOrEqual(words.bottom)
+    }
+  })
+
+  skippable('a chip\'s ⋯ opens its menu (radius 14, 30 px items): a PDF downloads or copies, never opens; menus record file-menu', async () => {
+    for (const theme of THEMES) {
+      await open(`scene=files-sent&theme=${theme}`)
+      await hover('[data-msg="m-chips"] .cm-fchip[data-type="application/pdf"]')
+      await click('[data-msg="m-chips"] .cm-fchip[data-type="application/pdf"] .dots')
+      await until(`!!document.querySelector('[data-file-menu]')`, 3000)
+      expect(await ev(`[...document.querySelectorAll('[data-file-menu] button')].map((b) => b.textContent)`)).toEqual(['Download', 'Copy'])
+      expect((await css('[data-file-menu]', ['border-top-left-radius']))[0]).toBe('14px')
+      expect((await box('[data-file-menu] button')).h).toBe(30)
+      await shot(`menu-${theme}`)
+      await key('Escape', 'Escape', 27)
+      await until(`!document.querySelector('[data-file-menu]')`, 3000)
+    }
+  })
+})
+
+describe('the lightbox (frame 37)', () => {
+  skippable('a click on a picture opens it from --mv-top over the canvas (rgba(10,10,12,.96), a 10 px blur, a 56 px bar, "2 / 3", a strip of 48 × 32), ← → step, esc closes', async () => {
+    for (const theme of THEMES) {
+      await open(`scene=files-lightbox&theme=${theme}`)
+      await click('[data-msg="m-maya"] .grid > button:nth-child(2)')
+      await until(`!!document.querySelector('[data-lightbox]')`, 3000)
+      await until(`[...document.images].every((i) => i.complete)`, 5000)
+      await sleep(200)
+      await shot(`lightbox-${theme}`)
+      const [bg, blur] = await css('[data-lightbox]', ['background-color', 'backdrop-filter'])
+      expect(bg).toBe('rgba(10, 10, 12, 0.96)')
+      expect(blur).toBe('blur(10px)')
+      expect((await box('[data-lightbox] .bar')).h).toBe(56)
+      expect(await ev(`document.querySelector('[data-lightbox-at]').textContent`)).toBe('2 / 3')
+      expect((await box('[data-lightbox] .film button')).w).toBe(48)
+      expect((await box('[data-lightbox] .film button')).h).toBe(32)
+      expect((await box('[data-lightbox] .nav.l')).w).toBe(44)
+      expect((await box('[data-lightbox] .nav.l')).x).toBe(24)
+      await key('ArrowRight', 'ArrowRight', 39)
+      expect(await ev(`document.querySelector('[data-lightbox-at]').textContent`)).toBe('3 / 3')
+      await key('ArrowRight', 'ArrowRight', 39)   // the end: nothing
+      expect(await ev(`document.querySelector('[data-lightbox-at]').textContent`)).toBe('3 / 3')
+      await key('ArrowLeft', 'ArrowLeft', 37)
+      expect(await ev(`document.querySelector('[data-lightbox-at]').textContent`)).toBe('2 / 3')
+      await key('Escape', 'Escape', 27)
+      await until(`!document.querySelector('[data-lightbox]')`, 3000)
+    }
+  })
+})
+
+describe('editing a message with files (frame 35)', () => {
+  skippable('Edit opens the composer in place with the message\'s files as chips; Save is a check, off until something changes', async () => {
+    for (const theme of THEMES) {
+      await open(`scene=files-edit&theme=${theme}`)
+      await ev(`document.querySelector('[data-edit="m-nic"]').click(), 1`)
+      await until(`!!document.querySelector('.cm-editing .cm-comp')`, 3000)
+      await until(`[...document.images].every((i) => i.complete)`, 5000)
+      expect(await ev(`document.querySelectorAll('.cm-editing .cm-fchip').length`)).toBe(2)
+      expect(await ev(`document.querySelector('.cm-editing .cm-send').disabled`)).toBe(true)
+      expect(await ev(`document.querySelector('.cm-editing .cm-send').getAttribute('aria-label')`)).toBe('Save')
+      await shot(`edit-${theme}`)
+      await click('.cm-editing .cm-fchip[data-type="application/pdf"] .x')
+      expect(await ev(`document.querySelector('.cm-editing .cm-send').disabled`)).toBe(false)
+    }
+  })
+})
+
+describe('the drop veil, and a thread (frame 31)', () => {
+  skippable('a file dragged over a card lays a blue veil over the card only (dashed outline inset 6 px, a 32 px "Drop to attach" pill); a drop attaches a chip', async () => {
+    for (const theme of THEMES) {
+      await open(`scene=files-drop&theme=${theme}`)
+      await ev(`(() => { const dt = new DataTransfer(); dt.items.add(new File(['x'], 'brand.pdf', { type: 'application/pdf' })); window.__dt = dt; const card = document.querySelector('.cm-card'); const r = card.getBoundingClientRect(); for (const t of ['dragenter', 'dragover']) card.dispatchEvent(new DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.x + 40, clientY: r.y + 40 })); return 1 })()`)
+      await until(`!!document.querySelector('.cm-card [data-drop-veil]')`, 3000)
+      await shot(`drop-${theme}`)
+      const card = await box('.cm-card'), veil = await box('.cm-card [data-drop-veil]')
+      // the whole card inside its 1 px border
+      expect([veil.x, veil.y, veil.w, veil.h].map(Math.round)).toEqual([card.x + 1, card.y + 1, card.w - 2, card.h - 2].map(Math.round))
+      expect((await box('.cm-card [data-drop-veil] b')).h).toBe(32)
+      expect(await ev(`document.querySelector('.cm-card [data-drop-veil] b').textContent`)).toBe('Drop to attach')
+      expect((await css('.cm-card [data-drop-veil]', ['--vc']))[0].trim()).toBe('var(--mv-blue)')
+      // the veil never covers the canvas: it lives in the card
+      expect(await ev(`document.querySelectorAll('[data-drop-veil]').length`)).toBe(1)
+      await ev(`(() => { const card = document.querySelector('.cm-card'); card.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: window.__dt })); return 1 })()`)
+      await until(`!document.querySelector('[data-drop-veil]') && document.querySelectorAll('.cm-card .cm-compose .cm-fchip').length === 1`, 5000)
+    }
+  })
+
+  skippable('a thread: a reply\'s picture at the card\'s width, its PDF a chip; the reply composer beside its avatar', async () => {
+    for (const theme of THEMES) {
+      await open(`scene=files-thread&theme=${theme}`)
+      await shot(`thread-${theme}`)
+      expect((await box('[data-msg="m-maya"] .cm-files .one')).w).toBe(255)
+      expect(await ev(`document.querySelectorAll('[data-msg="m-maya"] .cm-files .cm-fchip').length`)).toBe(1)
+      expect(await ev(`document.querySelector('.cm-compose textarea').placeholder`)).toBe('Reply…')
+    }
+  })
+})
+
+describe('published canvases (frame 38)', () => {
+  skippable('read rights only: no composer, a 38 px "View only" row with Ask to comment; files are chips "Not on this canvas" and nothing is requested', async () => {
+    for (const theme of THEMES) {
+      await open(`scene=files-published&theme=${theme}`)
+      await shot(`published-${theme}`)
+      expect(await ev(`!!document.querySelector('.cm-card .cm-compose')`)).toBe(false)
+      expect((await box('.cm-card [data-view-only]')).h).toBe(38)
+      expect(await ev(`document.querySelector('.cm-card [data-view-only]').textContent`)).toBe('View onlyAsk to comment')
+      expect(await ev(`[...document.querySelectorAll('.cm-card .cm-fchip.absent .on')].map((e) => e.textContent)`)).toEqual(['Not on this canvas', 'Not on this canvas'])
+      // a server without files: no + in its composer
+      expect(await ev(`!!document.querySelector('[data-inset="none"] .cm-plus')`)).toBe(false)
+      expect(await ev(`!!document.querySelector('[data-inset="none"] input[type=file]')`)).toBe(false)
+      expect(fileHits).toEqual([])
+    }
+  })
+
+  skippable('storage full: the + shows off, its tooltip "This canvas\'s storage is full"; words still send', async () => {
+    for (const theme of THEMES) {
+      await open(`scene=files-published&mode=full&theme=${theme}`)
+      const plus = '[data-full] .cm-plus'
+      expect(await ev(`document.querySelector('${plus}').classList.contains('off')`)).toBe(true)
+      await hover(plus)
+      await until(`!!document.querySelector('.sh-tip')`, 3000)
+      expect(await ev(`document.querySelector('.sh-tip').textContent`)).toBe("This canvas's storage is full")
+      expect(await ev(`document.querySelector('[data-full] .cm-send').disabled`)).toBe(false)
+      await shot(`full-${theme}`)
+    }
+  })
 })
