@@ -366,6 +366,25 @@ function send(res: any, status: number, body: unknown, close = false) {
   res.end(JSON.stringify(body))
 }
 
+/** A PUT answered before its whole body was read (a refusal after the auth): the rest of the body is read and dropped
+ *  first - at most another 25 MB and `ms` - so a client still sending gets the answer instead of a reset when the
+ *  connection closes behind it (`connection: close`). */
+function early(req: any, res: any, status: number, body: unknown, ms = 2000) {
+  if (req.complete || req.readableEnded || req.destroyed || !ms) return send(res, status, body, true)
+  let n = 0, over = false
+  const go = () => {
+    if (over) return
+    over = true
+    clearTimeout(timer)
+    req.off?.('data', onData); req.off?.('end', go); req.off?.('error', go); req.off?.('aborted', go)
+    send(res, status, body, true)
+  }
+  const onData = (c: Buffer) => { n += c.length; if (n > L.max) go() }
+  const timer = setTimeout(go, ms)
+  req.on('data', onData); req.on('end', go); req.on('error', go); req.on('aborted', go)
+  req.resume?.()
+}
+
 /** RFC 5987 `filename*` value. */
 const ext5987 = (s: string) => encodeURIComponent(s).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())
 
@@ -452,17 +471,17 @@ async function put(root: string, req: any, res: any, board: string, id: string, 
   const cl = req.headers['content-length']
   let declared: number | null = null
   if (cl !== undefined) {
-    if (!/^\d{1,16}$/.test(String(cl))) return send(res, 400, { error: 'bad content-length' }, true)
+    if (!/^\d{1,16}$/.test(String(cl))) return early(req, res, 400, { error: 'bad content-length' })
     declared = Number(cl)
   }
   // step 3 (by the length): before anything is read or made
-  if (declared !== null && declared > L.max) return send(res, 413, { error: OVER }, true)
+  if (declared !== null && declared > L.max) return early(req, res, 413, { error: OVER })
   // step 2
   let dir: string
-  try { dir = storeDir(root, board, true) } catch (e) { return send(res, e instanceof Refusal ? e.status : 500, { error: (e as Error).message }, true) }
+  try { dir = storeDir(root, board, true) } catch (e) { return early(req, res, e instanceof Refusal ? e.status : 500, { error: (e as Error).message }) }
   // step 4: a turn to stream in this process, then the reservation across processes
   const slot = takeSlot()
-  if (!slot) return send(res, 429, { error: 'too many uploads at once - try again' }, true)
+  if (!slot) return early(req, res, 429, { error: 'too many uploads at once - try again' })
   let gone = false
   const onGone = () => { if (!res.writableEnded) { gone = true; slot.done() } }
   res.on?.('close', onGone)
@@ -470,15 +489,15 @@ async function put(root: string, req: any, res: any, board: string, id: string, 
   try {
     if (!(await slot.wait) || gone) return
     try { reservation = await reserve(root, dir, id, declared ?? L.max, opts.canvasMax ?? L.canvas) } catch (e) {
-      return send(res, e instanceof Refusal ? e.status : 500, { error: e instanceof Refusal ? e.message : 'the file store could not reserve space' }, true)
+      return early(req, res, e instanceof Refusal ? e.status : 500, { error: e instanceof Refusal ? e.message : 'the file store could not reserve space' })
     }
     if (gone) return
     // step 5: an exclusive temp, hashed as it arrives
     ;({ tmp, fd } = openTemp(dir, id))
     const hash = createHash('sha256')
     const body = await streamBody(req, res, fd, hash, L.max, opts.bodyMs ?? BODY_MS)
-    if (body.end === 'large') return send(res, 413, { error: OVER }, true)
-    if (body.end === 'slow') return send(res, 408, { error: 'the upload took too long' }, true)
+    if (body.end === 'large') return early(req, res, 413, { error: OVER })
+    if (body.end === 'slow') return early(req, res, 408, { error: 'the upload took too long' }, 0)
     if (body.end === 'aborted' || gone) return
     if (declared !== null && body.size !== declared) return send(res, 400, { error: 'the file did not arrive whole' })
     if (`f-${hash.digest('hex')}` !== id) return send(res, 400, { error: 'the bytes do not match the file id' })
