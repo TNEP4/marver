@@ -27,9 +27,41 @@ import { endOnOk, useJamUi } from './jam-state.ts'
 import { useJamCapture } from './jam-capture.ts'
 import { paintVoice, watchVoicePage } from './jam-voice.ts'
 import { APP } from './marver-app.ts'
-import { cmd, endAfterFrames, keysOf, type CmdHandle, type CmdOpts } from './commands.ts'
+import { cmd, endAfterFrames, keysOf, type CmdHandle, type CmdName, type CmdOpts } from './commands.ts'
+import { Composer, chipsOf, markMissing, storedRefs, type ComposerFile } from './composer.tsx'
+import { FileChips } from './file-chips.tsx'
+import type { FileRef } from '../../shared/files.ts'
 
 const CLICK: CmdOpts = { via: 'click', in: 'shell' }
+
+/** The sends Jam's composers give `<Composer>` (`sendCmd`, 0.42): named here, where the composer records them (the static
+ *  gate's "every name is recorded" check, test/r30-commands-static.test.ts). */
+export const JAM_SENDS: readonly CmdName[] = ['jam-capture-note', 'jam-note-add', 'jam-more-send', 'jam-answer']
+
+/** A refusal for a composer's chips (0.42): a 409's `missing` ids turn those chips "Upload again". */
+export type OnRefused = (r: { status: number; error: string; missing?: string[] }) => void
+
+/** A note's files as the read-back and the notes card show them (frames 32, 33): compact chips on one row, read only;
+ *  `dropped` the files that could not be kept ("1 file could not be kept"). */
+export function NoteFiles({ files, board, dropped }: { files?: FileRef[]; board?: string | null; dropped?: number }) {
+  if (!files?.length && !dropped) return null
+  return (
+    <span className="jm-notefiles" data-jam-note-files="">
+      {files?.length ? <FileChips files={chipsOf(files)} board={board ?? null} /> : null}
+      {dropped ? <span className="jm-filesdropped" data-jam-files-dropped={dropped}>{dropped === 1 ? '1 file could not be kept' : `${dropped} files could not be kept`}</span> : null}
+    </span>
+  )
+}
+
+/** A board files may be stored under (plan D8): the comments route's grammar - never UNPLACED or a stray id; else null
+ *  (the composer shows no +). */
+export const fileBoard = (b: string | null | undefined): string | null => (b && /^[a-z0-9][a-z0-9-]*$/.test(b) && b.length <= 64 ? b : null)
+
+/** The field of a Jam composer, for the key paths that predate it (a test, a key that focuses the field): the marker
+ *  goes on the composer's own textarea. */
+function useFieldMark(root: { current: HTMLElement | null }, attr: string) {
+  useLayoutEffect(() => { root.current?.querySelector('textarea')?.setAttribute(attr, '') })
+}
 
 /** A heading cut short by its ellipsis: its tooltip shows it whole (one that fits shows none). */
 const cutShort = (el: HTMLElement) => el.scrollWidth > el.clientWidth + 1
@@ -70,13 +102,13 @@ export function FocusPanel({ children, left, width = 580, onClose, className, fi
 const unquote = (s: string) => s.replace(/^"(.*)"$/s, '$1')
 
 /** One line: time | glyph | what happened (the read-back's merged timeline, jam-lines.ts). */
-function LineRow({ l }: { l: TimelineLine }) {
+function LineRow({ l, board }: { l: TimelineLine; board?: string | null }) {
   const ui = (s: string) => <b className="ui">{s}</b>
   const code = l.source ? <code>{l.source.split('/').pop()}</code> : null
   let glyph: ReactNode = null, body: ReactNode = l.text
   switch (l.kind) {
     case 'words': glyph = <MicrophoneIcon size={13} />; body = <span className="words">“{unquote(l.text)}”</span>; break
-    case 'note': glyph = <PencilSimpleIcon size={13} />; body = <span className="words">{unquote(l.text)}</span>; break
+    case 'note': glyph = <PencilSimpleIcon size={13} />; body = <>{l.text && <span className="words">{unquote(l.text)}</span>}<NoteFiles files={l.files} board={board} dropped={l.filesDropped} /></>; break
     case 'view': {
       glyph = <EyeIcon size={13} />
       // the viewport part says the device as it reads, with its icon: "iPad landscape 1180×820" (spec 31 F.3)
@@ -118,47 +150,50 @@ function LineRow({ l }: { l: TimelineLine }) {
 }
 
 /** The merged timeline: words and notes among every step, each at its moment. */
-export const Lines = ({ lines }: { lines: TimelineLine[] }) => <div className="jm-lines">{lines.map((l, i) => <LineRow key={i} l={l} />)}</div>
+export const Lines = ({ lines, board }: { lines: TimelineLine[]; board?: string | null }) => <div className="jm-lines">{lines.map((l, i) => <LineRow key={i} l={l} board={board} />)}</div>
 
 const newNoteId = () => `n-${Math.random().toString(36).slice(2, 12).padEnd(8, '0')}`
 
-/** Notes written in a read-back after the capture ended: under a divider, in the timeline's own rows, then a
- *  clean field and Add note (⏎). What you type is never a capture key. */
-function AddedNotes({ added, onAdd }: { added: { at: number; text: string }[]; onAdd?: (text: string, id: string) => Promise<boolean> }) {
+/** Notes written in a read-back after the capture ended: under a divider, in the timeline's own rows (their files as
+ *  chips), then the composer (frame 33: "Add a note…", words, paste, drop or +, its send the arrow) - files stored under
+ *  the card's board (`board`; null takes none). What you type is never a capture key. */
+function AddedNotes({ added, onAdd, board }: { added: { at: number; text: string; files?: FileRef[] }[]; board?: string | null
+  onAdd?: (text: string, id: string, files: FileRef[], onRefused: OnRefused) => Promise<boolean> }) {
   const [text, setText] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [files, setFiles] = useState<ComposerFile[]>([])
   // the note in the field: one id until it saves (a failed one sent again is the same note)
   const nid = useRef(newNoteId())
-  const add = async (o: CmdOpts) => {
+  const at = useRef<HTMLDivElement>(null)
+  useFieldMark(at, 'data-jam-addnote')
+  const add = async (h: CmdHandle) => {
     const t = text.trim()
-    if (!t || busy || !onAdd) return
-    const h = cmd('jam-note-add', o)
-    setBusy(true)
-    const ok = await endOnOk(h, onAdd(t, nid.current))
-    setBusy(false)
-    if (ok) { setText(''); nid.current = newNoteId() }
+    const refs = storedRefs(files)
+    if ((!t && !refs.length) || !onAdd) { h.noop('empty'); return }
+    // a 409 names the files not stored on the board: those chips say "Upload again", the words and the rest stay
+    const ok = await endOnOk(h, onAdd(t, nid.current, refs, (r) => { if (r.missing?.length) setFiles((f) => markMissing(f, r.missing)) }))
+    if (ok) { setText(''); setFiles([]); nid.current = newNoteId() }
+    // the field keeps the keyboard (it was off while it saved): ⏎ again sends it again, never the read-back's own keys
+    requestAnimationFrame(() => requestAnimationFrame(() => at.current?.querySelector('textarea')?.focus()))
   }
   return (
     <div className="jm-added" data-jam-added="">
       {added.length > 0 && <>
         <div className="jm-added-rule"><span>Added after</span></div>
         <div className="jm-lines">{added.map((a, i) => (
-          <div key={i} data-jam-added-note=""><span className="ts">{new Date(a.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span><span className="g"><PencilSimpleIcon size={12} /></span><span className="words">{a.text}</span></div>
+          <div key={i} data-jam-added-note=""><span className="ts">{new Date(a.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span><span className="g"><PencilSimpleIcon size={12} /></span>
+            <span>{a.text && <span className="words">{a.text}</span>}<NoteFiles files={a.files} board={board} /></span></div>
         ))}</div>
       </>}
       {onAdd && (
-        <div className="jm-addnote">
-          {/* read-only while it saves (never disabled: a disabled field lets its focus go, and the next ⏎ would
-              reach the read-back's own keys) */}
-          <input value={text} placeholder="Add a note…" data-jam-addnote="" readOnly={busy}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              e.stopPropagation()
-              if ((e.nativeEvent as unknown as { isComposing?: boolean }).isComposing) return
-              if (e.key === 'Enter') { e.preventDefault(); void add({ via: 'key', in: 'shell', keys: keysOf(e) }) }
-              else if (e.key === 'Escape') { e.preventDefault(); cmd('jam-field-discard', { via: 'key', in: 'shell', keys: keysOf(e), arg: 'note' }); setText(''); (e.target as HTMLInputElement).blur() }
-            }} />
-          <button className="jm-btn" disabled={!text.trim() || busy} onClick={() => void add(CLICK)}>Add note</button>
+        <div ref={at} className="jm-addnote" data-mv-drop=""
+          onKeyDownCapture={(e) => {
+            // Esc leaves the field as it did (its words cleared, the keyboard back to the read-back)
+            if (e.key !== 'Escape' || (e.nativeEvent as unknown as { isComposing?: boolean }).isComposing) return
+            e.preventDefault(); e.stopPropagation()
+            cmd('jam-field-discard', { via: 'key', in: 'shell', keys: keysOf(e), arg: 'note' }); setText(''); setFiles([]); (e.target as HTMLElement).blur?.()
+          }}>
+          <Composer place="readback" value={text} onChange={setText} files={files} onFiles={setFiles} board={fileBoard(board)} owner
+            placeholder="Add a note…" sendLabel="Add note" sendCmd="jam-note-add" onSubmit={add} onCancel={() => setText('')} />
         </div>
       )}
     </div>
@@ -227,7 +262,7 @@ const Meta = ({ items }: { items: ReactNode[] }) => (
  * capture made during a review; `err` = a confirm that failed closed; `warn` = degraded content
  * ("words may be incomplete").
  */
-export function ReadBack({ title, head, of, onPrev, onNext, meta, lines, pictures, edited, pending, editing, onEdit, onRetry, onConfirm, onKeep, onDrop, onResume, agent, follows, readOnly, locked, onOpenThread, added, onAddNote, autoNamed, err, warn, asks, style }: {
+export function ReadBack({ title, head, of, onPrev, onNext, meta, lines, pictures, edited, pending, editing, onEdit, onRetry, onConfirm, onKeep, onDrop, onResume, agent, follows, readOnly, locked, onOpenThread, added, onAddNote, autoNamed, err, warn, asks, board, style }: {
   title: string
   /** beside the title: the Review | Capture switch (a capture under review) */
   head?: ReactNode
@@ -255,17 +290,21 @@ export function ReadBack({ title, head, of, onPrev, onNext, meta, lines, picture
   /** the words cannot be edited for now (its Resume is starting) - the rest stays as it is */
   locked?: boolean
   onOpenThread?: (h: CmdHandle) => void
-  /** notes written here after it ended - under a divider, as the timeline shows its own */
-  added?: { at: number; text: string }[]
+  /** notes written here after it ended - under a divider, as the timeline shows its own (0.42: with their files) */
+  added?: { at: number; text: string; files?: FileRef[] }[]
+  /** the capture card's board (0.42, plan D8): its notes' files are read from it and a note added here stores its files
+   *  under it; absent, no + */
+  board?: string
   /** the title came from Claude Haiku (jam.names): its tooltip says so, and where the words went */
   autoNamed?: boolean
-  /** a note added from here (a draft): resolves whether it saved */
-  onAddNote?: (text: string, id: string) => Promise<boolean>
+  /** a note added from here (a draft): resolves whether it saved - `files` its stored chips, `onRefused` a refusal's
+   *  answer for them (0.42) */
+  onAddNote?: (text: string, id: string, files: FileRef[], onRefused: OnRefused) => Promise<boolean>
   err?: ReactNode
   warn?: ReactNode
   /** a capture whose run asks you something, opened here because its thread cannot show on this board: the question,
    *  and a field whose answer goes to its thread with @marver (an answer with a tag is what carries the work on) */
-  asks?: { question: string; onAnswer(text: string): Promise<boolean> }
+  asks?: { question: string; onAnswer(text: string, files: FileRef[], onRefused: OnRefused): Promise<boolean> }
   style?: CSSProperties
 }) {
   const [open, setOpen] = useState(!!editing)
@@ -298,7 +337,7 @@ export function ReadBack({ title, head, of, onPrev, onNext, meta, lines, picture
       </div>
       <Meta items={meta} />
       <div className="jm-body">
-        {asks && <AsksAnswer question={asks.question} onAnswer={asks.onAnswer} />}
+        {asks && <AsksAnswer question={asks.question} onAnswer={asks.onAnswer} board={board ?? null} />}
         {follows && <div className="note-line info" data-jam-feedback-on=""><ArrowBendUpLeftIcon size={14} /><span>Feedback on <b style={{ color: 'var(--glass-ink)' }}>{follows}</b> - it goes with that run's before and after</span></div>}
         {err && <div className="note-line err"><WarningIcon size={14} /><span>{err}</span></div>}
         {warn && <div className="note-line warn"><WarningIcon size={14} /><span>{warn}</span></div>}
@@ -310,13 +349,13 @@ export function ReadBack({ title, head, of, onPrev, onNext, meta, lines, picture
         ) : (
           <div className={readOnly || locked ? undefined : 'jm-editable'} title={readOnly || locked ? undefined : 'Click to edit the words'} onClick={readOnly || locked ? undefined : () => setOpen(true)}>
             {edited !== undefined && !readOnly && <div className="jm-edited"><PencilSimpleIcon size={12} />Your edit</div>}
-            <Lines lines={lines} />
+            <Lines lines={lines} board={board} />
           </div>
         )}
-        {added?.length ? <AddedNotes added={added} /> : null}
+        {added?.length ? <AddedNotes added={added} board={board} /> : null}
       </div>
       {/* spec 41 (frame 33): "Add a note" at the bottom, above the rule and the footer */}
-      {onAddNote && !readOnly && <AddedNotes added={[]} onAdd={locked ? undefined : onAddNote} />}
+      {onAddNote && !readOnly && <AddedNotes added={[]} onAdd={locked ? undefined : onAddNote} board={board ?? null} />}
       <div className="rule" />
       <div className="actions">
         {readOnly ? (
@@ -342,31 +381,26 @@ export function ReadBack({ title, head, of, onPrev, onNext, meta, lines, picture
  *  here). Sent with @marver in its thread: the answer goes back to the agent, as a tagged reply does. The thread panel
  *  (spec 28 A4.6 #30) draws its own messages (no `question`) and says `tag` only when a Jam card is on the thread - a
  *  tag anywhere else would start a run nobody asked for, so the answer goes as typed. */
-export function AsksAnswer({ question, onAnswer, tag = true }: { question?: string; onAnswer(text: string): Promise<boolean>; tag?: boolean }) {
+export function AsksAnswer({ question, onAnswer, tag = true, board = null }: { question?: string; onAnswer(text: string, files: FileRef[], onRefused: OnRefused): Promise<boolean>; tag?: boolean
+  /** the thread's own board (0.42, plan D8): an answer's files are stored there; null takes none */
+  board?: string | null }) {
   const [text, setText] = useState('')
-  const [sending, setSending] = useState(false)
-  const send = (o: CmdOpts) => {
-    if (!text.trim() || sending) return
-    const h = cmd('jam-answer', o)
-    setSending(true)
-    void endOnOk(h, onAnswer(text.trim()), 'send-failed').then((ok) => { setSending(false); if (ok) setText('') })
+  const [files, setFiles] = useState<ComposerFile[]>([])
+  const send = async (h: CmdHandle) => {
+    const refs = storedRefs(files)
+    if (!text.trim() && !refs.length) { h.noop('empty'); return }
+    const ok = await endOnOk(h, onAnswer(text.trim(), refs, (r) => { if (r.missing?.length) setFiles((f) => markMissing(f, r.missing)) }), 'send-failed')
+    if (ok) { setText(''); setFiles([]) }
   }
   return (
-    <div className="jm-asks" data-jam-asks="" style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+    <div className="jm-asks" data-jam-asks="" data-mv-drop="" style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
       {question !== undefined && <div className="jm-reply">
         <Marver size={20} />
         <p>{question || 'It asks you something - see its thread.'}</p>
       </div>}
-      <div className="jm-more">
-        {tag && <span className="at">@marver</span>}
-        <textarea className="txt" rows={1} value={text} placeholder="Your answer" disabled={sending}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            e.stopPropagation()
-            if (e.key === 'Enter' && !e.shiftKey && !(e.nativeEvent as unknown as { isComposing?: boolean }).isComposing) { e.preventDefault(); send({ via: 'key', in: 'shell', keys: keysOf(e) }) }
-          }} />
-        <button className="jm-send" disabled={!text.trim() || sending} onClick={() => send(CLICK)}>Send <kbd>⏎</kbd></button>
-      </div>
+      {/* frame 36: the same composer, @marver first when a Jam card is on the thread */}
+      <Composer place="answer" value={text} onChange={setText} files={files} onFiles={setFiles} board={fileBoard(board)} tag={tag} owner
+        placeholder="Your answer" sendLabel="Send" sendCmd="jam-answer" onSubmit={send} onCancel={() => setText('')} />
     </div>
   )
 }
@@ -390,11 +424,13 @@ const Caret = ({ dir, size = 12 }: { dir: 'l' | 'r' | 'd'; size?: number }) => (
 
 /** A Quick fix's draft, by card - its words, its frame chips, its Target picks. It outlives the panel (a click elsewhere
  *  closes it) and Esc (spec 41: Esc keeps the draft); it goes when it is sent, or when its card leaves review. */
-export interface MoreDraft { text: string; frames: string[]; picks: { frame: string; name: string; anchor?: string }[] }
+export interface MoreDraft { text: string; frames: string[]; picks: { frame: string; name: string; anchor?: string }[]
+  /** 0.42: its files' chips (stored under the card's board), kept with the words */
+  files?: ComposerFile[] }
 const moreDrafts = new Map<string, MoreDraft>()
 const emptyDraft = (): MoreDraft => ({ text: '', frames: [], picks: [] })
 const draftOf = (id: string): MoreDraft => moreDrafts.get(id) ?? emptyDraft()
-const putDraft = (id: string, d: MoreDraft) => { if (d.text || d.frames.length || d.picks.length) moreDrafts.set(id, d); else moreDrafts.delete(id); workChanged() }
+const putDraft = (id: string, d: MoreDraft) => { if (d.text || d.frames.length || d.picks.length || d.files?.length) moreDrafts.set(id, d); else moreDrafts.delete(id); workChanged() }
 export const clearMoreDraft = (id: string) => { moreDrafts.delete(id); workChanged() }
 /** The drafts of cards no longer in review go (`inReview`: the ids still in review). */
 export const dropMoreDrafts = (inReview: (id: string) => boolean) => { for (const id of [...moreDrafts.keys()]) if (!inReview(id)) clearMoreDraft(id) }
@@ -527,7 +563,9 @@ export function ReviewDetail(p: {
   onFlip(view: View): void
   more?: boolean
   onMoreOpen(open: boolean): void
-  onDecide?(verdict: 'good' | 'later' | 'more', o: CmdOpts, more?: { text: string; frames?: string[] }): void
+  onDecide?(verdict: 'good' | 'later' | 'more', o: CmdOpts, more?: { text: string; frames?: string[]; files?: FileRef[]; onRefused?: OnRefused; handle?: CmdHandle }): void
+  /** where a Quick fix stores its files (0.42, plan D8: the card's board); null - a session record's - takes none */
+  fileBoard?: string | null
   /** a decision of this review is in flight: the verdicts are off */
   busy?: boolean
   /** Give feedback (absent on a session record) */
@@ -600,38 +638,40 @@ export function ReviewDetail(p: {
   // composer opens and the first letters typed at once both stay
   const latest = useRef(draft)
   const update = (f: (d: MoreDraft) => MoreDraft) => { const d = f(key ? draftOf(key) : latest.current); latest.current = d; setDraftState(d); if (key) putDraft(key, d) }
-  const field = useRef<HTMLTextAreaElement>(null)
+  const fixAt = useRef<HTMLDivElement>(null)
   const allowed = (f: string) => !p.runFrames || p.runFrames.includes(f)
   // open, or stepped to another frame while open: the frame on screen joins the chips
   useEffect(() => {
     if (!p.more) return
-    field.current?.focus()
+    fixAt.current?.querySelector('textarea')?.focus()
     if (frame && allowed(frame.frame)) { const f = frame.frame; update((d) => (d.frames.includes(f) ? d : { ...d, frames: [...d.frames, f] })) }
   }, [p.more, frame?.frame])
-  const send = (o: CmdOpts) => {
+  // the composer's ⏎ or Send (it named jam-more-send): words, files or both (0.42) - a refusal's `missing` marks chips
+  const send = async (h: CmdHandle) => {
     const draft = key ? draftOf(key) : latest.current
     const text = draft.text.trim()
-    if (!text || p.busy) return
+    const files = storedRefs(draft.files)
+    if ((!text && !files.length) || p.busy) { h.noop(p.busy ? 'busy' : 'empty'); return }
     const frames = [...new Set([...draft.frames, ...draft.picks.map((x) => x.frame)])].filter(allowed)
     // picks go in the words as "on <frame id> · <element>" with the Target's anchor; the frames' own lines are the server's
-    const words = [text, ...draft.picks.map((x) => `on ${x.frame} · ${x.name}${x.anchor ? ` (${x.anchor})` : ''}`)].join('\n')
-    if (p.onDecide) p.onDecide('more', o, { text: words, frames })
-    else p.onMore?.(words, cmd('jam-more-send', o))
+    const words = [text, ...draft.picks.map((x) => `on ${x.frame} · ${x.name}${x.anchor ? ` (${x.anchor})` : ''}`)].filter(Boolean).join('\n')
+    const onRefused: OnRefused = (r) => { if (r.missing?.length) update((d) => ({ ...d, files: markMissing(d.files ?? [], r.missing) })) }
+    if (p.onDecide) p.onDecide('more', CLICK, { text: words, frames, ...(files.length ? { files } : {}), onRefused, handle: h })
+    else p.onMore?.(words, h)
   }
-  const fieldKeys = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    e.stopPropagation()
-    if ((e.nativeEvent as unknown as { isComposing?: boolean }).isComposing) return
+  // the keys the Quick fix had before it was the composer: Esc closes it (its draft kept), ⌥← ⌥→ step frames at an edge
+  const fieldKeys = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if ((e.nativeEvent as unknown as { isComposing?: boolean }).isComposing || !(e.target instanceof HTMLTextAreaElement)) return
     const o: CmdOpts = { via: 'key', in: 'shell', keys: keysOf(e) }
     if (e.key === 'Escape') {
       // the composer closes; its words and chips stay for the next Quick fix on this card (spec 41)
-      e.preventDefault(); sync2(cmd('jam-field-discard', { ...o, arg: 'more' }), () => p.onMoreOpen(false))
-    } else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(o) }
-    else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && frames.length > 1) {
+      e.preventDefault(); e.stopPropagation(); sync2(cmd('jam-field-discard', { ...o, arg: 'more' }), () => p.onMoreOpen(false))
+    } else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && frames.length > 1) {
       // ⌥← ⌥→ step frames only with the caret at the start or the end of the words; elsewhere they move by word
-      const t = e.currentTarget
+      const t = e.target
       const edge = t.selectionStart === t.selectionEnd && (t.selectionStart === 0 || t.selectionStart === t.value.length)
       if (!edge) return
-      e.preventDefault()
+      e.preventDefault(); e.stopPropagation()
       const to = at + (e.key === 'ArrowLeft' ? -1 : 1)
       if (to >= (answer ? 1 : 0) && to < pages.length) goPage(to, o)
     }
@@ -740,13 +780,12 @@ export function ReviewDetail(p: {
                 ))}
               </div>
             )}
-            <div className="row">
-              <span className="at">@marver</span>
-              <textarea ref={field} className="txt" rows={1} value={draft.text} placeholder="What should change?"
-                onChange={(e) => { const text = e.target.value; update((d) => ({ ...d, text })) }} onKeyDown={fieldKeys} />
-              <Tip label={`Back to ${p.agent ?? 'the agent'}, first in line`} keys="⏎" delay={700}>
-                <button className="jm-send jm-rv-send" aria-label="Send" disabled={!draft.text.trim() || p.busy} onClick={() => send(CLICK)}><ArrowUpIcon size={15} /></button>
-              </Tip>
+            {/* frame 34: the composer - @marver first, a pasted file a compact chip; where it goes is Send's name */}
+            <div ref={fixAt} className="row" onKeyDownCapture={fieldKeys}>
+              <Composer place="quick" value={draft.text} onChange={(text) => update((d) => ({ ...d, text }))} files={draft.files ?? []}
+                onFiles={(files) => update((d) => ({ ...d, files }))} board={fileBoard(p.fileBoard)} tag owner disabled={p.busy}
+                placeholder="What should change?" sendLabel={`Back to ${p.agent ?? 'the agent'}, first in line`} sendCmd="jam-more-send"
+                onSubmit={send} onCancel={() => p.onMoreOpen(false)} />
             </div>
           </div>
         </div>
@@ -829,33 +868,33 @@ export function FoldedHead({ title, sub, recording, pending, onCapture, onBack, 
  * moment and clears `draft`); esc calls `onClose`. The field swallows its keys so no Jam key fires
  * while you type (E, S, L and I type letters). The capture keeps recording throughout.
  */
-export function NotesCard({ notes, draft, onDraft, onAdd, onClose, style }: {
-  notes: { t: string; text: string }[]
+export function NotesCard({ notes, draft, onDraft, files, onFiles, board, onAdd, onClose, style }: {
+  notes: { t: string; text: string; files?: FileRef[] }[]
   draft: string
   onDraft(text: string): void
+  /** 0.42 (frame 32): the note's chips - kept with its words in the capture's state - stored under the capture's board */
+  files?: ComposerFile[]
+  onFiles?(files: ComposerFile[]): void
+  board?: string | null
   onAdd(): void
   onClose(): void
   style?: CSSProperties
 }) {
-  const field = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => { field.current?.focus() }, [])
   return (
-    <div className="jm-panel jm-notes" data-jam-notes="" style={style}>
+    <div className="jm-panel jm-notes" data-jam-notes="" data-mv-drop="" style={style}>
       <div className="top"><PencilSimpleIcon size={14} style={{ color: 'var(--glass-ink-3)' }} /><h3>Notes</h3><span className="dim">in the timeline</span></div>
-      {notes.length > 0 && <div className="jm-notelist">{notes.map((n, i) => <div key={i}><span className="ts">{n.t}</span><span>{n.text}</span></div>)}</div>}
+      {notes.length > 0 && <div className="jm-notelist">{notes.map((n, i) => <div key={i}><span className="ts">{n.t}</span><span className="jm-note-w">{n.text && <span>{n.text}</span>}<NoteFiles files={n.files} board={board} /></span></div>)}</div>}
       {/* the keys live in the field's tooltip (spec 41: the "⏎ add · esc close" footer went) */}
       {/* on a wrapper: the hover shows it, never the field's own focus (it would sit over the words while you type) */}
       <Tip label={<b>Add the note</b>} keys="⏎ · esc closes" delay={700}>
-      <div className="jm-notefield-at">
-      <textarea ref={field} className="jm-notefield" rows={2} value={draft} placeholder="Write a note…"
-        onChange={(e) => onDraft(e.target.value)}
-        onKeyDown={(e) => {
-          e.stopPropagation()
-          if ((e.nativeEvent as unknown as { isComposing?: boolean }).isComposing) return
-          if (e.key === 'Escape') { e.preventDefault(); cmd('jam-notes-close', { via: 'key', in: 'shell', keys: keysOf(e) }); onClose() }
-          // the note step is added in this turn
-          else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (draft.trim()) { const h = cmd('jam-capture-note', { via: 'key', in: 'shell', keys: keysOf(e) }); onAdd(); h.done() } }
-        }} />
+      <div className="jm-notefield-at" onKeyDownCapture={(e) => {
+        // Esc closes the card whatever the field holds (its words and chips stay until the capture ends)
+        if (e.key !== 'Escape' || (e.nativeEvent as unknown as { isComposing?: boolean }).isComposing) return
+        e.preventDefault(); e.stopPropagation(); cmd('jam-notes-close', { via: 'key', in: 'shell', keys: keysOf(e) }); onClose()
+      }}>
+        {/* frame 32: the same composer - teal while a capture records; ⏎ adds the note step in this turn */}
+        <Composer place="note" value={draft} onChange={onDraft} files={files ?? []} onFiles={onFiles} board={fileBoard(board)} accent="teal" owner autoFocus
+          placeholder="Write a note…" sendLabel="Add the note" sendCmd="jam-capture-note" onSubmit={(h) => { onAdd(); h.done() }} onCancel={onClose} />
       </div>
       </Tip>
     </div>

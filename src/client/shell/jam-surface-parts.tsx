@@ -16,7 +16,7 @@ export function CaptureLaneRow({ tiles, recording, between, selected, keyboard, 
   tiles: LaneTile[]; recording?: LaneRecording; between?: LaneBetween; selected?: string; keyboard?: boolean; followEnd?: number; onOpen(id: string, h: CmdHandle): void
   doneOpen?: boolean; onDoneOpen?(open: boolean, doneIds: string[]): void
   onMenu?(e: React.MouseEvent, id: string): void
-  notes?: { notes: { t: string; text: string }[]; draft: string; onDraft(t: string): void; onAdd(): void; onClose(): void }
+  notes?: import('react').ComponentProps<typeof NotesCard>
   /** the microphone question (and the model's download), over the capture tile */
   ask?: Parameters<typeof VoiceAsk>[0]
   /** the words heard so far: the earlier ones and the newest phrase */
@@ -83,11 +83,11 @@ export function FocusPanelView(p: {
   onGood(h: CmdHandle): void; onMore(text: string, h: CmdHandle): void; onLater(h: CmdHandle): void; onOpenThread(h: CmdHandle): void
   onPrev?: () => void; onNext?: () => void; pending?: string; onRetry?: (h: CmdHandle) => void; locked?: boolean
   /** a note added in the read-back (a draft) */
-  onAddNote?(text: string, id: string): Promise<boolean>
-  /** a card that asks, opened here (its thread cannot show on this board): its question and your answer */
-  asks?: { question: string; onAnswer(text: string): Promise<boolean> }
-  /** spec 41: a verdict, through `decideAndNext`; `busy` while one is in flight */
-  onDecide?(verdict: 'good' | 'later' | 'more', o: CmdOpts, more?: { text: string; frames?: string[] }): void; busy?: boolean
+  onAddNote?: import('react').ComponentProps<typeof ReadBack>['onAddNote']
+  /** a card that asks, opened here (its thread cannot show on this board): its question and your answer (0.42: files) */
+  asks?: import('react').ComponentProps<typeof ReadBack>['asks']
+  /** spec 41: a verdict, through `decideAndNext`; `busy` while one is in flight (0.42: a Quick fix's files) */
+  onDecide?: import('react').ComponentProps<typeof ReviewDetail>['onDecide']; busy?: boolean
   /** spec 41: the review card's own state and moves (the shell's useJamUi and jam-keys) */
   review?: {
     page: number; onPage(i: number, o: CmdOpts, thumb?: boolean): void; seen: string[]
@@ -118,14 +118,15 @@ export function FocusPanelView(p: {
           page={r?.page ?? p.tab} onPage={r?.onPage} view={p.view} onFlip={p.onFlip} seen={r?.seen}
           more={p.moreOpen} draftKey={c.id} onMoreOpen={p.onMoreOpen} onDecide={p.onDecide} busy={p.busy} onMore={p.onMore} onGood={p.onGood} onLater={p.onLater}
           onFeedback={r?.onFeedback} onFocus={r?.onFocus} onThread={r?.onThread} onShowCapture={r ? (o) => r.onPane('capture', o) : undefined}
-          menu={r?.menu} onMenu={r?.onMenu} pop={r?.pop} onPop={r?.onPop} onClose={r?.onClose} onCanvas={r?.onCanvas} runFrames={r?.runFrames} agent={p.agent} />
+          menu={r?.menu} onMenu={r?.onMenu} pop={r?.pop} onPop={r?.onPop} onClose={r?.onClose} onCanvas={r?.onCanvas} runFrames={r?.runFrames} agent={p.agent}
+          fileBoard={c.kind === 'wrapup' ? null : c.board} />
       ) : (
         <ReadBack key={c.id} title={title} head={back} of={p.kind === 'review' ? undefined : p.of} onPrev={p.onPrev} onNext={p.onNext} meta={meta} lines={p.lines} pictures={p.pictures} edited={c.edited} pending={p.pending}
           added={c.added} onAddNote={c.state === 'draft' ? p.onAddNote : undefined} autoNamed={!!c.name && !c.named && title === c.name}
           readOnly={c.state !== 'draft'} locked={p.locked} agent={p.agent}
           follows={c.reviewing ? p.reviewedTitle ?? 'the review on screen' : undefined}
           onEdit={p.onEdit} onConfirm={p.onConfirm} onKeep={p.onKeep} onDrop={p.onDrop} onResume={c.state === 'draft' ? p.onResume : undefined} onOpenThread={c.thread ? p.onOpenThread : undefined}
-          onRetry={c.state === 'failed' ? p.onRetry : undefined} asks={c.state === 'asks' ? p.asks : undefined} />
+          onRetry={c.state === 'failed' ? p.onRetry : undefined} asks={c.state === 'asks' ? p.asks : undefined} board={c.board} />
       )}
     </FocusPanel>
   )

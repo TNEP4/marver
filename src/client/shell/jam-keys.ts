@@ -446,11 +446,13 @@ function keepFocusIn(verdict?: string) {
  */
 export async function decideAndNext(card: string, verdict: Decision, from: CmdOpts, more?: { text: string; frames?: string[]
   /** 0.42: the Quick fix's stored files (the card's board) and its refusal for the composer's chips (409 `missing`) */
-  files?: FileRef[]; onRefused?(r: { status: number; error: string; missing?: string[] }): void }): Promise<boolean> {
+  files?: FileRef[]; onRefused?(r: { status: number; error: string; missing?: string[] }): void
+  /** the composer's own jam-more-send (it records its send itself): this decision ends it */
+  handle?: CmdHandle }): Promise<boolean> {
   const busy = reviewBusy()
-  // a Quick fix's Send is disabled while busy: no command of its own to no-op
-  if (busy && verdict === 'more') return false
-  const h = cmd(DECIDE_CMD[verdict], from)
+  // a Quick fix's Send is disabled while busy: no command of its own to no-op (the composer's, when it gave one)
+  if (busy && verdict === 'more') { more?.handle?.noop('busy'); return false }
+  const h = more?.handle ?? cmd(DECIDE_CMD[verdict], from)
   if (busy) { h.noop('busy'); return false }
   const c = cardById(card)
   if (!c || c.state !== 'review') { h.fail('refused'); return false }

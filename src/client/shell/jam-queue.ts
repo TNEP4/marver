@@ -17,7 +17,7 @@ export interface JamCard {
   follows?: string; reply?: string; position?: number; waiting?: 'alone' | 'behind' | 'session'; waitsFor?: { frame: string; by?: string }; exclusive?: boolean; batch?: string
   // captures: the lane and the review
   title?: string; inRun?: boolean; shots?: { frame: string; before?: string; after?: string; same?: boolean; new?: boolean }[]
-  reviewing?: { card: string; batch: string; rev: number }; edited?: string; added?: { at: number; text: string }[]; notes?: number; capture?: string
+  reviewing?: { card: string; batch: string; rev: number }; edited?: string; added?: { at: number; text: string; id?: string; files?: FileRef[] }[]; notes?: number; capture?: string
   /** the title is the name you gave it (Rename), not its first words */
   named?: boolean
   /** its name - yours, or the one a small model gave it from its words */

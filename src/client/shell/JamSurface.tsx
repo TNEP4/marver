@@ -9,7 +9,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { captureCounts, discardRefused, endedToReview, saveRefused, useJamCapture } from './jam-capture.ts'
 import { useJamVoice, voiceSession, voiceSessionEnd, voiceSessionId, type Heard } from './jam-voice.ts'
 import { holdsSessionMic, PlayCounter, RecordDetail, StartSheet, WrapSheet } from './jam-session.tsx'
-import { AsksAnswer, FocusPanel, FoldedHead, Marver, VoiceAsk } from './jam-panel.tsx'
+import { AsksAnswer, FocusPanel, FoldedHead, Marver, VoiceAsk, type OnRefused } from './jam-panel.tsx'
+import type { FileRef } from '../../shared/files.ts'
 import { addNote, closeHead, decideAndNext, decideDraft, endOnRecording, feedbackRecording, foldBack, giveFeedback, openFocus, reviewMenu, threadFromReview, toPage, walkReview, laneCards, openThread, openTile, pendingEdit, refusedTiles, resumeDraft, reveal, saveEdit, shownLane, startCapture } from './jam-keys.ts'
 import { ContextMenu, useContextMenu, type MenuItem } from './ContextMenu.tsx'
 import { ArrowBendUpLeftIcon, ArrowLineUpIcon, ArrowUpIcon, CheckSquareOffsetIcon, CommentIcon, ExportIcon, EyeIcon, NotebookIcon, PencilSimpleIcon, PlayIcon, ReloadIcon, XIcon } from './icons.tsx'
@@ -43,7 +44,8 @@ function panelMoves(c: JamCard) {
     onKeep: (h: CmdHandle) => void endOnOk(h, decideDraft(c.id, 'keep')),
     onDrop: (h: CmdHandle) => void endOnOk(h, decideDraft(c.id, 'drop')),
     onResume: (h: CmdHandle) => void endOnOk(h, resumeDraft(c.id)),
-    onAddNote: async (text: string, id: string) => { const ok = await addNote(c, text, id); if (!ok) useStore.getState().toast('the note was not added - try again'); return ok },
+    // (0.42: its stored files go with it; a refusal's `missing` marks the field's chips)
+    onAddNote: async (text: string, id: string, files: FileRef[] = [], onRefused?: OnRefused) => { const ok = await addNote(c, text, id, files, onRefused); if (!ok) useStore.getState().toast('the note was not added - try again'); return ok },
     onGood: (h: CmdHandle) => { void endOnOk(h, act(c, 'good')); ui.close() },
     onMore: (text: string, h: CmdHandle) => void (async () => {
       // the composer and its words stay until the follow-up is really queued
@@ -52,8 +54,9 @@ function panelMoves(c: JamCard) {
     })(),
     onLater: (h: CmdHandle) => { void endOnOk(h, act(c, 'later')); ui.close() },
     onOpenThread: (h: CmdHandle) => void endOnOk(h, openThread(c)),
-    asks: c.thread ? { question: replyText(c), onAnswer: async (text: string) => {
-      const ok = await useComments.getState().replyOk(c.thread!, /@marver\b/i.test(text) ? text : `@marver ${text}`)
+    // the answer goes through the comment store (0.42: with its files, stored under the thread's board - the card's)
+    asks: c.thread ? { question: replyText(c), onAnswer: async (text: string, files: FileRef[] = [], onRefused?: OnRefused) => {
+      const ok = await useComments.getState().replyOk(c.thread!, /@marver\b/i.test(text) ? text : `@marver ${text}`.trim(), undefined, files.length ? files : undefined, onRefused ? { onRefused } : undefined)
       if (!ok) useStore.getState().toast('your answer was not sent - try again')
       else ui.close()
       return ok
@@ -319,8 +322,10 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
           ask={voice.asking && cap.current ? voiceAsk(voice) : undefined}
           caption={cap.current ? captionOf(voice.heard[cap.current]) : undefined}
           notes={cap.noteOpen ? {
-            notes: (cap.current ? cap.caps[cap.current]?.steps ?? [] : []).filter((x) => x.event === 'note').map((x) => ({ t: captureCounts({ ...cap.caps[cap.current!]!, t0: cap.caps[cap.current!]!.t0 }, x.at).time, text: (x as { text: string }).text })),
-            draft: cap.noteDraft, onDraft: cap.setNoteDraft, onAdd: () => cap.note(cap.noteDraft), onClose: () => cap.setNoteOpen(false),
+            notes: (cap.current ? cap.caps[cap.current]?.steps ?? [] : []).filter((x) => x.event === 'note').map((x) => ({ t: captureCounts({ ...cap.caps[cap.current!]!, t0: cap.caps[cap.current!]!.t0 }, x.at).time, text: (x as { text: string }).text, files: (x as { files?: FileRef[] }).files })),
+            draft: cap.noteDraft, onDraft: cap.setNoteDraft, onAdd: () => cap.note(cap.noteDraft, cap.noteFiles), onClose: () => cap.setNoteOpen(false),
+            // (0.42, frame 32: its chips live with its words; stored under the capture's board - plan D8)
+            files: cap.noteFiles, onFiles: cap.setNoteFiles, board: cap.current ? cap.caps[cap.current]?.board ?? null : null,
           } : undefined}
         />
       )}
@@ -394,9 +399,9 @@ function ThreadPanel({ board, id }: { board: string; id: string }) {
   const onThread = (cards ?? []).filter((c) => c.board === board && c.thread === id)
   const line = (b?: string) => (b ?? '').replace(/\s+/g, ' ').trim()
   const last = t && t.replies.length ? t.replies[t.replies.length - 1] : t
-  const answer = async (text: string) => {
-    const body = onThread.length && !/@marver\b/i.test(text) ? `@marver ${text}` : text
-    const ok = await useComments.getState().replyOk(id, body)
+  const answer = async (text: string, files: FileRef[] = [], onRefused?: OnRefused) => {
+    const body = onThread.length && !/@marver\b/i.test(text) ? `@marver ${text}`.trim() : text
+    const ok = await useComments.getState().replyOk(id, body, undefined, files.length ? files : undefined, onRefused ? { onRefused } : undefined)
     if (!ok) useStore.getState().toast('your answer was not sent - try again')
     return ok
   }
@@ -423,7 +428,7 @@ function ThreadPanel({ board, id }: { board: string; id: string }) {
             <div key={c.id} className="jm-thread-status"><TagStatus board={board} eventId={c.events[c.events.length - 1]} harness={HARNESS} /></div>
           ))}
           {!t.resolved && (
-            <AsksAnswer tag={onThread.length > 0} onAnswer={answer} />
+            <AsksAnswer tag={onThread.length > 0} onAnswer={answer} board={board} />
           )}
         </>}
       </div>

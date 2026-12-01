@@ -24,7 +24,7 @@ export interface QueueView {
     reviewing?: { card: string; batch: string; rev: number }
     edited?: string
     /** notes written in its read-back after it ended */
-    added?: { at: number; text: string }[]
+    added?: { at: number; text: string; id?: string; files?: import('../../shared/files.ts').FileRef[] }[]
     notes?: number
     session?: string     // the session it was made in, or whose record it writes
     file?: string        // a session record: the file it writes

@@ -2763,3 +2763,26 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 
 
 /* == 0.42 J: jam files == */
+/* Jam's composers (frames 32-36): the shared field from block C in the notes card, the read-back's Add a note, Quick fix
+   and an answer; a note's files as compact chips on one row (read only), "N files could not be kept" under them. */
+.jm-notefiles { display: flex; flex-direction: column; gap: 4px; margin-top: 6px }
+.jm-notefiles .cm-fchips { flex-wrap: wrap }
+.jm-filesdropped { font: 500 11.5px/16px -apple-system, system-ui, sans-serif; color: var(--glass-ink-3) }
+.jm-note-w { display: grid; gap: 0; min-width: 0 }
+.jm-note-w > .jm-notefiles { margin-top: 6px }
+.jm-lines [data-kind="note"] .jm-notefiles, [data-jam-added-note] .jm-notefiles { margin-top: 6px }
+/* the notes card: its composer under the list, the veil over the whole card (position for the portal) */
+.jm-notes { position: relative }
+.jm-notes .jm-notefield-at { display: flex }
+.jm-notes .jm-notefield-at .cm-comp { flex: 1 }
+/* the read-back's Add a note: the composer alone at the bottom (its send the arrow; the "Add note" button went) */
+.jm-addnote { position: relative }
+.jm-addnote .cm-comp { flex: 1 }
+/* Quick fix: its frame and pick chips, then the composer - the old pill becomes a plain column */
+.jm-rv-fix .jm-more { background: none; box-shadow: none; padding: 0; min-height: 0; gap: 6px; border-radius: 0 }
+.jm-rv-fix .jm-more .chips { margin-left: 0 }
+.jm-rv-fix .jm-more .row { display: flex; align-items: stretch; min-height: 0 }
+.jm-rv-fix .jm-more .row .cm-comp { flex: 1 }
+/* an answer to the agent: the composer under the question */
+.jm-asks { position: relative }
+.jm-asks > .cm-comp { flex: none }
