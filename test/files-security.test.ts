@@ -4,7 +4,7 @@ import { connect, type Socket } from 'node:net'
 import { createHash } from 'node:crypto'
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { deflateSync } from 'node:zlib'
-import { existsSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apiMiddleware } from '../src/server/api.ts'
@@ -441,6 +441,70 @@ describe('the comment-write checks (through the dev API\'s comments POST)', () =
     expect(checkMessageFiles(root, 'main', [ev], [])).toMatchObject({ status: 409 })
     expect(checkMessageFiles(root, 'main', [ev], [ev])).toBe(null)
   })
+})
+
+describe('a folder swapped for a link while an upload waits for its turn or streams: nothing lands outside the store', () => {
+  /** every file outside that holds a byte, and every blob or sidecar name there (links and folders are listed, never followed) */
+  const landed = () => tree(out).filter((f) => {
+    const s = lstatSync(join(out, f))
+    return (s.isFile() && s.size > 0) || /f-[0-9a-f]{64}\.(png|json)$/.test(f)
+  })
+  const ancestors = { 'the board folder': () => store('main'), 'design/.local/files': () => join(root, 'design', '.local', 'files') }
+  /** moved: the real folder moved outside and a link to it left in its place (the temp, already open, now lives outside);
+   *  replaced: the folder removed and a link to an empty folder outside put there */
+  const swap = (at: string, how: 'moved' | 'replaced') => {
+    if (how === 'moved') { renameSync(at, join(out, 'moved')); symlinkSync(join(out, 'moved'), at) }
+    else { rmSync(at, { recursive: true }); mkdirSync(join(out, 'evil')); symlinkSync(join(out, 'evil'), at) }
+  }
+  const parts = () => existsSync(store('main')) ? readdirSync(store('main')).filter((f) => f.endsWith('.part')) : []
+
+  for (const [which, at] of Object.entries(ancestors)) {
+    for (const how of ['moved', 'replaced'] as const) {
+      it(`${which} ${how} while the upload is queued behind three others: refused, nothing written outside`, async () => {
+        // three uploads hold the three turns, their bytes still coming
+        const blockers = [0, 1, 2].map((i) => {
+          const o = open(barePort, 'PUT', target('main', idOf(Buffer.from(`block ${i}`))), { ...owner(barePort), 'content-length': 1000 })
+          o.write(Buffer.alloc(10, 0x61))
+          return o
+        })
+        try {
+          for (let i = 0; i < 80 && parts().length < 3; i++) await sleep(25)
+          expect(parts()).toHaveLength(3)
+          // the fourth: checked, then waiting for a turn with its whole body sent
+          const o = open(barePort, 'PUT', target('main', idOf(PNG)), { ...owner(barePort), 'content-length': PNG.length, 'x-mv-name': 'a.png' })
+          o.write(PNG)
+          await sleep(200)
+          expect(reservations()).toHaveLength(3)
+          swap(at(), how)
+          for (const b of blockers) b.sock.destroy()
+          const a = await o.answer
+          expect([409, 422]).toContain(a.status)
+          await sleep(100)
+          expect(landed()).toEqual([])
+        } finally { for (const b of blockers) b.sock.destroy() }
+      })
+
+      it(`${which} ${how} while the upload streams: refused at the commit, its bytes not left outside`, async () => {
+        const o = open(barePort, 'PUT', target('main', idOf(PNG)), { ...owner(barePort), 'content-length': PNG.length, 'x-mv-name': 'a.png' })
+        o.write(PNG.subarray(0, 40))
+        for (let i = 0; i < 80 && parts().length < 1; i++) await sleep(25)
+        expect(parts()).toHaveLength(1)
+        swap(at(), how)
+        o.write(PNG.subarray(40))
+        const a = await o.answer
+        expect(a.status).toBe(409)
+        expect(a.json.error).toMatch(/changed while storing/)
+        expect(landed()).toEqual([])
+        expect(reservations()).toEqual([])
+        // the same file into the store once it is real again: stored
+        rmSync(at())
+        if (how === 'moved') renameSync(join(out, 'moved'), at())
+        expect((await put('main', PNG)).status).toBe(201)
+        expect(readFileSync(join(store('main'), `${idOf(PNG)}.png`)).equals(PNG)).toBe(true)
+        expect(parts()).toEqual([])
+      })
+    }
+  }
 })
 
 // ---- two processes, one store: a child process runs storeFile (the CLI's path) beside this process's route ------------

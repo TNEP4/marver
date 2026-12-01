@@ -12,9 +12,12 @@
  *   inside the root;
  * - every file the store opens (blob, sidecar, temp, lock, reservation) is opened `O_NOFOLLOW` and must `fstat` as a
  *   regular file;
+ * - a write re-verifies the whole directory chain right before it opens its temp and right before each rename, and
+ *   checks after each that the file is its own and the chain unchanged (`HeldDir`, `openInside`, `renameInside`): an
+ *   upload waits (for a turn, a reservation, its body) between the first check and the write;
  * - every answer is `no-store`, every file `nosniff` with the sandbox CSP, and only the four image types inline.
  */
-import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, unlinkSync, writeSync, type Stats } from 'node:fs'
+import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, unlinkSync, writeSync, type Stats } from 'node:fs'
 import { createHash, randomBytes, type Hash } from 'node:crypto'
 import { join, sep } from 'node:path'
 import { ROUTE } from '../cli/name.ts'
@@ -111,6 +114,104 @@ function storeDir(root: string, extra: string | null, create: boolean): string {
   try { const rr = realpathSync(root), rd = realpathSync(p); inside = rd.startsWith(rr + sep) } catch { /* not inside */ }
   if (!inside) throw new Refusal(422, 'the file store escapes the project')
   return p
+}
+
+/** A store folder as a write found it: the path, its realpath, and the identity (dev, inode) of every directory from
+ *  `design` down. An upload waits - for a turn, a reservation, its body - between `storeDir` and the write, and a path
+ *  checked then can be a symlink by now: `O_NOFOLLOW` guards only the last component, so a swapped `design`, `.local`,
+ *  `files` or board folder would redirect the temp and the renames. Node has no `openat`/`renameat` to anchor them to a
+ *  checked directory descriptor, so each write re-verifies the chain (`recheck`) immediately before its syscall and
+ *  checks the result after it (`openInside`, `renameInside`).
+ *
+ *  The window that remains, honestly: a swap landing between a `recheck` and the `open`/`rename` right after it still
+ *  redirects that one call. The check after it catches it - the chain no longer matches, or the file at the path is not
+ *  the one this request holds - and the request is refused (409) with its file truncated to nothing through its own
+ *  descriptor (so no uploaded byte stays outside the store) and unlinked while its path still names it. What can stay
+ *  behind is an EMPTY temp in the folder the swap pointed at, or in the real folder the swap moved away. Likewise bytes
+ *  stream into the temp's descriptor: if its folder is moved out mid-body they sit there until the recheck before the
+ *  rename, which truncates them. The store's small bookkeeping files (a blob's `.lock`, a `.reserve` entry: a token or
+ *  `{ size, pid, at, id }`, removed by their writer) are opened by path without this dance. */
+interface HeldDir { root: string; parts: string[]; path: string; real: string; ids: { dev: number; ino: number }[] }
+
+const CHANGED = 'the file store changed while storing - try again'
+
+function holdDir(root: string, extra: string, create: boolean): HeldDir {
+  const path = storeDir(root, extra, create)
+  const parts = ['design', '.local', 'files', extra], ids: { dev: number; ino: number }[] = []
+  let p = root
+  for (const part of parts) {
+    p = join(p, part)
+    const st = lstatOf(p)
+    if (!st || st.isSymbolicLink() || !st.isDirectory()) throw new Refusal(409, CHANGED)
+    ids.push({ dev: st.dev, ino: st.ino })
+  }
+  let real = ''
+  try { real = realpathSync(path) } catch { throw new Refusal(409, CHANGED) }
+  const held: HeldDir = { root, parts, path, real, ids }
+  recheck(held)
+  return held
+}
+
+/** The chain is still what `holdDir` found: each directory from `design` down a real directory (never a link), the same
+ *  inode, and the folder's realpath the same - else 409, nothing written. */
+function recheck(h: HeldDir): void {
+  let p = h.root
+  for (let i = 0; i < h.parts.length; i++) {
+    p = join(p, h.parts[i])
+    const st = lstatOf(p)
+    if (!st || st.isSymbolicLink() || !st.isDirectory() || st.dev !== h.ids[i].dev || st.ino !== h.ids[i].ino) throw new Refusal(409, CHANGED)
+  }
+  let real = ''
+  try { real = realpathSync(h.path) } catch { /* gone */ }
+  if (real !== h.real) throw new Refusal(409, CHANGED)
+}
+
+/** Is the file at p (never following a link) the one open as fd? */
+function ownedAt(p: string, fd: number): boolean {
+  const at = lstatOf(p)
+  if (!at || !at.isFile()) return false
+  try { const mine = fstatSync(fd); return at.ino === mine.ino && at.dev === mine.dev } catch { return false }
+}
+
+/** A file of this request's that must not stay: emptied through its descriptor (wherever it now lives), then unlinked
+ *  when p still names it (a path redirected elsewhere is never unlinked blindly). */
+function discard(p: string, fd: number): void {
+  try { ftruncateSync(fd, 0) } catch { /* closed */ }
+  if (ownedAt(p, fd)) { try { unlinkSync(p) } catch { /* gone */ } }
+}
+
+/** A fresh exclusive file `name` in the held folder (`O_CREAT|O_EXCL|O_NOFOLLOW`, mode 600): the chain checked right
+ *  before the open; after it, the chain checked again and the file at the path the one just opened - so it is inside
+ *  the store (the folder's realpath is the store's). Any mismatch: the file discarded, 409. */
+function openInside(h: HeldDir, name: string): { path: string; fd: number } {
+  recheck(h)
+  const path = join(h.path, name)
+  let fd: number
+  try { fd = openSync(path, constants.O_RDWR | CREATE, 0o600) } catch { throw new Refusal(409, CHANGED) }
+  try {
+    if (!fstatSync(fd).isFile()) throw new Refusal(409, CHANGED)
+    recheck(h)
+    if (!ownedAt(path, fd)) throw new Refusal(409, CHANGED)
+  } catch (e) {
+    discard(path, fd)
+    closeSync(fd)
+    throw e instanceof Refusal ? e : new Refusal(409, CHANGED)
+  }
+  return { path, fd }
+}
+
+/** Rename this request's file (open as fd) from `from` to `to` in the held folder: the chain checked right before;
+ *  after, the chain checked again and what now sits at `to` the file this request wrote. A chain that changed: the file
+ *  discarded through fd (it may have landed where a swapped folder pointed). Something else at `to` in the unchanged
+ *  folder (the temp swapped for a link): that is removed. Either way 409. */
+function renameInside(h: HeldDir, from: string, to: string, fd: number): void {
+  recheck(h)
+  renameSync(from, to)
+  try { recheck(h) } catch (e) { discard(to, fd); throw e }
+  if (!ownedAt(to, fd)) {
+    try { unlinkSync(to) } catch { /* gone */ }
+    throw new Refusal(409, CHANGED)
+  }
 }
 
 /** A sidecar's contents, by the FileRef grammar (an image carries its size, nothing else does) and the store's limit. */
@@ -238,8 +339,10 @@ function reservedTotal(reserve: string, now = Date.now()): number {
  *  or null when nothing was reserved; 507 past the cap. */
 async function reserve(root: string, dir: string, id: string, size: number, max: number): Promise<string | null> {
   const files = filesDir(root)
-  const res = storeDir(root, '.reserve', true)
+  storeDir(root, '.reserve', true)
   return withLock(join(files, '.lock'), () => {
+    // checked again inside the lock: the wait for it is a moment for the folder to be swapped
+    const res = storeDir(root, '.reserve', false)
     if (readSidecar(dir, id).state === 'ok') return null
     if (storedTotal(files) + reservedTotal(res) + size > max) throw new Refusal(507, FULL)
     const p = join(res, `${randomBytes(12).toString('hex')}.json`)
@@ -273,9 +376,11 @@ function takeSlot(): { wait: Promise<boolean>; done: () => void } | null {
 // ---- the commit (steps 6 and 7), shared by the PUT and storeFile ----------------------------------------------------
 
 /** The temp file `tmp` (open as `fd`, its bytes `bytes`, already hashed to `id`) sniffed, sized and committed under the
- *  blob's lock: an existing blob answers 200 with its sidecar plus this name; else the sidecar (temp, then rename), then
- *  the bytes renamed into place, 201. A link or folder where the blob or sidecar goes is refused, never written through. */
-async function commit(dir: string, id: string, tmp: string, fd: number, bytes: Buffer, rawName: string): Promise<{ status: 200 | 201; ref: FileRef }> {
+ *  blob's lock: an existing blob answers 200 with its sidecar plus this name (the caller discards the temp); else the
+ *  sidecar (temp, then rename), then the bytes renamed into place, 201 (the temp is gone). A link or folder where the
+ *  blob or sidecar goes is refused, never written through; every open and rename re-verifies the folder's chain
+ *  (`openInside`, `renameInside`), and a blob that cannot be placed takes its fresh sidecar with it. */
+async function commit(h: HeldDir, id: string, tmp: string, fd: number, bytes: Buffer, rawName: string): Promise<{ status: 200 | 201; ref: FileRef }> {
   const type: FileType | null = sniffType(bytes, rawName)
   if (!type) throw new Refusal(415, CANT)
   let wh: { w: number; h: number } | null = null
@@ -287,7 +392,10 @@ async function commit(dir: string, id: string, tmp: string, fd: number, bytes: B
   const stored: Stored = { type, size: bytes.length, ...(wh ? { w: wh.w, h: wh.h } : {}) }
   const name = cleanName(rawName, type)
   const refOf = (s: Stored): FileRef => ({ id, name, type: s.type, size: s.size, ...(s.w !== undefined ? { w: s.w, h: s.h } : {}) })
+  const dir = h.path
+  recheck(h)
   return withLock(join(dir, `${id}.lock`), () => {
+    recheck(h)
     const blob = join(dir, `${id}.${extOfType(type)}`), side = join(dir, `${id}.json`)
     const bk = kindAt(blob), sc = readSidecar(dir, id)
     if (bk === 'other' || (sc.state === 'bad' && kindAt(side) === 'other')) throw new Refusal(422, 'the file store holds a link or folder where a file goes')
@@ -295,29 +403,24 @@ async function commit(dir: string, id: string, tmp: string, fd: number, bytes: B
       const fd2 = openRegular(blob)
       const whole = fd2 !== null && fstatSync(fd2).size === stored.size
       if (fd2 !== null) closeSync(fd2)
-      if (whole) { try { unlinkSync(tmp) } catch { /* gone */ } return { status: 200 as const, ref: refOf(sc.stored) } }
+      if (whole) return { status: 200 as const, ref: refOf(sc.stored) }
     }
     // the sidecar first, then the bytes: an interruption between leaves a sidecar without bytes, which the sweep removes
-    const sTmp = join(dir, `${id}.${randomBytes(6).toString('hex')}.json.part`)
-    const sfd = openSync(sTmp, constants.O_WRONLY | CREATE, 0o600)
-    try { writeAll(sfd, Buffer.from(JSON.stringify(stored))); fsyncSync(sfd) } finally { closeSync(sfd) }
-    try { renameSync(sTmp, side) } catch (e) { try { unlinkSync(sTmp) } catch { /* gone */ } throw e }
-    fsyncSync(fd)
-    renameSync(tmp, blob)
-    // what now sits at the blob's name must be the file this request wrote (a temp swapped for a link is caught here)
-    const at = lstatOf(blob), mine = fstatSync(fd)
-    if (!at || !at.isFile() || at.ino !== mine.ino || at.dev !== mine.dev) {
-      try { unlinkSync(blob) } catch { /* gone */ }
-      throw new Refusal(500, 'the file store changed while storing')
-    }
-    return { status: 201 as const, ref: refOf(stored) }
+    const s = openInside(h, `${id}.${randomBytes(6).toString('hex')}.json.part`)
+    let placed = false
+    try {
+      writeAll(s.fd, Buffer.from(JSON.stringify(stored))); fsyncSync(s.fd)
+      renameInside(h, s.path, side, s.fd)
+      placed = true
+      fsyncSync(fd)
+      renameInside(h, tmp, blob, fd)
+      return { status: 201 as const, ref: refOf(stored) }
+    } catch (e) {
+      // the sidecar must not claim bytes that are not there (nor stay where a swapped folder pointed)
+      discard(placed ? side : s.path, s.fd)
+      throw e
+    } finally { closeSync(s.fd) }
   })
-}
-
-/** A fresh exclusive temp file in the board's folder: `<id>.<random>.part`, `O_CREAT|O_EXCL|O_NOFOLLOW`, mode 600. */
-function openTemp(dir: string, id: string): { tmp: string; fd: number } {
-  const tmp = join(dir, `${id}.${randomBytes(6).toString('hex')}.part`)
-  return { tmp, fd: openSync(tmp, constants.O_RDWR | CREATE, 0o600) }
 }
 
 // ---- the route ------------------------------------------------------------------------------------------------------
@@ -464,7 +567,8 @@ function streamBody(req: any, res: any, fd: number, hash: Hash, max: number, ms:
   })
 }
 
-/** The eight-step write path (plan section 4). The grammars and the auth are done by the caller. */
+/** The eight-step write path (plan section 4). The grammars and the auth are done by the caller. The board's folder is
+ *  held (`holdDir`) at step 2 and re-verified before the temp is opened and before each rename. */
 async function put(root: string, req: any, res: any, board: string, id: string, opts: FilesRouteOpts) {
   const cl = req.headers['content-length']
   let declared: number | null = null
@@ -475,8 +579,8 @@ async function put(root: string, req: any, res: any, board: string, id: string, 
   // step 3 (by the length): before anything is read or made
   if (declared !== null && declared > L.max) return early(req, res, 413, { error: OVER })
   // step 2
-  let dir: string
-  try { dir = storeDir(root, board, true) } catch (e) { return early(req, res, e instanceof Refusal ? e.status : 500, { error: (e as Error).message }) }
+  let h: HeldDir
+  try { h = holdDir(root, board, true) } catch (e) { return early(req, res, e instanceof Refusal ? e.status : 500, { error: (e as Error).message }) }
   // step 4: a turn to stream in this process, then the reservation across processes
   const slot = takeSlot()
   if (!slot) return early(req, res, 429, { error: 'too many uploads at once - try again' })
@@ -486,12 +590,15 @@ async function put(root: string, req: any, res: any, board: string, id: string, 
   let reservation: string | null = null, tmp: string | null = null, fd: number | null = null
   try {
     if (!(await slot.wait) || gone) return
-    try { reservation = await reserve(root, dir, id, declared ?? L.max, opts.canvasMax ?? L.canvas) } catch (e) {
+    try { reservation = await reserve(root, h.path, id, declared ?? L.max, opts.canvasMax ?? L.canvas) } catch (e) {
       return early(req, res, e instanceof Refusal ? e.status : 500, { error: e instanceof Refusal ? e.message : 'the file store could not reserve space' })
     }
     if (gone) return
-    // step 5: an exclusive temp, hashed as it arrives
-    ;({ tmp, fd } = openTemp(dir, id))
+    // step 5: an exclusive temp (`<id>.<random>.part`), hashed as it arrives - opened only once the folder's chain is
+    // verified again, after the wait for a turn and a reservation
+    try { ;({ path: tmp, fd } = openInside(h, `${id}.${randomBytes(6).toString('hex')}.part`)) } catch (e) {
+      return early(req, res, e instanceof Refusal ? e.status : 500, { error: e instanceof Refusal ? e.message : 'the file could not be stored' })
+    }
     const hash = createHash('sha256')
     const body = await streamBody(req, res, fd, hash, L.max, opts.bodyMs ?? BODY_MS)
     if (body.end === 'large') return early(req, res, 413, { error: OVER })
@@ -503,16 +610,17 @@ async function put(root: string, req: any, res: any, board: string, id: string, 
     let raw = ''
     try { raw = decodeURIComponent(String(req.headers['x-mv-name'] ?? '')) } catch { raw = '' }
     const bytes = readN(fd, body.size)
-    const r = await commit(dir, id, tmp, fd, bytes, raw)
-    tmp = null
+    const r = await commit(h, id, tmp, fd, bytes, raw)
+    if (r.status === 201) tmp = null
     return send(res, r.status, r.ref)
   } catch (e) {
     if (e instanceof Refusal) return send(res, e.status, { error: e.message })
     return send(res, 500, { error: 'the file could not be stored' })
   } finally {
+    // an aborted or refused request removes its own temp at once (step 8): emptied through its descriptor, wherever a
+    // swapped folder put it, and unlinked while its path still names it
+    if (tmp && fd !== null) discard(tmp, fd)
     if (fd !== null) try { closeSync(fd) } catch { /* closed */ }
-    // an aborted or refused request removes its own temp at once (step 8)
-    if (tmp) try { unlinkSync(tmp) } catch { /* gone */ }
     unreserve(reservation)
     res.off?.('close', onGone)
     slot.done()
@@ -595,18 +703,18 @@ export async function storeFile(root: string, board: string, absPath: string, na
   let reservation: string | null = null, tmp: string | null = null, fd: number | null = null
   try {
     await slot.wait
-    const dir = storeDir(root, board, true)
-    reservation = await reserve(root, dir, id, bytes.length, L.canvas)
-    ;({ tmp, fd } = openTemp(dir, id))
+    const h = holdDir(root, board, true)
+    reservation = await reserve(root, h.path, id, bytes.length, L.canvas)
+    ;({ path: tmp, fd } = openInside(h, `${id}.${randomBytes(6).toString('hex')}.part`))
     writeAll(fd, bytes)
-    const r = await commit(dir, id, tmp, fd, bytes, name)
-    tmp = null
+    const r = await commit(h, id, tmp, fd, bytes, name)
+    if (r.status === 201) tmp = null
     return r.ref
   } catch (e) {
     throw e instanceof Refusal ? new Error(e.message) : e
   } finally {
+    if (tmp && fd !== null) discard(tmp, fd)
     if (fd !== null) try { closeSync(fd) } catch { /* closed */ }
-    if (tmp) try { unlinkSync(tmp) } catch { /* gone */ }
     unreserve(reservation)
     slot.done()
   }
