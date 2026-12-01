@@ -385,8 +385,8 @@ describe('captures in the browser', () => {
     await until(`window.__mvJamUi.getState().panel?.id === ${JSON.stringify(id)}`, 30_000)
     // open the editor, type, then click Add to queue (the blur saves the edit)
     await sleep(300); await click('.jm-focus .jm-editable')
-    await until(`!!document.querySelector('.jm-focus textarea')`, 3000)
-    await browser!.eval(s, `(() => { const t = document.querySelector('.jm-focus textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, 'make the badge outlined'); t.dispatchEvent(new Event('input', { bubbles: true })); return 1 })()`)
+    await until(`!!document.querySelector('.jm-focus textarea.jm-edit')`, 3000)
+    await browser!.eval(s, `(() => { const t = document.querySelector('.jm-focus textarea.jm-edit'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, 'make the badge outlined'); t.dispatchEvent(new Event('input', { bubbles: true })); return 1 })()`)
     await click('.jm-focus .jm-btn.primary')
     await until(`(window.__mvJamQueue.getState().cards ?? []).some((c) => c.id === ${JSON.stringify(id)} && c.state !== 'draft')`, 10_000)
     expect(await browser!.eval(s, `window.__mvJamQueue.getState().cards.find((c) => c.id === ${JSON.stringify(id)})?.edited`)).toBe('make the badge outlined')
@@ -445,8 +445,8 @@ describe('captures in the browser', () => {
     // edits fail for now
     await browser!.eval(s, `(() => { const f = window.fetch; window.__fetch0 = f; window.fetch = (u, o) => (o && o.body && String(o.body).includes('"action":"edit"')) ? Promise.resolve(new Response('{"ok":false}', { status: 409 })) : f(u, o); return 1 })()`)
     await sleep(300); await click('.jm-focus .jm-editable')
-    await until(`!!document.querySelector('.jm-focus textarea')`, 3000)
-    await browser!.eval(s, `(() => { const t = document.querySelector('.jm-focus textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, 'my real words'); t.dispatchEvent(new Event('input', { bubbles: true })); return 1 })()`)
+    await until(`!!document.querySelector('.jm-focus textarea.jm-edit')`, 3000)
+    await browser!.eval(s, `(() => { const t = document.querySelector('.jm-focus textarea.jm-edit'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, 'my real words'); t.dispatchEvent(new Event('input', { bubbles: true })); return 1 })()`)
     await click('.jm-focus .jm-btn.primary')
     await sleep(600)
     await click('.jm-focus .jm-btn.primary')                                        // the second try
@@ -519,9 +519,9 @@ describe('captures in the browser', () => {
     await browser!.eval(s, `(() => { const f = window.fetch; window.__fetch2 = f; window.fetch = (u, o) => { const b = o && o.body ? String(o.body) : ''; if (b.includes('"action":"edit"') && b.includes('"body":"A"')) return new Promise((r) => setTimeout(() => r(f(u, o)), 900)); if (b.includes('"action":"edit"') && b.includes('"body":"B"')) return Promise.resolve(new Response('{"ok":false}', { status: 409 })); return f(u, o) }; return 1 })()`)
     const typeAndBlur = async (text: string) => {
       await sleep(300); await click('.jm-focus .jm-editable')
-      await until(`!!document.querySelector('.jm-focus textarea')`, 3000)
-      await browser!.eval(s, `(() => { const t = document.querySelector('.jm-focus textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, ${JSON.stringify(text)}); t.dispatchEvent(new Event('input', { bubbles: true })); return 1 })()`); await sleep(150); await browser!.eval(s, `(document.querySelector('.jm-focus textarea')?.blur(), 1)`)
-      await until(`!document.querySelector('.jm-focus textarea')`, 3000)
+      await until(`!!document.querySelector('.jm-focus textarea.jm-edit')`, 3000)
+      await browser!.eval(s, `(() => { const t = document.querySelector('.jm-focus textarea.jm-edit'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, ${JSON.stringify(text)}); t.dispatchEvent(new Event('input', { bubbles: true })); return 1 })()`); await sleep(150); await browser!.eval(s, `(document.querySelector('.jm-focus textarea.jm-edit')?.blur(), 1)`)
+      await until(`!document.querySelector('.jm-focus textarea.jm-edit')`, 3000)
     }
     await typeAndBlur('A')
     await typeAndBlur('B')
@@ -546,8 +546,8 @@ describe('captures in the browser', () => {
     // lane K on a draft whose edit failed to save sends nothing
     await browser!.eval(s, `(() => { const f = window.fetch; window.fetch = (u, o) => (o && o.body && String(o.body).includes('"action":"edit"')) ? Promise.resolve(new Response('{"ok":false}', { status: 409 })) : f(u, o); return 1 })()`)
     await sleep(300); await click('.jm-focus .jm-editable')
-    await until(`!!document.querySelector('.jm-focus textarea')`, 3000)
-    await browser!.eval(s, `(() => { const t = document.querySelector('.jm-focus textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, 'unsaved words'); t.dispatchEvent(new Event('input', { bubbles: true })); return 1 })()`); await sleep(150); await browser!.eval(s, `(document.querySelector('.jm-focus textarea')?.blur(), 1)`)
+    await until(`!!document.querySelector('.jm-focus textarea.jm-edit')`, 3000)
+    await browser!.eval(s, `(() => { const t = document.querySelector('.jm-focus textarea.jm-edit'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, 'unsaved words'); t.dispatchEvent(new Event('input', { bubbles: true })); return 1 })()`); await sleep(150); await browser!.eval(s, `(document.querySelector('.jm-focus textarea.jm-edit')?.blur(), 1)`)
     await sleep(400)
     await browser!.eval(s, `window.__mvJamUi.getState().close(), 1`)
     await key('q')
@@ -572,9 +572,9 @@ describe('captures in the browser', () => {
     const typeAndBlur = async (text: string) => {
       await sleep(300); await click('.jm-focus .jm-editable')
       await sleep(300)
-      await until(`!!document.querySelector('.jm-focus textarea')`, 3000)
-      await browser!.eval(s, `(() => { const t = document.querySelector('.jm-focus textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, ${JSON.stringify(text)}); t.dispatchEvent(new Event('input', { bubbles: true })); return 1 })()`); await sleep(150); await browser!.eval(s, `(document.querySelector('.jm-focus textarea')?.blur(), 1)`)
-      await until(`!document.querySelector('.jm-focus textarea')`, 3000)
+      await until(`!!document.querySelector('.jm-focus textarea.jm-edit')`, 3000)
+      await browser!.eval(s, `(() => { const t = document.querySelector('.jm-focus textarea.jm-edit'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, ${JSON.stringify(text)}); t.dispatchEvent(new Event('input', { bubbles: true })); return 1 })()`); await sleep(150); await browser!.eval(s, `(document.querySelector('.jm-focus textarea.jm-edit')?.blur(), 1)`)
+      await until(`!document.querySelector('.jm-focus textarea.jm-edit')`, 3000)
     }
     await typeAndBlur('saved words')
     await until(`window.__mvJamQueue.getState().cards.find((c) => c.id === ${JSON.stringify(id)})?.edited === 'saved words'`, 5000)
@@ -600,8 +600,8 @@ describe('captures in the browser', () => {
     const edit = async (id: string, text: string) => {
       await browser!.eval(s, `window.__mvJamUi.getState().open({ kind: 'capture', id: ${JSON.stringify(id)} }), 1`)
       await sleep(300); await click('.jm-focus .jm-editable')
-      await until(`!!document.querySelector('.jm-focus textarea')`, 3000)
-      await browser!.eval(s, `(() => { const t = document.querySelector('.jm-focus textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, ${JSON.stringify(text)}); t.dispatchEvent(new Event('input', { bubbles: true })); return 1 })()`); await sleep(150); await browser!.eval(s, `(document.querySelector('.jm-focus textarea')?.blur(), 1)`)
+      await until(`!!document.querySelector('.jm-focus textarea.jm-edit')`, 3000)
+      await browser!.eval(s, `(() => { const t = document.querySelector('.jm-focus textarea.jm-edit'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, ${JSON.stringify(text)}); t.dispatchEvent(new Event('input', { bubbles: true })); return 1 })()`); await sleep(150); await browser!.eval(s, `(document.querySelector('.jm-focus textarea.jm-edit')?.blur(), 1)`)
       await sleep(400)
     }
     // A's save of "X" fails
@@ -1034,7 +1034,7 @@ describe('captures in the browser: the first trial', () => {
       await click('[data-jam-addnote]')
       await browser!.send('Input.insertText', { text: 'keep this once' }, s)
       await enter()
-      await until(`window.__noteFail === 0 && document.querySelector('[data-jam-addnote]')?.value === 'keep this once' && !document.querySelector('[data-jam-addnote]').readOnly`, 5000)   // failed: its words stay in the field
+      await until(`window.__noteFail === 0 && document.querySelector('[data-jam-addnote]')?.value === 'keep this once' && !document.querySelector('[data-jam-addnote]').readOnly && !document.querySelector('[data-jam-addnote]').disabled && document.activeElement === document.querySelector('[data-jam-addnote]')`, 5000)   // failed: its words stay in the field
       await enter()                                                                // sent again from the field
       await until(`(window.__mvJamQueue.getState().cards ?? []).find((c) => c.id === ${JSON.stringify(id)})?.added?.length === 1`, 5000)
       // Resume: the draft's notes go on with it
@@ -1060,7 +1060,7 @@ describe('captures in the browser: the first trial', () => {
       await click('[data-jam-addnote]')
       await browser!.send('Input.insertText', { text: 'note A' }, s)
       await enter()
-      await until(`window.__noteFail === 0 && !document.querySelector('[data-jam-addnote]').readOnly`, 5000)
+      await until(`window.__noteFail === 0 && !document.querySelector('[data-jam-addnote]').readOnly && !document.querySelector('[data-jam-addnote]').disabled`, 5000)
       // the panel closes and opens again: a fresh field
       await browser!.eval(s, `window.__mvJamUi.getState().close(), 1`)
       await sleep(200)
@@ -1951,7 +1951,7 @@ describe('captures in the browser: the first trial', () => {
     expect(await browser!.eval(s, `(() => { const p = document.querySelector('.jm-review .jm-reply p'); if (!p) return null; const c = p.cloneNode(true); c.querySelector('.who')?.remove(); return c.textContent })()`)).toBe('')
     await browser!.eval(s, `(() => { const t = document.querySelector('.jm-more textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, 'yes, thanks'); t.dispatchEvent(new Event('input', { bubbles: true })); return 1 })()`)
     await sleep(100)
-    await browser!.eval(s, `document.querySelector('.jm-send').click(), 1`)
+    await browser!.eval(s, `document.querySelector('[data-jam-quickfix] .cm-send').click(), 1`)
     await until(`window.__acts.length > 0`, 5000)
     // sent as More work, and not on the canvas's list of approvals: the footer request runs
     expect(await browser!.eval(s, `window.__acts`)).toEqual(['more'])
@@ -2017,7 +2017,7 @@ describe('captures in the browser: the first trial', () => {
     expect(await browser!.eval(s, `document.querySelector('.jm-asks .jm-reply')?.textContent ?? ''`)).toContain('Navy or teal?')
     await browser!.eval(s, `(() => { const t = document.querySelector('.jm-asks textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, 'navy, please'); t.dispatchEvent(new Event('input', { bubbles: true })); return 1 })()`)
     await sleep(100)
-    await browser!.eval(s, `document.querySelector('.jm-asks .jm-send').click(), 1`)
+    await browser!.eval(s, `document.querySelector('.jm-asks .cm-send').click(), 1`)
     // the answer is in its thread, tagged: the agent goes on with it
     await until(`window.__mvComments.getState().threads.some((t) => t.id === ${JSON.stringify(thread)} && t.replies.some((x) => !x.agent && x.body === '@marver navy, please'))`, 10_000)
     await until(`!window.__mvJamUi.getState().panel`, 5000)
