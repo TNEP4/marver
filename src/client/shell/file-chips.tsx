@@ -7,7 +7,8 @@
  * On a server without files (a published canvas in 0.42) a message's files are chips "Not on this canvas" and nothing
  * is requested for them.
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { glyphOf, previewable, type FileRef } from '../../shared/files.ts'
 import { cmd, type CmdHandle, type CmdOpts } from './commands.ts'
 import type { ComposerFile } from './composer.tsx'
@@ -174,33 +175,108 @@ export async function copyFile(board: string, ref: FileRef, h: CmdHandle, onMiss
   }
 }
 
+/** The tokens a menu wears, read off its chip: the portal sits in `.sh-app`, and a card or a dark stage may set its own. */
+const MENU_TOKENS = ['--solid', '--glass-brd', '--glass-ink', '--glass-ink-2', '--glass-ink-3', '--glass-hover'] as const
+
+/** What a chip can be seen through: the window, cut by every box between them that clips (a thread's `.cm-scroll`, a
+ *  card, a Jam panel's list) - the reply field under a thread is outside it. */
+const visibleOf = (chip: HTMLElement) => {
+  let top = 0, left = 0, bottom = window.innerHeight, right = window.innerWidth
+  for (let p = chip.parentElement; p && p !== document.body; p = p.parentElement) {
+    const c = getComputedStyle(p)
+    if (c.overflowX === 'visible' && c.overflowY === 'visible') continue
+    const r = p.getBoundingClientRect()
+    top = Math.max(top, r.top); left = Math.max(left, r.left); bottom = Math.min(bottom, r.bottom); right = Math.min(right, r.right)
+  }
+  return { top, left, bottom, right }
+}
+
+/** The box that scrolls a chip (a wheel over its open menu scrolls it: the menu is not inside it). */
+const scrollerOf = (chip: HTMLElement): HTMLElement | null => {
+  for (let p = chip.parentElement; p && p !== document.body; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowY
+    if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight) return p
+  }
+  return null
+}
+
+const GAP = 6, EDGE = 8
+
 /** A sent file's menu (radius 14, 30 px items): a picture opens, downloads or copies; anything else downloads or
- *  copies (a PDF downloads - no preview in 0.42). */
-function FileMenu({ board, file: f, up, onOpen, onClose, onMissing }: { board: string; file: FileRef; up: boolean; onOpen?(): void; onClose(): void; onMissing?(): void }) {
+ *  copies (a PDF downloads - no preview in 0.42). Drawn in `.sh-app` (a portal), fixed at its chip: never clipped by
+ *  the thread's scroll, the card or the reply field, and the thread keeps scrolling under it. Below the chip when it
+ *  fits in what shows of the chip's scroll, else above; it follows the chip while the thread scrolls (or the canvas
+ *  moves) and closes once the chip has scrolled out of sight. A press outside the menu and its chip, or Esc, closes it. */
+function FileMenu({ board, file: f, chip, onOpen, onClose, onMissing }: {
+  board: string; file: FileRef; chip: RefObject<HTMLSpanElement | null>; onOpen?(): void; onClose(): void; onMissing?(): void
+}) {
   const menuRef = useRef<HTMLSpanElement>(null)
+  const close = useRef(onClose)
+  close.current = onClose
   useEffect(() => {
-    const away = (e: PointerEvent) => { if (!menuRef.current?.parentElement?.contains(e.target as Node)) onClose() }
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
+    const away = (e: PointerEvent) => {
+      const t = e.target as Node
+      if (!menuRef.current?.contains(t) && !chip.current?.contains(t)) close.current()
+    }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close.current() } }
     document.addEventListener('pointerdown', away, true)
     window.addEventListener('keyup', key, true)
     return () => { document.removeEventListener('pointerdown', away, true); window.removeEventListener('keyup', key, true) }
   }, [])
+  // placed before it paints, then each frame while open: it follows its chip through a thread's scroll or a canvas pan
+  useLayoutEffect(() => {
+    const m = menuRef.current, c = chip.current
+    if (!m || !c) return
+    const cs = getComputedStyle(c)
+    for (const t of MENU_TOKENS) { const v = cs.getPropertyValue(t); if (v) m.style.setProperty(t, v) }
+    let side: 'below' | 'above' = 'below', last = '', raf = 0
+    const place = () => {
+      const r = c.getBoundingClientRect()
+      const vis = visibleOf(c)
+      // the chip scrolled (or was moved) out of sight: nothing left to point at
+      if (!r.width || r.bottom <= vis.top || r.top >= vis.bottom || r.right <= vis.left || r.left >= vis.right) { close.current(); return }
+      const w = m.offsetWidth, h = m.offsetHeight
+      const fits = (s: typeof side) => (s === 'below' ? r.bottom + GAP + h <= vis.bottom : r.top - GAP - h >= vis.top)
+      const other = side === 'below' ? 'above' : 'below'
+      if (!fits(side)) side = fits(other) ? other : (vis.bottom - r.bottom >= r.top - vis.top ? 'below' : 'above')
+      let y = side === 'below' ? r.bottom + GAP : r.top - GAP - h
+      y = Math.max(EDGE, Math.min(y, window.innerHeight - h - EDGE))
+      // its left edge at the chip's, kept inside what shows of the chip's box, then the window
+      let x = Math.max(vis.left, Math.min(r.left, vis.right - w))
+      x = Math.max(EDGE, Math.min(x, window.innerWidth - w - EDGE))
+      const at = `${Math.round(x)},${Math.round(y)},${side}`
+      if (at !== last) {
+        last = at
+        m.style.left = `${Math.round(x)}px`; m.style.top = `${Math.round(y)}px`
+        m.dataset.side = side
+        m.classList.toggle('up', side === 'above')
+      }
+    }
+    const loop = () => { place(); raf = requestAnimationFrame(loop) }
+    place()
+    raf = requestAnimationFrame(loop)
+    // a wheel over the menu scrolls the thread under it (the menu lives outside the scroll)
+    const wheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) return
+      const sc = scrollerOf(c)
+      if (!sc) return
+      e.preventDefault()
+      const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? sc.clientHeight : 1
+      sc.scrollBy({ top: e.deltaY * k, left: e.deltaX * k })
+    }
+    m.addEventListener('wheel', wheel, { passive: false })
+    return () => { cancelAnimationFrame(raf); m.removeEventListener('wheel', wheel) }
+  }, [])
   const how: CmdOpts = { via: 'click', in: 'shell' }
-  return (
-    <span ref={menuRef} className={`cm-fmenu${up ? ' up' : ''}`} role="menu" data-file-menu="">
+  return createPortal(
+    <span ref={menuRef} className="cm-fmenu" role="menu" data-file-menu="" data-sh-wheel-local=""
+      onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
       {previewable(f.type) && onOpen && <button type="button" role="menuitem" onClick={() => { fileCmd('file-open', how); onClose(); onOpen() }}><EyeIcon size={14} />Open</button>}
       <button type="button" role="menuitem" onClick={() => { const h = fileCmd('file-download', how); onClose(); void download(board, f, h, onMissing) }}><DownloadSimpleIcon size={14} />Download</button>
       <button type="button" role="menuitem" onClick={() => { const h = fileCmd('file-copy', how); onClose(); void copyFile(board, f, h, onMissing) }}><CopyIcon size={14} />Copy</button>
-    </span>
+    </span>,
+    document.querySelector('.sh-app') ?? document.body,
   )
-}
-
-/** Where a chip's menu must fit below it: its card or drop panel, else the first box that clips it (a scrolling list). */
-const roomOf = (chip: HTMLElement): Element | null => {
-  const own = chip.closest('.cm-card, [data-mv-drop]')
-  if (own) return own
-  for (let p = chip.parentElement; p; p = p.parentElement) if (getComputedStyle(p).overflowY !== 'visible') return p
-  return null
 }
 
 /** A sent file as a chip: its ⋯ at the far right on hover opens the menu. `absent`: the file is not on this canvas
@@ -210,7 +286,6 @@ function SentChip({ board, f, absent, onOpen, menu, setMenu, onMissing }: {
   board: string; f: FileRef; absent?: string; onOpen?(): void; menu: boolean; setMenu(open: boolean): void; onMissing?(): void
 }) {
   const chipRef = useRef<HTMLSpanElement>(null)
-  const [up, setUp] = useState(false)
   if (absent) return (
     <span className="cm-fchip absent" data-sent-chip={f.id} data-absent="" title={`${f.name} - ${absent}`}>
       <span className="gl">{glyphOf(f.name)}</span><FileName name={f.name} /><span className="on">{absent}</span>
@@ -223,15 +298,9 @@ function SentChip({ board, f, absent, onOpen, menu, setMenu, onMissing }: {
         onClick={(e) => {
           e.stopPropagation()
           fileCmd('file-menu', { via: 'click', in: 'shell' })
-          if (!menu) {
-            // near the foot of its card or panel: the menu opens above the chip
-            const r = chipRef.current?.getBoundingClientRect()
-            const box = chipRef.current ? roomOf(chipRef.current)?.getBoundingClientRect() : undefined
-            setUp(!!r && !!box && box.bottom - r.bottom < 120)
-          }
           setMenu(!menu)
         }}><DotsThreeIcon size={14} /></button>
-      {menu && <FileMenu board={board} file={f} up={up} onOpen={onOpen} onClose={() => setMenu(false)} onMissing={onMissing} />}
+      {menu && <FileMenu board={board} file={f} chip={chipRef} onOpen={onOpen} onClose={() => setMenu(false)} onMissing={onMissing} />}
     </span>
   )
 }

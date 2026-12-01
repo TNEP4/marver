@@ -2696,14 +2696,13 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 .cm-fchip.absent { padding-right: 11px }
 .cm-fchip.absent .gl { background: none; box-shadow: none; color: var(--glass-ink-2) }
 .cm-fchip.absent .on { flex: none; color: var(--glass-ink-3); line-height: 16px; transform: translateY(.5px) }
-.cm-fmenu { position: absolute; left: 0; top: calc(100% + 6px); z-index: 25; display: flex; flex-direction: column; min-width: 176px; padding: 5px; box-sizing: border-box;
+/* in .sh-app (a portal), fixed at its chip by file-chips.tsx: above or below it, never clipped by the thread's scroll */
+.cm-fmenu { position: fixed; left: 0; top: 0; z-index: 290; display: flex; flex-direction: column; min-width: 176px; padding: 5px; box-sizing: border-box;
   border-radius: 14px; background: var(--solid); box-shadow: 0 0 0 .5px var(--glass-brd), 0 12px 32px -8px rgba(24,24,27,.35); font: 500 12.5px -apple-system, system-ui, sans-serif }
-.cm-fmenu.up { top: auto; bottom: calc(100% + 6px) }
 .cm-fmenu button { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 10px; border: 0; border-radius: 999px; background: none;
   color: var(--glass-ink); font: inherit; text-align: left; white-space: nowrap; cursor: pointer }
 .cm-fmenu button svg { color: var(--glass-ink-3); flex: none }
 .cm-fmenu button:hover { background: var(--glass-hover) }
-.cm-card:has(.cm-fmenu), .cm-card .cm-scroll:has(.cm-fmenu) { overflow: visible }
 
 /* a sent message's files, under its words: one picture up to the width (240 tall at most), 2-4 in tiles sharing it */
 .cm-files { padding-left: 33px; margin-top: 6px }

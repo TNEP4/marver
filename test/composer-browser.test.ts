@@ -75,10 +75,11 @@ const open = async (q: string) => {
   await until(`[...document.images].every((i) => i.complete)`, 10_000)
   await sleep(250)
 }
-const shot = async (name: string) => {
+/** `file`: the shot's own name (no `files-c-` prefix) */
+const shot = async (name: string, file = `files-c-${name}`) => {
   if (!process.env.MARVER_SHOT_DIR) return
   const out = await browser!.send('Page.captureScreenshot', { format: 'png' }, s)
-  writeFileSync(join(process.env.MARVER_SHOT_DIR, `files-c-${name}.png`), Buffer.from(out.data, 'base64'))
+  writeFileSync(join(process.env.MARVER_SHOT_DIR, `${file}.png`), Buffer.from(out.data, 'base64'))
 }
 const css = (sel: string, props: string[]) => ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const c = getComputedStyle(e); return ${JSON.stringify(props)}.map((p) => c.getPropertyValue(p)) })()`)
 const box = (sel: string) => ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom } })()`)
@@ -250,6 +251,92 @@ describe('sent files (frames 30, 31): words then files', () => {
       await shot(`menu-${theme}`)
       await key('Escape', 'Escape', 27)
       await until(`!document.querySelector('[data-file-menu]')`, 3000)
+    }
+  })
+
+  skippable('the ⋯ menu shows whole wherever its chip is: above at a thread\'s foot, below at its top; the thread keeps scrolling under it, and it follows its chip or closes when the chip scrolls away', async () => {
+    const sc = '.cm-card .cm-scroll'
+    const scrollTop = () => ev(`document.querySelector('${sc}').scrollTop`)
+    const wheel = async (x: number, y: number, deltaY: number) => {
+      await browser!.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY }, s)
+      await sleep(400)
+    }
+    /** every corner of the menu (2 px in) is the menu on screen: nothing covers it, nothing clips it */
+    const whole = () => ev(`(() => { const m = document.querySelector('[data-file-menu]'); const r = m.getBoundingClientRect(); return [[r.left + 2, r.top + 2], [r.right - 2, r.top + 2], [r.left + 2, r.bottom - 2], [r.right - 2, r.bottom - 2]].every(([x, y]) => m.contains(document.elementFromPoint(x, y))) })()`)
+    for (const theme of THEMES) {
+      await open(`scene=files-long&theme=${theme}`)
+      await ev(`(() => { window.__downloads = []; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.download) window.__downloads.push(this.download); else click.call(this) }; return 1 })()`)
+      expect(await ev(`(() => { const e = document.querySelector('${sc}'); return e.scrollHeight - e.clientHeight })()`)).toBeGreaterThan(200)
+      // the foot of the thread: the last reply's chip just over the reply field - its menu opens above it
+      await ev(`(() => { const e = document.querySelector('${sc}'); e.scrollTop = e.scrollHeight; return 1 })()`)
+      await sleep(300)
+      const atFoot = await scrollTop()
+      const last = '[data-msg="m-l8"] .cm-fchip'
+      await hover(last)
+      await click(`${last} .dots`)
+      await until(`!!document.querySelector('[data-file-menu]')`, 3000)
+      await sleep(100)
+      expect(await ev(`document.querySelector('[data-file-menu]').dataset.side`)).toBe('above')
+      let menu = await box('[data-file-menu]'), chip = await box(last), area = await box(sc), reply = await box('.cm-card .cm-compose')
+      expect(menu.bottom).toBeLessThanOrEqual(chip.y)
+      expect(menu.y).toBeGreaterThanOrEqual(area.y)
+      expect(menu.bottom).toBeLessThanOrEqual(reply.y)
+      expect(await whole()).toBe(true)
+      expect(await ev(`[...document.querySelectorAll('[data-file-menu] button')].map((b) => b.textContent)`)).toEqual(['Download', 'Copy'])
+      // its look, in this theme: radius 14, the theme's solid
+      expect((await css('[data-file-menu]', ['border-top-left-radius']))[0]).toBe('14px')
+      expect((await css('[data-file-menu]', ['background-color']))[0]).toBe(theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(23, 23, 27)')
+      // opening it moved nothing
+      expect(await scrollTop()).toBe(atFoot)
+      await shot(`menu-above-${theme}`, `menu-above-${theme}`)
+      // the thread still scrolls with the menu open - over the thread, and over the menu - and the menu keeps to its chip
+      await wheel(area.x + 60, area.y + 40, -60)
+      expect(await scrollTop()).toBeLessThan(atFoot)
+      expect(await ev(`!!document.querySelector('[data-file-menu]')`)).toBe(true)
+      menu = await box('[data-file-menu]'); chip = await box(last)
+      expect(Math.abs(menu.bottom + 6 - chip.y)).toBeLessThanOrEqual(1)
+      const before = await scrollTop()
+      await wheel(menu.x + menu.w / 2, menu.y + menu.h / 2, 30)
+      expect(await scrollTop()).toBeGreaterThan(before)
+      expect(await whole()).toBe(true)
+      // Esc closes it
+      await key('Escape', 'Escape', 27)
+      await until(`!document.querySelector('[data-file-menu]')`, 3000)
+      // the top of the thread: the first message's chip - its menu opens below it, inside what shows of the thread
+      await ev(`(() => { document.querySelector('${sc}').scrollTop = 0; return 1 })()`)
+      await sleep(300)
+      const first = `${sc} [data-sent-chip]`
+      await hover(first)
+      await click(`${first} .dots`)
+      await until(`!!document.querySelector('[data-file-menu]')`, 3000)
+      await sleep(100)
+      expect(await ev(`document.querySelector('[data-file-menu]').dataset.side`)).toBe('below')
+      menu = await box('[data-file-menu]'); chip = await box(first); area = await box(sc)
+      expect(menu.y).toBeGreaterThanOrEqual(chip.bottom)
+      expect(menu.bottom).toBeLessThanOrEqual(area.bottom)
+      expect(await whole()).toBe(true)
+      expect(await scrollTop()).toBe(0)
+      await shot(`menu-below-${theme}`, `menu-below-${theme}`)
+      // a press outside it closes it (and the card stays)
+      await click(`${sc} .cm-body`)
+      await until(`!document.querySelector('[data-file-menu]')`, 3000)
+      expect(await ev(`!!document.querySelector('.cm-card')`)).toBe(true)
+      // scrolled out of sight, its chip takes the menu with it
+      await hover(first)
+      await click(`${first} .dots`)
+      await until(`!!document.querySelector('[data-file-menu]')`, 3000)
+      await ev(`(() => { document.querySelector('${sc}').scrollTop = 400; return 1 })()`)
+      await until(`!document.querySelector('[data-file-menu]')`, 3000)
+      // Download still downloads
+      await ev(`(() => { document.querySelector('${sc}').scrollTop = 0; return 1 })()`)
+      await sleep(200)
+      await hover(first)
+      await click(`${first} .dots`)
+      await until(`!!document.querySelector('[data-file-menu]')`, 3000)
+      await click('[data-file-menu] button:first-child')
+      await until(`window.__downloads.length === 1`, 3000)
+      expect(await ev(`window.__downloads[0]`)).toBe('Brand guide v3.pdf')
+      expect(await ev(`!!document.querySelector('[data-file-menu]')`)).toBe(false)
     }
   })
 

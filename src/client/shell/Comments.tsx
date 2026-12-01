@@ -1206,7 +1206,8 @@ export function CommentsController() {
     const onDown = (e: PointerEvent) => {
       const t = e.target instanceof Element ? e.target : null
       // the show notice (spec 31 D3) too: it is up because words wait unsent here - its Go and × never close them
-      if (t?.closest('.cm-card, .cm-pin, .cm-stack, .cm-modal, .sh-show-notice')) return
+      // and a sent file's ⋯ menu: drawn in .sh-app (file-chips.tsx), outside its card
+      if (t?.closest('.cm-card, .cm-pin, .cm-stack, .cm-modal, .sh-show-notice, [data-file-menu]')) return
       if (useComments.getState().active) cmd('thread-close', { via: 'click', in: 'shell' })   // silent when none is open
       useComments.getState().setActive(null)
     }

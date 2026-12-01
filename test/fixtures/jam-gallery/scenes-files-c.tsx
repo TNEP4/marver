@@ -3,7 +3,8 @@
 // `files-states` (frame 30: every composer state), `files-thread` (31: a thread with sent files and a reply uploading),
 // `files-sent` (30 right: one image, 2, 3, 4+, chips; `&menu=1` a chip's menu open), `files-edit` (35: Edit opens the
 // message's files as chips), `files-lightbox` (37: a message's three pictures), `files-published` (38: View only, storage
-// full, a server without files, Not on this canvas), `files-drop` (a reply composer in a card, for a synthetic drag).
+// full, a server without files, Not on this canvas), `files-drop` (a reply composer in a card, for a synthetic drag),
+// `files-long` (a thread that scrolls, a chip under every message: where the ⋯ menu opens).
 // Stored files are read from `/__mv/api/files/<board>/<id>` - test/composer-browser.test.ts serves pictures there.
 import { useState, type ReactNode } from 'react'
 import { Composer, type ComposerFile } from '../../../src/client/shell/composer.tsx'
@@ -154,6 +155,23 @@ function SentScene() {
   )
 }
 
+/** A thread long enough to scroll, a PDF chip under every reply (the ⋯ menu's room: above at the foot, below at the top). */
+function LongScene() {
+  useCaps()
+  const t = thread({
+    body: 'The menu must show whole wherever its chip is',
+    files: [PDF()],
+    replies: Array.from({ length: 9 }, (_, i) => ({ id: `m-l${i}`, author: i % 2 ? { name: 'Nic' } : MAYA, ts: Date.now() - (20 - i) * 60_000, body: `Reply ${i + 1} - its file under it`, files: [i % 3 === 2 ? TSX() : PDF()] })),
+  })
+  return (
+    <><style>{CSS}</style>
+      <div style={{ position: 'absolute', left: 40, top: 40, width: 0, height: 560 }}>
+        <ThreadCard thread={t} at={{ x: 0, y: 36 }} bounds={{ w: 0, h: 560 }} nodeKey="n1" />
+      </div>
+    </>
+  )
+}
+
 function EditScene() {
   useCaps()
   const t = thread({
@@ -211,6 +229,7 @@ export const scenes: Record<string, () => ReactNode> = {
   'files-thread': ThreadScene,
   'files-sent': SentScene,
   'files-edit': EditScene,
+  'files-long': LongScene,
   'files-lightbox': LightboxScene,
   'files-published': PublishedScene,
   'files-drop': DropScene,
