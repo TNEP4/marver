@@ -54,7 +54,9 @@ export function NoteFiles({ files, board, dropped, menuOpen }: { files?: FileRef
   if (!files?.length && !dropped) return null
   const b = fileBoard(board)
   return (
-    <span className="jm-notefiles" data-jam-note-files="">
+    // a click on a file (its ⋯, its menu, the lightbox it opens - a portal's events bubble here) is the file's: never the
+    // timeline's own click (the read-back's "click to edit the words")
+    <span className="jm-notefiles" data-jam-note-files="" onClick={(e) => e.stopPropagation()}>
       {files?.length ? (b ? <SentFiles files={files} board={b} width={0} compact menuOpen={menuOpen} /> : <FileChips files={chipsOf(files)} board={null} />) : null}
       {dropped ? <span className="jm-filesdropped" data-jam-files-dropped={dropped}>{dropped === 1 ? '1 file could not be kept' : `${dropped} files could not be kept`}</span> : null}
     </span>
