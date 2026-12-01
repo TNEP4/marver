@@ -128,7 +128,8 @@ const sendNote = (c: JamCard, n: PendingNote): Promise<boolean> => {
   const before = saving.get(c.id) ?? Promise.resolve(true)
   const p = before.then(() => {
     const fresh = useJamQueue.getState().cards?.find((x) => x.id === c.id) ?? c
-    return useJamQueue.getState().act(fresh, 'note', JSON.stringify({ id: n.id, text: n.text, order: n.order }), n.files.length || n.onRefused ? { files: n.files, ...(n.onRefused ? { onRefused: n.onRefused } : {}) } : undefined)
+    // its files always, an empty list included: sent again after a lost answer with every chip removed, it clears them
+    return useJamQueue.getState().act(fresh, 'note', JSON.stringify({ id: n.id, text: n.text, order: n.order }), { files: n.files, ...(n.onRefused ? { onRefused: n.onRefused } : {}) })
   }).then((ok) => {
     const list = unsavedNotes.get(c.id) ?? []
     if (ok) { const left = list.filter((x) => x !== n); if (left.length) unsavedNotes.set(c.id, left); else unsavedNotes.delete(c.id); workChanged() } else n.failed = true

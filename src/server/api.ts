@@ -1405,7 +1405,9 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
         if ('kind' in b) return json(res, 400, { error: 'a capture has no category' })
         const { jamLive, FRAME_NOT_IN_RUN } = await import('./jam/live.ts')
         if (!jamLive.act) return json(res, 409, { error: 'jam is not running here' })
-        const extra = { ...(b.frames?.length ? { frames: b.frames as string[] } : {}), ...(b.files?.length ? { files: b.files } : {}) }
+        // (`files: []` is kept, not dropped: on a note sent again after its answer was lost it clears the files the first
+        // send kept - omitted means keep them, empty means none)
+        const extra = { ...(b.frames?.length ? { frames: b.frames as string[] } : {}), ...(b.files !== undefined ? { files: b.files } : {}) }
         const r = await jamLive.act(b.id, b.rev, b.action, b.body, Object.keys(extra).length ? extra : undefined)
         return json(res, r.ok ? 200 : r.status ?? (r.error === FRAME_NOT_IN_RUN ? 400 : 409), r)
       }
