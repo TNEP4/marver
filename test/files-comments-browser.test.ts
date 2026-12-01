@@ -64,8 +64,8 @@ describe('files in comments on a real marver dev (0.42)', () => {
       'design/scenes/app/plain.tsx': PLAIN,
       'design/scenes/sketches/flow.excalidraw': JSON.stringify(DRAWING),
       'design/boards/main.json': JSON.stringify({ version: 1, name: 'main', order: 0, auto: false, nodes: [
-        { key: 'p1', frame: 'app/plain', x: 0, y: 0, w: 1280, h: 800 },
-        { key: 'n_flow', frame: 'sketches/flow', x: 1400, y: 0, w: 960, h: 640 },
+        { key: 'p1', frame: 'app/plain', x: 0, y: 0, w: 640, h: 400 },
+        { key: 'n_flow', frame: 'sketches/flow', x: 0, y: 520, w: 640, h: 427 },
       ] }),
       'design/comments/main.jsonl': [seedThread('thread-1', 'The avatars overlap too much'), seedThread('thread-2', 'A second thread')].join('\n') + '\n',
       'shot-a.png': '', 'shot-b.png': '',
@@ -81,6 +81,9 @@ describe('files in comments on a real marver dev (0.42)', () => {
     await b.send('Network.enable', {}, s)
     await b.send('Page.enable', {}, s)
     b.on((m) => { if (m.method === 'Network.requestWillBeSent' && m.sessionId === s) requests.push(m.params.request.url) })
+    // dev asks before a tab with unsent words leaves (its own guard): answered "leave", as a person might - the words
+    // and the chips are kept in the drafts, which is what the reload case checks
+    b.on((m) => { if (m.method === 'Page.javascriptDialogOpening' && m.sessionId === s) void b!.send('Page.handleJavaScriptDialog', { accept: true }, s) })
   }, 120_000)
   afterAll(async () => {
     if (b && s) await b.closeTab(s).catch(() => {})
@@ -178,7 +181,11 @@ describe('files in comments on a real marver dev (0.42)', () => {
     await openThread('thread-2')
     await until(`document.querySelectorAll('.cm-card .cm-compose .cm-fchip[data-state="stored"]').length === 2`, 10_000)
     expect(await ev(`document.querySelector('.cm-card .cm-compose textarea').value`)).toBe('With the logo sizes')
-    // the server loses Logo sizes.png
+    // Logo sizes.png came back from the draft (its bytes are not in this page any more): taken off, and pasted again
+    await click('.cm-card .cm-compose .cm-fchip:nth-child(2) .x')
+    await paste([['Logo sizes.png', png(40, 40, 4)]])
+    await until(`document.querySelectorAll('.cm-card .cm-compose .cm-fchip[data-state="stored"]').length === 2`, 15_000)
+    // the server loses Logo sizes.png before the message goes
     const id = `f-${sha(png(40, 40, 4))}`
     unlinkSync(join(blobDir(), `${id}.png`))
     try { unlinkSync(join(blobDir(), `${id}.json`)) } catch { /* sidecar kept or not: the blob is gone */ }
@@ -261,8 +268,10 @@ describe('files in comments on a real marver dev (0.42)', () => {
       await sleep(600)
       return catcher
     }
-    // on the canvas ground (left of the frames, under the panel's edge kept clear), then on a frame's document
-    expect(await drag(frame.x + frame.w / 2, frame.y + frame.h + 60)).toBe(true)
+    // on the canvas ground (under the frame), then on a frame's document
+    const gx = frame.x + frame.w / 2, gy = frame.y + frame.h + 60
+    expect(await ev(`document.elementFromPoint(${gx}, ${gy})?.closest('.sh-canvas') && !document.elementFromPoint(${gx}, ${gy}).closest('iframe, .sh-node')`)).toBeTruthy()
+    expect(await drag(gx, gy)).toBe(true)
     expect(await ev(`location.href === ${JSON.stringify(href)} && window.__stay === 'here'`)).toBe(true)
     expect(await drag(frame.x + frame.w / 2, frame.y + frame.h / 2)).toBe(true)
     expect(await ev(`location.href === ${JSON.stringify(href)} && window.__stay === 'here'`)).toBe(true)
@@ -275,9 +284,12 @@ describe('files in comments on a real marver dev (0.42)', () => {
 
   it('a drawing open for editing takes its own image drop (no catcher over it, plan D9)', async (ctx) => {
     if (!b) return ctx.skip('no Chrome')
+    // the drawing in view: a link that names its node
+    await b.go(s, 'about:blank')
+    await b.go(s, `${dev!.origin}/#/b/main?n=n_flow`)
     await until(`(() => { try { return !!document.querySelector('iframe[data-kind="draw"]').contentWindow.__mvDraw?.ready } catch { return false } })()`, 60_000)
+    await sleep(600)
     const r = await box('iframe[data-kind="draw"]')
-    await ev(`(() => { const f = document.querySelector('iframe[data-kind="draw"]'); f.scrollIntoView?.(); return 1 })()`)
     await clickAt(r.x + r.w / 2, r.y + r.h / 2)
     await clickAt(r.x + r.w / 2, r.y + r.h / 2, 2)
     await until(`document.querySelector('.sh-app').classList.contains('drawing')`, 10_000)
