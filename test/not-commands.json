@@ -635,5 +635,40 @@
     "prop": "onClose",
     "label": "",
     "reason": "the lightbox records lightbox-close (its button and esc) before calling it"
+  },
+  {
+    "file": "src/client/shell/jam-panel.tsx",
+    "fn": "AddedNotes",
+    "prop": "onFiles",
+    "label": "",
+    "reason": "0.42: the composer's chips as they change (attach, upload answers, remove) - the composer records file-attach, file-remove and file-retry itself (file-chips fileCmd); the note's send records jam-note-add"
+  },
+  {
+    "file": "src/client/shell/jam-panel.tsx",
+    "fn": "AddedNotes",
+    "prop": "onCancel",
+    "label": "",
+    "reason": "0.42: the composer's Esc on an empty field (it records draft-discard); the field's own Esc capture records jam-field-discard first"
+  },
+  {
+    "file": "src/client/shell/jam-panel.tsx",
+    "fn": "AsksAnswer",
+    "prop": "onFiles",
+    "label": "",
+    "reason": "0.42: the composer's chips as they change - the composer records file-attach, file-remove and file-retry itself; the answer's send records jam-answer"
+  },
+  {
+    "file": "src/client/shell/jam-panel.tsx",
+    "fn": "AsksAnswer",
+    "prop": "onCancel",
+    "label": "",
+    "reason": "0.42: the composer's Esc on an empty field, which records draft-discard"
+  },
+  {
+    "file": "src/client/shell/jam-panel.tsx",
+    "fn": "ReviewDetail",
+    "prop": "onFiles",
+    "label": "",
+    "reason": "0.42: the Quick fix draft's chips as they change - the composer records file-attach, file-remove and file-retry itself; Send records jam-more-send"
   }
 ]

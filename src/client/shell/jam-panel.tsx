@@ -37,6 +37,8 @@ const CLICK: CmdOpts = { via: 'click', in: 'shell' }
 /** The sends Jam's composers give `<Composer>` (`sendCmd`, 0.42): named here, where the composer records them (the static
  *  gate's "every name is recorded" check, test/r30-commands-static.test.ts). */
 export const JAM_SENDS: readonly CmdName[] = ['jam-capture-note', 'jam-note-add', 'jam-more-send', 'jam-answer']
+/** A Jam composer's own keys around the shared field (Esc's paths): recorded here by name - this file's tables above */
+const fieldCmd = (name: CmdName, o: CmdOpts): CmdHandle => cmd(name, o)
 
 /** A refusal for a composer's chips (0.42): a 409's `missing` ids turn those chips "Upload again". */
 export type OnRefused = (r: { status: number; error: string; missing?: string[] }) => void
@@ -190,7 +192,7 @@ function AddedNotes({ added, onAdd, board }: { added: { at: number; text: string
             // Esc leaves the field as it did (its words cleared, the keyboard back to the read-back)
             if (e.key !== 'Escape' || (e.nativeEvent as unknown as { isComposing?: boolean }).isComposing) return
             e.preventDefault(); e.stopPropagation()
-            cmd('jam-field-discard', { via: 'key', in: 'shell', keys: keysOf(e), arg: 'note' }); setText(''); setFiles([]); (e.target as HTMLElement).blur?.()
+            fieldCmd('jam-field-discard', { via: 'key', in: 'shell', keys: keysOf(e), arg: 'note' }); setText(''); setFiles([]); (e.target as HTMLElement).blur?.()
           }}>
           <Composer place="readback" value={text} onChange={setText} files={files} onFiles={setFiles} board={fileBoard(board)} owner
             placeholder="Add a note…" sendLabel="Add note" sendCmd="jam-note-add" onSubmit={add} onCancel={() => setText('')} />
@@ -665,7 +667,7 @@ export function ReviewDetail(p: {
     const o: CmdOpts = { via: 'key', in: 'shell', keys: keysOf(e) }
     if (e.key === 'Escape') {
       // the composer closes; its words and chips stay for the next Quick fix on this card (spec 41)
-      e.preventDefault(); e.stopPropagation(); sync2(cmd('jam-field-discard', { ...o, arg: 'more' }), () => p.onMoreOpen(false))
+      e.preventDefault(); e.stopPropagation(); sync2(fieldCmd('jam-field-discard', { ...o, arg: 'more' }), () => p.onMoreOpen(false))
     } else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && frames.length > 1) {
       // ⌥← ⌥→ step frames only with the caret at the start or the end of the words; elsewhere they move by word
       const t = e.target
@@ -890,7 +892,7 @@ export function NotesCard({ notes, draft, onDraft, files, onFiles, board, onAdd,
       <div className="jm-notefield-at" onKeyDownCapture={(e) => {
         // Esc closes the card whatever the field holds (its words and chips stay until the capture ends)
         if (e.key !== 'Escape' || (e.nativeEvent as unknown as { isComposing?: boolean }).isComposing) return
-        e.preventDefault(); e.stopPropagation(); cmd('jam-notes-close', { via: 'key', in: 'shell', keys: keysOf(e) }); onClose()
+        e.preventDefault(); e.stopPropagation(); fieldCmd('jam-notes-close', { via: 'key', in: 'shell', keys: keysOf(e) }); onClose()
       }}>
         {/* frame 32: the same composer - teal while a capture records; ⏎ adds the note step in this turn */}
         <Composer place="note" value={draft} onChange={onDraft} files={files ?? []} onFiles={onFiles} board={fileBoard(board)} accent="teal" owner autoFocus
