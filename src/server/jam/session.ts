@@ -59,7 +59,7 @@ export interface WrapupCapture {
   record: CaptureRecord
   edited?: string
   /** notes written in its read-back after it ended */
-  added?: { at: number; text: string }[]
+  added?: { at: number; text: string; id?: string; files?: import('../../shared/files.ts').FileRef[] }[]
   /** the agent's reply, when there is one */
   reply?: string
   /** your verdict on its review: looks good, more work */

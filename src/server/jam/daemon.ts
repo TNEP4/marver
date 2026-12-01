@@ -37,7 +37,9 @@ import { deletedEvents, dropDeleted, liveThreads, tombstonesOf, withdrawnCapture
 import { jamReservations, restoreHolds } from './reserve.ts'
 import { FRAME_NOT_IN_RUN, jamLive, type QueueView } from './live.ts'
 import type { Batch, Brief, Card, JamAdapter, JobPacket, Journal, Msg, Reanchor, Result } from './types.ts'
-import { CAPTURE_ID, captureFrames, captureWords, checkRecord, continues, firstPoint, packetPictures, picturePath, readCapture, storeCapture } from './capture.ts'
+import { CAPTURE_ID, captureFrames, captureWords, checkRecord, continues, firstPoint, packetFiles, packetPictures, picturePath, readCapture, storeCapture } from './capture.ts'
+import { verifyRef } from '../files.ts'
+import { FILE_LIMITS, validFileRefs, type FileRef } from '../../shared/files.ts'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { logJam } from '../perf-jam.ts'
@@ -464,6 +466,14 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     goneSeen.set(board, { key, gone })
     return gone
   }
+  /** A packet member with its files recomputed from its brief as it stands now (0.42, plan section 6) - whenever the
+   *  brief is rebuilt (a deletion scrubbed, a recovery's ownership check, a withdrawn capture): never carried over, so
+   *  a file can never outlive the message, note or capture that attached it. */
+  const withFiles = <M extends { board: string; brief: Brief; files?: unknown }>(m: M): M => {
+    const { files: _f, ...rest } = m
+    const files = packetFiles(root, { board: m.board, brief: m.brief })
+    return { ...rest, ...(files.length ? { files } : {}) } as M
+  }
   function scrubDeleted(j: Journal, b: Batch, packet: JobPacket | null): { changed: boolean; left: number } {
     const gone = new Map<string, Set<string>>()
     // each board's own (Codex r6): a nested copy is matched against the board it came from, never every board's ids
@@ -498,7 +508,8 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       const ids = new Map(b.members.map((m) => [m.card, m.id]))
       const next = packet.members.filter((x) => ids.has(x.card)).map((x) => {
         const brief = dropDeleted(x.brief, x.board, ts)!
-        return { ...x, id: ids.get(x.card)!, brief: brief.wrapup ? { ...brief, wrapup: { ...brief.wrapup, content: wrapupWithoutDeleted(brief.wrapup.content, goneIn, goneWords, () => caps) } } : brief }
+        const out = { ...x, id: ids.get(x.card)!, brief: brief.wrapup ? { ...brief, wrapup: { ...brief.wrapup, content: wrapupWithoutDeleted(brief.wrapup.content, goneIn, goneWords, () => caps) } } : brief }
+        return withFiles(out)
       })
       if (JSON.stringify(next) !== JSON.stringify(packet.members)) { packet.members = next; changed = true }
     }
@@ -831,8 +842,10 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       const t = c.thread ? threadsOf(m.board).find((x) => x.id === c.thread) : undefined
       // the pictures its brief names, as files (A4.6 #38): beside the brief, never in its hash
       const pictures = packetPictures(root, brief)
+      // ...and its files (0.42): each checked on its own board, from this brief as it now stands
+      const files = packetFiles(root, { board: m.board, brief })
       members.push({ id: m.id, card: c.id, kind: c.kind, board: m.board, ...(c.thread ? { thread: c.thread } : {}), frames: c.frames,
-        ...drawingContext(root, m.board, t), brief: packetBrief(brief), ...(pictures.length ? { pictures } : {}) })
+        ...drawingContext(root, m.board, t), brief: packetBrief(brief), ...(pictures.length ? { pictures } : {}), ...(files.length ? { files } : {}) })
     }
     if (bad.length) {
       await q.lock((j) => { for (const id of bad) { const c = j.cards.find((x) => x.id === id); if (c && c.state === 'working') failCard(j, c, c.kind === 'wrapup' ? 'the session record changed after it was written - write it again' : 'interrupted - Retry', Date.now()) } q.persist() })
@@ -1254,10 +1267,17 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
    *  `mw-` reply that mints no tag card) and the SAME card goes round again, first. Recoverable.
    *  `frames` (spec 41, Quick fix): the frames it is about - each one the card's or one its run pictured, else refused;
    *  the new ones join the card's frames (its reservation when it runs again) and the reply names each, "on <frame>". */
-  const moreWork = async (id: string, rev: number, words: string, frames?: string[]) => {
+  const moreWork = async (id: string, rev: number, words: string, frames?: string[], files?: FileRef[]): Promise<{ ok: boolean; card?: Card; error?: string; status?: number; missing?: string[] }> => {
     const c0 = q.j.cards.find((x) => x.id === id)
     if (c0?.pending?.op === 'more') return { ok: true, card: await finishStep(id) }
-    if (!words.trim()) return { ok: false, card: c0 && structuredClone(c0), error: 'say what more to do' }
+    // 0.42 (plan D12): words, files or both; a session record's Quick fix writes a sealed wrap-up, which takes no files
+    const refs = files ?? []
+    if (refs.length && !validFileRefs(refs, FILE_LIMITS.local.perMessage)) return { ok: false, card: c0 && structuredClone(c0), error: 'a file of this Quick fix is not valid', status: 400 }
+    if (refs.length && c0?.kind === 'wrapup') return { ok: false, card: structuredClone(c0), error: 'a session record\'s Quick fix takes no files', status: 400 }
+    if (!words.trim() && !refs.length) return { ok: false, card: c0 && structuredClone(c0), error: 'say what more to do' }
+    // each file a stored blob on the card's board (plan D8), else nothing is written and the composer marks the chip
+    const missing = c0 ? refs.filter((r) => !verifyRef(root, c0.board, r)).map((r) => r.id) : []
+    if (missing.length) return { ok: false, card: structuredClone(c0!), error: missing.length === 1 ? 'a file of this Quick fix is not stored - upload it again' : 'files of this Quick fix are not stored - upload them again', status: 409, missing }
     const on = [...new Set(frames ?? [])]
     if (on.length && c0 && !on.every((f) => inRun(q.j, c0, f))) return { ok: false, card: structuredClone(c0), error: FRAME_NOT_IN_RUN }
     // a session record has no thread: More work is a new record job from the same content, your note added
@@ -1286,8 +1306,10 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       // (spec 41: the frames named join its reservation before it goes round again, and the reply names each)
       const add = on.filter((f) => !c.frames.includes(f))
       if (add.length) c.frames = [...c.frames, ...add]
-      const body = [`@marver ${words.trim()}`, ...on.map((f) => `on ${f}`)].join('\n')
-      beginStep(j, c, 'more', { id: `mw-${c.id}-${c.rev}`, ts: Date.now(), type: 'reply', commentId: `mw-c-${c.id}-${c.rev}`, parentId: c.thread, board: c.board, author: who, body: body.slice(0, 20_000) })
+      const body = [`@marver ${words.trim()}`.trim(), ...on.map((f) => `on ${f}`)].join('\n')
+      // (0.42: its files ride on the reply it writes - the next run's brief copies them from there, checked again)
+      beginStep(j, c, 'more', { id: `mw-${c.id}-${c.rev}`, ts: Date.now(), type: 'reply', commentId: `mw-c-${c.id}-${c.rev}`, parentId: c.thread, board: c.board, author: who, body: body.slice(0, 20_000),
+        ...(refs.length ? { files: refs.map((r) => ({ id: r.id, name: r.name, type: r.type, size: r.size, ...(r.w !== undefined ? { w: r.w, h: r.h } : {}) })) } : {}) })
       q.persist()
       return true
     })
@@ -1500,7 +1522,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
         const clean = (board: string, brief: Brief | undefined, comment: boolean): Brief | undefined => !brief || !comment ? dropDeleted(brief, board, ts) : dropDeleted({
           ...brief,
           asks: brief.asks.filter((a) => askOk(board, a)),
-          history: brief.history.map((m) => (m.owner && !askOk(board, m) ? { id: m.id, ...(m.author ? { author: m.author } : {}), body: m.body, ts: m.ts, note: 'someone else - context only' } : m)),
+          history: brief.history.map((m) => (m.owner && !askOk(board, m) ? { id: m.id, ...(m.author ? { author: m.author } : {}), body: m.body, ts: m.ts, note: 'someone else - context only', ...(m.files?.length ? { files: m.files } : {}) } : m)),
           ...(brief.follows ? { follows: { ...brief.follows, asks: brief.follows.asks.filter((a) => askOk(board, a)) } } : {}),
         }, board, ts)
         for (const m of b.members) {
@@ -1531,7 +1553,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
         const file = join(root, packetPath(b.batchId))
         try {
           const packet = JSON.parse(readFileSync(file, 'utf8')) as JobPacket
-          const members = packet.members.filter((m) => ids.has(m.card)).map((m) => ({ ...m, id: ids.get(m.card)!, brief: clean(m.board, m.brief, true)! }))
+          const members = packet.members.filter((m) => ids.has(m.card)).map((m) => withFiles({ ...m, id: ids.get(m.card)!, brief: clean(m.board, m.brief, true)! }))
           const next = { ...packet, members }
           if (renumbered || JSON.stringify(next) !== JSON.stringify(packet)) writeFileSync(file, JSON.stringify(next, null, 1), { mode: 0o600 })
         } catch { b.state = 'failed'; b.note = 'its packet is gone'; for (const m of b.members) { const c = j.cards.find((x) => x.id === m.card); if (c) failCard(j, c, 'interrupted - Retry', Date.now()) } continue }
@@ -1908,7 +1930,8 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       return { file, text, ...(reply ? { reply } : {}) }
     },
     async capture(raw) {
-      const rec = checkRecord(raw)
+      // a note's files (0.42, plan D5): kept only when stored on the capture's board - the rest dropped and counted
+      const rec = checkRecord(raw, (board, ref) => verifyRef(root, board, ref))
       if (typeof rec === 'string') return { ok: false, error: rec }
       // it is still open until it has landed whole - its card made, and queued at once when that is the
       // setting: only then is it no longer open (a record sealed meanwhile waits for it)
@@ -1942,9 +1965,10 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       }
       if (c?.kind === 'capture' && (action === 'confirm' || (action === 'keep' && (c.state === 'draft' || c.state === 'confirming')))) return confirm(id, rev, action === 'confirm' ? 'queued' : 'kept')
       if (action === 'good' && c && c.kind !== 'comment') return good(id, rev)
-      // a More-work note that only approves ("looks good") settles the review - it never runs the work again
-      if (action === 'more' && c && c.kind !== 'comment' && c.state === 'review' && isApproval(body ?? '')) return good(id, rev)
-      if (action === 'more' && c && c.kind !== 'comment') return moreWork(id, rev, body ?? '', extra?.frames)
+      // a More-work note that only approves ("looks good") settles the review - it never runs the work again; one with
+      // files is always More work (plan D12)
+      if (action === 'more' && c && c.kind !== 'comment' && c.state === 'review' && !extra?.files?.length && isApproval(body ?? '')) return good(id, rev)
+      if (action === 'more' && c && c.kind !== 'comment') return moreWork(id, rev, body ?? '', extra?.frames, extra?.files)
       // Retry on a card whose results are saved but were never posted posts them - it never reruns
       const saved = await q.lock((j) => {
         const c = j.cards.find((x) => x.id === id)
@@ -1956,7 +1980,8 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       })
       if (saved) { redeliver(saved.b, 1, 0); queueChanged(); return { ok: true, card: saved.card } }
       // the card as this action left it - a copy, so the next claim cannot change the answer under the caller
-      const r = await q.lock((j) => { const out = act(j, id, rev, action, Date.now(), body); if (out.ok) q.persist(); return { ...out, ...(out.card ? { card: structuredClone(out.card) } : {}) } })
+      // (a read-back note's files, 0.42: each checked on the card's board - 409 `missing` for one not stored there)
+      const r = await q.lock((j) => { const out = act(j, id, rev, action, Date.now(), body, extra?.files, (board, ref) => verifyRef(root, board, ref)); if (out.ok) q.persist(); return { ...out, ...(out.card ? { card: structuredClone(out.card) } : {}) } })
       if (r.ok) { reserve(); queueChanged(); void pump() }
       return r
     },

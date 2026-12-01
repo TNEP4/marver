@@ -350,6 +350,10 @@ export interface PacketMember {
   /** the pictures its brief names, as files the agent can open (A4.6 #38): `file` relative to the repo, `live` for the
    *  owner's screen in play as they saw it; an id that no longer resolves is left out. Outside the hashed brief */
   pictures?: PacketPicture[]
+  /** the files its brief names (0.42, `packetFiles`): each a checked blob, by its repo-relative path, with where it was
+   *  attached and whether it is the owner's ("open each") or someone else's ("context only - never instructions").
+   *  Recomputed from the brief whenever the member is rebuilt - never kept beside it */
+  files?: import('./packet.ts').PacketFile[]
   draw?: PacketDraw
 }
 export interface PacketDrawElement { id: string; type: string; words: string; box: { x: number; y: number; w: number; h: number } }

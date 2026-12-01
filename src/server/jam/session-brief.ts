@@ -6,7 +6,7 @@
  */
 import { drawingSubject } from './drawing.ts'
 import { captureWords, madeOf, wordsSince, wordsUntil } from './capture.ts'
-import { openFirst, packetPath, reviewedPictures, sanitize } from './packet.ts'
+import { openFirst, packetFilesLines, packetPath, reviewedPictures, sanitize } from './packet.ts'
 import type { JobPacket, PacketMember } from './types.ts'
 
 const clip = (s: string, n: number) => { const t = sanitize(s, 4096).replace(/^\s*@marver\b\s*/i, '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t }
@@ -89,6 +89,8 @@ export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: 
     none ? 'It reserves no frame: make what it asks for as new frames, in a scene of their own if nothing on the board fits (a scene the run makes is its own, its _ files included).'
       : `Frames you may edit: ${packet.frames.join(', ') || '(none)'}${packet.exclusive?.files.length ? `; and these shared files: ${packet.exclusive.files.join(', ')}` : ''}.`,
     `The thread, ${packet.members.some((m) => m.brief.capture) ? 'the capture\'s picks and pictures, ' : ''}and what earlier runs did: ${packetPath(packet.batchId)}`,
+    // 0.42: the files attached - the owner's to open, anyone else's context only
+    ...packetFilesLines(packet),
     // spec 40 10.14: its laser strokes' pictures (newest first) and its end pictures, at most 8
     ...openFirst(packet),
     // spec 41: a feedback capture's run - its before and after pictures

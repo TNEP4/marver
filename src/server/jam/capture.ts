@@ -21,6 +21,9 @@ import type { Box, Brief, Bundle, CaptureRecord, DrawRef, LaserDwell, LaserFrame
 import { LASER_STYLE } from './types.ts'
 import { LASER_RELS, LASER_SHAPES } from '../../shared/laser-path.ts'
 import { PICTURES } from '../../shared/stroke.ts'
+import { FILE_LIMITS, filesPath, validFileRef, type FileRef } from '../../shared/files.ts'
+import { verifyRef } from '../files.ts'
+import type { PacketFile } from './packet.ts'
 
 export const CAPTURE_ID = /^cap-\d{10,16}-[a-z0-9]{4,12}$/
 export const PICTURE_ID = /^p-[0-9a-f]{16}$/
@@ -137,15 +140,37 @@ function viewOf(v: unknown): View {
   return out
 }
 
-/** One step as the record keeps it - every field typed and capped; an unknown event is dropped. */
-function stepOf(v: unknown): Step | null {
+/** Is this file a stored blob on the capture's board? (plan D5, D8: the daemon's check, `verifyRef`; absent, none is) */
+export type KeepFile = (board: string, ref: FileRef) => boolean
+
+/** A note's files as intake keeps them (plan D5): each a valid ref, at most 10, no id twice, and a stored blob on the
+ *  capture's board - the rest are dropped and counted (`filesDropped`, the read-back's "1 file could not be kept"),
+ *  never the note and never the capture. A count the page already made (files it could not store before Stop) adds. */
+function noteFiles(o: Record<string, any>, board: string, keep?: KeepFile): { files?: FileRef[]; filesDropped?: number } {
+  const raw: unknown[] = Array.isArray(o.files) ? o.files : []
+  const before = Number.isInteger(o.filesDropped) && o.filesDropped > 0 ? Math.min(o.filesDropped, 1000) : 0
+  const files: FileRef[] = []
+  const ids = new Set<string>()
+  let dropped = before
+  for (const r of raw.slice(0, 1000)) {
+    if (files.length < FILE_LIMITS.local.perMessage && validFileRef(r) && !ids.has(r.id) && !!keep && keep(board, r)) {
+      ids.add(r.id)
+      files.push({ id: r.id, name: r.name, type: r.type, size: r.size, ...(r.w !== undefined ? { w: r.w, h: r.h } : {}) })
+    } else dropped += 1
+  }
+  return { ...(files.length ? { files } : {}), ...(dropped ? { filesDropped: dropped } : {}) }
+}
+
+/** One step as the record keeps it - every field typed and capped; an unknown event is dropped. `board` and `keep`: a
+ *  note's files (0.42) are kept only when stored on that board. */
+function stepOf(v: unknown, board = '', keep?: KeepFile): Step | null {
   const o = (v && typeof v === 'object' ? v : null) as Record<string, any> | null
   const at = num(o?.at)
   if (!o || at === undefined) return null
   const base = { at, ...(str(o.frame, 300) ? { frame: str(o.frame, 300) } : {}) }
   switch (o.event) {
     case 'words': return { ...base, event: 'words', text: str(o.text, 20_000) ?? '', ...(Array.isArray(o.words) ? { words: o.words.slice(0, 10_000).flatMap((w: any) => (typeof w?.w === 'string' && num(w.at) !== undefined ? [{ w: sanitize(w.w, 100), at: w.at }] : [])) } : {}) }
-    case 'note': return { ...base, event: 'note', text: str(o.text, 20_000) ?? '' }
+    case 'note': return { ...base, event: 'note', text: str(o.text, 20_000) ?? '', ...noteFiles(o, board, keep) }
     case 'pick': case 'click': case 'hover': {
       const mode = ['canvas', 'interact', 'play'].includes(o.mode) ? o.mode : 'canvas'
       const pos = obj(o.pos), px = coord(pos?.x), py = coord(pos?.y)
@@ -185,8 +210,10 @@ function stepOf(v: unknown): Step | null {
 }
 
 /** Check a record the page posted: its shape, its id, its board; every step typed and capped. A
- *  `kind` (a category) anywhere is refused - a capture has none. Returns the record or why not. */
-export function checkRecord(raw: unknown): CaptureRecord | string {
+ *  `kind` (a category) anywhere is refused - a capture has none. Returns the record or why not.
+ *  `keep` (0.42, plan D5): which of a note's files are stored blobs on the capture's board - the others are dropped from
+ *  the note and counted, never refusing the capture; without it every note file is dropped (as before 0.42). */
+export function checkRecord(raw: unknown, keep?: KeepFile): CaptureRecord | string {
   if (!raw || typeof raw !== 'object') return 'expected a record'
   const r = raw as Record<string, any>
   if (r.format !== 'marver.jam.capture' || r.v !== 1) return 'not a marver.jam.capture v1 record'
@@ -199,7 +226,7 @@ export function checkRecord(raw: unknown): CaptureRecord | string {
   const rv = c.reviewing && typeof c.reviewing === 'object' ? c.reviewing : null
   const reviewing = rv && typeof rv.card === 'string' && typeof rv.batch === 'string' && Number.isInteger(rv.rev)
     ? { card: sanitize(rv.card, 200), batch: sanitize(rv.batch, 200), rev: rv.rev } : undefined
-  const timeline = r.timeline.map(stepOf).filter((s: Step | null): s is Step => !!s)
+  const timeline = r.timeline.map((v: unknown) => stepOf(v, c.board, keep)).filter((s: Step | null): s is Step => !!s)
     .sort((a: Step, b: Step) => a.at - b.at)
   const pictures = strs(r.pictures).filter((p) => PICTURE_ID.test(p)).slice(0, MAX_PICTURES)
   const rs = c.resumes && typeof c.resumes === 'object' ? c.resumes : null
@@ -285,7 +312,8 @@ export function continues(prev: CaptureRecord, next: CaptureRecord, at: number):
   const d = b[0].at - a[0].at
   // times on the page clock are fractional milliseconds: "moved by d" holds to a microsecond
   const near = (x: number, y: number) => Math.abs(x - y) < 1e-3
-  const bare = (x: Step): string => { const { at: _a, ...r } = x as Step & { words?: unknown }; return JSON.stringify('words' in r && Array.isArray(r.words) ? { ...r, words: (r.words as { w: string }[]).map((w) => w.w) } : r) }
+  // (a note's files are what intake could verify then - a resumed record is never refused for a file chip, plan D5)
+  const bare = (x: Step): string => { const { at: _a, ...r } = x as Step & { words?: unknown; files?: unknown; filesDropped?: unknown }; if (r.event === 'note') { delete r.files; delete r.filesDropped } return JSON.stringify('words' in r && Array.isArray(r.words) ? { ...r, words: (r.words as { w: string }[]).map((w) => w.w) } : r) }
   const wordsMoved = (x: Step, y: Step): boolean => {
     const wx = (x as { words?: { at: number }[] }).words, wy = (y as { words?: { at: number }[] }).words
     if (!wx || !wy) return !wx && !wy
@@ -448,6 +476,51 @@ export function packetPictures(root: string, brief: Brief): PacketPicture[] {
     }
   }
   return [...readingOrder(out, own), ...reviewed]
+}
+
+/** The files a packet member's brief names (0.42, spec 41 section 6, plan section 6), as files the agent opens by their
+ *  repo-relative path - a PROJECTION of the brief, recomputed every time a packet member is (re)built, never kept beside
+ *  it: a message deleted, a capture withdrawn or another person's message left out takes its files with it. Each source
+ *  is checked on ITS OWN board: the member's messages (asks, history, the asks it follows) on the member's board, the
+ *  reviewed run's asks on that run's board, a capture's notes and its read-back notes on the capture's board (each
+ *  nested capture on its own). Listed only when the store finds the blob on that board, its sidecar matching and its
+ *  bytes re-hashed (a Codex run can write the store, plan D1); each path once per source. `owner`: the owner's own -
+ *  their ledgered messages (`Msg.owner`, which `textOf` gave files only from owner-ledgered events) and their captures;
+ *  anything else is context only. */
+export function packetFiles(root: string, member: { board: string; brief: Brief }, verify: (root: string, board: string, ref: FileRef, opts: { hash?: boolean }) => boolean = verifyRef): PacketFile[] {
+  const out: PacketFile[] = []
+  const seen = new Set<string>()
+  const add = (board: string | undefined, refs: unknown, from: PacketFile['from'], owner: boolean, msg?: string) => {
+    if (!board || !/^[a-z0-9][a-z0-9-]*$/.test(board) || !Array.isArray(refs)) return
+    for (const r of refs.slice(0, FILE_LIMITS.local.perMessage)) {
+      if (!validFileRef(r)) continue
+      const path = filesPath(board, r)
+      const key = `${from}\t${msg ?? ''}\t${path}\t${r.name}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      let ok = false
+      try { ok = verify(root, board, r, { hash: true }) } catch { ok = false }
+      if (!ok) continue
+      out.push({ path, name: sanitize(r.name, 200), type: r.type, size: r.size, from, ...(msg ? { msg } : {}), owner })
+    }
+  }
+  const msgs = (board: string | undefined, l: { id: string; owner?: boolean; files?: FileRef[] }[] | undefined) => { for (const m of l ?? []) add(board, m.files, 'message', !!m.owner, m.id) }
+  const b = member.brief
+  msgs(member.board, b.asks)
+  msgs(member.board, b.history)
+  msgs(member.board, b.follows?.asks)
+  const capture = (c: { record: CaptureRecord; added?: { files?: FileRef[]; id?: string }[] } | undefined) => {
+    if (!c?.record?.context) return
+    const board = c.record.context.board
+    for (const s of c.record.timeline ?? []) if (s.event === 'note') add(board, s.files, 'note', true)
+    for (const a of c.added ?? []) add(board, a.files, 'added', true, a.id)
+  }
+  capture(b.capture)
+  const rv = b.capture?.reviewed
+  if (rv?.board) msgs(rv.board, rv.asks)
+  capture(rv?.capture)
+  for (const c of b.wrapup?.content.captures ?? []) capture(c as { record: CaptureRecord; added?: { files?: FileRef[]; id?: string }[] })
+  return out
 }
 
 /** The pictures to open first (spec 40 10.14): the member's own capture's stroke pictures, newest first, then its end

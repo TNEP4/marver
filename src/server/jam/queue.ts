@@ -16,6 +16,7 @@ import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs
 import { join } from 'node:path'
 import { listBoards, readLog, replay, type CommentEvent } from '../comments.ts'
 import { deletedMessages } from '../../shared/events.ts'
+import { FILE_LIMITS, sameFiles, validFileRef, validFileRefs, type FileRef } from '../../shared/files.ts'
 import { owned as ownedSet } from './ledger.ts'
 import { localProfile } from '../profile.ts'
 import { fresh, readRaw, write } from './journal.ts'
@@ -250,8 +251,10 @@ export type Action = 'drop' | 'retry' | 'keep' | 'first' | 'confirm' | 'edit' | 
 export const ACTIONS: Action[] = ['drop', 'retry', 'keep', 'first', 'confirm', 'edit', 'good', 'more', 'later', 'rename', 'note', 'session-again', 'session-background', 'session-drop']
 
 /** One card action from the page (POST /jam/card). It applies only if the card is still at `rev`
- *  (two tabs cannot both decide); anything not allowed answers with the current card. */
-export function act(j: Journal, id: string, rev: number, action: string, now = Date.now(), body?: string): { ok: boolean; card?: Card; error?: string } {
+ *  (two tabs cannot both decide); anything not allowed answers with the current card.
+ *  `files` and `keep` (0.42): a read-back note's files and the store's check of each on the card's board - a bad ref
+ *  answers 400, one not stored there 409 with its id in `missing`, and nothing is kept (plan D5). */
+export function act(j: Journal, id: string, rev: number, action: string, now = Date.now(), body?: string, files?: unknown, keep?: (board: string, ref: FileRef) => boolean): { ok: boolean; card?: Card; error?: string; status?: number; missing?: string[] } {
   const c = j.cards.find((x) => x.id === id)
   if (!c) return { ok: false, error: 'no such card' }
   if (c.rev !== rev) return { ok: false, card: c, error: 'the card changed - look again' }
@@ -274,22 +277,34 @@ export function act(j: Journal, id: string, rev: number, action: string, now = D
   }
   // a note written in its read-back after it ended: added under what it recorded (before it is sent)
   // (sent as { id, text }: the same note sent again - its answer lost - is kept once)
+  // 0.42: with `files` (the request's, or the body's own `files`): words, files or both - each file a stored blob on
+  // the card's board, or nothing is kept
   if (action === 'note' && capture && c.state === 'draft' && typeof body === 'string' && body.trim()) {
-    let n: { id?: string; text: string; order?: number } = { text: body }
+    let n: { id?: string; text: string; order?: number; files?: unknown } = { text: body }
     try {
       const o = JSON.parse(body)
-      if (o && typeof o.text === 'string') n = { ...(typeof o.id === 'string' && /^n-[a-z0-9]{6,24}$/.test(o.id) ? { id: o.id } : {}), text: o.text, ...(Number.isFinite(o.order) ? { order: Number(o.order) } : {}) }
+      if (o && typeof o.text === 'string') n = { ...(typeof o.id === 'string' && /^n-[a-z0-9]{6,24}$/.test(o.id) ? { id: o.id } : {}), text: o.text, ...(Number.isFinite(o.order) ? { order: Number(o.order) } : {}), ...(o.files !== undefined ? { files: o.files } : {}) }
     } catch { /* plain words */ }
+    const sent = files ?? n.files
+    if (sent !== undefined && !validFileRefs(sent, FILE_LIMITS.local.perMessage)) return { ok: false, card: c, error: 'a file of this note is not valid', status: 400 }
+    const refs: FileRef[] = (sent as FileRef[] | undefined) ?? []
+    const missing = refs.filter((r) => { try { return !keep?.(c.board, r) } catch { return true } }).map((r) => r.id)
+    if (missing.length) return { ok: false, card: c, error: missing.length === 1 ? 'a file of this note is not stored - upload it again' : 'files of this note are not stored - upload them again', status: 409, missing }
     const text = n.text.trim().slice(0, 4000)
     const was = n.id ? c.payload?.added?.find((a) => a.id === n.id) : undefined
+    const filesOf = (x: FileRef[]) => (x.length ? { files: x.map((r) => ({ id: r.id, name: r.name, type: r.type, size: r.size, ...(r.w !== undefined ? { w: r.w, h: r.h } : {}) })) } : {})
     if (was) {
-      // the same note again: as it is in the field now (edited after its answer was lost: the new words)
-      if (text && was.text !== text) { c.payload = { ...c.payload!, added: c.payload!.added!.map((a) => (a === was ? { ...a, text } : a)) }; c.rev += 1; c.at = now }
+      // the same note again: as it is in the field now (edited after its answer was lost: the new words, the new files)
+      const nextFiles = sent !== undefined ? refs : was.files ?? []
+      if ((text || nextFiles.length) && (was.text !== text || !sameFiles(was.files, nextFiles))) {
+        const { files: _f, ...bare } = was
+        c.payload = { ...c.payload!, added: c.payload!.added!.map((a) => (a === was ? { ...bare, text, ...filesOf(nextFiles) } : a)) }; c.rev += 1; c.at = now
+      }
       return { ok: true, card: c }
     }
-    if (text && (c.payload?.added?.length ?? 0) < 50) {
+    if ((text || refs.length) && (c.payload?.added?.length ?? 0) < 50) {
       // in the order they were written (a note sent again after a failure keeps its place before later ones)
-      const added = [...(c.payload?.added ?? []), { at: n.order ?? now, text, ...(n.id ? { id: n.id } : {}) }].sort((a, b) => a.at - b.at)
+      const added = [...(c.payload?.added ?? []), { at: n.order ?? now, text, ...(n.id ? { id: n.id } : {}), ...filesOf(refs) }].sort((a, b) => a.at - b.at)
       c.payload = { ...c.payload!, added }; c.rev += 1; c.at = now
       return { ok: true, card: c }
     }
@@ -388,14 +403,33 @@ export function tombstonesOf(j: Journal, dir: string): Tombstones {
   }
 }
 
-export function textOf(ctx: Ctx, board: string, events: CommentEvent[], ev: CommentEvent, owner: boolean): { body: string; rev: string } {
+export function textOf(ctx: Ctx, board: string, events: CommentEvent[], ev: CommentEvent, owner: boolean): { body: string; files: FileRef[]; rev: string } {
   let body = ev.body ?? ''
+  // its files (0.42, spec 41 section 6): the create or reply's own, then as each edit counted here leaves them - an
+  // owner's only from owner-ledgered events, as their words; anyone else's as replay shows them
+  let files = refsOf(ev.files) ?? []
   let rev = ev.id
   for (const e of events) {
-    if (e.type !== 'edit' || e.commentId !== ev.commentId || e.body === undefined) continue
-    if (owner ? !e.agent && isOwned(ctx, board, e.id) : (!!e.agent === !!ev.agent)) { body = e.body; rev = e.id }
+    if (e.type !== 'edit' || e.commentId !== ev.commentId) continue
+    const f = refsOf(e.files)
+    if (e.body === undefined && f === undefined) continue
+    if (!(owner ? !e.agent && isOwned(ctx, board, e.id) : (!!e.agent === !!ev.agent))) continue
+    // an edit that changes only the files is a new revision too (the ledger check and the frozen-revision check then
+    // see it); one that names the same files and no words changes nothing
+    if (e.body === undefined && sameFiles(f, files)) continue
+    if (e.body !== undefined) body = e.body
+    if (f !== undefined) files = f
+    rev = e.id
   }
-  return { body, rev }
+  return { body, files, rev }
+}
+
+/** The files an event carries as the brief keeps them: valid refs only, at most 10, no id twice (a hand-edited or
+ *  synced log never puts anything else in a brief); `undefined` when it says nothing about files. */
+function refsOf(x: unknown): FileRef[] | undefined {
+  if (!Array.isArray(x)) return undefined
+  const ids = new Set<string>()
+  return x.filter((r): r is FileRef => validFileRef(r) && !ids.has(r.id) && !!ids.add(r.id)).slice(0, FILE_LIMITS.local.perMessage)
 }
 
 /** Is a copied ask still the owner's? Its event is in the log and ledgered, and its frozen revision is
@@ -437,13 +471,15 @@ export function freezeBrief(j: Journal, ctx: Ctx, c: Card, events: CommentEvent[
   const asks = new Set(c.events)
   const toMsg = (e: CommentEvent): Msg => {
     const owner = !e.agent && isOwned(ctx, c.board, e.id)
-    const { body, rev } = textOf(ctx, c.board, events, e, owner)
+    const { body, files, rev } = textOf(ctx, c.board, events, e, owner)
     const note = !owner && !e.agent ? 'someone else - context only'
       : owner && !asks.has(e.id) && dropped.has(e.id) ? 'dropped - not an ask' : undefined
     if (owner) j.covered[e.id] = rev
     return { id: e.id, ...(e.author?.name ? { author: sanitize(e.author.name, 80) } : {}), ...(e.agent ? { agent: true } : {}),
       ...(owner ? { owner: true, rev } : {}), ...(owner && rev !== e.id ? { edited: events.find((x) => x.id === rev)?.ts ?? e.ts } : {}),
-      body: sanitize(body, Infinity), ts: e.ts, ...(note ? { note } : {}) }   // whole: the packet is a file, and a cut ask can lose its last constraint
+      body: sanitize(body, Infinity), ts: e.ts, ...(note ? { note } : {}),   // whole: the packet is a file, and a cut ask can lose its last constraint
+      // (0.42: its files at that revision - the packet lists their paths, checked, recomputed from this)
+      ...(files.length ? { files } : {}) }
   }
   const brief: Brief = {
     asks: c.events.filter((id) => !gone.has(id)).map((id) => msgs.find((e) => e.id === id) ?? events.find((e) => e.id === id)).filter((e): e is CommentEvent => !!e).map(toMsg),
