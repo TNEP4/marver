@@ -166,8 +166,9 @@ cli
         const at = process.argv.indexOf('--element')
         opts.element = at >= 0 ? process.argv[at + 1] : process.argv.find((s) => s.startsWith('--element='))?.slice(10) ?? opts.element
       }
-      // file paths as typed: the parser makes `--file 001` the number 1 and a bare `--file` true - read them back
-      if (opts.file !== undefined) {
+      // file paths as typed: the parser makes `--file 001` the number 1, a bare `--file` true, and an absent one
+      // [undefined] - read them back from the arguments, and no --file is no files
+      {
         const argv = process.argv, paths: string[] = []
         for (let i = 0; i < argv.length; i++) {
           if (argv[i] === '--') break
@@ -175,6 +176,7 @@ cli
           else if (argv[i].startsWith('--file=')) paths.push(argv[i].slice(7))
         }
         if (paths.length) opts.file = paths
+        else delete opts.file
       }
       await commentsCommand(resolve(opts.root), action, value, opts)
     }
