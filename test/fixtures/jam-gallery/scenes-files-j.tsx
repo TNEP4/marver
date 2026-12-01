@@ -4,7 +4,9 @@
 //                   words and two chips; `&veil=1` the teal drop veil drawn over the card
 //   files-readback  the read-back (frame 33): a note line with its chips, a note that lost a file, Added after with a
 //                   file, and Add a note at the bottom (the composer)
-//   files-quick     a review with Quick fix open (frame 34): the frame chip, @marver first, a pasted file
+//   files-quick     a review with Quick fix open (frame 34): the frame chip, @marver first, a pasted file; `&draft=files`
+//                   a files-only draft (no words), kept under the card's board; `&draft=none` seeds nothing (what a
+//                   reload finds is what the page kept)
 //   files-answer    the read-back of a capture that asks (frame 36): the question and the answer composer, @marver first
 // Every place's moves count into `window.__jf` (adds, sends, answers - each with its files).
 import { useEffect, useState, type ReactNode } from 'react'
@@ -86,8 +88,12 @@ function QuickScene() {
   useFilesCap()
   const [more, setMore] = useState(true)
   useEffect(() => {
-    // the draft as Quick fix keeps it: words and a pasted screenshot, by card
-    import('../../../src/client/shell/jam-panel.tsx').then((m) => m.setMoreDraft('cap-q', 'tighter, like the screenshot', [stored(MD)]))
+    // the draft as Quick fix keeps it: words and a pasted screenshot, by card (or files only, or nothing seeded)
+    const seed = q.get('draft')
+    if (seed === 'none') return
+    import('../../../src/client/shell/jam-panel.tsx').then((m) => (seed === 'files'
+      ? m.setMoreDraft('cap-q', '', [stored(MD)], 'votes')
+      : m.setMoreDraft('cap-q', 'tighter, like the screenshot', [stored(MD)])))
   }, [])
   return (
     <FocusPanel left={10} fixed={560}>
