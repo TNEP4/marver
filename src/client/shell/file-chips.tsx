@@ -17,6 +17,7 @@ import { Lightbox } from './lightbox.tsx'
 import { fileUrl, previewUrl } from './file-upload.ts'
 import { mvFetch } from './api.ts'
 import { useStore } from './store.ts'
+import { TOP } from './inset.ts'
 
 /** The files commands (0.42, `S/commands.ts`): every composer, chip, sent file and the lightbox records through
  *  `fileCmd`, so each name has its dispatch point here (test/r30-commands-static.test.ts). */
@@ -178,13 +179,21 @@ export async function copyFile(board: string, ref: FileRef, h: CmdHandle, onMiss
 /** The tokens a menu wears, read off its chip: the portal sits in `.sh-app`, and a card or a dark stage may set its own. */
 const MENU_TOKENS = ['--solid', '--glass-brd', '--glass-ink', '--glass-ink-2', '--glass-ink-3', '--glass-hover'] as const
 
-/** What a chip can be seen through: the window, cut by every box between them that clips (a thread's `.cm-scroll`, a
- *  card, a Jam panel's list) - the reply field under a thread is outside it. */
-const visibleOf = (chip: HTMLElement) => {
-  let top = 0, left = 0, bottom = window.innerHeight, right = window.innerWidth
+/** The boxes between a chip and the page that clip it (a thread's `.cm-scroll`, a card, a Jam panel's list): read once
+ *  when its menu opens, then measured each frame (their overflow does not change while it is open). */
+const clipsOf = (chip: HTMLElement): HTMLElement[] => {
+  const out: HTMLElement[] = []
   for (let p = chip.parentElement; p && p !== document.body; p = p.parentElement) {
     const c = getComputedStyle(p)
-    if (c.overflowX === 'visible' && c.overflowY === 'visible') continue
+    if (c.overflowX !== 'visible' || c.overflowY !== 'visible') out.push(p)
+  }
+  return out
+}
+/** What a chip can be seen through: the window below the Mac app's strip (`TOP`, 0 in a browser), cut by its clipping
+ *  boxes - the reply field under a thread is outside it. */
+const visibleOf = (clips: HTMLElement[]) => {
+  let top: number = TOP, left = 0, bottom = window.innerHeight, right = window.innerWidth
+  for (const p of clips) {
     const r = p.getBoundingClientRect()
     top = Math.max(top, r.top); left = Math.max(left, r.left); bottom = Math.min(bottom, r.bottom); right = Math.min(right, r.right)
   }
@@ -206,31 +215,67 @@ const GAP = 6, EDGE = 8
  *  copies (a PDF downloads - no preview in 0.42). Drawn in `.sh-app` (a portal), fixed at its chip: never clipped by
  *  the thread's scroll, the card or the reply field, and the thread keeps scrolling under it. Below the chip when it
  *  fits in what shows of the chip's scroll, else above; it follows the chip while the thread scrolls (or the canvas
- *  moves) and closes once the chip has scrolled out of sight. A press outside the menu and its chip, or Esc, closes it. */
-function FileMenu({ board, file: f, chip, onOpen, onClose, onMissing }: {
-  board: string; file: FileRef; chip: RefObject<HTMLSpanElement | null>; onOpen?(): void; onClose(): void; onMissing?(): void
+ *  moves) and closes once the chip has scrolled out of sight. A press outside the menu and its chip, or Esc, closes it.
+ *  The keyboard: opened from it (`focusFirst`), its first item takes the focus; ↑ ↓ move, Tab past either end leaves it
+ *  (closed, from its ⋯), Esc closes it and gives the focus back to its ⋯. While it is open it owns Esc - taken on
+ *  keydown before the shell's own Esc (which would close the thread, or drop a Jam draft) - and, with the focus in it,
+ *  every key: Enter on an item is that item, never a Jam confirm underneath. */
+function FileMenu({ board, file: f, chip, focusFirst, onOpen, onClose, onMissing }: {
+  board: string; file: FileRef; chip: RefObject<HTMLSpanElement | null>; focusFirst?: boolean; onOpen?(): void; onClose(): void; onMissing?(): void
 }) {
   const menuRef = useRef<HTMLSpanElement>(null)
+  /** The focus back on its ⋯, when it was in the menu (a keyboard person keeps their place). */
+  const back = () => {
+    if (menuRef.current?.contains(document.activeElement)) chip.current?.querySelector<HTMLElement>('[data-file-dots]')?.focus({ preventScroll: true })
+  }
   useEffect(() => {
     const away = (e: PointerEvent) => {
       const t = e.target as Node
       if (!menuRef.current?.contains(t) && !chip.current?.contains(t)) onClose()
     }
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
+    const key = (e: KeyboardEvent) => {
+      const m = menuRef.current
+      if (!m) return
+      if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); back(); onClose(); return }
+      const items = [...m.querySelectorAll<HTMLElement>('button')]
+      const at = items.indexOf(document.activeElement as HTMLElement)
+      const onDots = !!chip.current?.querySelector('[data-file-dots]')?.contains(document.activeElement)
+      if (at < 0 && !onDots) return
+      if (e.metaKey || e.ctrlKey) return
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.stopPropagation(); e.preventDefault()
+        const n = items.length, i = at < 0 ? (e.key === 'ArrowDown' ? 0 : n - 1) : (at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n
+        items[i]?.focus({ preventScroll: true })
+        return
+      }
+      if (at < 0) return
+      e.stopPropagation()
+      // Tab past the last item goes on from its ⋯ (the browser moves the focus on from there); ⇧Tab before the first lands on it
+      if (e.key === 'Tab' && (e.shiftKey ? at === 0 : at === items.length - 1)) { if (e.shiftKey) e.preventDefault(); back(); onClose() }
+    }
     document.addEventListener('pointerdown', away, true)
-    window.addEventListener('keyup', key, true)
-    return () => { document.removeEventListener('pointerdown', away, true); window.removeEventListener('keyup', key, true) }
+    window.addEventListener('keydown', key, true)
+    return () => { document.removeEventListener('pointerdown', away, true); window.removeEventListener('keydown', key, true) }
   }, [])
   // placed before it paints, then each frame while open: it follows its chip through a thread's scroll or a canvas pan
   useLayoutEffect(() => {
     const m = menuRef.current, c = chip.current
     if (!m || !c) return
+    // the chip's colours, followed while open (a theme change, `d`, recolours the chip under it)
     const cs = getComputedStyle(c)
-    for (const t of MENU_TOKENS) { const v = cs.getPropertyValue(t); if (v) m.style.setProperty(t, v) }
+    let tokens = ''
+    const paint = () => {
+      const now = MENU_TOKENS.map((t) => cs.getPropertyValue(t)).join('|')
+      if (now === tokens) return
+      tokens = now
+      for (const t of MENU_TOKENS) { const v = cs.getPropertyValue(t); if (v) m.style.setProperty(t, v); else m.style.removeProperty(t) }
+    }
+    const clips = clipsOf(c)
     let side: 'below' | 'above' = 'below', last = '', raf = 0
     const place = () => {
+      paint()
       const r = c.getBoundingClientRect()
-      const vis = visibleOf(c)
+      const vis = visibleOf(clips)
       // the chip scrolled (or was moved) out of sight: nothing left to point at
       if (!r.width || r.bottom <= vis.top || r.top >= vis.bottom || r.right <= vis.left || r.left >= vis.right) { onClose(); return }
       const w = m.offsetWidth, h = m.offsetHeight
@@ -238,7 +283,7 @@ function FileMenu({ board, file: f, chip, onOpen, onClose, onMissing }: {
       const other = side === 'below' ? 'above' : 'below'
       if (!fits(side)) side = fits(other) ? other : (vis.bottom - r.bottom >= r.top - vis.top ? 'below' : 'above')
       let y = side === 'below' ? r.bottom + GAP : r.top - GAP - h
-      y = Math.max(EDGE, Math.min(y, window.innerHeight - h - EDGE))
+      y = Math.max(TOP + EDGE, Math.min(y, window.innerHeight - h - EDGE))
       // its left edge at the chip's, kept inside what shows of the chip's box, then the window
       let x = Math.max(vis.left, Math.min(r.left, vis.right - w))
       x = Math.max(EDGE, Math.min(x, window.innerWidth - w - EDGE))
@@ -253,6 +298,7 @@ function FileMenu({ board, file: f, chip, onOpen, onClose, onMissing }: {
     const loop = () => { place(); raf = requestAnimationFrame(loop) }
     place()
     raf = requestAnimationFrame(loop)
+    if (focusFirst) m.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
     // a wheel over the menu scrolls the thread under it (the menu lives outside the scroll)
     const wheel = (e: WheelEvent) => {
       if (e.ctrlKey || e.metaKey) return
@@ -269,9 +315,9 @@ function FileMenu({ board, file: f, chip, onOpen, onClose, onMissing }: {
   return createPortal(
     <span ref={menuRef} className="cm-fmenu" role="menu" data-file-menu="" data-sh-wheel-local=""
       onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
-      {previewable(f.type) && onOpen && <button type="button" role="menuitem" onClick={() => { fileCmd('file-open', how); onClose(); onOpen() }}><EyeIcon size={14} />Open</button>}
-      <button type="button" role="menuitem" onClick={() => { const h = fileCmd('file-download', how); onClose(); void download(board, f, h, onMissing) }}><DownloadSimpleIcon size={14} />Download</button>
-      <button type="button" role="menuitem" onClick={() => { const h = fileCmd('file-copy', how); onClose(); void copyFile(board, f, h, onMissing) }}><CopyIcon size={14} />Copy</button>
+      {previewable(f.type) && onOpen && <button type="button" role="menuitem" onClick={() => { fileCmd('file-open', how); back(); onClose(); onOpen() }}><EyeIcon size={14} />Open</button>}
+      <button type="button" role="menuitem" onClick={() => { const h = fileCmd('file-download', how); back(); onClose(); void download(board, f, h, onMissing) }}><DownloadSimpleIcon size={14} />Download</button>
+      <button type="button" role="menuitem" onClick={() => { const h = fileCmd('file-copy', how); back(); onClose(); void copyFile(board, f, h, onMissing) }}><CopyIcon size={14} />Copy</button>
     </span>,
     document.querySelector('.sh-app') ?? document.body,
   )
@@ -284,6 +330,8 @@ function SentChip({ board, f, absent, onOpen, menu, setMenu, onMissing }: {
   board: string; f: FileRef; absent?: string; onOpen?(): void; menu: boolean; setMenu(open: boolean): void; onMissing?(): void
 }) {
   const chipRef = useRef<HTMLSpanElement>(null)
+  // opened from the keyboard (Enter or Space on ⋯ - a click with no pointer, `detail` 0): its first item takes the focus
+  const byKey = useRef(false)
   if (absent) return (
     <span className="cm-fchip absent" data-sent-chip={f.id} data-absent="" title={`${f.name} - ${absent}`}>
       <span className="gl">{glyphOf(f.name)}</span><FileName name={f.name} /><span className="on">{absent}</span>
@@ -292,13 +340,14 @@ function SentChip({ board, f, absent, onOpen, menu, setMenu, onMissing }: {
   return (
     <span ref={chipRef} className={`cm-fchip dm${menu ? ' hov' : ''}`} data-sent-chip={f.id} data-type={f.type}>
       <Thumb src={previewUrl(board, f)} name={f.name} onBroken={onMissing} /><FileName name={f.name} />
-      <button type="button" className={`dots${menu ? ' on' : ''}`} aria-label="More" data-file-dots=""
+      <button type="button" className={`dots${menu ? ' on' : ''}`} aria-label="More" aria-haspopup="menu" aria-expanded={menu} data-file-dots=""
         onClick={(e) => {
           e.stopPropagation()
           fileCmd('file-menu', { via: 'click', in: 'shell' })
+          byKey.current = e.detail === 0
           setMenu(!menu)
         }}><DotsThreeIcon size={14} /></button>
-      {menu && <FileMenu board={board} file={f} chip={chipRef} onOpen={onOpen} onClose={() => setMenu(false)} onMissing={onMissing} />}
+      {menu && <FileMenu board={board} file={f} chip={chipRef} focusFirst={byKey.current} onOpen={onOpen} onClose={() => setMenu(false)} onMissing={onMissing} />}
     </span>
   )
 }
