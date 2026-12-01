@@ -223,6 +223,9 @@ export function Composer(p: ComposerProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const pickRef = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
+  // a send on its way locks the files (Codex r3/r4): nothing attached, removed or retried until its answer, so the answer
+  // clears exactly the files it took (drafts.ts clearSentFiles) and no chip changes under it
+  const busyRef = useRef(false)
   const filesCap = useComments((s) => s.caps.files)
   const inApp = !!APP
   // files here: the place takes them, it has a board, and the server stores them
@@ -288,6 +291,7 @@ export function Composer(p: ComposerProps) {
   /** Files pasted, dropped or picked: a chip each at once, each its own `file-attach`, ended by the store's answer. */
   const attach = (list: File[], how: CmdOpts) => {
     if (!list.length) return
+    if (busyRef.current) { fileCmd('file-attach', how).noop('sending'); return }
     if (!takes || !filesCap || !p.board) { fileCmd('file-attach', how).noop('no-files'); return }
     const board = p.board
     const put = sink()
@@ -314,10 +318,12 @@ export function Composer(p: ComposerProps) {
   }
   const pick = (how: CmdOpts) => {
     const h = fileCmd('file-pick', how)
+    if (busyRef.current) { h.noop('sending'); return }
     if (!takes || full || !showPlus) { h.noop('no-files'); return }
     pickRef.current?.click()
   }
   const removeChip = (key: string, how: CmdOpts) => {
+    if (busyRef.current) { fileCmd('file-remove', how).noop('sending'); return }
     fileCmd('file-remove', how)
     forget(key)
     setFiles(latest.current.filter((f) => f.key !== key))
@@ -416,21 +422,21 @@ export function Composer(p: ComposerProps) {
   const submit = async (how: CmdOpts) => {
     if (!canSend) return
     const h = cmd(sendCmd, { ...how, frame })
-    setBusy(true)
-    try { await p.onSubmit(h) } finally { if (mounted.current) setBusy(false) }
+    setBusy(true); busyRef.current = true
+    try { await p.onSubmit(h) } finally { busyRef.current = false; if (mounted.current) setBusy(false) }
   }
 
   const tip = full ? <b>This canvas's storage is full</b> : <b>Add files</b>
   return (
     <div ref={rootRef} className={`cm-comp${files.length ? ' has-chips' : ''}${p.disabled ? ' off' : ''}`} data-composer={p.place}>
       {files.length > 0 && (
-        <FileChips files={files} board={p.board} onRemove={(key, how) => removeChip(key, how ?? { via: 'click', in: 'shell', frame })}
-          onRetry={(key, how) => retryChip(key, how ?? { via: 'click', in: 'shell', frame })} />
+        <FileChips files={files} board={p.board} onRemove={busy ? undefined : (key, how) => removeChip(key, how ?? { via: 'click', in: 'shell', frame })}
+          onRetry={busy ? undefined : (key, how) => retryChip(key, how ?? { via: 'click', in: 'shell', frame })} />
       )}
       <div className="cm-frow">
         {showPlus && (
           <Tip side="top" label={tip} keys={full ? undefined : '⌘⇧A'}>
-            <button type="button" className={`cm-plus${full ? ' off' : ''}`} aria-label="Add files" aria-disabled={full || undefined} data-file-plus=""
+            <button type="button" className={`cm-plus${full || busy ? ' off' : ''}`} aria-label="Add files" aria-disabled={full || busy || undefined} data-file-plus=""
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => pick({ via: 'click', in: 'shell', frame })}>
               <PlusIcon size={15} />

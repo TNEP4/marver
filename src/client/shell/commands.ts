@@ -270,11 +270,11 @@ export const COMMANDS = {
   'jam-status-act': se('answer', { deadlineMs: S30, failed: REFUSED }),
   // ---- files (0.42, spec 41 section 6; plan specs/42-files-build-plan.md): every composer and every sent file
   // `no-files` (not in R12's table): this server stores no files, or this place takes none
-  'file-pick': se('2raf', { noop: ['no-files'] }),
+  'file-pick': se('2raf', { noop: ['no-files', 'sending'] }),
   // one per file pasted, dropped or picked: ends when the store answered - stored, refused (its why), or failed
-  'file-attach': se('answer', { deadlineMs: S60, noop: ['no-files'], failed: ['refused', 'upload-failed'] }),
+  'file-attach': se('answer', { deadlineMs: S60, noop: ['no-files', 'sending'], failed: ['refused', 'upload-failed'] }),
   'file-retry': se('answer', { deadlineMs: S60, failed: ['refused', 'upload-failed'] }),
-  'file-remove': se('2raf'),
+  'file-remove': se('2raf', { noop: ['sending'] }),
   'file-menu': se('2raf'),
   'file-download': se('2raf'),
   // `not-image` (not in R12's table): Copy on a file that is not a picture copies nothing; `missing`: the server has no

@@ -299,33 +299,37 @@ describe('files in comments on a real marver dev (0.42)', () => {
     await key('Backspace', 'Backspace', 8)
   }, 120_000)
 
-  it('a file added while a send waits for its answer stays: the answer takes only the files it sent', async (ctx) => {
+  it('a send on its way locks its files: nothing attached or removed until the answer, which clears exactly the files it took', async (ctx) => {
     skipUnlessFiles(ctx)
     await openThread('thread-4')
     const first = png(26, 26, 40)
     await paste([['first.png', first]])
     await until(`document.querySelector('.cm-card .cm-compose .cm-fchip')?.dataset.state === 'stored'`, 15_000)
-    // the POST waits; meanwhile another file comes through the + (the attach controls stay on while sending)
+    // the POST waits; meanwhile a file comes through the input, and the chip's × is looked for (Codex r3/r4)
     const post = await holdNext('*/__mv/api/comments/*', 'POST')
     await ev(`document.querySelector('.cm-card .cm-compose textarea').focus(), 1`)
     await key('Enter', 'Enter', 13)
     await post.paused
+    await until(`document.querySelector('.cm-card .cm-compose .cm-plus')?.getAttribute('aria-disabled') === 'true'`, 5000)
+    expect(await ev(`!!document.querySelector('.cm-card .cm-compose .cm-fchip [data-chip-remove]')`)).toBe(false)
     writeFileSync(join(root, 'second.png'), png(22, 30, 41))
     const doc = await b!.send('DOM.getDocument', { depth: 0 }, s)
     const { nodeId } = await b!.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '.cm-card .cm-compose input[type=file]' }, s)
     await b!.send('DOM.setFileInputFiles', { nodeId, files: [join(root, 'second.png')] }, s)
-    await until(`[...document.querySelectorAll('.cm-card .cm-compose .cm-fchip')].map((c) => c.dataset.state).join() === 'stored,stored'`, 15_000)
+    await sleep(600)
+    expect((await chips()).map((c: any) => c.name)).toEqual(['first.png'])
     await post.release()
     const t = Date.now()
     while (!log().some((e) => e.type === 'reply' && e.parentId === 'thread-4') && Date.now() - t < 10_000) await sleep(150)
     const reply = log().find((e) => e.type === 'reply' && e.parentId === 'thread-4')
     expect(reply.files.map((f: any) => f.name)).toEqual(['first.png'])
-    // the answer took first.png only: second.png is still in the field and in the draft on disk
-    await until(`[...document.querySelectorAll('.cm-card .cm-compose .cm-fchip')].map((c) => c.querySelector('.nm')?.textContent).join() === 'second.png'`, 5000)
-    expect((await chips()).map((c: any) => c.state)).toEqual(['stored'])
+    // the answer took first.png: the field and the draft are empty, and files attach again
+    await until(`document.querySelectorAll('.cm-card .cm-compose .cm-fchip').length === 0`, 5000)
+    expect(await keptDraft('r:thread-4')).toBeFalsy()
+    await b!.send('DOM.setFileInputFiles', { nodeId, files: [join(root, 'second.png')] }, s)
+    await until(`document.querySelector('.cm-card .cm-compose .cm-fchip')?.dataset.state === 'stored'`, 15_000)
     expect((await keptDraft('r:thread-4')).rec.files.map((f: any) => f.name)).toEqual(['second.png'])
-    await ev(`document.querySelector('.cm-card .cm-compose textarea').focus(), 1`)
-    await key('Backspace', 'Backspace', 8)
+    await ev(`document.querySelector('.cm-card .cm-compose [data-chip-remove]').click(), 1`)
   }, 120_000)
 
   it('an upload that ends after its card closed still lands in the draft: a reload before the card opens again finds the chip stored', async (ctx) => {
