@@ -192,6 +192,12 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
   try {
     for (const f of readdirSync(boardsDir)) if (f.endsWith('.tmp')) rmSync(join(boardsDir, f), { force: true })
   } catch { /* boards dir may not exist yet */ }
+  // and the file store's (0.42): temp files and half-made commits older than an hour, now and then hourly
+  void import('./files.ts').then(({ sweepFileTemps }) => {
+    const sweep = () => { try { sweepFileTemps(root) } catch { /* the next hour's */ } }
+    sweep()
+    setInterval(sweep, 3_600_000).unref()
+  })
 
   /** `POST jam/picture/live?capture=&frame=` (A4.6 #37), in order: a PNG body, a capture id, a frame of the manifest, a
    *  capture not sealed; then the bytes, 8 MB at most as they arrive, their signature and the whole PNG; and the capture
