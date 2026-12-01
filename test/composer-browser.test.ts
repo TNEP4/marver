@@ -301,7 +301,9 @@ describe('the drop veil, and a thread (frame 31)', () => {
       expect([veil.x, veil.y, veil.w, veil.h].map(Math.round)).toEqual([card.x + 1, card.y + 1, card.w - 2, card.h - 2].map(Math.round))
       expect((await box('.cm-card [data-drop-veil] b')).h).toBe(32)
       expect(await ev(`document.querySelector('.cm-card [data-drop-veil] b').textContent`)).toBe('Drop to attach')
-      expect((await css('.cm-card [data-drop-veil]', ['--vc']))[0].trim()).toBe('var(--mv-blue)')
+      // blue: the dashed outline in the shell's --mv-blue (teal is a Jam note's alone)
+      expect(await ev(`getComputedStyle(document.querySelector('.cm-card [data-drop-veil]'), '::before').borderTopStyle`)).toBe('dashed')
+      expect(await ev(`getComputedStyle(document.querySelector('.cm-card [data-drop-veil]')).getPropertyValue('--vc').trim() === getComputedStyle(document.querySelector('.sh-app')).getPropertyValue('--mv-blue').trim()`)).toBe(true)
       // the veil never covers the canvas: it lives in the card
       expect(await ev(`document.querySelectorAll('[data-drop-veil]').length`)).toBe(1)
       await ev(`(() => { const card = document.querySelector('.cm-card'); card.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: window.__dt })); return 1 })()`)
