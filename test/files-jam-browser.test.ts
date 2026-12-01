@@ -347,5 +347,22 @@ describe('files-jam real dev: a Jam note with a pasted PNG', () => {
     await sleep(400)
     expect(await de(`(window.__mvJamQueue.getState().cards ?? []).find((c) => c.id === ${JSON.stringify(id)})?.state`)).toBe('draft')
     expect(await de(`window.__mvJamUi.getState().panel?.id`)).toBe(id)
+    // the keyboard: Enter on ⋯ opens the menu (its first item focused), never a confirm of the draft; Enter on an item is
+    // that item; Esc puts the focus back on ⋯
+    const key = async (k: string, code: string, vk: number, text?: string) => {
+      await browser!.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, ...(text ? { text } : {}) }, d)
+      await browser!.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }, d)
+      await sleep(200)
+    }
+    await de(`document.querySelector('${dots}').focus(), 1`)
+    await key('Enter', 'Enter', 13, '\r')
+    await browser!.until(d, `!!document.querySelector('[data-file-menu]')`, 3000)
+    expect(await de(`document.activeElement === document.querySelector('[data-file-menu] button:first-child')`)).toBe(true)
+    await key('Escape', 'Escape', 27)
+    await browser!.until(d, `!document.querySelector('[data-file-menu]')`, 3000)
+    expect(await de(`document.activeElement === document.querySelector('${dots}')`)).toBe(true)
+    await sleep(400)
+    expect(await de(`(window.__mvJamQueue.getState().cards ?? []).find((c) => c.id === ${JSON.stringify(id)})?.state`)).toBe('draft')
+    expect(await de(`window.__mvJamUi.getState().panel?.id`)).toBe(id)
   }, 120_000)
 })

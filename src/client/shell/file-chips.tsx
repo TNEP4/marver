@@ -341,6 +341,8 @@ function SentChip({ board, f, absent, onOpen, menu, setMenu, onMissing }: {
     <span ref={chipRef} className={`cm-fchip dm${menu ? ' hov' : ''}`} data-sent-chip={f.id} data-type={f.type}>
       <Thumb src={previewUrl(board, f)} name={f.name} onBroken={onMissing} /><FileName name={f.name} />
       <button type="button" className={`dots${menu ? ' on' : ''}`} aria-label="More" aria-haspopup="menu" aria-expanded={menu} data-file-dots=""
+        // Enter or Space on ⋯ is its own click (file-menu below), never a shell key: a Jam read-back would confirm its draft
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation() }}
         onClick={(e) => {
           e.stopPropagation()
           fileCmd('file-menu', { via: 'click', in: 'shell' })

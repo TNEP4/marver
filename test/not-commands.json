@@ -625,6 +625,13 @@
   {
     "file": "src/client/shell/file-chips.tsx",
     "fn": "SentChip",
+    "prop": "onKeyDown",
+    "label": "More",
+    "reason": "a guard: Enter or Space on the ⋯ button only stops the shell's own keys (a Jam read-back's Enter would confirm its draft); the button's click that follows records file-menu"
+  },
+  {
+    "file": "src/client/shell/file-chips.tsx",
+    "fn": "SentChip",
     "prop": "onClose",
     "label": "",
     "reason": "puts the file menu away; its items record file-open, file-download, file-copy, and the dots record file-menu"
