@@ -84,6 +84,9 @@ describe('unauthorized: files', () => {
     const held = unauthorized([big, ok], [], me, { operator: true, files })
     expect(whys(held)).toEqual({ [big.id]: 'too-big-for-canvas' })
     expect(heldWords(held)).toEqual(['1 create kept local: a file is larger than this canvas takes'])
+    // more files than a message takes there, or a list that is not one, would refuse the chunk too; no files is no hold
+    const many = create('many', { files: Array.from({ length: 3 }, (_, i) => ref(10 + i)) }), bad = create('bad', { files: null as never }), none = create('none')
+    expect(whys(unauthorized([many, bad, none], [], me, { operator: true, files: { max: 10 * MB, perMessage: 2 } }))).toEqual({ [many.id]: 'too-big-for-canvas', [bad.id]: 'too-big-for-canvas' })
   })
   it('a held create holds its replies, their edits and the resolve; a held reply holds only what targets it', () => {
     const t = create('t1', { files: [ref(1)] }), r = reply('r1', 't1'), e = edit('r1', { body: 'fixed' }), rs = resolve('t1')

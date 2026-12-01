@@ -230,7 +230,9 @@ export function unauthorized(events: CommentEvent[], log: CommentEvent[], accoun
     const original = context.find((m) => (m.type === 'create' || m.type === 'reply') && m.commentId === target)
     // files first (0.42): no author rule below may wave an event with files through to a server that cannot take them
     if (e.files !== undefined && !caps?.files) why = 'no-files'
-    else if (Array.isArray(e.files) && e.files.some((f) => !(typeof f?.size === 'number' && f.size <= caps!.files!.max))) why = 'too-big-for-canvas'
+    // past what this canvas takes - a file over its max, more files than a message takes there, or no list at all
+    // (a hand-edited log): its validator would refuse the event, and with it the chunk
+    else if (e.files !== undefined && (!Array.isArray(e.files) || e.files.length > caps!.files!.perMessage || e.files.some((f) => !(typeof f?.size === 'number' && f.size <= caps!.files!.max)))) why = 'too-big-for-canvas'
     else if (draw && !validDrawAnchor(e.anchor)) why = 'anchor-refused'
     else if (e.body !== undefined && (typeof e.body !== 'string' || e.body.length > 10_000)) why = 'body-refused'
     else if ((e.agent || draw) && caps && caps.operator === false) why = 'needs-operator'
