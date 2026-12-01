@@ -181,7 +181,8 @@ describe('the review card (spec 41 section 3)', () => {
     await both('scene=review-quickfix&page=1', 'quickfix')
     await until(`document.activeElement?.matches('[data-jam-quickfix] textarea')`)
     expect(await ev(`[...document.querySelectorAll('[data-jam-quickfix] [data-jam-chip]')].map((e) => e.dataset.jamChip)`)).toEqual(['votes/01-rows'])
-    expect(await ev(`document.querySelector('[data-jam-quickfix] textarea').placeholder`)).toBe('What should change?')
+    // 0.42 (frame 34): the composer - @marver leads the words (no placeholder behind a tag)
+    expect(await ev(`document.querySelector('[data-jam-quickfix] [data-composer="quick"] .cm-tag')?.textContent`)).toBe('@marver')
     // the well shows the After alone while it is open
     expect(await ev(`document.querySelectorAll('.jm-rv-well .jm-shot').length`)).toBe(1)
     await typeText('tighter rows')
@@ -197,7 +198,7 @@ describe('the review card (spec 41 section 3)', () => {
     await ev(`document.querySelector('[data-jam-quickfix] textarea').focus(), 1`)
     await key('Enter')
     await until(`window.__b.more.length === 1`)
-    expect(await ev(`window.__b.more[0]`)).toEqual({ text: 'tighter rows', frames: ['votes/01-rows', 'votes/03-votes-view'] })
+    expect(await ev(`(({ text, frames }) => ({ text, frames }))(window.__b.more[0])`)).toEqual({ text: 'tighter rows', frames: ['votes/01-rows', 'votes/03-votes-view'] })   // (0.42: beside the composer's handle and refusal)
     expect(await ev(`window.__b.more[0].text.includes('@marver')`)).toBe(false)
   })
 
