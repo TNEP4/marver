@@ -139,6 +139,8 @@ function contained(target: string, base: string): boolean {
 export function apiMiddleware(root: string, opts: { viewports?: Record<string, { width: number; height: number }>; origin?: () => string | null; bakeGen?: () => number; bakeReady?: () => Promise<void>; baked?: () => void; notify?: (event: string) => void; manifest?: () => Manifest; settled?: () => boolean; workspace?: string; inputs?: InputsWatch
   /** an event with its payload to every open shell tab (spec 31 D3: `sh:show`) */
   broadcast?: (event: string, payload: unknown) => void
+  /** what this middleware starts (the file store's hourly sweep) stops with the server that made it (A1.1) */
+  onClose?: (fn: () => void) => void
   /** the config's themes, and the canvas's name as the shell shows it (a deck PDF's Author, spec 31) */
   themes?: string[]; canvasName?: () => string
   /** a live picture's whole upload, read and checked, at most (A4.6 #37: 10 s; shorter in tests) */
@@ -193,10 +195,15 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
     for (const f of readdirSync(boardsDir)) if (f.endsWith('.tmp')) rmSync(join(boardsDir, f), { force: true })
   } catch { /* boards dir may not exist yet */ }
   // and the file store's (0.42): temp files and half-made commits older than an hour, now and then hourly
+  // - the timer stops with the server (a close or a Vite restart must leave nothing running, A1.1)
+  let fileSweep: ReturnType<typeof setInterval> | undefined, apiClosed = false
+  opts.onClose?.(() => { apiClosed = true; if (fileSweep) clearInterval(fileSweep) })
   void import('./files.ts').then(({ sweepFileTemps }) => {
+    if (apiClosed) return
     const sweep = () => { try { sweepFileTemps(root) } catch { /* the next hour's */ } }
     sweep()
-    setInterval(sweep, 3_600_000).unref()
+    fileSweep = setInterval(sweep, 3_600_000)
+    fileSweep.unref()
   })
 
   /** `POST jam/picture/live?capture=&frame=` (A4.6 #37), in order: a PNG body, a capture id, a frame of the manifest, a
