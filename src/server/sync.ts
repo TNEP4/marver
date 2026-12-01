@@ -18,6 +18,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { appendEvents, diffEvents, listBoards, readLog, type CommentEvent } from './comments.ts'
 import { deletedMessages } from '../shared/events.ts'
+import type { FilesCap } from '../shared/files.ts'
 import { isDrawAnchor, validDrawAnchor } from '../shared/anchor.ts'
 import { operatorId, publicCommentEvent, publishableAgentEvent, reservedMarverName } from '../shared/agent-events.ts'
 import { CLI_TOKEN_CHARS, MIN_CLI_TOKEN } from './auth.ts'
@@ -194,8 +195,11 @@ export async function syncOnce(root: string, collab: Collab): Promise<Record<str
  *  account and every edit, delete or re-pin against the original message's author. After connecting under another
  *  address, an event written under the old one - or a change to a message the old one wrote, which this machine still
  *  lets you make (own.json) - would be refused there, and with it every comment in its batch, every 30 s. */
-export interface Held { id: string; type: string; why: 'another-account' | 'message-of-another-account' | 'thread-kept-here' | 'before-connect' | 'anchor-refused' | 'body-refused' | 'needs-operator' | 'old-canvas' | 'agent-refused' | 'name-refused' }
-export function unauthorized(events: CommentEvent[], log: CommentEvent[], account?: string | { email?: string; id?: string }, caps?: { operator?: boolean; agentEvents?: boolean; drawAnchors?: boolean }): Held[] {
+export interface Held { id: string; type: string; why: 'another-account' | 'message-of-another-account' | 'thread-kept-here' | 'before-connect' | 'anchor-refused' | 'body-refused' | 'needs-operator' | 'old-canvas' | 'agent-refused' | 'name-refused' | 'no-files' | 'too-big-for-canvas' | 'depends-on-held' }
+/** `caps.files` (0.42): what the server says it stores - without it (every published canvas before 0.43, and a caller
+ *  that passes no caps) every event carrying a `files` key stays here, since an older validator refuses it and with it
+ *  the whole chunk of 100. */
+export function unauthorized(events: CommentEvent[], log: CommentEvent[], account?: string | { email?: string; id?: string }, caps?: { operator?: boolean; agentEvents?: boolean; drawAnchors?: boolean; files?: FilesCap }): Held[] {
   const acct = typeof account === 'string' ? { email: account } : account ?? {}
   const myEmail = (acct.email ?? '').toLowerCase(), myId = acct.id ?? ''
   // mine: my address, or - where this transport carries opaque ids (a password or invite session) - my id; unknown
@@ -216,12 +220,18 @@ export function unauthorized(events: CommentEvent[], log: CommentEvent[], accoun
   const unsigned = (a?: { email?: string; id?: string }) => !a?.email && !a?.id
   const byAuthor = new Set(['create', 'reply', 'react', 'edit', 'reanchor', 'profile', 'delete'])
   const held = new Map<string, Held>()
+  // the log's order: by time, then as written
+  const at = new Map(events.map((e, i) => [e, i]))
+  const before = (a: CommentEvent, b: CommentEvent) => a.ts < b.ts || (a.ts === b.ts && at.get(a)! < at.get(b)!)
   for (const e of events) {
     let why: Held['why'] | null = null
     const target = e.commentId ?? ''
     const draw = (e.type === 'create' || e.type === 'reanchor') && isDrawAnchor(e.anchor)
     const original = context.find((m) => (m.type === 'create' || m.type === 'reply') && m.commentId === target)
-    if (draw && !validDrawAnchor(e.anchor)) why = 'anchor-refused'
+    // files first (0.42): no author rule below may wave an event with files through to a server that cannot take them
+    if (e.files !== undefined && !caps?.files) why = 'no-files'
+    else if (Array.isArray(e.files) && e.files.some((f) => !(typeof f?.size === 'number' && f.size <= caps!.files!.max))) why = 'too-big-for-canvas'
+    else if (draw && !validDrawAnchor(e.anchor)) why = 'anchor-refused'
     else if (e.body !== undefined && (typeof e.body !== 'string' || e.body.length > 10_000)) why = 'body-refused'
     else if ((e.agent || draw) && caps && caps.operator === false) why = 'needs-operator'
     else if ((e.agent && caps && !caps.agentEvents) || (draw && caps && !caps.drawAnchors)) why = 'old-canvas'
@@ -249,7 +259,12 @@ export function unauthorized(events: CommentEvent[], log: CommentEvent[], accoun
       const target = e.type === 'reply' ? e.parentId : e.commentId
       const root = target ? rootOf.get(target) ?? target : ''
       const on = target && keptMsgs.has(target) ? target : root && keptThreads.has(root) ? root : ''
-      if (on) { held.set(e.id, { id: e.id, type: e.type, why: keptMsgs.get(on) === 'before-connect' ? 'before-connect' : 'thread-kept-here' }); grew = true }
+      if (on) { held.set(e.id, { id: e.id, type: e.type, why: keptMsgs.get(on) === 'before-connect' ? 'before-connect' : 'thread-kept-here' }); grew = true; continue }
+      // an edit after a held edit of the same message (0.42): sent alone it would land on the message without the held
+      // change - an edit `{ body: '' }` after a held files edit would empty the published message
+      if (e.type === 'edit' && e.commentId && events.some((h) => h !== e && h.type === 'edit' && h.commentId === e.commentId && held.has(h.id) && before(h, e))) {
+        held.set(e.id, { id: e.id, type: e.type, why: 'depends-on-held' }); grew = true
+      }
     }
   }
   return events.filter((e) => held.has(e.id)).map((e) => held.get(e.id)!)
@@ -310,6 +325,9 @@ export function heldWords(held: Held[]): string[] {
     'old-canvas': 'the canvas runs an older marver - publish it again',
     'agent-refused': 'this Marver event cannot be published',
     'name-refused': 'Marver is a reserved name',
+    'no-files': 'files reach published canvases with marver 0.43 - kept local',
+    'too-big-for-canvas': 'a file is larger than this canvas takes',
+    'depends-on-held': 'an earlier change to this comment is kept local',
   }
   return [...by].map(([why, hs]) => `${what(hs)} kept local: ${words[why as Held['why']]}`)
 }
@@ -319,13 +337,24 @@ export function readHeld(root: string): Record<string, Held[]> {
 
 /** What a server's comment API takes (`GET /__mv/api/capabilities`, 0.31): anything but a JSON answer that says so
  *  (an older server's 404, its gate page) is an older server - nothing new is sent to it. */
-export async function serverCapabilities(base: string, headers: Record<string, string> = {}): Promise<{ delete: boolean; agentEvents?: true; drawAnchors?: true }> {
+export async function serverCapabilities(base: string, headers: Record<string, string> = {}): Promise<{ delete: boolean; agentEvents?: true; drawAnchors?: true; files?: FilesCap }> {
   try {
     const r = await fetch(`${base.replace(/\/+$/, '')}/__mv/api/capabilities`, { headers })
     if (!r.ok || !(r.headers.get('content-type') ?? '').includes('application/json')) return { delete: false }
-    const b = await r.json() as { delete?: unknown; agentEvents?: unknown; drawAnchors?: unknown }
-    return { delete: b?.delete === true, ...(b?.agentEvents === true ? { agentEvents: true } : {}), ...(b?.drawAnchors === true ? { drawAnchors: true } : {}) }
+    const b = await r.json() as { delete?: unknown; agentEvents?: unknown; drawAnchors?: unknown; files?: unknown }
+    const files = filesCapOf(b?.files)
+    return { delete: b?.delete === true, ...(b?.agentEvents === true ? { agentEvents: true } : {}), ...(b?.drawAnchors === true ? { drawAnchors: true } : {}), ...(files ? { files } : {}) }
   } catch { return { delete: false } }
+}
+
+/** A server's `files` capability (0.42): only an object whose `max` and `perMessage` are positive safe integers counts
+ *  (`full` only when `true`); anything else is a server without files. */
+export function filesCapOf(f: unknown): FilesCap | undefined {
+  if (!f || typeof f !== 'object' || Array.isArray(f)) return undefined
+  const { max, perMessage, full } = f as Record<string, unknown>
+  const n = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
+  if (!n(max) || !n(perMessage)) return undefined
+  return { max, perMessage, ...(full === true ? { full: true } : {}) }
 }
 
 /** What of a pull may join the local log (spec 31, Codex r4): the server validated each event against ITS log, which
