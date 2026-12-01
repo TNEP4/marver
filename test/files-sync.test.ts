@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { appendEvents, readLog, type CommentEvent } from '../src/server/comments.ts'
 import { filesCapOf, heldWords, readHeld, serverCapabilities, syncOnce, unauthorized } from '../src/server/sync.ts'
 import { validateEvents } from '../src/server/collab.ts'
+import { replay } from '../src/shared/events.ts'
 import type { FileRef } from '../src/shared/files.ts'
 
 // 0.42 files (plan specs/42-files-build-plan.md section 8, package A): sync holds every event carrying files from a
@@ -108,6 +109,26 @@ describe('unauthorized: files', () => {
     const a = edit('t1', { body: 'x', files: [ref(2)] }), b = { ...edit('t1', { body: 'older' }), ts: a.ts - 5 }
     expect(whys(unauthorized([t, a, b], [], me, { operator: true }))).toEqual({ [a.id]: 'no-files' })
   })
+  it("'needs-held-change': an earlier edit that clears the words stays when the later one that adds the files is held - the server never replays an empty message", () => {
+    const t = create('t1'), cleared = edit('t1', { body: '' }), withFiles = edit('t1', { files: [ref(1)] }), after = edit('t1', { body: 'and words' })
+    const held = unauthorized([t, cleared, withFiles], [], me, { operator: true })
+    expect(whys(held)).toEqual({ [cleared.id]: 'needs-held-change', [withFiles.id]: 'no-files' })
+    expect(heldWords(held)).toContain('1 edit kept local: without a later change kept local it would leave the comment empty')
+    // the message already on the server: the same, judged against what it holds; and every later edit waits behind it
+    const there = create('t2'), c2 = edit('t2', { body: '' }), f2 = edit('t2', { files: [ref(2)] }), a2 = edit('t2', { body: 'more' })
+    expect(whys(unauthorized([c2, f2, a2], [there], me, { operator: true }, [there]))).toEqual({ [c2.id]: 'needs-held-change', [f2.id]: 'no-files', [a2.id]: 'depends-on-held' })
+    // an earlier edit that leaves words, or a clear the server's own files already cover, goes
+    const words = { ...edit('t1', { body: 'other words' }), ts: withFiles.ts - 1 }
+    expect(whys(unauthorized([t, words, withFiles], [], me, { operator: true }))).toEqual({ [withFiles.id]: 'no-files' })
+    const hasFile = create('t3', { files: [ref(3)] }), c3 = edit('t3', { body: '' })
+    expect(unauthorized([c3], [hasFile], me, { operator: true, files: { max: 10 * MB, perMessage: 10 } }, [hasFile])).toEqual([])
+    // a clear whose words come back in a later edit that is sent: nothing to hold
+    expect(unauthorized([t, cleared, after], [], me, { operator: true })).toEqual([])
+    // deleted there: nothing to empty
+    const gone: CommentEvent = { id: `del-${m('t4')}`, ts: tick(), type: 'delete', commentId: m('t4') }
+    const t4 = create('t4'), c4 = edit('t4', { body: '' })
+    expect(unauthorized([c4], [t4, gone], me, { operator: true }, [t4, gone])).toEqual([])
+  })
   it('a later edit of a message whose edit is held for any reason waits too', () => {
     const t = create('t1'), long = edit('t1', { body: 'x'.repeat(10_001) }), after = edit('t1', { body: 'short' })
     expect(whys(unauthorized([t, long, after], [], me, { operator: true }))).toEqual({ [long.id]: 'body-refused', [after.id]: 'depends-on-held' })
@@ -160,6 +181,31 @@ describe('syncOnce: files never reach a server without them', () => {
       remote.batches.length = 0
       expect((await syncOnce(root, { url: remote.url, token: 't', email: owner.email, operator: true })).main).toMatchObject({ pushed: 0, held: 10 })
       expect(remote.batches).toEqual([])
+    } finally { remote.close(); rmSync(root, { recursive: true, force: true }) }
+  })
+  it('an edit clearing the words is not sent while the later edit adding the files is held: the published message never ends empty (batch order, Codex #7)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'mv-files-sync-order-')), dir = join(root, 'design/comments'), remote = canvas({ delete: true })
+    try {
+      // one message already published, one new in this batch: each cleared, then given a file, in one local batch
+      const old = create('old')
+      remote.events.push(old)
+      appendEvents(dir, 'main', [old])
+      const fresh = create('new'), clearOld = edit('old', { body: '' }), fileOld = edit('old', { files: [ref(1)] }), clearNew = edit('new', { body: '' }), fileNew = edit('new', { files: [ref(2)] })
+      appendEvents(dir, 'main', [fresh, clearOld, fileOld, clearNew, fileNew])
+      const out = await syncOnce(root, { url: remote.url, token: 't', email: owner.email, operator: true })
+      expect(out.main).toEqual({ pulled: 0, pushed: 1, held: 4 })
+      expect(remote.batches.flat().map((e) => e.id)).toEqual([fresh.id])
+      expect(whys(readHeld(root).main)).toEqual({ [clearOld.id]: 'needs-held-change', [fileOld.id]: 'no-files', [clearNew.id]: 'needs-held-change', [fileNew.id]: 'no-files' })
+      // what the published canvas replays: both messages keep their words
+      expect(replay(remote.events).map((t) => [t.id, t.body])).toEqual([[m('old'), 'about old'], [m('new'), 'about new']])
+      // once the canvas takes files, all four go and it ends as the local log does
+      remote.close()
+      const takes = canvas({ delete: true, files: { max: 10 * MB, perMessage: 10 } })
+      try {
+        takes.events.push(old, fresh)
+        expect((await syncOnce(root, { url: takes.url, token: 't', email: owner.email, operator: true })).main).toEqual({ pulled: 0, pushed: 4 })
+        expect(readHeld(root).main).toBeUndefined()
+      } finally { takes.close() }
     } finally { remote.close(); rmSync(root, { recursive: true, force: true }) }
   })
   it("against a canvas that takes files: what fits goes, a file over its max stays ('too-big-for-canvas')", async () => {

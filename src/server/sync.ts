@@ -17,8 +17,8 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, re
 import { createHash, randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { appendEvents, diffEvents, listBoards, readLog, type CommentEvent } from './comments.ts'
-import { deletedMessages } from '../shared/events.ts'
-import type { FilesCap } from '../shared/files.ts'
+import { deletedMessages, replay } from '../shared/events.ts'
+import { hasContent, type FilesCap } from '../shared/files.ts'
 import { isDrawAnchor, validDrawAnchor } from '../shared/anchor.ts'
 import { operatorId, publicCommentEvent, publishableAgentEvent, reservedMarverName } from '../shared/agent-events.ts'
 import { CLI_TOKEN_CHARS, MIN_CLI_TOKEN } from './auth.ts'
@@ -170,7 +170,7 @@ export async function syncOnce(root: string, collab: Collab): Promise<Record<str
       const gone = deletedMessages([...local, ...remote])
       const candidates = diffEvents(local, remote.map((e) => e.id)).filter((e) => (!e.agent || publishableAgentEvent(e, local)) && !marverThreads.has(threadOf(e)) && (!shipped || shipped.has(threadOf(e))) && (caps.delete || e.type !== 'delete') && !(e.type === 'edit' && gone.has(e.commentId ?? '')))
       // what the server would refuse - and with it the whole batch, every exchange - is kept here, said, never sent
-      const keptHere = unauthorized(candidates, [...local, ...remote], { email: collab.email, id: myId }, { ...caps, operator: session?.operator ?? collab.operator ?? (caps.agentEvents ? true : undefined) })
+      const keptHere = unauthorized(candidates, [...local, ...remote], { email: collab.email, id: myId }, { ...caps, operator: session?.operator ?? collab.operator ?? (caps.agentEvents ? true : undefined) }, remote)
       if (keptHere.length) held[board] = keptHere
       const keep = new Set(keptHere.map((h) => h.id))
       const missing = candidates.filter((e) => !keep.has(e.id))
@@ -195,11 +195,12 @@ export async function syncOnce(root: string, collab: Collab): Promise<Record<str
  *  account and every edit, delete or re-pin against the original message's author. After connecting under another
  *  address, an event written under the old one - or a change to a message the old one wrote, which this machine still
  *  lets you make (own.json) - would be refused there, and with it every comment in its batch, every 30 s. */
-export interface Held { id: string; type: string; why: 'another-account' | 'message-of-another-account' | 'thread-kept-here' | 'before-connect' | 'anchor-refused' | 'body-refused' | 'needs-operator' | 'old-canvas' | 'agent-refused' | 'name-refused' | 'no-files' | 'too-big-for-canvas' | 'depends-on-held' }
+export interface Held { id: string; type: string; why: 'another-account' | 'message-of-another-account' | 'thread-kept-here' | 'before-connect' | 'anchor-refused' | 'body-refused' | 'needs-operator' | 'old-canvas' | 'agent-refused' | 'name-refused' | 'no-files' | 'too-big-for-canvas' | 'depends-on-held' | 'needs-held-change' }
 /** `caps.files` (0.42): what the server says it stores - without it (every published canvas before 0.43, and a caller
  *  that passes no caps) every event carrying a `files` key stays here, since an older validator refuses it and with it
- *  the whole chunk of 100. */
-export function unauthorized(events: CommentEvent[], log: CommentEvent[], account?: string | { email?: string; id?: string }, caps?: { operator?: boolean; agentEvents?: boolean; drawAnchors?: boolean; files?: FilesCap }): Held[] {
+ *  the whole chunk of 100.
+ *  `remote` (0.42): the events the server already holds, for the prospective replay there (default: `log` less `events`). */
+export function unauthorized(events: CommentEvent[], log: CommentEvent[], account?: string | { email?: string; id?: string }, caps?: { operator?: boolean; agentEvents?: boolean; drawAnchors?: boolean; files?: FilesCap }, remote?: CommentEvent[]): Held[] {
   const acct = typeof account === 'string' ? { email: account } : account ?? {}
   const myEmail = (acct.email ?? '').toLowerCase(), myId = acct.id ?? ''
   // mine: my address, or - where this transport carries opaque ids (a password or invite session) - my id; unknown
@@ -252,7 +253,7 @@ export function unauthorized(events: CommentEvent[], log: CommentEvent[], accoun
   // what depends on a kept message stays too, whatever the order: a reply to a kept thread, an edit or a reaction of a
   // kept reply - every event whose message, or whose message's thread, is kept. One written before connecting carries
   // its reason on to what hangs on it, so the board says one thing about them.
-  for (let grew = true; grew;) {
+  const dependents = () => { for (let grew = true; grew;) {
     grew = false
     const keptMsgs = new Map(events.filter((e) => held.has(e.id) && (e.type === 'create' || e.type === 'reply') && e.commentId).map((e) => [e.commentId!, held.get(e.id)!.why]))
     const keptThreads = new Set([...keptMsgs.keys()].map((m) => rootOf.get(m) ?? m).filter((m) => keptMsgs.has(m)))
@@ -268,6 +269,40 @@ export function unauthorized(events: CommentEvent[], log: CommentEvent[], accoun
         held.set(e.id, { id: e.id, type: e.type, why: 'depends-on-held' }); grew = true
       }
     }
+  } }
+  dependents()
+  // what the server ends with (0.42, Codex #7): the batch was judged locally as a whole, but the server replays only what
+  // is sent - an edit clearing the words, sent, with the later edit that adds the files held, would leave the published
+  // message empty. Replayed as the server will (what it holds plus what is sent, by time): a message left with no words
+  // and no files keeps back the sent edit that emptied it for good - and, by the rule above, every later edit of it -
+  // until nothing sent empties a message
+  const sentIds = new Set(events.map((e) => e.id))
+  const there = remote ?? log.filter((e) => !sentIds.has(e.id))
+  const order = (a: CommentEvent, b: CommentEvent) => a.ts - b.ts || (a.id < b.id ? -1 : 1)
+  for (let grew = true; grew;) {
+    grew = false
+    const sent = events.filter((e) => !held.has(e.id))
+    const all = [...there, ...sent]
+    const threads = replay(all)
+    const messageOf = (id: string) => { for (const t of threads) { if (t.id === id) return t; const r = t.replies.find((x) => x.id === id); if (r) return r } return undefined }
+    const touched = new Set(sent.filter((e) => e.type === 'edit' && e.commentId).map((e) => e.commentId!))
+    for (const id of touched) {
+      const now = messageOf(id)
+      // deleted there (or not there at all): nothing to empty
+      if (!now || hasContent(now)) continue
+      const original = all.filter((e) => (e.type === 'create' || e.type === 'reply') && e.commentId === id).sort(order)[0]
+      if (!original) continue
+      // the edit after which it stays empty: words and files as each edit leaves them (one that leaves either out keeps it)
+      let state: { body?: unknown; files?: unknown } = { body: original.body, files: original.files }, culprit: CommentEvent | null = null
+      for (const e of all.filter((x) => x.type === 'edit' && x.commentId === id).sort(order)) {
+        const was = hasContent(state)
+        state = { body: e.body !== undefined ? e.body : state.body, files: Array.isArray(e.files) ? e.files : state.files }
+        if (hasContent(state)) culprit = null
+        else if (was) culprit = e
+      }
+      if (culprit && sentIds.has(culprit.id) && !held.has(culprit.id)) { held.set(culprit.id, { id: culprit.id, type: culprit.type, why: 'needs-held-change' }); grew = true }
+    }
+    if (grew) dependents()
   }
   return events.filter((e) => held.has(e.id)).map((e) => held.get(e.id)!)
 }
@@ -330,6 +365,7 @@ export function heldWords(held: Held[]): string[] {
     'no-files': 'files reach published canvases with marver 0.43 - kept local',
     'too-big-for-canvas': 'a file is larger than this canvas takes',
     'depends-on-held': 'an earlier change to this comment is kept local',
+    'needs-held-change': 'without a later change kept local it would leave the comment empty',
   }
   return [...by].map(([why, hs]) => `${what(hs)} kept local: ${words[why as Held['why']]}`)
 }
