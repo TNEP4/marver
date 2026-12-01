@@ -51,11 +51,11 @@ const Ring = () => (
 )
 
 /** A 20 px picture (an image the server typed, or a sniffed local preview) or the extension's glyph. */
-function Thumb({ src, name, children }: { src?: string; name: string; children?: ReactNode }) {
+function Thumb({ src, name, children, onBroken }: { src?: string; name: string; children?: ReactNode; onBroken?(): void }) {
   // a picture that does not load (its blob is not on this machine) falls back to the glyph, never a broken image
   const [broken, setBroken] = useState<string | null>(null)
   return src && broken !== src
-    ? <span className="th"><img src={src} alt="" draggable={false} onError={() => setBroken(src)} />{children}</span>
+    ? <span className="th"><img src={src} alt="" draggable={false} onError={() => { setBroken(src); onBroken?.() }} />{children}</span>
     : <span className="gl">{glyphOf(name)}{children}</span>
 }
 
@@ -115,12 +115,17 @@ export function FileChips({ files, board, onRemove, onRetry, hover }: {
 
 // ---- a sent message's files ---------------------------------------------------------------------------------------
 
+/** The chip's state, and what a toast says, for a file this machine does not have (a clone of the repo has the
+ *  comments, not their files - plan D1). */
+export const NOT_HERE = 'Not on this machine'
+
 /** Download: the bytes fetched by this page and saved under the file's own name (a `blob:` link carries no server
- *  name, so the name is the message's). */
-async function download(board: string, ref: FileRef, h: CmdHandle) {
+ *  name, so the name is the message's). A file not on this machine says so, and `onMissing` turns its chip. */
+async function download(board: string, ref: FileRef, h: CmdHandle, onMissing?: () => void) {
   try {
     const r = await mvFetch(fileUrl(board, ref))
-    if (!r.ok) { h.done(); useStore.getState().toast('could not download - the file is not on this canvas'); return }
+    if (r.status === 404) { h.done(); onMissing?.(); useStore.getState().toast('could not download - the file is not on this machine'); return }
+    if (!r.ok) { h.done(); useStore.getState().toast('could not download - try again'); return }
     const url = URL.createObjectURL(await r.blob())
     const a = document.createElement('a')
     a.href = url; a.download = ref.name; a.rel = 'noopener'
@@ -131,18 +136,25 @@ async function download(board: string, ref: FileRef, h: CmdHandle) {
 }
 
 /** Copy: a picture onto the clipboard as PNG (the one image type every clipboard takes), text as text; anything else
- *  copies nothing and says so. */
-async function copy(board: string, ref: FileRef, h: CmdHandle) {
+ *  copies nothing and says so. Only bytes the server answered with are copied: a file not on this machine (404) copies
+ *  nothing, says so and turns its chip (`onMissing`); any other refusal says try again. */
+export async function copyFile(board: string, ref: FileRef, h: CmdHandle, onMissing?: () => void) {
   const toast = useStore.getState().toast
+  let status = 0
+  const bytes = async () => {
+    const r = await mvFetch(fileUrl(board, ref))
+    if (!r.ok) { status = r.status; throw new Error(`file ${r.status}`) }
+    return r
+  }
   try {
     if (ref.type === 'text/plain') {
-      const r = await mvFetch(fileUrl(board, ref))
+      const r = await bytes()
       await navigator.clipboard.writeText(await r.text())
       h.done(); toast('copied'); return
     }
     if (!previewable(ref.type)) { h.fail('not-image'); toast('only pictures and text can be copied - download it instead'); return }
     const png = (async () => {
-      const r = await mvFetch(fileUrl(board, ref))
+      const r = await bytes()
       const blob = await r.blob()
       if (ref.type === 'image/png') return new Blob([blob], { type: 'image/png' })
       const bmp = await createImageBitmap(blob)
@@ -150,14 +162,21 @@ async function copy(board: string, ref: FileRef, h: CmdHandle) {
       c.getContext('2d')!.drawImage(bmp, 0, 0)
       return await new Promise<Blob>((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('png'))), 'image/png'))
     })()
+    png.catch(() => { /* said below, once the clipboard answers */ })
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+    // the clipboard may settle before the bytes say no: what it was given then was nothing
+    await png
     h.done(); toast('picture copied')
-  } catch { h.fail('clipboard-blocked'); toast('copy blocked - try again') }
+  } catch {
+    if (status === 404) { h.fail('missing'); onMissing?.(); toast('could not copy - the file is not on this machine') }
+    else if (status) { h.fail('api'); toast('could not copy - try again') }
+    else { h.fail('clipboard-blocked'); toast('copy blocked - try again') }
+  }
 }
 
 /** A sent file's menu (radius 14, 30 px items): a picture opens, downloads or copies; anything else downloads or
  *  copies (a PDF downloads - no preview in 0.42). */
-function FileMenu({ board, file: f, up, onOpen, onClose }: { board: string; file: FileRef; up: boolean; onOpen?(): void; onClose(): void }) {
+function FileMenu({ board, file: f, up, onOpen, onClose, onMissing }: { board: string; file: FileRef; up: boolean; onOpen?(): void; onClose(): void; onMissing?(): void }) {
   const menuRef = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     const away = (e: PointerEvent) => { if (!menuRef.current?.parentElement?.contains(e.target as Node)) onClose() }
@@ -170,16 +189,25 @@ function FileMenu({ board, file: f, up, onOpen, onClose }: { board: string; file
   return (
     <span ref={menuRef} className={`cm-fmenu${up ? ' up' : ''}`} role="menu" data-file-menu="">
       {previewable(f.type) && onOpen && <button type="button" role="menuitem" onClick={() => { fileCmd('file-open', how); onClose(); onOpen() }}><EyeIcon size={14} />Open</button>}
-      <button type="button" role="menuitem" onClick={() => { const h = fileCmd('file-download', how); onClose(); void download(board, f, h) }}><DownloadSimpleIcon size={14} />Download</button>
-      <button type="button" role="menuitem" onClick={() => { const h = fileCmd('file-copy', how); onClose(); void copy(board, f, h) }}><CopyIcon size={14} />Copy</button>
+      <button type="button" role="menuitem" onClick={() => { const h = fileCmd('file-download', how); onClose(); void download(board, f, h, onMissing) }}><DownloadSimpleIcon size={14} />Download</button>
+      <button type="button" role="menuitem" onClick={() => { const h = fileCmd('file-copy', how); onClose(); void copyFile(board, f, h, onMissing) }}><CopyIcon size={14} />Copy</button>
     </span>
   )
 }
 
+/** Where a chip's menu must fit below it: its card or drop panel, else the first box that clips it (a scrolling list). */
+const roomOf = (chip: HTMLElement): Element | null => {
+  const own = chip.closest('.cm-card, [data-mv-drop]')
+  if (own) return own
+  for (let p = chip.parentElement; p; p = p.parentElement) if (getComputedStyle(p).overflowY !== 'visible') return p
+  return null
+}
+
 /** A sent file as a chip: its ⋯ at the far right on hover opens the menu. `absent`: the file is not on this canvas
- *  (a server without files) or not on this machine (a clone without the blob) - nothing to open, nothing requested. */
-function SentChip({ board, f, absent, onOpen, menu, setMenu }: {
-  board: string; f: FileRef; absent?: string; onOpen?(): void; menu: boolean; setMenu(open: boolean): void
+ *  (a server without files) or not on this machine (a clone without the blob) - nothing to open, nothing requested.
+ *  `onMissing`: the server said it does not have the file (its picture would not load, a Download or a Copy got 404). */
+function SentChip({ board, f, absent, onOpen, menu, setMenu, onMissing }: {
+  board: string; f: FileRef; absent?: string; onOpen?(): void; menu: boolean; setMenu(open: boolean): void; onMissing?(): void
 }) {
   const chipRef = useRef<HTMLSpanElement>(null)
   const [up, setUp] = useState(false)
@@ -190,7 +218,7 @@ function SentChip({ board, f, absent, onOpen, menu, setMenu }: {
   )
   return (
     <span ref={chipRef} className={`cm-fchip dm${menu ? ' hov' : ''}`} data-sent-chip={f.id} data-type={f.type}>
-      <Thumb src={previewUrl(board, f)} name={f.name} /><FileName name={f.name} />
+      <Thumb src={previewUrl(board, f)} name={f.name} onBroken={onMissing} /><FileName name={f.name} />
       <button type="button" className={`dots${menu ? ' on' : ''}`} aria-label="More" data-file-dots=""
         onClick={(e) => {
           e.stopPropagation()
@@ -198,12 +226,12 @@ function SentChip({ board, f, absent, onOpen, menu, setMenu }: {
           if (!menu) {
             // near the foot of its card or panel: the menu opens above the chip
             const r = chipRef.current?.getBoundingClientRect()
-            const box = chipRef.current?.closest('.cm-card, [data-mv-drop]')?.getBoundingClientRect()
+            const box = chipRef.current ? roomOf(chipRef.current)?.getBoundingClientRect() : undefined
             setUp(!!r && !!box && box.bottom - r.bottom < 120)
           }
           setMenu(!menu)
         }}><DotsThreeIcon size={14} /></button>
-      {menu && <FileMenu board={board} file={f} up={up} onOpen={onOpen} onClose={() => setMenu(false)} />}
+      {menu && <FileMenu board={board} file={f} up={up} onOpen={onOpen} onClose={() => setMenu(false)} onMissing={onMissing} />}
     </span>
   )
 }
@@ -211,9 +239,11 @@ function SentChip({ board, f, absent, onOpen, menu, setMenu }: {
 /** A sent message's files, under its words: `board` is where they are stored; `width` the card's inner width. With
  *  `absent` (a server without files) each shows as a chip "Not on this canvas" and nothing is requested. One picture
  *  at the card's width (240 px tall at most, radius 10); 2 or 4 in two 4:3 columns; 3 in three squares; "+N" on the
- *  4th; every other file a chip with ⋯. A click on a picture opens the lightbox. */
-export function SentFiles({ files, board, width, absent, who, ts, menuOpen }: {
-  files: FileRef[]; board: string; width: number; absent?: boolean
+ *  4th; every other file a chip with ⋯. A click on a picture opens the lightbox. `compact` (a Jam note's files, frames
+ *  32-33): every file a chip with ⋯ on one wrapping row - a picture's chip opens it in the lightbox from its menu. A file
+ *  the server does not have (a clone without its blobs) is a chip "Not on this machine". */
+export function SentFiles({ files, board, width, absent, who, ts, menuOpen, compact }: {
+  files: FileRef[]; board: string; width: number; absent?: boolean; compact?: boolean
   /** the sender and the time, for the lightbox's bar */
   who?: { name?: string; avatar?: string }; ts?: number
   /** the gallery: this chip's menu drawn open */
@@ -226,11 +256,12 @@ export function SentFiles({ files, board, width, absent, who, ts, menuOpen }: {
   if (!files.length) return null
   const notHere = absent ? 'Not on this canvas' : undefined
   const imgs = absent ? [] : files.filter((f) => previewable(f.type) && !gone.has(f.id))
-  const rest = files.filter((f) => !imgs.includes(f))
+  const rest = compact ? files : files.filter((f) => !imgs.includes(f))
   const miss = (id: string) => setGone((g) => (g.has(id) ? g : new Set([...g, id])))
   const show = (i: number) => { fileCmd('file-open', { via: 'click', in: 'shell' }); setOpen(i) }
   let pics: ReactNode = null
-  if (imgs.length === 1) {
+  if (compact) pics = null
+  else if (imgs.length === 1) {
     const f = imgs[0]
     const ar = f.w && f.h ? f.w / f.h : 1.6
     // the card's width, unless 240 px tall comes first
@@ -258,14 +289,14 @@ export function SentFiles({ files, board, width, absent, who, ts, menuOpen }: {
     )
   }
   return (
-    <div className="cm-sent" data-sent-files="">
+    <div className={`cm-sent${compact ? ' compact' : ''}`} data-sent-files="">
       {pics}
       {rest.length > 0 && (
         <div className="chips">
           {rest.map((f, i) => (
-            <SentChip key={f.id + i} board={board} f={f} absent={notHere ?? (gone.has(f.id) ? 'Not on this machine' : undefined)}
-              menu={menu === f.id} setMenu={(o) => setMenu(o ? f.id : null)}
-              onOpen={previewable(f.type) ? () => setOpen(imgs.indexOf(f)) : undefined} />
+            <SentChip key={f.id + i} board={board} f={f} absent={notHere ?? (gone.has(f.id) ? NOT_HERE : undefined)}
+              menu={menu === f.id} setMenu={(o) => setMenu(o ? f.id : null)} onMissing={() => miss(f.id)}
+              onOpen={imgs.includes(f) ? () => setOpen(imgs.indexOf(f)) : undefined} />
           ))}
         </div>
       )}

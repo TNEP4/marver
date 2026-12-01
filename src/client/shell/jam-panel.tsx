@@ -28,8 +28,9 @@ import { useJamCapture } from './jam-capture.ts'
 import { paintVoice, watchVoicePage } from './jam-voice.ts'
 import { APP } from './marver-app.ts'
 import { cmd, endAfterFrames, keysOf, type CmdHandle, type CmdName, type CmdOpts } from './commands.ts'
-import { Composer, chipsOf, markMissing, storedRefs, type ComposerFile } from './composer.tsx'
-import { FileChips } from './file-chips.tsx'
+import { Composer, chipsOf, forgetSent, markMissing, storedRefs, type ComposerFile } from './composer.tsx'
+import { FileChips, SentFiles } from './file-chips.tsx'
+import { draftFilesWork, dropDraftFiles, readDraftFiles, useDraftFiles, writeDraftFiles } from './drafts.ts'
 import type { FileRef } from '../../shared/files.ts'
 
 const CLICK: CmdOpts = { via: 'click', in: 'shell' }
@@ -43,13 +44,20 @@ const fieldCmd = (name: CmdName, o: CmdOpts): CmdHandle => cmd(name, o)
 /** A refusal for a composer's chips (0.42): a 409's `missing` ids turn those chips "Upload again". */
 export type OnRefused = (r: { status: number; error: string; missing?: string[] }) => void
 
-/** A note's files as the read-back and the notes card show them (frames 32, 33): compact chips on one row, read only;
- *  `dropped` the files that could not be kept ("1 file could not be kept"). */
-export function NoteFiles({ files, board, dropped }: { files?: FileRef[]; board?: string | null; dropped?: number }) {
+/** A note's files as the read-back and the notes card show them (frames 32, 33): compact chips on one row, each with
+ *  the sent files' ⋯ (a picture Open - the lightbox -, Download, Copy; anything else Download, Copy), a file not on this
+ *  machine said so; `dropped` the files that could not be kept ("1 file could not be kept"). Without a board they are
+ *  stored under, plain chips. */
+export function NoteFiles({ files, board, dropped, menuOpen }: { files?: FileRef[]; board?: string | null; dropped?: number
+  /** the gallery: this file's menu drawn open */
+  menuOpen?: string }) {
   if (!files?.length && !dropped) return null
+  const b = fileBoard(board)
   return (
-    <span className="jm-notefiles" data-jam-note-files="">
-      {files?.length ? <FileChips files={chipsOf(files)} board={board ?? null} /> : null}
+    // a click on a file (its ⋯, its menu, the lightbox it opens - a portal's events bubble here) is the file's: never the
+    // timeline's own click (the read-back's "click to edit the words")
+    <span className="jm-notefiles" data-jam-note-files="" onClick={(e) => e.stopPropagation()}>
+      {files?.length ? (b ? <SentFiles files={files} board={b} width={0} compact menuOpen={menuOpen} /> : <FileChips files={chipsOf(files)} board={null} />) : null}
       {dropped ? <span className="jm-filesdropped" data-jam-files-dropped={dropped}>{dropped === 1 ? '1 file could not be kept' : `${dropped} files could not be kept`}</span> : null}
     </span>
   )
@@ -433,15 +441,34 @@ const moreDrafts = new Map<string, MoreDraft>()
 const emptyDraft = (): MoreDraft => ({ text: '', frames: [], picks: [] })
 const draftOf = (id: string): MoreDraft => moreDrafts.get(id) ?? emptyDraft()
 const putDraft = (id: string, d: MoreDraft) => { if (d.text || d.frames.length || d.picks.length || d.files?.length) moreDrafts.set(id, d); else moreDrafts.delete(id); workChanged() }
-export const clearMoreDraft = (id: string) => { moreDrafts.delete(id); workChanged() }
-/** The drafts of cards no longer in review go (`inReview`: the ids still in review). */
-export const dropMoreDrafts = (inReview: (id: string) => boolean) => { for (const id of [...moreDrafts.keys()]) if (!inReview(id)) clearMoreDraft(id) }
+/** A card's Quick fix chips are kept with the comments' drafts (drafts.ts), under the card: in this page every chip (an
+ *  upload that ends after the panel closed still lands there), on disk the stored ones under the card's board - so they
+ *  outlive a reload as a comment's do. */
+const QUICK = 'q:'
+export const quickDraftKey = (card: string) => QUICK + card
+export const clearMoreDraft = (id: string) => {
+  moreDrafts.delete(id)
+  forgetSent(readDraftFiles(quickDraftKey(id), null))
+  writeDraftFiles(quickDraftKey(id), null, [])
+  workChanged()
+}
+/** The drafts of cards no longer in review go (`inReview`: the ids still in review) - their kept chips too. */
+export const dropMoreDrafts = (inReview: (id: string) => boolean) => {
+  for (const id of [...moreDrafts.keys()]) if (!inReview(id)) clearMoreDraft(id)
+  dropDraftFiles(QUICK, inReview)
+}
 export const moreDraftOf = (id: string): string => moreDrafts.get(id)?.text ?? ''
-export const setMoreDraft = (id: string, t: string, files?: ComposerFile[]) => putDraft(id, { ...draftOf(id), text: t, ...(files ? { files } : {}) })
-// spec 28 A1.11: a page whose canvas came back reloads only once no words wait (a reload would drop them)
-holdsReload(() => [...moreDrafts.values()].some((d) => !!d.text))
+/** A card's Quick fix words (and, given, its chips - kept under `board`, as the card's composer keeps them). */
+export const setMoreDraft = (id: string, t: string, files?: ComposerFile[], board?: string | null) => {
+  putDraft(id, { ...draftOf(id), text: t })
+  if (files) writeDraftFiles(quickDraftKey(id), board ?? null, files)
+}
+/** Quick fix work only this page holds: words, or chips (a files-only draft is work too - anything but a refusal). */
+const quickWork = () => [...moreDrafts.values()].some((d) => !!d.text || !!d.files?.some((f) => f.state !== 'refused')) || draftFilesWork(QUICK)
+// spec 28 A1.11: a page whose canvas came back reloads only once no words or files wait (a reload would drop them)
+holdsReload(quickWork)
 // and leaving the page asks first (spec 28 A2.9)
-unsavedWhen('typing', () => [...moreDrafts.values()].some((d) => !!d.text))
+unsavedWhen('typing', quickWork)
 
 /** A frame id as the card shows it: its last part. */
 const frameLabel = (f: string) => f.split('/').pop() ?? f
@@ -640,6 +667,14 @@ export function ReviewDetail(p: {
   // composer opens and the first letters typed at once both stay
   const latest = useRef(draft)
   const update = (f: (d: MoreDraft) => MoreDraft) => { const d = f(key ? draftOf(key) : latest.current); latest.current = d; setDraftState(d); if (key) putDraft(key, d) }
+  // its chips: a card's are kept under the card (drafts.ts, beside a comment's); a keyless panel's in its own draft
+  const qBoard = fileBoard(p.fileBoard)
+  const [kept, setKept] = useDraftFiles(key ? quickDraftKey(key) : '', key ? qBoard : null)
+  const qFiles = key ? kept : (draft.files ?? [])
+  const setQFiles = (next: ComposerFile[] | ((cur: ComposerFile[]) => ComposerFile[])) => {
+    if (key) setKept(next)
+    else update((d) => ({ ...d, files: typeof next === 'function' ? next(d.files ?? []) : next }))
+  }
   const fixAt = useRef<HTMLDivElement>(null)
   const allowed = (f: string) => !p.runFrames || p.runFrames.includes(f)
   // open, or stepped to another frame while open: the frame on screen joins the chips
@@ -652,12 +687,12 @@ export function ReviewDetail(p: {
   const send = async (h: CmdHandle) => {
     const draft = key ? draftOf(key) : latest.current
     const text = draft.text.trim()
-    const files = storedRefs(draft.files)
+    const files = storedRefs(key ? readDraftFiles(quickDraftKey(key), qBoard) : draft.files)
     if ((!text && !files.length) || p.busy) { h.noop(p.busy ? 'busy' : 'empty'); return }
     const frames = [...new Set([...draft.frames, ...draft.picks.map((x) => x.frame)])].filter(allowed)
     // picks go in the words as "on <frame id> · <element>" with the Target's anchor; the frames' own lines are the server's
     const words = [text, ...draft.picks.map((x) => `on ${x.frame} · ${x.name}${x.anchor ? ` (${x.anchor})` : ''}`)].filter(Boolean).join('\n')
-    const onRefused: OnRefused = (r) => { if (r.missing?.length) update((d) => ({ ...d, files: markMissing(d.files ?? [], r.missing) })) }
+    const onRefused: OnRefused = (r) => { if (r.missing?.length) setQFiles((cur) => markMissing(cur, r.missing)) }
     if (p.onDecide) p.onDecide('more', CLICK, { text: words, frames, ...(files.length ? { files } : {}), onRefused, handle: h })
     else p.onMore?.(words, h)
   }
@@ -784,8 +819,8 @@ export function ReviewDetail(p: {
             )}
             {/* frame 34: the composer - @marver first, a pasted file a compact chip; where it goes is Send's name */}
             <div ref={fixAt} className="row" onKeyDownCapture={fieldKeys}>
-              <Composer place="quick" value={draft.text} onChange={(text) => update((d) => ({ ...d, text }))} files={draft.files ?? []}
-                onFiles={(files) => update((d) => ({ ...d, files }))} board={fileBoard(p.fileBoard)} tag owner disabled={p.busy}
+              <Composer place="quick" value={draft.text} onChange={(text) => update((d) => ({ ...d, text }))} files={qFiles}
+                onFiles={setQFiles} board={qBoard} draftKey={key ? quickDraftKey(key) : undefined} tag owner disabled={p.busy}
                 placeholder="What should change?" sendLabel={`Back to ${p.agent ?? 'the agent'}, first in line`} sendCmd="jam-more-send"
                 onSubmit={send} onCancel={() => p.onMoreOpen(false)} />
             </div>

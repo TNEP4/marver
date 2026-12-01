@@ -91,6 +91,13 @@
     "reason": "the same button by key; opens the name field"
   },
   {
+    "file": "src/client/shell/file-chips.tsx",
+    "fn": "SentFiles",
+    "prop": "onMissing",
+    "label": "",
+    "reason": "not an input: the server said it has no such file (a picture that would not load, or the 404 a Download or a Copy got) and the chip turns Not on this machine - the person's command was the menu's file-download or file-copy, which records it"
+  },
+  {
     "file": "src/client/shell/composer.tsx",
     "fn": "Composer",
     "prop": "onClick",

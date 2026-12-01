@@ -23,6 +23,8 @@ const shot = (name: string, w = 1280, h = 800, size = 388 * 1024) => ref(name, '
 const PDF = () => ref('Brand guide v3.pdf', 'application/pdf', Math.round(6.1 * MB))
 const TSX = () => ref('stack.tsx', 'text/plain', 3 * 1024)
 const MD = () => ref('copy.md', 'text/plain', 2 * 1024)
+/** a file this machine does not have (a clone without its blobs): the stand-in answers its GET 404 */
+const GONE: FileRef = { id: 'f-' + 'dead'.padStart(64, '0'), name: 'notes.md', type: 'text/plain', size: 1024 }
 const stored = (r: FileRef): ComposerFile => ({ key: `k-${r.id}`, state: 'stored', ref: r })
 /** a local preview, as the page makes one for a picture it sniffed and sized (a data URL stands in for the blob) */
 const LOCAL = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="40"><rect width="64" height="40" fill="#0f2a24"/><rect x="8" y="8" width="14" height="14" rx="4" fill="#5ee0b4"/><rect x="28" y="10" width="28" height="6" rx="3" fill="#fff" opacity=".8"/></svg>')}`
@@ -137,7 +139,10 @@ function SentScene() {
   })
   const t2 = thread({
     id: 't-2', body: 'Four - two columns at 4:3', files: [shot('a.png'), shot('b.png'), shot('c.png'), shot('d.png')],
-    replies: [{ id: 'm-chips', author: { name: 'Nic' }, ts: Date.now() - 60_000, body: 'Other files - chips; hover shows ⋯', files: [PDF(), TSX()] }],
+    replies: [
+      { id: 'm-chips', author: { name: 'Nic' }, ts: Date.now() - 60_000, body: 'Other files - chips; hover shows ⋯', files: [PDF(), TSX()] },
+      { id: 'm-gone', author: { name: 'Nic' }, ts: Date.now() - 30_000, body: 'A file this machine does not have', files: [GONE] },
+    ],
   })
   return (
     <><style>{CSS}</style>

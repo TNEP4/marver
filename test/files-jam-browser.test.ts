@@ -44,6 +44,21 @@ beforeAll(async () => {
       resolveId: (id) => (id === 'virtual:sh-config' || id === 'virtual:sh-data' ? `\0${id}` : null),
       load: (id) => id === '\0virtual:sh-config' ? 'export default { viewports: {}, themes: ["light", "dark"], noTheme: false }'
         : id === '\0virtual:sh-data' ? 'export default null' : null,
+    }, {
+      // the store's GET for the scenes' files (hex ids 1-4): the PNG a picture, text as text, and avatar-stack.tsx (3) not
+      // on this machine - a clone without its blobs answers 404
+      name: 'files-stand-in',
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          const m = /^\/__mv\/api\/files\/([a-z0-9-]+)\/f-0{63}([0-9a-f])/.exec(req.url ?? '')
+          if (!m) return next()
+          res.setHeader('cache-control', 'no-store')
+          if (m[2] === '3') { res.statusCode = 404; res.setHeader('content-type', 'application/json'); res.end('{"error":"no such file"}'); return }
+          if (m[2] === '4') { res.setHeader('content-type', 'image/svg+xml'); res.end('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="40"><rect width="64" height="40" fill="#34c759"/></svg>'); return }
+          res.setHeader('content-type', 'text/plain; charset=utf-8')
+          res.end(`the words of file ${m[2]}`)
+        })
+      },
     }],
   })
   await vite.listen()
@@ -66,6 +81,26 @@ const open = async (q: string) => {
   try { await browser!.until(g, `!!document.querySelector('.sh-app') && document.fonts.status === 'loaded'`, 15_000) } catch (e) { throw new Error(`${q}: ${JSON.stringify(await ev('window.__errs'))}`) }
   await sleep(250)
 }
+const boxOf = (sel: string) => ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } })()`)
+const mouse = async (sel: string, press = true) => {
+  const b = await boxOf(sel)
+  if (!b) throw new Error(`no ${sel}`)
+  const at = { x: b.x + b.w / 2, y: b.y + b.h / 2 }
+  await browser!.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at }, g)
+  if (press) for (const type of ['mousePressed', 'mouseReleased']) await browser!.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 }, g)
+  await sleep(200)
+}
+/** The page's clipboard and downloads, recorded - never the machine's own. */
+const recordFileActions = () => ev(`(() => {
+  window.__clip = []; window.__downloads = []
+  navigator.clipboard.writeText = async (t) => { window.__clip.push({ text: t }) }
+  navigator.clipboard.write = async (items) => { for (const it of items) window.__clip.push({ types: [...it.types] }) }
+  const click = HTMLAnchorElement.prototype.click
+  HTMLAnchorElement.prototype.click = function () { if (this.download) window.__downloads.push(this.download); else click.call(this) }
+  return 1
+})()`)
+/** Would leaving now ask first? (the one beforeunload guard, unsaved.ts) */
+const asksToLeave = () => ev(`(() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented })()`)
 const enterIn = async (tab: string) => {
   const base = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }
   await browser!.send('Input.dispatchKeyEvent', { type: 'keyDown', ...base }, tab)
@@ -78,7 +113,7 @@ describe('files-jam gallery: the Jam composers (frames 32-36)', () => {
       await open(`scene=files-note&theme=${theme}`)
       expect(await ev(`[...document.querySelectorAll('[data-jam-notes] [data-composer="note"] [data-chip]')].map((e) => e.dataset.state)`)).toEqual(['stored', 'stored'])
       expect(await ev(`!!document.querySelector('[data-jam-notes] [data-composer="note"] [data-file-plus]')`)).toBe(true)
-      expect(await ev(`document.querySelectorAll('[data-jam-notes] .jm-notelist [data-jam-note-files] [data-chip]').length`)).toBe(1)
+      expect(await ev(`document.querySelectorAll('[data-jam-notes] .jm-notelist [data-jam-note-files] [data-sent-chip]').length`)).toBe(1)
       expect(await ev(`document.querySelector('[data-jam-notes] textarea').placeholder`)).toBe('Write a note…')
       await shotOf(g, `note-${theme}`)
       await open(`scene=files-note&theme=${theme}&veil=1`)
@@ -98,9 +133,9 @@ describe('files-jam gallery: the Jam composers (frames 32-36)', () => {
   skippable('the read-back: a note line\'s chips, "1 file could not be kept", Added after with its chip, and Add a note at the bottom - the composer, no Add note button', async () => {
     for (const theme of ['light', 'dark']) {
       await open(`scene=files-readback&theme=${theme}`)
-      expect(await ev(`[...document.querySelectorAll('.jm-lines [data-kind="note"]')].map((e) => e.querySelectorAll('[data-chip]').length)`)).toEqual([2, 1])
+      expect(await ev(`[...document.querySelectorAll('.jm-lines [data-kind="note"]')].map((e) => e.querySelectorAll('[data-sent-chip]').length)`)).toEqual([2, 1])
       expect(await ev(`document.querySelector('[data-jam-files-dropped]')?.textContent`)).toBe('1 file could not be kept')
-      expect(await ev(`document.querySelectorAll('[data-jam-added-note] [data-chip]').length`)).toBe(1)
+      expect(await ev(`document.querySelectorAll('[data-jam-added-note] [data-sent-chip]').length`)).toBe(1)
       expect(await ev(`!!document.querySelector('[data-jam-readback] [data-composer="readback"] [data-file-plus]')`)).toBe(true)
       expect(await ev(`document.querySelector('[data-jam-addnote]')?.placeholder`)).toBe('Add a note…')
       expect(await ev(`[...document.querySelectorAll('[data-jam-readback] .jm-btn')].some((b) => b.textContent === 'Add note')`)).toBe(false)
@@ -112,6 +147,47 @@ describe('files-jam gallery: the Jam composers (frames 32-36)', () => {
     await enterIn(g)
     await browser!.until(g, `window.__jf?.adds.length === 1`, 3000)
     expect(await ev(`window.__jf.adds[0].text`)).toBe('one more')
+  })
+
+  skippable('the read-back\'s note chips are the sent files\' compact chips with ⋯: a picture Opens (the lightbox), Downloads, Copies; text copies its words; a file not on this machine says so', async () => {
+    const png = `[data-sent-chip="f-${'0'.repeat(63)}4"]`, pdf = `[data-sent-chip="f-${'0'.repeat(63)}1"]`, md = `[data-sent-chip="f-${'0'.repeat(63)}2"]`, tsx = `[data-sent-chip="f-${'0'.repeat(63)}3"]`
+    for (const theme of ['light', 'dark']) {
+      await open(`scene=files-readback&theme=${theme}`)
+      await recordFileActions()
+      // 28 px compact chips on one row, like the composer's (frame 33)
+      expect(await ev(`Math.round(document.querySelector('${pdf}').getBoundingClientRect().height)`)).toBe(28)
+      // the picture: Open, Download, Copy
+      await mouse(`${png} .dots`)
+      expect(await ev(`[...document.querySelectorAll('[data-file-menu] button')].map((b) => b.textContent)`)).toEqual(['Open', 'Download', 'Copy'])
+      await mouse(`[data-file-menu] button:first-child`)
+      await browser!.until(g, `!!document.querySelector('[data-lightbox]')`, 3000)
+      expect(await ev(`document.querySelector('[data-lightbox] .bar b').textContent`)).toBe('Screenshot 15.03.png')
+      await browser!.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, g)
+      await browser!.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, g)
+      await browser!.until(g, `!document.querySelector('[data-lightbox]')`, 3000)
+      // the PDF: Download, Copy - Download saves it under its own name
+      await mouse(`${pdf} .dots`)
+      expect(await ev(`[...document.querySelectorAll('[data-file-menu] button')].map((b) => b.textContent)`)).toEqual(['Download', 'Copy'])
+      await shotOf(g, `fix-readback-menu-${theme}`)
+      await mouse(`[data-file-menu] button:first-child`)
+      await browser!.until(g, `window.__downloads.length === 1`, 3000)
+      expect(await ev(`window.__downloads[0]`)).toBe('Brand guide v3.pdf')
+      // text: its words on the clipboard
+      await mouse(`${md} .dots`)
+      await mouse(`[data-file-menu] button:last-child`)
+      await browser!.until(g, `window.__clip.length === 1`, 3000)
+      expect(await ev(`window.__clip[0]`)).toEqual({ text: 'the words of file 2' })
+      // under Added after: not on this machine - nothing copied, the chip says so
+      await mouse(`${tsx} .dots`)
+      await mouse(`[data-file-menu] button:last-child`)
+      await browser!.until(g, `!!document.querySelector('${tsx}[data-absent]')`, 3000)
+      expect(await ev(`document.querySelector('${tsx} .on').textContent`)).toBe('Not on this machine')
+      expect(await ev(`window.__clip.length`)).toBe(1)
+      // none of it was a click on the timeline: the words are not open for editing
+      expect(await ev(`!!document.querySelector('[data-jam-readback] textarea.jm-edit')`)).toBe(false)
+      await mouse('[data-jam-readback] h3', false)
+      await shotOf(g, `fix-readback-chips-${theme}`)
+    }
   })
 
   skippable('an answer: the question, then the composer with @marver first and the +', async () => {
@@ -141,7 +217,31 @@ describe('files-jam gallery: the Jam composers (frames 32-36)', () => {
     await browser!.until(g, `window.__jf?.sends.length === 1`, 3000)
     expect(await ev(`window.__jf.sends[0]`)).toEqual({ v: 'more', text: 'tighter, like the screenshot', frames: ['votes/03-votes-view'], files: [`f-${'0'.repeat(63)}2`] })
     // the draft went with the send (a draft left would hold the page: leaving asks first)
+    expect(await asksToLeave()).toBe(false)
     await open('scene=files-readback')
+  })
+
+  skippable('a files-only Quick fix draft is work: leaving asks first; its stored chip is kept under the card and comes back after a reload; sent, it goes and nothing asks', async () => {
+    await open('scene=files-quick&draft=none')
+    await ev(`localStorage.clear(), 1`)
+    expect(await asksToLeave()).toBe(false)
+    await open('scene=files-quick&draft=files')
+    await browser!.until(g, `document.querySelectorAll('[data-jam-quickfix] [data-composer="quick"] [data-chip]').length === 1`, 5000)
+    expect(await ev(`document.querySelector('[data-jam-quickfix] textarea').value`)).toBe('')
+    // no words, one file: still work this page holds
+    expect(await asksToLeave()).toBe(true)
+    const kept = await ev(`JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('mv-draft-files:q:cap-q'))) ?? 'null')`)
+    expect(kept).toMatchObject({ v: 1, account: 'local', board: 'votes', files: [{ id: `f-${'0'.repeat(63)}2`, name: 'votes-copy.md' }] })
+    // a reload (nothing seeded): the kept chip is back in the card's Quick fix
+    await open('scene=files-quick&draft=none')
+    await browser!.until(g, `document.querySelectorAll('[data-jam-quickfix] [data-composer="quick"] [data-chip][data-state="stored"]').length === 1`, 5000)
+    // sent files-only: words empty, the file goes; the draft with it
+    await ev(`document.querySelector('[data-jam-quickfix] textarea').focus(), 1`)
+    await enterIn(g)
+    await browser!.until(g, `window.__jf?.sends.length === 1`, 3000)
+    expect(await ev(`window.__jf.sends[0]`)).toEqual({ v: 'more', text: '', frames: ['votes/03-votes-view'], files: [`f-${'0'.repeat(63)}2`] })
+    expect(await ev(`Object.keys(localStorage).some((k) => k.startsWith('mv-draft-files:q:'))`)).toBe(false)
+    expect(await asksToLeave()).toBe(false)
   })
 
 })
@@ -235,6 +335,6 @@ describe('files-jam real dev: a Jam note with a pasted PNG', () => {
     expect(note.files[0]).toMatchObject({ name: 'Screenshot.png', type: 'image/png', w: 2, h: 2 })
     expect(note.filesDropped).toBeUndefined()
     expect(existsSync(join(root, 'design', '.local', 'files', 'main', `${note.files[0].id}.png`))).toBe(true)
-    await browser!.until(d, `window.__mvJamUi.getState().panel?.id === ${JSON.stringify(id)} && !!document.querySelector('.jm-lines [data-kind="note"] [data-chip]')`, 15_000)
+    await browser!.until(d, `window.__mvJamUi.getState().panel?.id === ${JSON.stringify(id)} && !!document.querySelector('.jm-lines [data-kind="note"] [data-sent-chip]')`, 15_000)
   }, 120_000)
 })

@@ -277,8 +277,9 @@ export const COMMANDS = {
   'file-remove': se('2raf'),
   'file-menu': se('2raf'),
   'file-download': se('2raf'),
-  // `not-image` (not in R12's table): Copy on a file that is not a picture copies nothing
-  'file-copy': se('clipboard', { failed: [...CLIP, 'not-image'] }),
+  // `not-image` (not in R12's table): Copy on a file that is not a picture copies nothing; `missing`: the server has no
+  // such file (a clone without its blobs: the chip turns "Not on this machine"); `api`: any other refusal of the bytes
+  'file-copy': se('clipboard', { failed: [...CLIP, 'not-image', 'missing', 'api'] }),
   'file-open': se('2raf'),
   // `end` (not in R12's table): ← → at the lightbox's first or last picture
   'lightbox-step': se('2raf', { noop: ['end'] }),

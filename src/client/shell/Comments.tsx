@@ -959,7 +959,7 @@ export function ThreadCard({ thread, at, bounds, nodeKey, side = 'r', flank, sta
         <div className="cm-compose">
           <ComposeAvatar />
           <Composer place="reply" value={text} onChange={setText} onSubmit={submit} onCancel={closeCard} placeholder="Reply…" sendLabel="Send" owner={local} sendCmd="comment-reply" frame={thread.frame}
-            files={filesCap ? files : undefined} onFiles={setFiles} board={thread.board ?? null} />
+            files={filesCap ? files : undefined} onFiles={setFiles} board={thread.board ?? null} draftKey={replyDraftKey(thread.id)} />
         </div>
       ) : (
         <button className="cm-signin-cta" onClick={() => { cmd('identity-open', { via: 'click', in: 'shell' }); useComments.getState().signInAgain() }}>
@@ -998,7 +998,7 @@ export function DraftComposer({ at, bounds, hue }: { at: { x: number; y: number 
       {/* the draft is JUST the tight pill - no avatar chrome on a first comment */}
       <div className="cm-compose">
         <Composer place="comment" value={text} onChange={setText} onSubmit={send} onCancel={discard} placeholder={(useComments.getState().draft?.anchor as any)?.el?.draw?.at ? 'Comment here…' : 'Comment on this element…'} autoFocus sendLabel="Comment" owner={local} sendCmd="comment-send" frame={frame}
-          files={filesCap ? files : undefined} onFiles={setFiles} board={draft?.board ?? null} />
+          files={filesCap ? files : undefined} onFiles={setFiles} board={draft?.board ?? null} draftKey={draft ? newDraftKey(draft) : undefined} />
       </div>
     </div>
   )

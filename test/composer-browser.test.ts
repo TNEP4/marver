@@ -44,6 +44,8 @@ beforeAll(async () => {
           const m = /^\/__mv\/api\/files\/([a-z0-9-]+)\/(f-[0-9a-f]{64})/.exec(req.url ?? '')
           if (!m) return next()
           fileHits.push(req.url ?? '')
+          // a file not on this machine (a clone without its blobs): the store's 404
+          if (m[2].endsWith('dead')) { res.statusCode = 404; res.setHeader('content-type', 'application/json'); res.end('{"error":"no such file"}'); return }
           res.setHeader('content-type', 'image/svg+xml')
           res.setHeader('cache-control', 'no-store')
           res.end(picture(m[2]))
@@ -96,6 +98,16 @@ const key = async (k: string, code: string, keyCode: number) => {
   await sleep(120)
 }
 const THEMES = ['light', 'dark'] as const
+/** The page's clipboard, recorded: what Copy wrote (text, or each item's types and its PNG's size) - never the
+ *  machine's own clipboard. */
+const recordClipboard = () => ev(`(() => {
+  window.__clip = []
+  navigator.clipboard.writeText = async (t) => { window.__clip.push({ text: t }) }
+  navigator.clipboard.write = async (items) => {
+    for (const it of items) { const b = await it.getType('image/png'); window.__clip.push({ types: [...it.types], size: b.size, type: b.type }) }
+  }
+  return 1
+})()`)
 
 describe('the composer (frame 30): every state, in light and dark', () => {
   skippable('the field: padding 5, radius 19, --cm-field and an inset 1 px --glass-brd; 38 px closed; focused 1 px --cm-line and a 3 px ring; + top-left, Send bottom-right', async () => {
@@ -240,6 +252,29 @@ describe('sent files (frames 30, 31): words then files', () => {
       await until(`!document.querySelector('[data-file-menu]')`, 3000)
     }
   })
+
+  skippable('Copy puts a text file\'s words on the clipboard; a file this machine does not have copies nothing and its chip says "Not on this machine"', async () => {
+    for (const theme of THEMES) {
+      await open(`scene=files-sent&theme=${theme}`)
+      await recordClipboard()
+      await hover('[data-msg="m-chips"] .cm-fchip[data-type="text/plain"]')
+      await click('[data-msg="m-chips"] .cm-fchip[data-type="text/plain"] .dots')
+      await click('[data-file-menu] button:last-child')
+      await until(`window.__clip.length === 1`, 3000)
+      expect(await ev(`window.__clip[0].text.startsWith('<svg')`)).toBe(true)   // the stand-in's bytes for this file
+      // the 404: no clipboard write, the chip turns
+      const gone = '[data-msg="m-gone"] .cm-fchip'
+      expect(await ev(`!!document.querySelector('${gone}[data-absent]')`)).toBe(false)
+      await hover(gone)
+      await click(`${gone} .dots`)
+      expect(await ev(`[...document.querySelectorAll('[data-file-menu] button')].map((b) => b.textContent)`)).toEqual(['Download', 'Copy'])
+      await click('[data-file-menu] button:last-child')
+      await until(`!!document.querySelector('${gone}[data-absent]')`, 3000)
+      expect(await ev(`document.querySelector('${gone} .on').textContent`)).toBe('Not on this machine')
+      expect(await ev(`window.__clip.length`)).toBe(1)
+      await shot(`fix-not-here-${theme}`)
+    }
+  })
 })
 
 describe('the lightbox (frame 37)', () => {
@@ -266,6 +301,29 @@ describe('the lightbox (frame 37)', () => {
       expect(await ev(`document.querySelector('[data-lightbox-at]').textContent`)).toBe('3 / 3')
       await key('ArrowLeft', 'ArrowLeft', 37)
       expect(await ev(`document.querySelector('[data-lightbox-at]').textContent`)).toBe('2 / 3')
+      await key('Escape', 'Escape', 27)
+      await until(`!document.querySelector('[data-lightbox]')`, 3000)
+    }
+  })
+
+  skippable('Copy in the bar puts the picture on the clipboard as PNG (a sent picture has no chip, so this is its Copy); Download, Copy, Close in that order', async () => {
+    for (const theme of THEMES) {
+      await open(`scene=files-lightbox&theme=${theme}`)
+      await recordClipboard()
+      await click('[data-msg="m-maya"] .grid > button:nth-child(2)')
+      await until(`!!document.querySelector('[data-lightbox]')`, 3000)
+      expect(await ev(`[...document.querySelectorAll('[data-lightbox] .bar .ib')].map((b) => b.getAttribute('aria-label'))`)).toEqual(['Download', 'Copy', 'Close'])
+      expect((await box('[data-lightbox-copy]')).w).toBe(32)
+      await hover('[data-lightbox-copy]')
+      await sleep(500)
+      await until(`[...document.images].every((i) => i.complete)`, 5000)
+      await shot(`fix-lightbox-copy-${theme}`)
+      await click('[data-lightbox-copy]')
+      await until(`window.__clip.length === 1`, 3000)
+      expect(await ev(`window.__clip[0]`)).toMatchObject({ types: ['image/png'], type: 'image/png' })
+      expect(await ev(`window.__clip[0].size`)).toBeGreaterThan(0)
+      // the lightbox stays (Copy is not a close)
+      expect(await ev(`!!document.querySelector('[data-lightbox]')`)).toBe(true)
       await key('Escape', 'Escape', 27)
       await until(`!document.querySelector('[data-lightbox]')`, 3000)
     }

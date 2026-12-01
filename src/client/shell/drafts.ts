@@ -5,7 +5,8 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import { scoped } from './api.ts'
-import { FILE_LIMITS, validFileRefs, type FileRef } from '../../shared/files.ts'
+import { FILE_LIMITS, validFileRef, type FileRef } from '../../shared/files.ts'
+import { workChanged } from './unsaved.ts'
 import type { ComposerFile } from './composer.tsx'
 
 const PREFIX = 'mv-draft:'
@@ -67,7 +68,9 @@ const chipsSubs = new Map<string, Set<() => void>>()
 const told = (key: string) => { for (const f of chipsSubs.get(key) ?? []) f() }
 const ACCOUNT = 'local'
 
-/** The chips kept for `key`: this page's own, else the stored files on disk - only a record of this board and account. */
+/** The chips kept for `key`: this page's own, else the stored files on disk - only a record of this board and account.
+ *  A record that is ours keeps every good entry: a bad one, or a file named twice, goes alone (the rest stay, and the
+ *  cleaned list is written back). */
 export function readDraftFiles(key: string, board: string | null | undefined): ComposerFile[] {
   if (chipsMem.has(key)) return chipsMem.get(key)!
   let raw: string | null = null
@@ -75,8 +78,18 @@ export function readDraftFiles(key: string, board: string | null | undefined): C
   if (!raw) return []
   try {
     const d = JSON.parse(raw) as { v?: unknown; account?: unknown; board?: unknown; files?: unknown }
-    if (d?.v !== 1 || d.account !== ACCOUNT || !board || d.board !== board || !validFileRefs(d.files, FILE_LIMITS.local.perMessage)) throw new Error('not ours')
-    return d.files.map((ref, i) => ({ key: `d:${i}:${ref.id}`, state: 'stored' as const, ref }))
+    if (d?.v !== 1 || d.account !== ACCOUNT || !board || d.board !== board || !Array.isArray(d.files)) throw new Error('not ours')
+    const seen = new Set<string>()
+    const good = d.files.filter((r): r is FileRef => {
+      if (!validFileRef(r) || seen.has(r.id)) return false
+      seen.add(r.id)
+      return true
+    }).slice(0, FILE_LIMITS.local.perMessage)
+    if (!good.length) throw new Error('nothing good')
+    if (good.length !== d.files.length) {
+      try { localStorage.setItem(filesKey(key), JSON.stringify({ v: 1, account: ACCOUNT, board, files: good })) } catch { /* read again next time */ }
+    }
+    return good.map((ref, i) => ({ key: `d:${i}:${ref.id}`, state: 'stored' as const, ref }))
   } catch {
     try { localStorage.removeItem(filesKey(key)) } catch { /* nothing to drop */ }
     return []
@@ -91,19 +104,60 @@ export function writeDraftFiles(key: string, board: string | null | undefined, f
     else localStorage.removeItem(filesKey(key))
   } catch { /* this page keeps them */ }
   told(key)
+  workChanged()
 }
-/** These files were sent: the draft's chips go - only if they are still these files (newer ones stay). */
+/** Change `key`'s chips by `fn`, from whatever they are now - whether or not a composer shows them (an upload that
+ *  ends after its composer closed still lands in its draft). `fn` answering null changes nothing. The chips written,
+ *  or null. */
+export function patchDraftFiles(key: string, board: string | null | undefined, fn: (cur: ComposerFile[]) => ComposerFile[] | null): ComposerFile[] | null {
+  const next = fn(readDraftFiles(key, board))
+  if (!next) return null
+  writeDraftFiles(key, board, next)
+  return next
+}
+/** These files were sent: they leave the draft - those files only. A chip added while the send was on its way (stored,
+ *  uploading, failed or refused) stays, and so does everything on disk but the files sent. A stored chip is known by
+ *  its file (id and name): unique in a draft, and the only identity that survives a reload or the outbox. */
 export function clearSentFiles(key: string, sent: readonly FileRef[]) {
+  const ids = new Set(sent.map((r) => `${r.id}|${r.name}`))
+  const was = (r: FileRef) => ids.has(`${r.id}|${r.name}`)
   const cur = chipsMem.get(key)
-  const ids = (refs: readonly FileRef[]) => refs.map((r) => `${r.id}|${r.name}`).join(',')
-  const sentIds = ids(sent)
-  if (cur && ids(cur.flatMap((f) => (f.state === 'stored' ? [f.ref] : []))) === sentIds) chipsMem.delete(key)
+  if (cur) {
+    const left = cur.filter((f) => f.state !== 'stored' || !was(f.ref))
+    if (left.length) chipsMem.set(key, left); else chipsMem.delete(key)
+  }
   try {
     const raw = localStorage.getItem(filesKey(key))
     const d = raw ? JSON.parse(raw) as { files?: FileRef[] } : null
-    if (d && Array.isArray(d.files) && ids(d.files) === sentIds) localStorage.removeItem(filesKey(key))
+    if (d && Array.isArray(d.files)) {
+      const left = d.files.filter((r) => !(r && typeof r === 'object' && was(r)))
+      if (!left.length) localStorage.removeItem(filesKey(key))
+      else if (left.length !== d.files.length) localStorage.setItem(filesKey(key), JSON.stringify({ ...d, files: left }))
+    }
   } catch { /* nothing on disk */ }
   told(key)
+  workChanged()
+}
+/** Does this page hold chips under a key starting with `prefix` that are work (anything but a refusal)? */
+export const draftFilesWork = (prefix: string): boolean =>
+  [...chipsMem].some(([k, fs]) => k.startsWith(prefix) && fs.some((f) => f.state !== 'refused'))
+/** The drafts under `prefix` whose rest of the key `keep` refuses go - in this page and on disk. */
+export function dropDraftFiles(prefix: string, keep: (rest: string) => boolean) {
+  let dropped = false
+  for (const k of [...chipsMem.keys()]) if (k.startsWith(prefix) && !keep(k.slice(prefix.length))) { chipsMem.delete(k); told(k); dropped = true }
+  try {
+    // a key on disk is `scoped(FILES_PREFIX + prefix + rest)`: this canvas's own suffix (if any) after the rest
+    const head = FILES_PREFIX + prefix, tail = scoped('')
+    const gone: string[] = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (!k || !k.startsWith(head) || !k.endsWith(tail) || k.length <= head.length + tail.length) continue
+      const rest = k.slice(head.length, k.length - tail.length)
+      if (filesKey(prefix + rest) === k && !keep(rest)) gone.push(k)
+    }
+    for (const k of gone) localStorage.removeItem(k)
+  } catch { /* nothing on disk */ }
+  if (dropped) workChanged()
 }
 
 /** A composer's chips, kept under `key` beside its words. The setter takes a list or an update, like useState's. */

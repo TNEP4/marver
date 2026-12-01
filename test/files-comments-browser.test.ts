@@ -67,7 +67,8 @@ describe('files in comments on a real marver dev (0.42)', () => {
         { key: 'p1', frame: 'app/plain', x: 0, y: 0, w: 640, h: 400 },
         { key: 'n_flow', frame: 'sketches/flow', x: 0, y: 520, w: 640, h: 427 },
       ] }),
-      'design/comments/main.jsonl': [seedThread('thread-1', 'The avatars overlap too much'), seedThread('thread-2', 'A second thread')].join('\n') + '\n',
+      'design/comments/main.jsonl': [seedThread('thread-1', 'The avatars overlap too much'), seedThread('thread-2', 'A second thread'),
+        seedThread('thread-3', 'Twice the same file'), seedThread('thread-4', 'Added while sending'), seedThread('thread-5', 'Closed while uploading')].join('\n') + '\n',
       'shot-a.png': '', 'shot-b.png': '',
     })
     writeFileSync(join(root, 'shot-a.png'), png(64, 40, 1))
@@ -246,6 +247,105 @@ describe('files in comments on a real marver dev (0.42)', () => {
     const edit = log().filter((e) => e.type === 'edit' && e.commentId === msg).pop()
     expect(edit.files.map((f: any) => f.name)).toEqual(['one.png'])
     await until(`!![...document.querySelectorAll('.cm-card .cm-msg')].find((m) => m.textContent.includes('Two pictures'))?.querySelector('.cm-edited')`)
+  }, 120_000)
+
+  /** The draft on disk for a composer key (`r:<thread>`): its storage key and its record. */
+  const keptDraft = (key: string) => ev(`(() => { const k = Object.keys(localStorage).find((x) => x.startsWith('mv-draft-files:${key}:') || x === 'mv-draft-files:${key}'); return k ? { key: k, rec: JSON.parse(localStorage.getItem(k)) } : null })()`)
+  /** Hold the next `method` request matching `pattern` (the Fetch domain) until `release()`; the others go on. */
+  const holdNext = async (pattern: string, method: string) => {
+    let got: (id: string) => void = () => {}
+    const paused = new Promise<string>((r) => { got = r })
+    let held = ''
+    const off = b!.on((m) => {
+      if (m.method !== 'Fetch.requestPaused' || m.sessionId !== s) return
+      if (!held && m.params.request.method === method) { held = m.params.requestId; got(held); return }
+      void b!.send('Fetch.continueRequest', { requestId: m.params.requestId }, s).catch(() => {})
+    })
+    await b!.send('Fetch.enable', { patterns: [{ urlPattern: pattern, requestStage: 'Request' }] }, s)
+    return {
+      paused,
+      release: async () => { await b!.send('Fetch.continueRequest', { requestId: await paused }, s); off(); await b!.send('Fetch.disable', {}, s) },
+    }
+  }
+
+  it('the same bytes attached twice (under another name too) are one chip - in the field, in the draft on disk and in the message; a kept draft naming a file twice or holding a bad entry keeps its good files', async (ctx) => {
+    skipUnlessFiles(ctx)
+    await openThread('thread-3')
+    const same = png(36, 24, 30)
+    await paste([['same.png', same], ['same copy.png', same]])
+    await until(`(() => { const c = [...document.querySelectorAll('.cm-card .cm-compose .cm-fchip')]; return c.length === 1 && c[0].dataset.state === 'stored' })()`, 15_000)
+    // once more, later: still one
+    await paste([['again.png', same]])
+    await sleep(1500)
+    expect((await chips()).map((c: any) => c.state)).toEqual(['stored'])
+    const kept = await keptDraft('r:thread-3')
+    expect(kept.rec.files.length).toBe(1)
+    expect(kept.rec.files[0].id).toBe(`f-${sha(same)}`)
+    // it sends (the server would refuse one id twice)
+    await typeInto('Once')
+    await key('Enter', 'Enter', 13)
+    await until(`document.querySelector('.cm-card .cm-compose textarea').value === ''`)
+    const sent = log().find((e) => e.body === 'Once')
+    expect(sent.files.map((f: any) => f.id)).toEqual([`f-${sha(same)}`])
+    // a kept draft (an older page's, a hand-edited one) naming that file twice, and an entry that is no FileRef: only the
+    // bad entries go - the good file comes back after a reload
+    await ev(`localStorage.setItem(${JSON.stringify(kept.key)}, ${JSON.stringify(JSON.stringify({ ...kept.rec, files: [sent.files[0], sent.files[0], { id: 'f-nope', name: 'x' }] }))}), 1`)
+    await openThread('thread-3')
+    await until(`document.querySelectorAll('.cm-card .cm-compose .cm-fchip[data-state="stored"]').length === 1`, 10_000)
+    expect((await chips()).length).toBe(1)
+    expect((await keptDraft('r:thread-3')).rec.files.map((f: any) => f.id)).toEqual([`f-${sha(same)}`])
+    // clear it for the cases after
+    await ev(`document.querySelector('.cm-card .cm-compose textarea').focus(), 1`)
+    await key('Backspace', 'Backspace', 8)
+  }, 120_000)
+
+  it('a file added while a send waits for its answer stays: the answer takes only the files it sent', async (ctx) => {
+    skipUnlessFiles(ctx)
+    await openThread('thread-4')
+    const first = png(26, 26, 40)
+    await paste([['first.png', first]])
+    await until(`document.querySelector('.cm-card .cm-compose .cm-fchip')?.dataset.state === 'stored'`, 15_000)
+    // the POST waits; meanwhile another file comes through the + (the attach controls stay on while sending)
+    const post = await holdNext('*/__mv/api/comments/*', 'POST')
+    await ev(`document.querySelector('.cm-card .cm-compose textarea').focus(), 1`)
+    await key('Enter', 'Enter', 13)
+    await post.paused
+    writeFileSync(join(root, 'second.png'), png(22, 30, 41))
+    const doc = await b!.send('DOM.getDocument', { depth: 0 }, s)
+    const { nodeId } = await b!.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '.cm-card .cm-compose input[type=file]' }, s)
+    await b!.send('DOM.setFileInputFiles', { nodeId, files: [join(root, 'second.png')] }, s)
+    await until(`[...document.querySelectorAll('.cm-card .cm-compose .cm-fchip')].map((c) => c.dataset.state).join() === 'stored,stored'`, 15_000)
+    await post.release()
+    const t = Date.now()
+    while (!log().some((e) => e.type === 'reply' && e.parentId === 'thread-4') && Date.now() - t < 10_000) await sleep(150)
+    const reply = log().find((e) => e.type === 'reply' && e.parentId === 'thread-4')
+    expect(reply.files.map((f: any) => f.name)).toEqual(['first.png'])
+    // the answer took first.png only: second.png is still in the field and in the draft on disk
+    await until(`[...document.querySelectorAll('.cm-card .cm-compose .cm-fchip')].map((c) => c.querySelector('.nm')?.textContent).join() === 'second.png'`, 5000)
+    expect((await chips()).map((c: any) => c.state)).toEqual(['stored'])
+    expect((await keptDraft('r:thread-4')).rec.files.map((f: any) => f.name)).toEqual(['second.png'])
+    await ev(`document.querySelector('.cm-card .cm-compose textarea').focus(), 1`)
+    await key('Backspace', 'Backspace', 8)
+  }, 120_000)
+
+  it('an upload that ends after its card closed still lands in the draft: a reload before the card opens again finds the chip stored', async (ctx) => {
+    skipUnlessFiles(ctx)
+    await openThread('thread-5')
+    const put = await holdNext('*/__mv/api/files/*', 'PUT')
+    await paste([['late.png', png(30, 18, 50)]])
+    await put.paused
+    expect((await chips()).map((c: any) => c.state)).toEqual(['uploading'])
+    // the card closes (its ×) while the PUT is on its way
+    await ev(`[...document.querySelectorAll('.cm-card[data-thread="thread-5"] .cm-actions button')].pop().click(), 1`)
+    await until(`!document.querySelector('.cm-card[data-thread="thread-5"]')`, 5000)
+    await put.release()
+    await until(`(() => { const k = Object.keys(localStorage).find((x) => x.startsWith('mv-draft-files:r:thread-5')); return !!k && JSON.parse(localStorage.getItem(k)).files.some((f) => f.name === 'late.png') })()`, 10_000)
+    // a reload, then the card again: the chip is there, stored
+    await openThread('thread-5')
+    await until(`document.querySelector('.cm-card .cm-compose .cm-fchip')?.dataset.state === 'stored'`, 10_000)
+    expect((await chips()).map((c: any) => c.name)).toEqual(['late.png'])
+    await ev(`document.querySelector('.cm-card .cm-compose textarea').focus(), 1`)
+    await key('Backspace', 'Backspace', 8)
   }, 120_000)
 
   it('stray file drops never navigate: on the canvas and on a frame (a real drag) every drop is cancelled, in the shell and in a frame\'s own document; the catcher lies over the canvas only while a file is dragged', async (ctx) => {
