@@ -2,6 +2,54 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
+## Unreleased
+
+### Highlights
+
+- **Files everywhere you write.** A comment, a reply, an edit, a Jam note while you record, the read-back's **Add a
+  note…**, **Quick fix** and an answer to your agent all take files as well as words: paste, drop, or **+** at the top
+  left of the field. A message can be words, files or both. Images show in the message and open full size in a viewer
+  (`←` `→` to step, `Esc` to close); other files are chips you Download or Copy. Local canvases only for now
+  (`marver dev`, and the Mac app on a local canvas); published canvases take files from 0.43. See
+  [docs/files.md](docs/files.md).
+
+### Added
+
+- Up to 10 files a message, 25 MB each, 2 GB a canvas. Images (PNG, JPEG, GIF, WebP), PDF, ZIP and office files
+  (`.docx .xlsx .pptx .key .sketch`), MP4 and MOV, and text files (`.md .txt .csv .json .ts .tsx .js .jsx .css .html
+  .svg`). The type is read from the file itself; anything else is refused "Can't attach". A chip says "Over 25 MB",
+  "Over 10 files" or "Can't attach" and is never sent - your words still are.
+- Send waits until every file is stored; a chip that failed is outlined red and retries on a click. A draft keeps its
+  chips with its words across a reload. Edit a message to change its files; it then reads "edited".
+- Files live on this machine, in `design/.local/files/<board>/` (gitignored, never built): a clone of the repo has
+  the comments but shows their files as "Not on this machine".
+- A file dropped anywhere else on the canvas does nothing - it never opens in the tab or lands in a drawing.
+- Your agent gets each attached file's path in its Live Jam packet, checked first: yours to open, other people's as
+  context only.
+- `marver comments reply <thread> --file <path>` attaches files to a reply (repeat it; with or without `--body`). A
+  refused file stops the command with its reason and nothing is written.
+- `marver comments list` names each message's files (`[2 files: hero.png, notes.md]`); `--json` adds `files` with each
+  file's `path`, or `null` when it is not on this machine.
+
+### Changed
+
+- `marver comments sync` keeps messages with files on this machine and says so: "files reach published canvases with
+  marver 0.43 - kept local" (or "a file is larger than this canvas takes"). An edit made after a kept change to the
+  same comment waits with it ("an earlier change to this comment is kept local"), so the published copy never gets
+  half of it.
+- A published canvas built from a repo whose comments carry files shows those files as chips "Not on this canvas" and
+  offers no +.
+
+### Known limits
+
+- In the Mac app, **Download** on a canvas you have not trusted does nothing yet; use the browser or trust the canvas.
+- No PDF preview: a PDF downloads.
+
+### Upgrading
+
+- Run `npx marver init`: the managed instructions (`design/instructions/iterate.md`, `design/instructions/jam.md` and
+  `AGENTS.md`) now tell your agent how to open attached files and attach its own.
+
 ## 0.41.0 - 2026-11-30
 
 ### Highlights

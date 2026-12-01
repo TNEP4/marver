@@ -281,7 +281,8 @@ harness without a model rather than a guessed one.
 Live Jam answers comments; the same voice works the other way. An agent you are chatting with leaves
 a note where it needs you - `npx marver comments new <scene/frame> --body "..." --on "<words on
 screen>"` pins it on the element showing those words (`--at "<data-testid or selector>"` for one
-without words) - and answers your threads with `npx marver comments reply`. With `marver dev`
+without words) - and answers your threads with `npx marver comments reply` (`--file <path>` attaches a screenshot or a
+file, see [Files in comments](files.md)). With `marver dev`
 running the note is checked in the rendered frame first: words the frame does not show are
 refused with what it does show, and several matches need `--nth`. A follow-up joins its thread
 (`comments new --thread <id>`), and a misplaced note moves (`comments move <thread> --on ...`).

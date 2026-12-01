@@ -117,7 +117,8 @@ Two channels carry element-precise feedback - honor both:
     (one frame file). Work within the scope it names.
 - **A pinned comment** on an element: run `npx marver comments list --open --json` - each
   thread carries the anchored element (tag, quoted text, css path, frame for a screen;
-  exact element id and file-derived words, or paper coordinates, for a drawing). Work that
+  exact element id and file-derived words, or paper coordinates, for a drawing) and each
+  message's files with their `path` (open the owner's; others' are context). Work that
   queue per instructions/iterate.md; read the anchor before the words. For drawings read
   instructions/draw.md, hold with `work start <drawing>`, keep ids, and re-pin with
   `comments move <thread> --element <id>` or `--paper x,y`. Polish in place, no scene snapshot.

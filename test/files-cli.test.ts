@@ -131,7 +131,7 @@ describe('marver comments list: files', () => {
     expect(again.replies[0].files!.map((f) => f.path)).toEqual([null, b.path])
   })
 
-  it('a thread whose first message has files names them on its own line', () => {
+  it('a thread whose first message has files names them after its words', () => {
     const ref: FileRef = { id: `f-${'1'.repeat(64)}`, name: 'hero.png', type: 'image/png', size: 10, w: 2, h: 2 }
     const ev: CommentEvent = { id: 'ev-thread-files-0002', ts: Date.now(), type: 'create', commentId: 'thread-files-0002', board: 'main', frame: 'demo/hero', author: { email: 'nic@test.dev', name: 'Nic' }, body: 'this one', files: [ref] }
     appendEvents(dir(), 'main', [ev])

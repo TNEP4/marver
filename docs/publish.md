@@ -155,6 +155,10 @@ to anything that can happen in that hour:
   switch or a reload. Everything kept is on disk, so closing the tab loses nothing; it asks first only in the rare
   case the browser would not store the words (a full quota, a private window).
 
+Files attached on a local canvas (0.42, [Files in comments](files.md)) do not reach a published canvas yet: sync
+keeps those messages on the owner's machine until marver 0.43, and a built canvas shows their files as chips "Not on
+this canvas".
+
 For the operator: a refused write leaves one line in the server log
 (`POST /__mv/api/comments/<board> refused: signed out`), and `marver comments sync`
 says when its own session has ended instead of failing quietly.
