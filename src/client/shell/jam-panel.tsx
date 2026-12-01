@@ -437,7 +437,7 @@ export const clearMoreDraft = (id: string) => { moreDrafts.delete(id); workChang
 /** The drafts of cards no longer in review go (`inReview`: the ids still in review). */
 export const dropMoreDrafts = (inReview: (id: string) => boolean) => { for (const id of [...moreDrafts.keys()]) if (!inReview(id)) clearMoreDraft(id) }
 export const moreDraftOf = (id: string): string => moreDrafts.get(id)?.text ?? ''
-export const setMoreDraft = (id: string, t: string) => putDraft(id, { ...draftOf(id), text: t })
+export const setMoreDraft = (id: string, t: string, files?: ComposerFile[]) => putDraft(id, { ...draftOf(id), text: t, ...(files ? { files } : {}) })
 // spec 28 A1.11: a page whose canvas came back reloads only once no words wait (a reload would drop them)
 holdsReload(() => [...moreDrafts.values()].some((d) => !!d.text))
 // and leaving the page asks first (spec 28 A2.9)
