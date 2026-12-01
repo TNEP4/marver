@@ -29,6 +29,7 @@
  * records nothing here (the shell's own handler has it). State set in the key's turn ends two frames on (`sync`); work
  * that answers a boolean ends on the answer (`endOnOk`).
  */
+import type { FileRef } from '../../shared/files.ts'
 import { discardRefused, useJamCapture, setOwnedKeys } from './jam-capture.ts'
 import { useJamQueue, type JamCard } from './jam-queue.ts'
 import { nextInRound, pagesOf, roundFrames } from './review-sequence.ts'
@@ -111,7 +112,11 @@ export function saveEdit(c: JamCard, text: string): Promise<boolean> {
 /** Notes added in a read-back not saved yet, per card: each with its own id - one on its way, or one that failed
  *  and waits to be sent again. Sent again (from the field, or before a decision) it keeps its id: the server
  *  keeps a note once, whatever answer was lost; a different note never takes a failed one's place. */
-type PendingNote = { id: string; text: string; failed: boolean; order: number }
+type PendingNote = { id: string; text: string; failed: boolean; order: number
+  /** 0.42 (plan D5): its chips' files, stored under the card's board - sent with it, and again with every retry */
+  files: FileRef[]
+  /** a refusal's answer for its field (409 `missing`: those chips say "Upload again") - while the field is there */
+  onRefused?(r: { status: number; error: string; missing?: string[] }): void }
 const unsavedNotes = new Map<string, PendingNote[]>()
 // spec 28 A1.11: a page whose canvas came back reloads only once every edit and note of a read-back has saved -
 // one that failed while the canvas was away waits for the read-back's own retry (a decision saves it first)
@@ -123,7 +128,7 @@ const sendNote = (c: JamCard, n: PendingNote): Promise<boolean> => {
   const before = saving.get(c.id) ?? Promise.resolve(true)
   const p = before.then(() => {
     const fresh = useJamQueue.getState().cards?.find((x) => x.id === c.id) ?? c
-    return useJamQueue.getState().act(fresh, 'note', JSON.stringify({ id: n.id, text: n.text, order: n.order }))
+    return useJamQueue.getState().act(fresh, 'note', JSON.stringify({ id: n.id, text: n.text, order: n.order }), n.files.length || n.onRefused ? { files: n.files, ...(n.onRefused ? { onRefused: n.onRefused } : {}) } : undefined)
   }).then((ok) => {
     const list = unsavedNotes.get(c.id) ?? []
     if (ok) { const left = list.filter((x) => x !== n); if (left.length) unsavedNotes.set(c.id, left); else unsavedNotes.delete(c.id); workChanged() } else n.failed = true
@@ -133,11 +138,12 @@ const sendNote = (c: JamCard, n: PendingNote): Promise<boolean> => {
   return p
 }
 /** Add a note to a draft from its read-back: in line with its edits (a decision or a Resume waits for it). The
- *  same `id` again is that note's retry (its words as the field holds them now). */
-export function addNote(c: JamCard, text: string, id: string): Promise<boolean> {
+ *  same `id` again is that note's retry (its words and its files as the field holds them now). `files` (0.42): the
+ *  field's stored chips; `onRefused`: a refusal for the field's chips (409 `missing`: "Upload again"). */
+export function addNote(c: JamCard, text: string, id: string, files: FileRef[] = [], onRefused?: PendingNote['onRefused']): Promise<boolean> {
   // written when it was first sent: a retry keeps its place among the notes
   const was = (unsavedNotes.get(c.id) ?? []).find((x) => x.id === id)
-  const n: PendingNote = { id, text, failed: false, order: was?.order ?? Date.now() }
+  const n: PendingNote = { id, text, failed: false, order: was?.order ?? Date.now(), files, ...(onRefused ? { onRefused } : {}) }
   unsavedNotes.set(c.id, [...(unsavedNotes.get(c.id) ?? []).filter((x) => x.id !== id), n])
   workChanged()
   return sendNote(c, n)
@@ -438,7 +444,9 @@ function keepFocusIn(verdict?: string) {
  * undecided review opens, only if that review is still the one on screen. After the last, the panel closes (in focus
  * review that leaves focus open with no panel: All reviewed). True when the decision went through.
  */
-export async function decideAndNext(card: string, verdict: Decision, from: CmdOpts, more?: { text: string; frames?: string[] }): Promise<boolean> {
+export async function decideAndNext(card: string, verdict: Decision, from: CmdOpts, more?: { text: string; frames?: string[]
+  /** 0.42: the Quick fix's stored files (the card's board) and its refusal for the composer's chips (409 `missing`) */
+  files?: FileRef[]; onRefused?(r: { status: number; error: string; missing?: string[] }): void }): Promise<boolean> {
   const busy = reviewBusy()
   // a Quick fix's Send is disabled while busy: no command of its own to no-op
   if (busy && verdict === 'more') return false
@@ -453,7 +461,8 @@ export async function decideAndNext(card: string, verdict: Decision, from: CmdOp
   useJamUi.getState().setDeciding(card)
   try {
     const q = useJamQueue.getState()
-    const ok = await endOnOk(h, q.act(c, verdict, more?.text, more?.frames?.length ? { frames: more.frames } : undefined))
+    const extra = { ...(more?.frames?.length ? { frames: more.frames } : {}), ...(more?.files?.length ? { files: more.files } : {}), ...(more?.onRefused ? { onRefused: more.onRefused } : {}) }
+    const ok = await endOnOk(h, q.act(c, verdict, more?.text, Object.keys(extra).length ? extra : undefined))
     if (!ok) {
       useStore.getState().toast(verdict === 'more' ? 'your quick fix was not sent - try again' : 'that did not go through - look again')
       void useJamQueue.getState().load()

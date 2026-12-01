@@ -139,7 +139,10 @@ export const laneTip = (c: LaneCard, name: (agent: string) => string | undefined
  *  source (file:line) and point number when it has them. */
 export interface TimelineLine { t: string; kind: string; text: string; source?: string; point?: number
   /** a device or view step's viewport name, as configured - the panel shows its label and icon (spec 31 F.3) */
-  device?: string }
+  device?: string
+  /** a note's files (0.42) - its chips in the read-back - and how many could not be kept ("1 file could not be kept") */
+  files?: import('../../shared/files.ts').FileRef[]
+  filesDropped?: number }
 
 /** A drawing's element as a line names it (spec 40 section 7): `rectangle "Login" (rect-login)`, `paper`. */
 const drawn = (d: DrawRef): string => (d.id ? `${d.type}${d.label ? ` "${d.label}"` : ''} (${d.id})` : 'paper')
@@ -172,7 +175,13 @@ export function timelineLines(r: CaptureRecord, edited?: string): TimelineLine[]
     const from = (b: Bundle, frame?: string) => (b.draw ? (frame ? { source: frame } : {}) : src(b) ? { source: src(b) } : {})
     switch (s.event) {
       case 'words': if (ed === undefined) out.push({ t, kind: 'words', text: `"${s.text}"` }); break
-      case 'note': if (ed === undefined) out.push({ t, kind: 'note', text: `"${s.text}"` }); break
+      // (0.42: its files stay with the record when the words were edited - the note line keeps only them then)
+      case 'note': {
+        const f = { ...(s.files?.length ? { files: s.files } : {}), ...(s.filesDropped ? { filesDropped: s.filesDropped } : {}) }
+        if (ed === undefined) out.push({ t, kind: 'note', text: s.text ? `"${s.text}"` : '', ...f })
+        else if (f.files || f.filesDropped) out.push({ t, kind: 'note', text: '', ...f })
+        break
+      }
       case 'pick': case 'click':
         out.push({ t, kind: s.event, text: `${el(s.bundle)}${s.mode !== 'canvas' && !s.bundle.draw ? ` · ${s.mode}` : ''}`, ...from(s.bundle, s.frame), ...(s.point != null ? { point: s.point } : {}) }); break
       case 'hover': out.push({ t, kind: 'hover', text: `held over ${el(s.bundle)}`, ...from(s.bundle, s.frame) }); break

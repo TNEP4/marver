@@ -19,6 +19,7 @@ import { slideSize } from '../const.ts'
 import { CONFIG, PUBLISHED, SLIDE_INTRINSIC, geometryCause, stoppedFor, useStore, type Node } from './store.ts'
 import { UNPLACED } from './hash.ts'
 import type { Bundle, CaptureRecord, Step, View } from '../../server/jam/types.ts'
+import type { ComposerFile } from './composer.tsx'
 import { forgetHeard, RATE, setWordsListener, voiceBegin, voiceDrop, voiceEnd } from './jam-voice.ts'
 import { touchedFrames } from '../../shared/capture-frames.ts'
 import { onStageSize, stageSize } from './stage-size.ts'
@@ -159,6 +160,9 @@ interface CaptureState {
   /** the notes card: open, and the text not yet added (kept until the capture ends) */
   noteOpen: boolean
   noteDraft: string
+  /** 0.42 (plan D5): the note's chips, beside its words - stored under the capture's board; Stop, the drain and a page
+   *  leaving commit the stored ones with the words and count the rest (`filesDropped`), never waiting for an upload */
+  noteFiles: ComposerFile[]
   /** a number that changes on every capture change - for components to redraw (timer, counts) */
   tick: number
   /** Start one - never while one records (it says so instead) */
@@ -167,9 +171,11 @@ interface CaptureState {
   /** E: it goes straight to the queue once it seals; ⇧E (`review`): its read-back opens to check and add to first */
   end(review?: boolean): void
   drop(): void
-  note(text: string): void
+  /** a note's words and its stored files (0.42: words, files or both) */
+  note(text: string, files?: ComposerFile[]): void
   setNoteOpen(open: boolean): void
   setNoteDraft(text: string): void
+  setNoteFiles(files: ComposerFile[]): void
   picture(frame?: string): void
   /** the captures sealed, in order, and the card the server made of each - the read-back of one stopped to review
    *  (`review`: ⇧E, or J's wrap-up) opens when capturing stops; one stopped with E never opens anything */
@@ -192,6 +198,16 @@ interface CaptureState {
   /** the capture ended last (E or ⇧E): if it was stopped to review, its read-back is the one that opens, whatever
    *  seals first */
   lastEnded: string | null
+}
+
+/** A note's files as its step keeps them (0.42, plan D5): the stored chips' refs (10 at most); the rest - still
+ *  uploading, failed, refused - counted in `filesDropped` and never waited for (`refusedToo`: false at ⏎, where a
+ *  refused chip already said why and is simply not sent). The server keeps a ref only when it is stored on the
+ *  capture's board. */
+export function noteStep(files: ComposerFile[], atSend: boolean): { files?: import('../../shared/files.ts').FileRef[]; filesDropped?: number } {
+  const stored = files.flatMap((f) => (f.state === 'stored' ? [f.ref] : [])).slice(0, 10)
+  const dropped = files.filter((f) => f.state !== 'stored' && !(atSend && f.state === 'refused')).length + Math.max(0, files.filter((f) => f.state === 'stored').length - 10)
+  return { ...(stored.length ? { files: stored } : {}), ...(dropped ? { filesDropped: dropped } : {}) }
 }
 
 const mutate = (fn: (s: CaptureState) => void) => useJamCapture.setState((s) => { fn(s); return { caps: { ...s.caps }, tick: s.tick + 1 } })
@@ -1079,8 +1095,9 @@ function drain(id: string) {
   const c = capOf(id)
   if (!c || c.state !== 'recording') return
   const s = useJamCapture.getState()
-  // text written in the notes card and never added is the capture's last note
+  // text written in the notes card and never added is the capture's last note - with its stored files (0.42, D5)
   const draft = s.noteDraft.trim()
+  const files = noteStep(s.noteFiles, false)
   mutate((st) => {
     const x = st.caps[id]
     if (!x) return
@@ -1091,10 +1108,10 @@ function drain(id: string) {
     x.endSizes = framesSizes(x)
     const vis = new Set(visibleNodes().map((n) => n.key))
     x.endNodes = useStore.getState().nodes.map((n) => ({ key: n.key, frame: n.frame, w: Math.round(n.w), h: Math.round(n.h), visible: vis.has(n.key) }))
-    if (draft) x.steps.push({ at: now(), event: 'note', text: draft })
+    if (draft || files.files || files.filesDropped) x.steps.push({ at: now(), event: 'note', text: draft, ...files })
     for (const inst of instances.values()) if (inst.captureDoc && current(inst)) x.flushWait.set(inst.key, inst.captureDoc)
   })
-  useJamCapture.setState({ noteDraft: '', noteOpen: false })
+  useJamCapture.setState({ noteDraft: '', noteFiles: [], noteOpen: false })
   // in play the stage is what it is about: pictured now. On the canvas the end pictures wait until every frame
   // has flushed and every probe answered (trySeal) - a hover still in flight may name the frame to picture
   const st = useStore.getState()
@@ -1477,13 +1494,14 @@ export function sealOnLeave() {
   const caps = Object.values(s.caps)
   if (!caps.length) return
   const draft = s.noteDraft.trim()
+  const files = noteStep(s.noteFiles, false)
   const records: CaptureRecord[] = []
   for (const c of caps) {
     const at = now()
     joinSaid(c)
     const steps = [...c.steps]
     // text written in the notes card and never added is the capture's last note, as at E
-    if (c.id === s.current && draft) steps.push({ at, event: 'note', text: draft })
+    if (c.id === s.current && (draft || files.files || files.filesDropped)) steps.push({ at, event: 'note', text: draft, ...files })
     steps.push({ at, event: 'missing', what: c.state === 'recording' ? 'the page closed while it recorded' : 'the page closed before it finished' })
     // stopped with E and still finishing (its last words, its pictures): you sent it to work - it is queued as E does,
     // the missing step saying what it lacks, never brought back as a draft to confirm. Recording, or stopped to
@@ -1497,7 +1515,7 @@ export function sealOnLeave() {
   }
   cancelDwell()
   unwatch?.(); unwatch = null
-  useJamCapture.setState((st) => ({ current: null, caps: {}, noteOpen: false, noteDraft: '', tick: st.tick + 1, sealed: [...st.sealed, ...records.map((r) => ({ id: r.id }))] }))
+  useJamCapture.setState((st) => ({ current: null, caps: {}, noteOpen: false, noteDraft: '', noteFiles: [], tick: st.tick + 1, sealed: [...st.sealed, ...records.map((r) => ({ id: r.id }))] }))
   for (const r of records) { keepSealed(r); void upload(r, { leaving: true }) }
 }
 
@@ -1555,6 +1573,7 @@ export const useJamCapture = create<CaptureState>((set, get) => ({
   caps: {},
   noteOpen: false,
   noteDraft: '',
+  noteFiles: [],
   tick: 0,
   sealed: [],
   unsent: [],
@@ -1599,18 +1618,21 @@ export const useJamCapture = create<CaptureState>((set, get) => ({
     releaseOpen(id, true)
     // a resumed capture dropped: its draft is still there, as it was
     const was = get().caps[id]?.resumes?.id
-    set((s) => { const caps = { ...s.caps }; delete caps[id]; return { current: null, caps, noteOpen: false, noteDraft: '', tick: s.tick + 1, ...(was ? { resuming: s.resuming.filter((x) => x !== was) } : {}) } })
+    set((s) => { const caps = { ...s.caps }; delete caps[id]; return { current: null, caps, noteOpen: false, noteDraft: '', noteFiles: [], tick: s.tick + 1, ...(was ? { resuming: s.resuming.filter((x) => x !== was) } : {}) } })
     unwatch?.(); unwatch = null
   },
-  note(text) {
+  note(text, files) {
     const id = get().current
     const t = text.trim()
-    if (!id || !t) return
-    addStep(id, { at: now(), event: 'note', text: t })
-    set({ noteDraft: '' })
+    // ⏎ with its chips all stored (the composer sends only then); a refused chip is not sent and not counted - it said why
+    const f = noteStep(files ?? [], true)
+    if (!id || (!t && !f.files)) return
+    addStep(id, { at: now(), event: 'note', text: t, ...f })
+    set({ noteDraft: '', noteFiles: [] })
   },
   setNoteOpen(open) { set({ noteOpen: open && !!get().current }) },
   setNoteDraft(text) { set({ noteDraft: text }) },
+  setNoteFiles(files) { set({ noteFiles: files }) },
   picture(frame) {
     const id = get().current
     if (!id) return
