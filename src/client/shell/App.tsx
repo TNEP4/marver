@@ -1,3 +1,4 @@
+import { DropCatcher } from './composer.tsx'
 import { frameReady, onFrameMessage, recordCopy } from './jam-capture.ts'
 import { jamKey, jamRepeat } from './jam-keys.ts'
 import { letGoOfTile, useJamUi } from './jam-state.ts'
@@ -1071,6 +1072,8 @@ export function App() {
     return (
       <div ref={appRef} tabIndex={-1} className={`sh-app${dark ? ' dark' : ''}`}>
         <PlayOverlay />
+        {/* 0.42: a file dragged over the window never navigates it; a drop goes only to a composer (spec 41 section 6) */}
+        <DropCatcher />
         {(signedOut || refusedCount > 0) && <OutboxBanner stage />}
         <SignIn />
         <div className="sh-toasts">{toasts.map((t) => <div className="sh-toast" key={t.id}>{t.text}</div>)}</div>
@@ -1081,6 +1084,8 @@ export function App() {
   return (
     <div ref={appRef} tabIndex={-1} className={`sh-app${dark ? ' dark' : ''}${interacting ? (drawing ? ' drawing' : ' interacting') : ''}${laneLift}`}>
       <Canvas />
+      {/* 0.42: a file dragged over the window never navigates it; a drop goes only to a composer (spec 41 section 6) */}
+      <DropCatcher />
       {/* the scroll edge under the Mac app's transparent strip (0.27.2, A3.8 #31): over the world, under the chrome */}
       {TOP ? <div className="sh-edge" aria-hidden="true" /> : null}
       <SelectionBar />

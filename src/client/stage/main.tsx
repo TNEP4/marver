@@ -103,6 +103,17 @@ window.addEventListener('wheel', (e) => { if (e.ctrlKey || e.metaKey) e.preventD
 document.addEventListener('gesturestart', (e) => e.preventDefault())
 // B0.2: a nested scroll container hitting its boundary must not chain into the shell page
 document.documentElement.style.overscrollBehavior = 'contain'
+// 0.42 (spec 41 section 6, Drop): a file dropped on the stage never navigates it (Files drags only, after the page's
+// own handlers); the shell hears a file drag came in, so its catcher comes up and a composer can take the drop
+const filesDrag = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')
+let fileDragTold = 0
+window.addEventListener('dragenter', (e) => {
+  if (!filesDrag(e) || Date.now() - fileDragTold < 250) return
+  fileDragTold = Date.now()
+  post({ type: 'sh:file-drag' })
+})
+window.addEventListener('dragover', (e) => { if (filesDrag(e)) e.preventDefault() })
+window.addEventListener('drop', (e) => { if (filesDrag(e)) e.preventDefault() })
 
 interface Mounted { id: string; Frame: ComponentType; wrappers: ComponentType[]; slide: boolean
   /** the swap that committed it: the same frame committed again (a restart on it) is a new showing */

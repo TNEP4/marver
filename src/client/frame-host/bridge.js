@@ -172,3 +172,15 @@ window.addEventListener('wheel', (e) => {
 document.addEventListener('gesturestart', (e) => e.preventDefault())
 // a nested scroll container hitting its boundary must not chain into the shell page
 document.documentElement.style.overscrollBehavior = 'contain'
+// 0.42 (spec 41 section 6, Drop): a file dropped where this document's own code does not take it never navigates the
+// frame - only Files drags are touched, after the page's own handlers (a drawing's image drop keeps its path). The shell
+// hears that a file drag came in here, so its catcher comes up over the frames and a composer can take the drop.
+const filesDrag = (e) => !!e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')
+let fileDragTold = 0
+window.addEventListener('dragenter', (e) => {
+  if (!filesDrag(e) || Date.now() - fileDragTold < 250) return
+  fileDragTold = Date.now()
+  post({ type: 'sh:file-drag' })
+})
+window.addEventListener('dragover', (e) => { if (filesDrag(e)) e.preventDefault() })
+window.addEventListener('drop', (e) => { if (filesDrag(e)) e.preventDefault() })
