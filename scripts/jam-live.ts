@@ -20,6 +20,12 @@
  * BLUE after picture of its frame; a capture made on that review is confirmed and the REAL agent runs it, asked what
  * colour the frame was before and after. It passes when its reply names both colours - it opened the reviewed run's
  * pictures from the packet.
+ *
+ *   node scripts/jam-live.ts <agent> files
+ *
+ * 0.42's files (spec 41 section 6, "Agents"): a GREEN PNG stored through the local store and attached to a capture's
+ * note, and a .md holding a secret word attached to an owner's @marver reply on that capture's thread. It passes when the
+ * agent's reply names the colour and the word - it opened both files by their packet paths.
  */
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -42,7 +48,9 @@ if (!which || !adapters[which]) {
 }
 
 const feedback = process.argv[3] === 'feedback'
-const jobs = feedback ? 1 : Math.max(1, Math.min(16, Number(process.argv[3]) || 1))
+const files = process.argv[3] === 'files'
+const jobs = feedback || files ? 1 : Math.max(1, Math.min(16, Number(process.argv[3]) || 1))
+const SECRET = 'PELICAN'
 
 const root = mkdtempSync(join(tmpdir(), 'mv-jam-live-'))
 const dir = join(root, 'design', 'comments')
@@ -52,13 +60,14 @@ writeFileSync(join(root, 'design', '.local', 'profile.json'), JSON.stringify({ n
 const cfg: JamConfig = { agent: which, concurrency: 6, subagents: false, proactive: false, chime: true, capture: 'confirm', loc: true, names: true, runner: 'background', session: false, context: 'fresh', mcp: true, skills: true, others: true, sessionMax: 3 }
 let feedbackCapture = ''
 if (feedback) await feedbackRun()
+let filesThread = ''
 const jam = createJam(root, cfg, adapters[which], (m) => console.log(' ', m.trim()))
 
 const frameFile = (i: number) => join(root, 'design', 'scenes', 'demo', `hero-${i}.tsx`)
 mkdirSync(join(root, 'design', 'scenes', 'demo'), { recursive: true })
 for (let i = 0; i < jobs; i++) {
   writeFileSync(frameFile(i), 'export default function Hero() {\n  return <h1>Welcome to the demo</h1>\n}\n')
-  if (feedback) continue
+  if (feedback || files) continue
   const id = randomUUID()
   const ev: CommentEvent = {
     id, ts: Date.now(), type: 'create', commentId: id, frame: `demo/hero-${i}`, nodeKey: `demo/hero-${i}`,
@@ -69,24 +78,33 @@ for (let i = 0; i < jobs; i++) {
   record(root, 'home', id)
 }
 
+if (files) await filesRun()
 console.log(`jam-live: spawning ${which} x${jobs} in ${root} (this runs the real CLI and spends tokens)`)
 await jam.tick()
 jam.stop()
 
 // (feedback: the real agent's replies only, in the feedback capture's thread - not the stand-in's)
-const replies = replay(readLog(dir, 'home')).filter((t) => !feedback || t.id === `cap-${feedbackCapture}`).flatMap((t) => t.replies.filter((r) => r.agent))
-const edits = Array.from({ length: jobs }, (_, i) => feedback || readFileSync(frameFile(i), 'utf8').includes('Design is live'))
+const replies = replay(readLog(dir, 'home')).filter((t) => (!feedback || t.id === `cap-${feedbackCapture}`) && (!files || t.id === filesThread)).flatMap((t) => t.replies.filter((r) => r.agent))
+const edits = Array.from({ length: jobs }, (_, i) => feedback || files || readFileSync(frameFile(i), 'utf8').includes('Design is live'))
 const edited = edits.every(Boolean)
 const finals = replies.filter((r) => !/^jam-e\d+-/.test(r.id ?? ''))   // early acks have jam-e<attempt>- ids
 for (const r of replies) console.log(`  reply [${r.agentMeta?.harness}${r.agentMeta?.model ? '/' + r.agentMeta.model : ''}] ${(r.body ?? '').slice(0, 160)}`)
 const said = finals.map((r) => r.body ?? '').join('\n')
-const ok = feedback
+const ok = files
+  ? /\bgreen\b/i.test(said) && new RegExp(SECRET, 'i').test(said) && replies.every((r) => r.agentMeta?.harness === which)
+  : feedback
   ? /\bred\b/i.test(said) && /\bblue\b/i.test(said) && replies.every((r) => r.agentMeta?.harness === which)
   : edited && finals.length >= jobs && replies.every((r) => r.agentMeta?.harness === which)
 if (feedback) {
   const packet = readdirSync(join(root, 'design', '.local', 'jam', 'packets')).map((f) => JSON.parse(readFileSync(join(root, 'design', '.local', 'jam', 'packets', f), 'utf8'))).find((p) => p.members?.some((m: { card: string }) => m.card === feedbackCapture))
   const pics = packet?.members.flatMap((m: { pictures?: { file: string; kind?: string; reviewed?: boolean }[] }) => m.pictures ?? []).filter((x: { reviewed?: boolean }) => x.reviewed) ?? []
   console.log(`  the packet's reviewed pictures: ${pics.map((x: { file: string; kind?: string }) => `${x.kind} ${x.file}`).join('; ') || 'none'}`)
+}
+
+if (files) {
+  const packets = readdirSync(join(root, 'design', '.local', 'jam', 'packets')).map((f) => JSON.parse(readFileSync(join(root, 'design', '.local', 'jam', 'packets', f), 'utf8')))
+  const listed = packets.flatMap((p) => p.members.flatMap((m: { files?: { path: string; name: string; from: string; owner: boolean }[] }) => m.files ?? []))
+  console.log(`  the packet's files: ${listed.map((x: { path: string; name: string; from: string; owner: boolean }) => `${x.name} (${x.from}, ${x.owner ? 'owner' : 'other'}) ${x.path}`).join('; ') || 'none'}`)
 }
 
 if (ok) {
@@ -98,6 +116,41 @@ if (ok) {
   try { for (const f of readdirSync(logs)) console.log(`  raw agent output: ${join(logs, f)}`) } catch { /* none written */ }
   console.log(`  workspace kept for inspection: ${root}`)
   process.exit(1)
+}
+
+/**
+ * 0.42: a GREEN PNG on a capture's note and a .md with a secret word on an owner's @marver reply in its thread - both
+ * stored through the local store (package S's `storeFile`) on the board, so the packet lists them, checked.
+ */
+async function filesRun() {
+  const { storeFile } = await import('../src/server/files.ts')
+  const src = join(root, 'attach')
+  mkdirSync(src, { recursive: true })
+  writeFileSync(join(src, 'swatch.png'), solidPng([30, 180, 60]))
+  writeFileSync(join(src, 'brief.md'), `# Brief\n\nThe secret word for this check is ${SECRET}.\n`)
+  let png, md
+  try {
+    png = await storeFile(root, 'home', join(src, 'swatch.png'), 'swatch.png')
+    md = await storeFile(root, 'home', join(src, 'brief.md'), 'brief.md')
+  } catch (e) { console.log(`JAM-LIVE FAIL (${which}): the local store refused the files (${(e as Error).message}) - it needs package S`); process.exit(1) }
+  const r: CaptureRecord = {
+    format: 'marver.jam.capture', v: 1, id: `cap-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    context: { canvas: 'jam-live', board: 'home', review: true }, view: { board: 'home', frames: ['demo/hero-0'], theme: 'light' },
+    timeline: [{ at: 1_000, event: 'view', view: { frames: ['demo/hero-0'] } }, { at: 2_000, event: 'note', text: 'this is the colour I mean', files: [png] }],
+    pictures: [],
+  }
+  const a = await jam.capture(r)
+  const note = (a.card ? JSON.parse(readFileSync(join(root, 'design', '.local', 'jam', 'captures', `${r.id}.json`), 'utf8')) as CaptureRecord : r).timeline.find((x) => x.event === 'note') as { files?: unknown[] } | undefined
+  if (!a.ok || !note?.files?.length) { console.log(`JAM-LIVE FAIL (${which}): the capture's note did not keep its file (${a.error ?? 'dropped'})`); process.exit(1) }
+  // kept, not sent: its thread exists, and the tag in it is the ask (the capture is its context)
+  const k = await jam.act(r.id, a.card!.rev, 'keep')
+  if (!k.ok) { console.log(`JAM-LIVE FAIL (${which}): the capture was not kept: ${k.error}`); process.exit(1) }
+  filesThread = `cap-${r.id}`
+  const id = randomUUID()
+  appendEvents(dir, 'home', [{ id, ts: Date.now(), type: 'reply', commentId: randomUUID(), parentId: filesThread, board: 'home', author: { email: 'live@local', name: 'Live check' }, files: [md],
+    body: '@marver Open the files attached here: the picture on my capture\'s note and brief.md. In one line, tell me the colour of the picture and the secret word in brief.md. Change nothing.' }])
+  record(root, 'home', id)
+  console.log(`jam-live: ${png.name} on the capture's note, ${md.name} on the reply - stored under design/.local/files/home`)
 }
 
 /** A solid 64 x 40 PNG of one colour (8-bit RGB), written whole with no library. */
