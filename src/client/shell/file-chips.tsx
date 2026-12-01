@@ -52,8 +52,10 @@ const Ring = () => (
 
 /** A 20 px picture (an image the server typed, or a sniffed local preview) or the extension's glyph. */
 function Thumb({ src, name, children }: { src?: string; name: string; children?: ReactNode }) {
-  return src
-    ? <span className="th"><img src={src} alt="" draggable={false} />{children}</span>
+  // a picture that does not load (its blob is not on this machine) falls back to the glyph, never a broken image
+  const [broken, setBroken] = useState<string | null>(null)
+  return src && broken !== src
+    ? <span className="th"><img src={src} alt="" draggable={false} onError={() => setBroken(src)} />{children}</span>
     : <span className="gl">{glyphOf(name)}{children}</span>
 }
 
