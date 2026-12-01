@@ -6,7 +6,8 @@ import { deflateSync } from 'node:zlib'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { filesRoute, verifyRef, blobPath, storeFile, type FilesRouteOpts } from '../src/server/files.ts'
+import { filesRoute, filesCapability, verifyRef, blobPath, storeFile, type FilesRouteOpts } from '../src/server/files.ts'
+import { apiMiddleware } from '../src/server/api.ts'
 import { FILE_LIMITS } from '../src/shared/files.ts'
 
 /**
@@ -354,5 +355,29 @@ describe('storeFile, verifyRef and blobPath (the CLI and the packet)', () => {
     expect(verifyRef(fresh, 'main', r)).toBe(false)
     expect(existsSync(join(fresh, 'design'))).toBe(false)
     rmSync(fresh, { recursive: true, force: true })
+  })
+})
+
+describe('the files capability', () => {
+  it('GET capabilities announces { max, perMessage }, and full once the canvas holds its cap; the API hands files/ to the route', async () => {
+    const mw = apiMiddleware(root, {})
+    const s = createServer((rq, rs) => { void mw(rq as any, rs as any, () => { rs.statusCode = 404; rs.end('{}') }) })
+    await new Promise<void>((r) => s.listen(0, '127.0.0.1', r))
+    const p = (s.address() as { port: number }).port
+    try {
+      const caps = async () => (await fetch(`http://127.0.0.1:${p}/__mv/api/capabilities`)).json()
+      expect(await caps()).toEqual({ delete: true, resolveAll: true, files: { max: 25 * 2 ** 20, perMessage: 10 } })
+      // through the API: a PUT and a GET answered by the store
+      const h = { cookie: 'mv_c=tok', 'x-mv-c': 'tok', 'x-mv-name': 'hero.png' }
+      const put1 = await fetch(`http://127.0.0.1:${p}/__mv/api/files/main/${idOf(PNG)}`, { method: 'PUT', headers: h, body: PNG })
+      expect(put1.status).toBe(201)
+      const got = await fetch(`http://127.0.0.1:${p}/__mv/api/files/main/${idOf(PNG)}`, { headers: { cookie: 'mv_c=tok', 'x-mv-c': 'tok' } })
+      expect(Buffer.from(await got.arrayBuffer()).equals(PNG)).toBe(true)
+      // the canvas at its cap: full
+      const fill = store('fill'); mkdirSync(fill, { recursive: true })
+      for (let i = 0; i < 82; i++) writeFileSync(join(fill, `${idOf(Buffer.from(`fill ${i}`))}.json`), JSON.stringify({ type: 'application/pdf', size: 25 * 2 ** 20 }))
+      expect((await caps()).files).toEqual({ max: 25 * 2 ** 20, perMessage: 10, full: true })
+      expect(filesCapability(root, 10 ** 12).files).toEqual({ max: 25 * 2 ** 20, perMessage: 10 })
+    } finally { await new Promise((r) => s.close(r)) }
   })
 })

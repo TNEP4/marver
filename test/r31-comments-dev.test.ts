@@ -51,7 +51,8 @@ afterAll(async () => {
 
 describe('the dev server (spec 31 B.4, C.2-C.6)', () => {
   it('says what it takes, and who wrote what here: the migration at start, then every write', async () => {
-    expect((await api('capabilities', undefined, {})).data).toEqual({ delete: true, resolveAll: true })
+    // files (0.42): the local store announces what it takes (test/files-route.test.ts holds the details)
+    expect((await api('capabilities', undefined, {})).data).toEqual({ delete: true, resolveAll: true, files: { max: 25 * 2 ** 20, perMessage: 10 } })
     expect((await api('comment-ownership', undefined, {})).status).toBe(403)
     // the profile changes after the start (a connect, a new email): what the start recorded stands
     put('design/.local/profile.json', { email: 'someone@new', name: 'Nic' })

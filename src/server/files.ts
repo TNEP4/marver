@@ -32,8 +32,6 @@ const LOCK_STALE_MS = 10_000
 const LOCK_WAIT_MS = 5_000
 /** temp files, and a sidecar whose bytes never arrived, are swept after an hour */
 const SWEEP_AGE_MS = 3_600_000
-/** The `files` capability is announced (package S turns it on last, once the route and the checks pass). */
-const ANNOUNCE = false
 const FULL = "This canvas's storage is full"
 const CANT = "Can't attach"
 const OVER = `Over ${L.max / 2 ** 20} MB`
@@ -648,8 +646,6 @@ export function sweepFileTemps(root: string, now = Date.now()): void {
 /** What `GET /__mv/api/capabilities` adds: `{ files: { max, perMessage, full? } }` - `full` once the canvas holds its
  *  cap (2 GB), so the composer can say so before an upload is refused. */
 export function filesCapability(root: string, canvasMax: number = L.canvas): { files?: FilesCap } {
-  // announced only once the route and the checks pass (package S's last commit)
-  if (!ANNOUNCE) return {}
   let total = 0
   try { storeDir(root, null, false); total = storedTotal(filesDir(root)) } catch { total = 0 }
   return { files: { max: L.max, perMessage: L.perMessage, ...(total >= canvasMax ? { full: true } : {}) } }
