@@ -335,8 +335,8 @@ describe('files in comments on a real marver dev (0.42)', () => {
     await paste([['late.png', png(30, 18, 50)]])
     await put.paused
     expect((await chips()).map((c: any) => c.state)).toEqual(['uploading'])
-    // the card closes while the PUT is on its way
-    await ev(`(location.hash = '#/b/main', 1)`)
+    // the card closes (its ×) while the PUT is on its way
+    await ev(`[...document.querySelectorAll('.cm-card[data-thread="thread-5"] .cm-actions button')].pop().click(), 1`)
     await until(`!document.querySelector('.cm-card[data-thread="thread-5"]')`, 5000)
     await put.release()
     await until(`(() => { const k = Object.keys(localStorage).find((x) => x.startsWith('mv-draft-files:r:thread-5')); return !!k && JSON.parse(localStorage.getItem(k)).files.some((f) => f.name === 'late.png') })()`, 10_000)
