@@ -73,7 +73,7 @@ export interface JamCore {
   busy(): Set<string>
   /** `extra.frames` (spec 41, Quick fix with `more`): the frames the follow-up is about - each in the card's frames or its
    *  run's shots, else refused (`FRAME_NOT_IN_RUN`); new ones join the card's reservation and the reply says "on <frame>" */
-  act(id: string, rev: number, action: string, body?: string, extra?: { frames?: string[] }): Promise<{ ok: boolean; card?: Card; error?: string }>
+  act(id: string, rev: number, action: string, body?: string, extra?: { frames?: string[]; files?: import('../../shared/files.ts').FileRef[] }): Promise<{ ok: boolean; card?: Card; error?: string }>
   /** A sealed capture from the page (POST /jam/capture): stored once - ended with E, its card made queued; with ⇧E, a
    *  draft. `held`: an E capture the queue would not take, left a draft (why, in words). */
   capture(record: unknown): Promise<{ ok: boolean; card?: Card; error?: string; held?: string }>

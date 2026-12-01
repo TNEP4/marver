@@ -1,0 +1,190 @@
+/**
+ * Files in comments and notes (spec 41 section 6, plan specs/42-files-build-plan.md) - the PURE half, shared by the dev
+ * server, the CLI and the shell. No node imports here, ever (test/package-boundary.test.ts).
+ *
+ * A file is stored once per board under its content hash and named in events by a `FileRef` the server made: its `type`
+ * is sniffed from the bytes (never the browser's `File.type`, never the name alone), its `name` cleaned on the way in.
+ * The client sends back exactly the object the server answered; servers check a `FileRef`, never rewrite it.
+ */
+
+export type FileType =
+  | 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'
+  | 'application/pdf' | 'application/zip' | 'video/mp4' | 'video/quicktime' | 'text/plain'
+
+export interface FileRef {
+  /** `'f-' + sha256` of the bytes, 64 lowercase hex */
+  id: string
+  /** at most 200 characters, no control characters, slashes or direction overrides; its extension kept */
+  name: string
+  /** set by the server from the bytes */
+  type: FileType
+  /** in bytes */
+  size: number
+  /** images only, from a header parse; left out when the parse fails */
+  w?: number
+  h?: number
+}
+
+/** What a server says it takes (`GET /__mv/api/capabilities` → `files`); no `files` means no +. */
+export interface FilesCap { max: number; perMessage: number; full?: boolean }
+
+/** What a stored blob's sidecar (`<id>.json`) holds: the ref without its name (one blob, many names). */
+export interface Stored { type: FileType; size: number; w?: number; h?: number }
+
+export const FILE_ID = /^f-[0-9a-f]{64}$/
+export const FILE_TYPES: readonly FileType[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'application/zip', 'video/mp4', 'video/quicktime', 'text/plain']
+export const FILE_LIMITS = {
+  local: { max: 25 * 2 ** 20, perMessage: 10, canvas: 2 * 2 ** 30, uploads: 3, queue: 20 },
+  published: { max: 10 * 2 ** 20, perMessage: 10, canvas: 2 ** 30, uploads: 2, perCanvas: 8, queue: 20 },
+} as const
+/** a small file must never decode into a huge picture */
+export const MAX_SIDE = 12_000
+export const MAX_PIXELS = 50_000_000
+export const NAME_MAX = 200
+
+/** Text kinds: decided by the extension, then valid UTF-8 with no NUL - stored as text/plain, never shown inline. */
+export const TEXT_EXTS: readonly string[] = ['md', 'txt', 'csv', 'json', 'ts', 'tsx', 'js', 'jsx', 'css', 'html', 'svg']
+/** ZIP magic is taken only under one of these names (plan D2): a .jar, .apk or .xpi is a ZIP too, and is refused. */
+export const ZIP_EXTS: readonly string[] = ['zip', 'docx', 'xlsx', 'pptx', 'key', 'sketch']
+
+const EXT_OF: Record<FileType, string> = {
+  'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'application/pdf': 'pdf',
+  'application/zip': 'zip', 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'text/plain': 'txt',
+}
+/** The stored file's extension - from the sniffed type only (plan D3), never from the name. */
+export const extOfType = (type: FileType): string => EXT_OF[type]
+/** The four types a page may show as a picture (chip preview, sent image, lightbox). Everything else downloads. */
+export const previewable = (type: unknown): boolean => type === 'image/png' || type === 'image/jpeg' || type === 'image/gif' || type === 'image/webp'
+
+/** The name's extension, lower case, without the dot ('' when none). */
+export const nameExt = (name: string): string => { const m = /\.([A-Za-z0-9]{1,16})$/.exec(name); return m ? m[1].toLowerCase() : '' }
+/** A chip's glyph label (700 6px): the extension upper-cased, at most 4 letters, else FILE. */
+export const glyphOf = (name: string): string => { const e = nameExt(name); return e && e.length <= 4 ? e.toUpperCase() : 'FILE' }
+
+const at = (b: Uint8Array, i: number, s: string) => { for (let k = 0; k < s.length; k++) if (b[i + k] !== s.charCodeAt(k)) return false; return true }
+
+/** The type of these bytes (section 6's MIME table with plan D2), or null - refused "Can't attach". Magic first, so a
+ *  PNG named `x.md` is a PNG; text only under a listed extension, valid UTF-8, no NUL. */
+export function sniffType(bytes: Uint8Array, name: string): FileType | null {
+  if (!bytes.length) return null
+  const b = bytes
+  if (b.length >= 8 && b[0] === 0x89 && at(b, 1, 'PNG\r\n\x1a\n')) return 'image/png'
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg'
+  if (b.length >= 6 && (at(b, 0, 'GIF87a') || at(b, 0, 'GIF89a'))) return 'image/gif'
+  if (b.length >= 12 && at(b, 0, 'RIFF') && at(b, 8, 'WEBP')) return 'image/webp'
+  if (b.length >= 5 && at(b, 0, '%PDF-')) return 'application/pdf'
+  if (b.length >= 12 && at(b, 4, 'ftyp')) return at(b, 8, 'qt  ') ? 'video/quicktime' : 'video/mp4'
+  if (b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && ((b[2] === 3 && b[3] === 4) || (b[2] === 5 && b[3] === 6))) return ZIP_EXTS.includes(nameExt(name)) ? 'application/zip' : null
+  if (!TEXT_EXTS.includes(nameExt(name))) return null
+  if (b.includes(0)) return null
+  try { new TextDecoder('utf-8', { fatal: true }).decode(b); return 'text/plain' } catch { return null }
+}
+
+const u16be = (b: Uint8Array, i: number) => (b[i] << 8) | b[i + 1]
+const u16le = (b: Uint8Array, i: number) => b[i] | (b[i + 1] << 8)
+const u24le = (b: Uint8Array, i: number) => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16)
+const u32be = (b: Uint8Array, i: number) => ((b[i] << 24) >>> 0) + ((b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3])
+const size = (w: number, h: number) => (w > 0 && h > 0 && Number.isSafeInteger(w) && Number.isSafeInteger(h) ? { w, h } : null)
+
+/** An image's width and height from its header alone (PNG, GIF, WebP, JPEG) - no decode. Null when the parse fails. */
+export function imageSize(b: Uint8Array, type: FileType): { w: number; h: number } | null {
+  if (type === 'image/png') return b.length >= 24 && at(b, 12, 'IHDR') ? size(u32be(b, 16), u32be(b, 20)) : null
+  if (type === 'image/gif') return b.length >= 10 ? size(u16le(b, 6), u16le(b, 8)) : null
+  if (type === 'image/webp') {
+    if (b.length >= 30 && at(b, 12, 'VP8 ') && b[23] === 0x9d && b[24] === 0x01 && b[25] === 0x2a) return size(u16le(b, 26) & 0x3fff, u16le(b, 28) & 0x3fff)
+    if (b.length >= 25 && at(b, 12, 'VP8L') && b[20] === 0x2f) return size(1 + (((b[22] & 0x3f) << 8) | b[21]), 1 + (((b[24] & 0x0f) << 10) | (b[23] << 2) | ((b[22] & 0xc0) >> 6)))
+    if (b.length >= 30 && at(b, 12, 'VP8X')) return size(1 + u24le(b, 24), 1 + u24le(b, 27))
+    return null
+  }
+  if (type === 'image/jpeg') {
+    // a bounded walk over the segments: the first MB, every length checked, at most 10 000 segments
+    const end = Math.min(b.length, 2 ** 20)
+    let i = 2
+    for (let n = 0; n < 10_000 && i + 4 <= end; n++) {
+      if (b[i] !== 0xff) return null
+      while (i < end && b[i] === 0xff) i++                     // fill bytes
+      if (i >= end) return null
+      const m = b[i++]
+      if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) continue   // no length
+      if (m === 0xd9 || m === 0xda) return null                // end of image, or the scan before any frame header
+      if (i + 2 > end) return null
+      const len = u16be(b, i)
+      if (len < 2) return null
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return i + 7 <= end ? size(u16be(b, i + 5), u16be(b, i + 3)) : null
+      i += len
+    }
+    return null
+  }
+  return null
+}
+
+/** Over the pixel limit: refused "Can't attach". */
+export const tooLarge = (s: { w: number; h: number }): boolean => s.w > MAX_SIDE || s.h > MAX_SIDE || s.w * s.h > MAX_PIXELS
+
+// control characters, slashes, and the direction overrides that make `gnp.exe` read as `exe.png`
+const BAD_NAME = /[\u0000-\u001f\u007f-\u009f/\\‪-‮⁦-⁩‎‏]/
+const BAD_NAME_G = new RegExp(BAD_NAME.source, 'g')
+
+/** A name a FileRef may carry: 1-200 characters (UTF-16 units), none of the refused ones, not `.` or `..`. */
+export const validName = (name: unknown): name is string =>
+  typeof name === 'string' && name.length >= 1 && name.length <= NAME_MAX && !BAD_NAME.test(name) && name.trim() === name && name !== '.' && name !== '..' && name.trim().length > 0
+
+/** The server's name for an upload (plan D6): `x-mv-name` decoded once by the caller, every refused character made
+ *  `_`, cut to 200 keeping the extension; an empty one becomes `file.<ext>` of the sniffed type. Always `validName`. */
+export function cleanName(raw: string, type: FileType): string {
+  let n = String(raw ?? '').replace(BAD_NAME_G, '_').trim()
+  if (!n || n === '.' || n === '..' || /^\.+$/.test(n)) n = `file.${extOfType(type)}`
+  if (n.length > NAME_MAX) {
+    const e = nameExt(n)
+    const tail = e ? `.${e}` : ''
+    // cut by code points, so a pair is never split
+    const chars = Array.from(n.slice(0, n.length - tail.length))
+    let base = ''
+    for (const c of chars) { if (base.length + c.length + tail.length > NAME_MAX) break; base += c }
+    n = (base.trim() || 'file') + tail
+  }
+  return validName(n) ? n : `file.${extOfType(type)}`
+}
+
+const REF_KEYS = new Set(['id', 'name', 'type', 'size', 'w', 'h'])
+const posInt = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
+
+/** A FileRef as an event may carry it: exactly its keys, each by its grammar. */
+export function validFileRef(x: unknown): x is FileRef {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return false
+  const o = x as Record<string, unknown>
+  for (const k of Object.keys(o)) if (!REF_KEYS.has(k)) return false
+  if (typeof o.id !== 'string' || !FILE_ID.test(o.id)) return false
+  if (!validName(o.name)) return false
+  if (typeof o.type !== 'string' || !FILE_TYPES.includes(o.type as FileType)) return false
+  if (!posInt(o.size)) return false
+  const hasW = 'w' in o, hasH = 'h' in o
+  if (hasW !== hasH) return false
+  if (hasW && (!previewable(o.type) || !posInt(o.w) || !posInt(o.h))) return false
+  return true
+}
+
+/** A message's files: an array of at most `max` valid refs, no id twice. */
+export function validFileRefs(x: unknown, max: number): x is FileRef[] {
+  if (!Array.isArray(x) || x.length > max) return false
+  const ids = new Set<string>()
+  for (const r of x) { if (!validFileRef(r) || ids.has(r.id)) return false; ids.add(r.id) }
+  return true
+}
+
+/** Does this ref describe that stored blob? Type, size and the image's size equal (absent equals absent). */
+export const sameStored = (ref: FileRef, s: Stored): boolean =>
+  ref.type === s.type && ref.size === s.size && ref.w === s.w && ref.h === s.h
+
+/** A message's content (plan D7): words, or at least one file. */
+export const hasContent = (m: { body?: unknown; files?: unknown }): boolean =>
+  (typeof m.body === 'string' && m.body.trim().length > 0) || (Array.isArray(m.files) && m.files.length > 0)
+
+/** The blob's path in the repo, `/`-separated: what agents and `marver comments list --json` are given. */
+export const filesPath = (board: string, ref: Pick<FileRef, 'id' | 'type'>): string => `design/.local/files/${board}/${ref.id}.${extOfType(ref.type)}`
+
+/** Two lists name the same files in the same order. */
+export const sameFiles = (a: readonly FileRef[] | undefined, b: readonly FileRef[] | undefined): boolean => {
+  const x = a ?? [], y = b ?? []
+  return x.length === y.length && x.every((r, i) => r.id === y[i].id && r.name === y[i].name)
+}

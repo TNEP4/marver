@@ -15,12 +15,15 @@ import type { CaptureRecord } from '../../../src/server/jam/types.ts'
 import { scenes as scenesA } from './scenes-a.tsx'
 import { scenes as scenesB } from './scenes-b.tsx'
 import { scenes as scenesC } from './scenes-c.tsx'
+// 0.42 (plan specs/42-files-build-plan.md): files scenes - C the composer, chips, sent files and lightbox; J the Jam places
+import { scenes as scenesFilesC } from './scenes-files-c.tsx'
+import { scenes as scenesFilesJ } from './scenes-files-j.tsx'
 
 const q = new URLSearchParams(location.search)
 const scene = q.get('scene') ?? 'lane'
 const dark = q.get('theme') === 'dark'
 const many = q.get('many') === '1'
-const SCENES = { ...scenesA, ...scenesB, ...scenesC }
+const SCENES = { ...scenesA, ...scenesB, ...scenesC, ...scenesFilesC, ...scenesFilesJ }
 
 /** A stand-in picture: a frame-like card drawn as an SVG data URL. */
 const pic = (label: string, tone: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="#fff"/><rect x="24" y="24" width="592" height="44" rx="8" fill="${tone}"/><rect x="24" y="92" width="380" height="16" rx="4" fill="#d4d6de"/><rect x="24" y="120" width="300" height="16" rx="4" fill="#e4e5eb"/><rect x="24" y="170" width="280" height="190" rx="12" fill="#f2f3f7"/><rect x="336" y="170" width="280" height="190" rx="12" fill="#f2f3f7"/><text x="320" y="390" font-family="sans-serif" font-size="13" fill="#9a9caa" text-anchor="middle">${label}</text></svg>`)}`

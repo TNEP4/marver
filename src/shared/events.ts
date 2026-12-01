@@ -3,6 +3,7 @@
  * (JSONL persistence in server/comments.ts) and the browser shell (thread state from
  * fetched events). No node imports here, ever.
  */
+import { sameFiles, validFileRef, type FileRef } from './files.ts'
 
 // 'reanchor' (Live Jam): re-pin a thread to a new element after the agent moved it.
 // 'delete' (0.31, spec 31 C.4): a terminal tombstone on one message - its author's only.
@@ -52,6 +53,9 @@ export interface CommentEvent {
   origin?: string                 // server-stamped 'local' on dev-owner writes; the daemon's owner-trigger key
   /** resolve and reopen events (0.31, spec 31 B.3): the resolve-all operation that wrote it - what its Undo matches */
   op?: string
+  /** create, reply and edit (spec 41 section 6, 0.42): the files attached, each a `FileRef` the server made. A message
+   *  may be words, files or both. On an edit, present replaces the list (an empty array clears it), absent keeps it. */
+  files?: FileRef[]
 }
 
 export interface Thread {
@@ -73,7 +77,9 @@ export interface Thread {
   deleted?: true
   /** when its words were last edited (0.31: "edited" is shown) - an edit that changes only a flag does not count */
   edited?: number
-  replies: { id: string; author?: CommentEvent['author']; body?: string; ts: number; agent?: boolean; agentMeta?: AgentMeta; mentions?: Mention[]; asks?: boolean; alsoChanged?: string[]; edited?: number }[]
+  /** its files (0.42) - absent when none */
+  files?: FileRef[]
+  replies: { id: string; author?: CommentEvent['author']; body?: string; ts: number; agent?: boolean; agentMeta?: AgentMeta; mentions?: Mention[]; asks?: boolean; alsoChanged?: string[]; edited?: number; files?: FileRef[] }[]
   reactions: Record<string, string[]>   // emoji -> author emails (toggle semantics)
 }
 
@@ -97,16 +103,20 @@ export function deletedMessages(events: readonly CommentEvent[]): Set<string> {
   return out
 }
 
-/** An event as a browser may see it (spec 31 C.4): a create, reply or edit of a deleted message carries no words or
- *  mentions - the log keeps them (sync is by id), no transport to a page does. `gone`: deletedMessages of the log. */
+/** An event as a browser may see it (spec 31 C.4): a create, reply or edit of a deleted message carries no words,
+ *  files (0.42) or mentions - the log keeps them (sync is by id), no transport to a page does. `gone`: deletedMessages of the log. */
 export const withoutDeletedWords = (e: CommentEvent, gone: ReadonlySet<string>): CommentEvent =>
-  gone.size && (e.type === 'create' || e.type === 'reply' || e.type === 'edit') && !!e.commentId && gone.has(e.commentId) ? { ...e, body: '', mentions: undefined } : e
+  gone.size && (e.type === 'create' || e.type === 'reply' || e.type === 'edit') && !!e.commentId && gone.has(e.commentId) ? { ...e, body: '', mentions: undefined, files: undefined } : e
 
 /** The copy a published page keeps of what it just sent (spec 31 C.2): its author wears the viewer's own opaque id, as
  *  the server's projection of it will - the echo is a duplicate by id and dropped, so without it a message just written
  *  would not be "mine" (no Edit, no Delete) until a reload. Never sent: the server assigns ids. */
 export const asSentBy = (events: CommentEvent[], myId: string | undefined): CommentEvent[] =>
   !myId ? events : events.map((e) => (e.author && !e.author.id ? { ...e, author: { ...e.author, id: myId } } : e))
+
+/** The files an event carries, as replay takes them: only an array, only valid refs (a hand-edited or old log never
+ *  breaks a reader). `undefined` when the event says nothing about files. */
+const filesOf = (e: CommentEvent): FileRef[] | undefined => (Array.isArray(e.files) ? e.files.filter(validFileRef) : undefined)
 
 /** Replay a board's events into current thread state. Deterministic: replay order is
  *  (ts, id) so two stores holding the same event SET always derive the same state.
@@ -124,6 +134,7 @@ export function replay(events: CommentEvent[]): Thread[] {
       id: ev.commentId, board: ev.board, nodeKey: ev.nodeKey, frame: ev.frame,
       anchor: ev.anchor, author: ev.author, body: ev.body, ts: ev.ts,
       resolved: false, agent: ev.agent, agentMeta: ev.agentMeta, mentions: ev.mentions, asks: ev.asks, replies: [], reactions: {},
+      ...(filesOf(ev)?.length ? { files: filesOf(ev) } : {}),
       ...(ev.capture ? { capture: ev.capture, ...(ev.facts ? { facts: ev.facts } : {}) } : {}),
     })
   }
@@ -132,16 +143,19 @@ export function replay(events: CommentEvent[]): Thread[] {
       case 'reply': {
         const t = ev.parentId ? threads.get(ev.parentId) : undefined
         if (!t || !ev.commentId || t.replies.some((r) => r.id === ev.commentId)) break
-        t.replies.push({ id: ev.commentId, author: ev.author, body: ev.body, ts: ev.ts, agent: ev.agent, agentMeta: ev.agentMeta, mentions: ev.mentions, asks: ev.asks, ...(ev.alsoChanged?.length ? { alsoChanged: ev.alsoChanged } : {}) })
+        t.replies.push({ id: ev.commentId, author: ev.author, body: ev.body, ts: ev.ts, agent: ev.agent, agentMeta: ev.agentMeta, mentions: ev.mentions, asks: ev.asks, ...(ev.alsoChanged?.length ? { alsoChanged: ev.alsoChanged } : {}), ...(filesOf(ev)?.length ? { files: filesOf(ev) } : {}) })
         break
       }
       case 'edit': {
-        // an edit changes the words, the `asks` flag, or both - and keeps whichever it leaves out
-        if (!ev.commentId || (ev.body === undefined && ev.asks === undefined && ev.alsoChanged === undefined)) break
+        // an edit changes the words, the `asks` flag, the files (0.42), or several - and keeps whichever it leaves out
+        const files = filesOf(ev)
+        if (!ev.commentId || (ev.body === undefined && ev.asks === undefined && ev.alsoChanged === undefined && files === undefined)) break
         const m = threads.get(ev.commentId) ?? [...threads.values()].flatMap((th) => th.replies).find((r) => r.id === ev.commentId)
         if (!m) break
         if (ev.body !== undefined) { if (ev.body !== m.body) m.edited = ev.ts; m.body = ev.body }
         if (ev.asks !== undefined) m.asks = ev.asks
+        // a change of files marks the message edited, as a change of words does
+        if (files !== undefined) { if (!sameFiles(files, m.files)) m.edited = ev.ts; if (files.length) m.files = files; else delete m.files }
         if (ev.alsoChanged !== undefined && !('replies' in m)) (m as { alsoChanged?: string[] }).alsoChanged = ev.alsoChanged   // a reply's
         break
       }
@@ -192,7 +206,7 @@ export function replay(events: CommentEvent[]): Thread[] {
       if (!t.replies.length) continue
       // the placeholder carries nothing of what was said, nor who said it
       t.deleted = true
-      t.body = undefined; t.author = undefined; t.mentions = undefined; t.asks = undefined; t.edited = undefined
+      t.body = undefined; t.author = undefined; t.mentions = undefined; t.asks = undefined; t.edited = undefined; delete t.files
       delete t.capture; delete t.facts
     }
     out.push(t)

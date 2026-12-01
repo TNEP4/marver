@@ -268,6 +268,21 @@ export const COMMANDS = {
   'jam-status-open': se('2raf'),
   'jam-status-close': se('2raf'),
   'jam-status-act': se('answer', { deadlineMs: S30, failed: REFUSED }),
+  // ---- files (0.42, spec 41 section 6; plan specs/42-files-build-plan.md): every composer and every sent file
+  // `no-files` (not in R12's table): this server stores no files, or this place takes none
+  'file-pick': se('2raf', { noop: ['no-files'] }),
+  // one per file pasted, dropped or picked: ends when the store answered - stored, refused (its why), or failed
+  'file-attach': se('answer', { deadlineMs: S60, noop: ['no-files'], failed: ['refused', 'upload-failed'] }),
+  'file-retry': se('answer', { deadlineMs: S60, failed: ['refused', 'upload-failed'] }),
+  'file-remove': se('2raf'),
+  'file-menu': se('2raf'),
+  'file-download': se('2raf'),
+  // `not-image` (not in R12's table): Copy on a file that is not a picture copies nothing
+  'file-copy': se('clipboard', { failed: [...CLIP, 'not-image'] }),
+  'file-open': se('2raf'),
+  // `end` (not in R12's table): ← → at the lightbox's first or last picture
+  'lightbox-step': se('2raf', { noop: ['end'] }),
+  'lightbox-close': se('2raf'),
   'jam-rename': se('answer', { deadlineMs: S30, cancelled: true, failed: REFUSED }),
   'jam-retry': se('answer', { deadlineMs: S30, cancelled: true, failed: REFUSED }),
   'jam-again': se('answer', { deadlineMs: S30, cancelled: true, failed: REFUSED }),

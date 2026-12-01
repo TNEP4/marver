@@ -4,6 +4,7 @@
  * poll) and the published serve (collab.ts, sessions, SSE). The shell never branches
  * on which one it is beyond capability flags the endpoints themselves report.
  */
+import type { FilesCap } from '../../shared/files.ts'
 import { create } from 'zustand'
 import { asks, asSentBy, replay, type CommentEvent, type Thread } from '../../shared/events.ts'
 import { COMMENT_FRESH_MS, commentNotice } from '../../shared/comment-notices.ts'
@@ -64,7 +65,8 @@ interface CommentsState {
    *  the email. null until read (or on a published canvas, where the opaque author id decides) */
   ownership: Record<string, Set<string>> | null
   /** what the server's comment API takes (spec 31 C.6): an older published server has no `delete` - the shell hides it */
-  caps: { delete: boolean }
+  /** what this server's comment API takes (spec 31 C.6); `files` (0.42): the server stores files - no `files`, no + */
+  caps: { delete: boolean; files?: FilesCap }
   /** Spec 36: every write not yet stored by the server - kept in this browser until it is, shown where it will be. */
   pending: Pending[]
   /** Spec 36: the server said this viewer's session is gone (a 401) - set until a request proves it is back. */
@@ -138,6 +140,13 @@ const api = async (path: string, body?: unknown) => {
   })
   const data = /json/.test(res.headers.get('content-type') ?? '') ? await res.json().catch(() => null) : null
   return { ok: res.ok && data !== null, status: data === null && res.ok ? 0 : res.status, data: (data ?? {}) as any }
+}
+
+/** A server's `files` capability (0.42): only an object with positive integer `max` and `perMessage` counts. */
+const filesCapOf = (f: unknown): FilesCap | undefined => {
+  const o = f && typeof f === 'object' ? f as Record<string, unknown> : null
+  const pos = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
+  return o && pos(o.max) && pos(o.perMessage) ? { max: o.max, perMessage: o.perMessage, ...(o.full === true ? { full: true } : {}) } : undefined
 }
 
 /** The drafts' keys (spec 36): a reply per thread; a first comment per board, frame, node and the element picked. */
@@ -343,8 +352,9 @@ export const useComments = create<CommentsState>((set, get) => {
   const readCaps = async () => {
     try {
       const r = await request('capabilities')
-      const b = r.ok && (r.headers.get('content-type') ?? '').includes('application/json') ? await r.json() as { delete?: unknown } : null
-      set({ caps: { delete: b?.delete === true } })
+      const b = r.ok && (r.headers.get('content-type') ?? '').includes('application/json') ? await r.json() as { delete?: unknown; files?: unknown } : null
+      const files = filesCapOf(b?.files)
+      set({ caps: { delete: b?.delete === true, ...(files ? { files } : {}) } })
     } catch { /* keep what we have */ }
   }
 

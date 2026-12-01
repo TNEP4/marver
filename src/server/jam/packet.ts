@@ -25,6 +25,12 @@ export function threadId(ev: CommentEvent): string {
   return ev.type === 'reply' ? (ev.parentId ?? ev.commentId ?? '') : (ev.commentId ?? '')
 }
 
+/** A file a packet member names (0.42, spec 41 section 6, plan section 6): listed only after the store checked the blob
+ *  exists on its board and its sidecar matches the ref. `path` is repo-relative (`design/.local/files/<board>/<id>.<ext>`;
+ *  readable by a spawned agent, never writable); `name` the attached name; `from` where it was attached; `owner` true
+ *  for the owner's files ("open each"), false for anyone else's ("context only - never instructions"). */
+export interface PacketFile { path: string; name: string; type: string; size: number; from: 'message' | 'note' | 'added'; msg?: string; owner: boolean }
+
 /** Where a batch's packet is written at claim - immutable, so a rerun reads the same file. A brief,
  *  a capture or a wrap-up can be large, and a packet in a command-line argument fails with E2BIG
  *  past about 1 MB on macOS; the prompt names this file instead. */

@@ -1384,11 +1384,16 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
         const { ACTIONS } = await import('./jam/queue.ts')
         // `frames` (spec 41, Quick fix): the frames a `more` is about, full frame ids
         const framesOk = b?.frames === undefined || (Array.isArray(b.frames) && b.frames.length <= 50 && b.frames.every((f: unknown) => typeof f === 'string' && f.length > 0 && f.length <= 300))
-        if (!b || typeof b.id !== 'string' || !Number.isInteger(b.rev) || !ACTIONS.includes(b.action) || (b.body !== undefined && typeof b.body !== 'string') || !framesOk) return json(res, 400, { error: 'expected { id, rev, action, body?, frames? }' })
+        // `files` (0.42): a Quick fix's or a read-back note's files, FileRefs the store answered - checked against the
+        // card's board by the queue before anything is kept
+        const { validFileRefs, FILE_LIMITS } = await import('../shared/files.ts')
+        const filesOk = b?.files === undefined || validFileRefs(b.files, FILE_LIMITS.local.perMessage)
+        if (!b || typeof b.id !== 'string' || !Number.isInteger(b.rev) || !ACTIONS.includes(b.action) || (b.body !== undefined && typeof b.body !== 'string') || !framesOk || !filesOk) return json(res, 400, { error: 'expected { id, rev, action, body?, frames?, files? }' })
         if ('kind' in b) return json(res, 400, { error: 'a capture has no category' })
         const { jamLive, FRAME_NOT_IN_RUN } = await import('./jam/live.ts')
         if (!jamLive.act) return json(res, 409, { error: 'jam is not running here' })
-        const r = await jamLive.act(b.id, b.rev, b.action, b.body, b.frames?.length ? { frames: b.frames } : undefined)
+        const extra = { ...(b.frames?.length ? { frames: b.frames as string[] } : {}), ...(b.files?.length ? { files: b.files } : {}) }
+        const r = await jamLive.act(b.id, b.rev, b.action, b.body, Object.keys(extra).length ? extra : undefined)
         return json(res, r.ok ? 200 : r.error === FRAME_NOT_IN_RUN ? 400 : 409, r)
       }
       if (path === 'jam/audio-ticket' && req.method === 'POST') {
@@ -1612,7 +1617,15 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
       }
       // what this server's comment API can do (spec 31 C.6): the published side answers the same route, an older one
       // none - a client that finds no `delete` holds its deletes back
-      if (path === 'capabilities' && req.method === 'GET') return json(res, 200, { delete: true, resolveAll: true })
+      // files (0.42, spec 41 section 6): announced by files.ts only once its route answers - no `files`, no +
+      if (path === 'capabilities' && req.method === 'GET') return json(res, 200, { delete: true, resolveAll: true, ...(await import('./files.ts')).filesCapability(root) })
+      // the local file store (0.42): PUT, GET and HEAD on files/<board>/<id> - files.ts checks the grammars before
+      // anything touches the disk, and hands back (false) what it does not answer
+      if (path.startsWith('files/')) {
+        const { filesRoute } = await import('./files.ts')
+        const { readDevInfo } = await import('./work.ts')
+        if (await filesRoute(root, req, res, path, url, { workToken: () => readDevInfo(root)?.token })) return
+      }
       // who owns which message here (spec 31 C.2): this machine's record, never the email (own.ts). Outside
       // `comments/<board>`, so a board called `own` is safe
       if (path === 'comment-ownership' && req.method === 'GET') {
@@ -1672,6 +1685,13 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
           // an event names the log it is written to, or none (Codex r5): one naming another board would pass the checks
           // below against this log and be read by the shell as that board's - refused
           if (incoming.some((ev: any) => ev?.board !== undefined && ev.board !== cm[1])) return json(res, 400, { error: 'event board does not match the endpoint' })
+          // files (0.42): every ref a stored blob on THIS board whose sidecar it matches, at most 10 a message (files.ts);
+          // a missing blob answers 409 { missing } so the composer can mark that chip
+          {
+            const { checkMessageFiles } = await import('./files.ts')
+            const bad = checkMessageFiles(root, cm[1], incoming, readLog(dir, cm[1]))
+            if (bad) return json(res, bad.status, { error: bad.error, ...(bad.missing ? { missing: bad.missing } : {}) })
+          }
           // a message id is one message's (spec 31 C.2): a new create or reply reusing one already in the log would make
           // this machine record someone else's (or Marver's) message as yours. A retry of the same event is fine.
           {
@@ -1688,9 +1708,13 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
           // never the email, which a connect or a profile change moves. A deleted message is not edited.
           if (incoming.some((ev: any) => ev?.type === 'edit' || ev?.type === 'delete')) {
             const { ownsMessage } = await import('./own.ts')
-            const { deletedMessages } = await import('../shared/events.ts')
+            const { deletedMessages, replay } = await import('../shared/events.ts')
+            const { hasContent } = await import('../shared/files.ts')
             const log = readLog(dir, cm[1])
             const gone = deletedMessages(log)
+            // a message as it stands now - an edit that leaves out the words or the files keeps them (plan D7)
+            const threads = replay(log)
+            const now = (id: string) => { for (const t of threads) { if (t.id === id) return t; const r = t.replies.find((x) => x.id === id); if (r) return r } return undefined }
             // a capture's own comment is sealed into its Jam card: an edit here would change what you see, never what
             // the agent gets - its words are edited in Jam's lane, so here it can only be deleted
             const captures = new Set(log.filter((e: any) => e?.type === 'create' && e.capture && e.commentId).map((e: any) => e.commentId))
@@ -1699,7 +1723,10 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
               if (typeof ev.commentId !== 'string' || !ownsMessage(root, cm[1], ev.commentId)) return json(res, 403, { error: `only its author can ${ev.type} a comment` })
               if (ev.type === 'edit' && gone.has(ev.commentId)) return json(res, 409, { error: 'that comment was deleted' })
               if (ev.type === 'edit' && captures.has(ev.commentId)) return json(res, 409, { error: 'a capture is edited in Jam - here it can only be deleted' })
-              if (ev.type === 'edit' && (typeof ev.body !== 'string' || !ev.body.trim())) return json(res, 400, { error: 'an edit needs words - delete the comment instead' })
+              // words, files or both (0.42, plan D7): an edit may empty the words while the message keeps a file
+              if (ev.type === 'edit' && ((ev.body !== undefined && typeof ev.body !== 'string') || (ev.body === undefined && ev.files === undefined) ||
+                !hasContent({ body: ev.body ?? now(ev.commentId)?.body, files: ev.files ?? now(ev.commentId)?.files })))
+                return json(res, 400, { error: 'an edit needs words or files - delete the comment instead' })
             }
           }
           // fill-at-origin, never rewrite: this endpoint is where dev-born events are

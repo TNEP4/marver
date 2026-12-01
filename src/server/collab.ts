@@ -136,6 +136,9 @@ export function validateEvents(incoming: CommentEvent[], log: CommentEvent[], u:
       return 'event timestamp out of bounds'
     if (ev.board !== undefined && ev.board !== board) return 'event board does not match the endpoint'
     if (ev.body !== undefined && (typeof ev.body !== 'string' || ev.body.length > MAX_BODY_TEXT)) return 'body too long'
+    // files reach published canvases with 0.43 (spec 41 section 6): this server stores none and announces no `files`, so
+    // an event naming one could never be served or checked - refused, never absorbed
+    if ((ev as { files?: unknown }).files !== undefined) return 'this canvas does not take files yet'
     // a mail trigger must never fire for an event replay would shrug at - and a blank
     // comment is not a comment (the UI already refuses to send one)
     if ((ev.type === 'create' || ev.type === 'reply') && !ev.body?.trim()) return 'a comment needs a body'

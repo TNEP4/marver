@@ -66,7 +66,7 @@ export const jamLive: {
   busy?: () => Set<string>
   /** a capture whose own comment was deleted (spec 31 C.5): its record is no page's to read any more */
   withdrawn?: (id: string) => boolean
-  act?: (id: string, rev: number, action: string, body?: string, extra?: { frames?: string[] }) => Promise<{ ok: boolean; card?: unknown; error?: string }>
+  act?: (id: string, rev: number, action: string, body?: string, extra?: { frames?: string[]; files?: import('../../shared/files.ts').FileRef[] }) => Promise<{ ok: boolean; card?: unknown; error?: string }>
   capture?: (record: unknown) => Promise<{ ok: boolean; card?: unknown; error?: string; held?: string }>
   sealed?: (id: string) => boolean
   session?: (op: any) => Promise<{ ok: boolean; session?: unknown; card?: unknown; error?: string }>

@@ -68,6 +68,8 @@ export interface Msg {
   rev?: string
   edited?: number            // when its text (rev) was last edited by the owner, if it was
   note?: string              // "dropped - not an ask", "someone else - context only"
+  /** its files at that revision (0.42, `textOf`): the packet lists their paths, checked */
+  files?: import('../../shared/files.ts').FileRef[]
 }
 
 export interface Brief {
@@ -111,7 +113,9 @@ export type LaserStyle = Partial<Record<typeof LASER_STYLE[number], string>>
 export interface View { board?: string; frames?: string[]; theme?: string; viewport?: string; width?: number; height?: number; variant?: string; zoom?: number; mode?: string }
 export type Step = { at: number; frame?: string } & (
   | { event: 'words'; text: string; words?: { w: string; at: number }[] }
-  | { event: 'note'; text: string }
+  /** `files` (0.42): kept at intake only when each is a stored blob on the capture's board (plan D5); `filesDropped`
+   *  counts the ones that were not */
+  | { event: 'note'; text: string; files?: import('../../shared/files.ts').FileRef[]; filesDropped?: number }
   /** `point` the marker number; `pos` where it was, frame viewport px (spec 40 10.18 - never `at`, the timestamp) */
   | { event: 'pick' | 'click' | 'hover'; point?: number; pos?: { x: number; y: number }; bundle: Bundle; mode: 'canvas' | 'interact' | 'play'; selects?: boolean }
   /** One laser stroke (spec 40 5b, 10.8): `n` its number (stable across a resume), `dur` ms (no absolute end - `at` is
@@ -159,9 +163,9 @@ export interface Payload { record: CaptureRecord; recordHash: string; edited?: s
   /** when `edited` was last set (an edit made in the read-back is as new as itself among its notes) */
   editedAt?: number
   /** notes written in its read-back after it ended, in order */
-  added?: { at: number; text: string; id?: string }[] }
+  added?: { at: number; text: string; id?: string; files?: import('../../shared/files.ts').FileRef[] }[] }
 /** The run a capture was made while reviewing: its ask (and, for a capture, its own record and edit) and the result. */
-export interface Reviewed { asks: Msg[]; result: string; /** the board its asks were written on (0.31): their tombstones are that board's */ board?: string; capture?: { record: CaptureRecord; recordHash: string; edited?: string; added?: { at: number; text: string; id?: string }[] }
+export interface Reviewed { asks: Msg[]; result: string; /** the board its asks were written on (0.31): their tombstones are that board's */ board?: string; capture?: { record: CaptureRecord; recordHash: string; edited?: string; added?: { at: number; text: string; id?: string; files?: import('../../shared/files.ts').FileRef[] }[] }
   /** spec 41 section 5: the reviewed run's changed shots, frozen at `beginStep`, each bound to its source batch - the
    *  packet lists them as `kind: before|after, reviewed: true` */
   shots?: { frame: string; before?: string; after?: string; new?: boolean; batch: string }[] }
@@ -191,7 +195,7 @@ export interface Card {
   verdict?: 'looks good' | 'more work'   // your verdict on its review (the session record copies it)
   /** a capture card: the sealed record's hash, your edit (with its hash, ledgered at confirm) and the
    *  reviewed run it followed - what every brief on its thread carries */
-  payload?: { recordHash: string; edited?: string; editedAt?: number; editedHash?: string; reviewed?: Reviewed; added?: { at: number; text: string; id?: string }[] }
+  payload?: { recordHash: string; edited?: string; editedAt?: number; editedHash?: string; reviewed?: Reviewed; added?: { at: number; text: string; id?: string; files?: import('../../shared/files.ts').FileRef[] }[] }
   /** the run on screen when this capture started (a capture made during a review) */
   reviewing?: { card: string; batch: string; rev: number }
   /** a recoverable step in flight - confirm (or keep from the read-back) and More work: the exact

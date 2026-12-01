@@ -4,6 +4,7 @@
  * its time - so the page needs the card, its state and its one move (Drop while queued, Retry when
  * failed). A card that fails raises one notice; nothing else here interrupts.
  */
+import type { FileRef } from '../../shared/files.ts'
 import { create } from 'zustand'
 import { PUBLISHED } from './store.ts'
 import { api } from './api.ts'
@@ -63,8 +64,9 @@ interface QueueState {
   /** A session this page ended (the server said so): gone at once, and no view shows it again */
   forget(session: string): void
   /** `extra.frames` (spec 41, Quick fix): the frames the follow-up is about, sent as `frames` (the server adds them to
-   *  the requeued card's reservation) */
-  act(card: JamCard, action: JamAction, body?: string, extra?: { frames?: string[] }): Promise<boolean>
+   *  the requeued card's reservation); `extra.files` (0.42): a Quick fix's or a read-back note's files, the FileRefs the
+   *  store answered, sent as `files` */
+  act(card: JamCard, action: JamAction, body?: string, extra?: { frames?: string[]; files?: FileRef[] }): Promise<boolean>
   /** a session run's choice (spec 29b): give it back, run it in the background, drop it - at its generation */
   runAct(card: JamCard, action: 'again' | 'background' | 'drop'): Promise<boolean>
   /** the start sheet's switches, and which session takes the work */
@@ -153,7 +155,7 @@ export const useJamQueue = create<QueueState>((set, get) => {
     async act(card, action, body, extra) {
       const res = await api('jam/card', {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-mv-c': csrf() },
-        body: JSON.stringify({ id: card.id, rev: card.rev, action, ...(body !== undefined ? { body } : {}), ...(extra?.frames?.length ? { frames: extra.frames } : {}) }),
+        body: JSON.stringify({ id: card.id, rev: card.rev, action, ...(body !== undefined ? { body } : {}), ...(extra?.frames?.length ? { frames: extra.frames } : {}), ...(extra?.files?.length ? { files: extra.files } : {}) }),
       }).catch(() => null)
       await get().load()   // the card as it is now (its new rev) before the caller acts again
       return !!res?.ok
