@@ -68,7 +68,8 @@ describe('files in comments on a real marver dev (0.42)', () => {
         { key: 'n_flow', frame: 'sketches/flow', x: 0, y: 520, w: 640, h: 427 },
       ] }),
       'design/comments/main.jsonl': [seedThread('thread-1', 'The avatars overlap too much'), seedThread('thread-2', 'A second thread'),
-        seedThread('thread-3', 'Twice the same file'), seedThread('thread-4', 'Added while sending'), seedThread('thread-5', 'Closed while uploading')].join('\n') + '\n',
+        seedThread('thread-3', 'Twice the same file'), seedThread('thread-4', 'Added while sending'), seedThread('thread-5', 'Closed while uploading'),
+        seedThread('thread-6', 'A file with a menu')].join('\n') + '\n',
       'shot-a.png': '', 'shot-b.png': '',
     })
     writeFileSync(join(root, 'shot-a.png'), png(64, 40, 1))
@@ -247,6 +248,77 @@ describe('files in comments on a real marver dev (0.42)', () => {
     const edit = log().filter((e) => e.type === 'edit' && e.commentId === msg).pop()
     expect(edit.files.map((f: any) => f.name)).toEqual(['one.png'])
     await until(`!![...document.querySelectorAll('.cm-card .cm-msg')].find((m) => m.textContent.includes('Two pictures'))?.querySelector('.cm-edited')`)
+  }, 120_000)
+
+  it('a sent file\'s ⋯ menu in the real app: Esc and an outside press close the menu, never the thread; the keyboard reaches its items (focus, arrows, Tab out, focus back on ⋯); Download fetches once', async (ctx) => {
+    skipUnlessFiles(ctx)
+    await openThread('thread-6')
+    await ev(`(() => {
+      const dt = new DataTransfer(); dt.items.add(window.__mkFile('notes.txt', ${JSON.stringify(b64(Buffer.from('the words of the notes\n')))}, 'text/plain'))
+      const t = document.querySelector('.cm-card .cm-compose textarea'); t.focus()
+      t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+      return 1
+    })()`)
+    await until(`document.querySelector('.cm-card .cm-compose .cm-fchip')?.dataset.state === 'stored'`, 15_000)
+    await ev(`document.querySelector('.cm-card .cm-compose textarea').focus(), 1`)
+    await key('Enter', 'Enter', 13)
+    await until(`!!document.querySelector('.cm-card[data-thread="thread-6"] .cm-msg [data-sent-chip]')`)
+    const id = await ev(`document.querySelector('.cm-card .cm-msg [data-sent-chip]').dataset.sentChip`)
+    const dots = `.cm-card .cm-msg [data-sent-chip="${id}"] [data-file-dots]`
+    const card = `!!document.querySelector('.cm-card[data-thread="thread-6"]')`
+    const focused = (sel: string) => ev(`document.activeElement === document.querySelector(${JSON.stringify(sel)})`)
+    const press = async (k: string, code: string, vk: number, modifiers = 0, text?: string) => {
+      await b!.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers, ...(text ? { text } : {}) }, s)
+      await b!.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers }, s)
+      await sleep(150)
+    }
+    // Esc closes the menu only: the App's own Esc (close the thread) never sees it
+    await click(dots)
+    await until(`!!document.querySelector('[data-file-menu]')`, 3000)
+    await press('Escape', 'Escape', 27)
+    await until(`!document.querySelector('[data-file-menu]')`, 3000)
+    await sleep(300)
+    expect(await ev(card)).toBe(true)
+    // a press outside the menu and its chip (the thread's words) closes the menu, the thread stays
+    await click(dots)
+    await until(`!!document.querySelector('[data-file-menu]')`, 3000)
+    const words = await box('.cm-card[data-thread="thread-6"] .cm-body')
+    await clickAt(words.x + 4, words.y + words.h / 2)
+    await until(`!document.querySelector('[data-file-menu]')`, 3000)
+    expect(await ev(card)).toBe(true)
+    // the keyboard: Enter on ⋯ opens it with its first item focused; ↓ moves and wraps; ⇧Tab before the first is ⋯ again
+    await ev(`document.querySelector(${JSON.stringify(dots)}).focus(), 1`)
+    await press('Enter', 'Enter', 13, 0, '\r')
+    await until(`!!document.querySelector('[data-file-menu]')`, 3000)
+    expect(await ev(`[...document.querySelectorAll('[data-file-menu] button')].map((b) => b.textContent)`)).toEqual(['Download', 'Copy'])
+    expect(await focused('[data-file-menu] button:first-child')).toBe(true)
+    await press('ArrowDown', 'ArrowDown', 40)
+    expect(await focused('[data-file-menu] button:last-child')).toBe(true)
+    await press('ArrowDown', 'ArrowDown', 40)
+    expect(await focused('[data-file-menu] button:first-child')).toBe(true)
+    await press('Tab', 'Tab', 9, 8)
+    await until(`!document.querySelector('[data-file-menu]')`, 3000)
+    expect(await focused(dots)).toBe(true)
+    // Esc from inside the menu gives the focus back to ⋯, the thread open
+    await press('Enter', 'Enter', 13, 0, '\r')
+    await until(`!!document.querySelector('[data-file-menu]')`, 3000)
+    await press('Escape', 'Escape', 27)
+    await until(`!document.querySelector('[data-file-menu]')`, 3000)
+    expect(await focused(dots)).toBe(true)
+    expect(await ev(card)).toBe(true)
+    // Enter on Download: the file fetched once, the focus back on ⋯, the thread open
+    const gets = () => requests.filter((u) => u.includes(`/api/files/main/${id}`)).length
+    const before = gets()
+    await press('Enter', 'Enter', 13, 0, '\r')
+    await until(`!!document.querySelector('[data-file-menu]')`, 3000)
+    await press('Enter', 'Enter', 13, 0, '\r')
+    await until(`!document.querySelector('[data-file-menu]')`, 3000)
+    const t0 = Date.now()
+    while (gets() === before && Date.now() - t0 < 5000) await sleep(100)
+    await sleep(500)
+    expect(gets() - before).toBe(1)
+    expect(await focused(dots)).toBe(true)
+    expect(await ev(card)).toBe(true)
   }, 120_000)
 
   /** The draft on disk for a composer key (`r:<thread>`): its storage key and its record. */
