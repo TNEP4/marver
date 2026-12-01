@@ -115,36 +115,24 @@ export function patchDraftFiles(key: string, board: string | null | undefined, f
   writeDraftFiles(key, board, next)
   return next
 }
-/** The chips of `key` that hold these files now - taken when a send starts, so its answer clears those chips only: a chip
- *  removed while the send was on its way and the same file attached again is a new chip, and stays. */
-export function sentChips(key: string, sent: readonly FileRef[]): Set<string> | undefined {
-  const cur = chipsMem.get(key)
-  if (!cur) return undefined
-  const ids = new Set(sent.map((r) => `${r.id}|${r.name}`))
-  return new Set(cur.filter((f) => f.state === 'stored' && ids.has(`${f.ref.id}|${f.ref.name}`)).map((f) => f.key))
-}
 /** These files were sent: they leave the draft - those files only. A chip added while the send was on its way (stored,
- *  uploading, failed or refused) stays, and so does everything on disk but the files sent. With `chips` (sentChips, taken
- *  when the send started) this page's chips go by their own key - a file removed and attached again meanwhile stays -
- *  and the record on disk is written again from what is left. Without (the page was reloaded, or the outbox), a stored
- *  file is known by its file (id and name): unique in a draft, and the only identity that survives a reload. */
-export function clearSentFiles(key: string, sent: readonly FileRef[], chips?: ReadonlySet<string>) {
+ *  uploading, failed or refused) stays, and so does everything on disk but the files sent. A stored chip is known by
+ *  its file (id and name): unique in a draft, and the only identity that survives a reload or the outbox. */
+export function clearSentFiles(key: string, sent: readonly FileRef[]) {
   const ids = new Set(sent.map((r) => `${r.id}|${r.name}`))
   const was = (r: FileRef) => ids.has(`${r.id}|${r.name}`)
   const cur = chipsMem.get(key)
-  let kept: FileRef[] | null = null
   if (cur) {
-    const left = cur.filter((f) => f.state !== 'stored' || (chips ? !chips.has(f.key) : !was(f.ref)))
+    const left = cur.filter((f) => f.state !== 'stored' || !was(f.ref))
     if (left.length) chipsMem.set(key, left); else chipsMem.delete(key)
-    if (chips) kept = left.flatMap((f) => (f.state === 'stored' ? [f.ref] : []))
   }
   try {
     const raw = localStorage.getItem(filesKey(key))
     const d = raw ? JSON.parse(raw) as { files?: FileRef[] } : null
     if (d && Array.isArray(d.files)) {
-      const left = kept ?? d.files.filter((r) => !(r && typeof r === 'object' && was(r)))
+      const left = d.files.filter((r) => !(r && typeof r === 'object' && was(r)))
       if (!left.length) localStorage.removeItem(filesKey(key))
-      else if (kept || left.length !== d.files.length) localStorage.setItem(filesKey(key), JSON.stringify({ ...d, files: left }))
+      else if (left.length !== d.files.length) localStorage.setItem(filesKey(key), JSON.stringify({ ...d, files: left }))
     }
   } catch { /* nothing on disk */ }
   told(key)
