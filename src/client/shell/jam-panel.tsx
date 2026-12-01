@@ -882,6 +882,8 @@ export function NotesCard({ notes, draft, onDraft, files, onFiles, board, onAdd,
   onClose(): void
   style?: CSSProperties
 }) {
+  const at = useRef<HTMLDivElement>(null)
+  useFieldMark(at, 'data-jam-notefield')
   return (
     <div className="jm-panel jm-notes" data-jam-notes="" data-mv-drop="" style={style}>
       <div className="top"><PencilSimpleIcon size={14} style={{ color: 'var(--glass-ink-3)' }} /><h3>Notes</h3><span className="dim">in the timeline</span></div>
@@ -889,7 +891,7 @@ export function NotesCard({ notes, draft, onDraft, files, onFiles, board, onAdd,
       {/* the keys live in the field's tooltip (spec 41: the "⏎ add · esc close" footer went) */}
       {/* on a wrapper: the hover shows it, never the field's own focus (it would sit over the words while you type) */}
       <Tip label={<b>Add the note</b>} keys="⏎ · esc closes" delay={700}>
-      <div className="jm-notefield-at" onKeyDownCapture={(e) => {
+      <div ref={at} className="jm-notefield-at" onKeyDownCapture={(e) => {
         // Esc closes the card whatever the field holds (its words and chips stay until the capture ends)
         if (e.key !== 'Escape' || (e.nativeEvent as unknown as { isComposing?: boolean }).isComposing) return
         e.preventDefault(); e.stopPropagation(); fieldCmd('jam-notes-close', { via: 'key', in: 'shell', keys: keysOf(e) }); onClose()

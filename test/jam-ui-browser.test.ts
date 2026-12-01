@@ -144,9 +144,9 @@ describe('Jam V2 gallery: the panels', () => {
       await shot(`notes-${theme}`)
     }
     // a key in the field never reaches the page
-    const leaked = await browser!.eval(s, `(() => { let n = 0; window.addEventListener('keydown', () => n++); const f = document.querySelector('textarea.jm-notefield'); f.focus(); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true })); return n })()`)
+    const leaked = await browser!.eval(s, `(() => { let n = 0; window.addEventListener('keydown', () => n++); const f = document.querySelector('textarea[data-jam-notefield]'); f.focus(); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true })); return n })()`)
     expect(leaked).toBe(0)
-    expect(await browser!.eval(s, `document.activeElement?.className`)).toBe('jm-notefield')
+    expect(await browser!.eval(s, `document.activeElement?.hasAttribute('data-jam-notefield')`)).toBe(true)   // 0.42: the composer's own field
   })
 
   skippable('a capture in its thread reads as a capture block; the edge ring and points are teal', async () => {
@@ -452,7 +452,7 @@ describe('spec 41: the lane and the edge', () => {
     // its footer went: the keys are in the field's tooltip, on hover - never from the field's own focus
     expect(await browser!.eval(s, `document.querySelectorAll('.jm-notes .foot').length`)).toBe(0)
     await new Promise((r) => setTimeout(r, 800))
-    expect(await browser!.eval(s, `[document.activeElement?.className, !!document.querySelector('.sh-tip')]`)).toEqual(['jm-notefield', false])
+    expect(await browser!.eval(s, `[document.activeElement?.hasAttribute('data-jam-notefield'), !!document.querySelector('.sh-tip')]`)).toEqual([true, false])
     expect(await hoverTip('.jm-notefield-at')).toBe('Add the note⏎ · esc closes')
   })
 
