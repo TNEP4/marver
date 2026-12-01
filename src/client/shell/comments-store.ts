@@ -15,7 +15,7 @@ import { ALL_SCENES } from '../../shared/board-tree.ts'
 import { UNPLACED } from './hash.ts'
 import { api as request, canvasStopped, scoped, stoppedLink, useLink } from './api.ts'
 import type { CmdHandle } from './commands.ts'
-import { clearSent, clearSentFiles, draftsVolatile } from './drafts.ts'
+import { clearSent, clearSentFiles, draftsVolatile, sentChips } from './drafts.ts'
 import * as outbox from './outbox.ts'
 import { commentsStored } from './comment-stored.ts'
 import type { Pending } from './outbox.ts'
@@ -175,12 +175,12 @@ const sameAccount = (a: string, b?: string) => !!b && a.trim().toLowerCase() ===
 let skew = 0
 const now = () => Date.now() + skew
 /** A composer's kept words go when the write that carried them is taken - those words only (drafts.ts clearSent). */
-const clearDraftIf = (key: string | undefined, events: CommentEvent[]) => {
+const clearDraftIf = (key: string | undefined, events: CommentEvent[], chips?: ReadonlySet<string>) => {
   const body = events.find((e) => e.body !== undefined)?.body?.trim()
   if (key && body !== undefined) clearSent(key, body)
   // ...and its files beside them (0.42), only if they are still these files
   const files = events.find((e) => e.files !== undefined)?.files
-  if (key && files) clearSentFiles(key, files)
+  if (key && files) clearSentFiles(key, files, chips)
 }
 /** An identity write and the command behind it (spec 30's `sign-in`, `claim`, `profile-save`): ok → done, the answer
  *  said no → `rejected`, no answer → `api`. */
@@ -594,6 +594,10 @@ export const useComments = create<CommentsState>((set, get) => {
         if (!left) h?.done(); else h?.fail(left.refused ? 'send-failed' : 'queued')
         return true
       }
+      // the chips this send takes, by their own key: its answer clears those only (a file removed and attached again
+      // while the POST is on its way is a new chip, and stays - Codex r3)
+      const sentFiles = stamped.find((e) => e.files !== undefined)?.files
+      const chips = draftKey && sentFiles ? sentChips(draftKey, sentFiles) : undefined
       const res = await api(`comments/${target}`, { events: stamped }).catch((e: unknown) => { h?.fail('send-failed'); throw e })
       if (res.status === 401) { h?.fail('signed-out'); set({ needsIdentity: true }); return false }
       // any other refusal gets said out loud - a silent dead Enter key reads as a bug
@@ -625,7 +629,7 @@ export const useComments = create<CommentsState>((set, get) => {
         commentsStored(stamped, target)
         // dev: stored, so its composer's kept words go - only if they are still these words (a newer comment may be
         // being written in the same place by now)
-        clearDraftIf(draftKey, stamped)
+        clearDraftIf(draftKey, stamped, chips)
         h?.done()
       }
       return res.ok
