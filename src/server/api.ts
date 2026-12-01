@@ -1394,7 +1394,7 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
         if (!jamLive.act) return json(res, 409, { error: 'jam is not running here' })
         const extra = { ...(b.frames?.length ? { frames: b.frames as string[] } : {}), ...(b.files?.length ? { files: b.files } : {}) }
         const r = await jamLive.act(b.id, b.rev, b.action, b.body, Object.keys(extra).length ? extra : undefined)
-        return json(res, r.ok ? 200 : r.error === FRAME_NOT_IN_RUN ? 400 : 409, r)
+        return json(res, r.ok ? 200 : r.status ?? (r.error === FRAME_NOT_IN_RUN ? 400 : 409), r)
       }
       if (path === 'jam/audio-ticket' && req.method === 'POST') {
         // a single-use ticket (30 s) for the audio socket - owner only (spec 27 Part 4)
@@ -1712,8 +1712,10 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
             const { hasContent } = await import('../shared/files.ts')
             const log = readLog(dir, cm[1])
             const gone = deletedMessages(log)
-            // a message as it stands now - an edit that leaves out the words or the files keeps them (plan D7)
-            const threads = replay(log)
+            // each message as it will stand after this whole batch (plan D7): an edit that leaves out the words or the
+            // files keeps them, and two edits of one batch (one clearing the words, one the files) are judged together
+            const have = new Set(log.map((e) => e.id))
+            const threads = replay([...log, ...incoming.filter((e: any) => e && typeof e === 'object' && !have.has(e.id))])
             const now = (id: string) => { for (const t of threads) { if (t.id === id) return t; const r = t.replies.find((x) => x.id === id); if (r) return r } return undefined }
             // a capture's own comment is sealed into its Jam card: an edit here would change what you see, never what
             // the agent gets - its words are edited in Jam's lane, so here it can only be deleted
@@ -1725,7 +1727,7 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
               if (ev.type === 'edit' && captures.has(ev.commentId)) return json(res, 409, { error: 'a capture is edited in Jam - here it can only be deleted' })
               // words, files or both (0.42, plan D7): an edit may empty the words while the message keeps a file
               if (ev.type === 'edit' && ((ev.body !== undefined && typeof ev.body !== 'string') || (ev.body === undefined && ev.files === undefined) ||
-                !hasContent({ body: ev.body ?? now(ev.commentId)?.body, files: ev.files ?? now(ev.commentId)?.files })))
+                !hasContent(now(ev.commentId) ?? {})))
                 return json(res, 400, { error: 'an edit needs words or files - delete the comment instead' })
             }
           }

@@ -4,7 +4,7 @@
  * poll) and the published serve (collab.ts, sessions, SSE). The shell never branches
  * on which one it is beyond capability flags the endpoints themselves report.
  */
-import type { FilesCap } from '../../shared/files.ts'
+import { hasContent, type FileRef, type FilesCap } from '../../shared/files.ts'
 import { create } from 'zustand'
 import { asks, asSentBy, replay, type CommentEvent, type Thread } from '../../shared/events.ts'
 import { COMMENT_FRESH_MS, commentNotice } from '../../shared/comment-notices.ts'
@@ -98,16 +98,19 @@ interface CommentsState {
   findThread(id: string): Promise<Thread | null>
   /** `board` routes the write to a thread's ORIGIN log; default = the active board. `h` (spec 30): the command behind the
    *  write, ended here on its answer - `done`, `failed signed-out` on a 401, else `failed send-failed`. */
-  send(events: CommentEvent[], board?: string, h?: CmdHandle, draftKey?: string): Promise<boolean>
-  create(body: string, h?: CmdHandle): Promise<void>
+  send(events: CommentEvent[], board?: string, h?: CmdHandle, draftKey?: string, opts?: SendOpts): Promise<boolean>
+  /** `files` (0.42): the stored FileRefs to attach - sent only to a server whose capabilities say `files`; words or
+   *  files are needed (plan D7). `opts.onRefused`: a local refusal's status, words and `missing` ids (409). */
+  create(body: string, h?: CmdHandle, files?: FileRef[], opts?: SendOpts): Promise<void>
   reply(threadId: string, body: string): Promise<void>
-  replyOk(threadId: string, body: string, h?: CmdHandle): Promise<boolean>
+  replyOk(threadId: string, body: string, h?: CmdHandle, files?: FileRef[], opts?: SendOpts): Promise<boolean>
   resolve(threadId: string, reopen?: boolean, h?: CmdHandle): Promise<void>
   /** Is this message mine to edit or delete (spec 31 C.2)? Never an agent's; locally the server's record decides, on a
    *  published canvas the original message's opaque author id against /me's. */
   isMine(board: string | undefined, msg: { id: string; author?: { id?: string }; agent?: boolean }): boolean
   /** Edit one of my messages (spec 31 C.3): an `edit` event with the new words, to the thread's own log. */
-  edit(threadId: string, msgId: string, body: string, h?: CmdHandle): Promise<boolean>
+  /** `files` (0.42): present replaces the message's files (an empty array clears them), absent keeps them */
+  edit(threadId: string, msgId: string, body: string, h?: CmdHandle, files?: FileRef[], opts?: SendOpts): Promise<boolean>
   /** Delete one of my messages (spec 31 C.4): a `delete` tombstone, to the thread's own log. */
   remove(threadId: string, msgId: string, h?: CmdHandle): Promise<boolean>
   /** One sweep of every board's log now (after a resolve-all or its Undo). */
@@ -141,6 +144,10 @@ const api = async (path: string, body?: unknown) => {
   const data = /json/.test(res.headers.get('content-type') ?? '') ? await res.json().catch(() => null) : null
   return { ok: res.ok && data !== null, status: data === null && res.ok ? 0 : res.status, data: (data ?? {}) as any }
 }
+
+/** What a refused write said (0.42): the composer marks a chip failed "Upload again" for each `missing` id (409). */
+export interface SendRefusal { status: number; error: string; missing?: string[] }
+export interface SendOpts { onRefused?(r: SendRefusal): void }
 
 /** A server's `files` capability (0.42): only an object with positive integer `max` and `perMessage` counts. */
 const filesCapOf = (f: unknown): FilesCap | undefined => {
@@ -564,9 +571,11 @@ export const useComments = create<CommentsState>((set, get) => {
       return () => stops.forEach((f) => f())
     },
 
-    async send(events, board, h, draftKey) {
+    async send(events, board, h, draftKey, opts) {
       const target = board ?? get().board
       if (!target) { h?.fail('send-failed'); return false }
+      // files go only to a server that said it stores them (0.42): an older server would drop them or refuse the batch
+      if (events.some((e) => e.files !== undefined) && !get().caps.files) { h?.fail('send-failed'); return false }
       // stamp the origin board BEFORE the POST: the dev server fills it at origin, but
       // the published server stores events as sent - an unstamped event would come back
       // board-less on the next load and its replies could then route to the wrong log.
@@ -588,6 +597,8 @@ export const useComments = create<CommentsState>((set, get) => {
       // (the canonical case: a signed-in viewer on a read-only board)
       if (!res.ok) {
         h?.fail('send-failed')
+        const d = res.data as { error?: unknown; missing?: unknown }
+        opts?.onRefused?.({ status: res.status, error: String(d?.error ?? 'comment rejected'), ...(Array.isArray(d?.missing) ? { missing: d.missing.filter((x): x is string => typeof x === 'string') } : {}) })
         const { useStore } = await import('./store.ts')
         useStore.getState().toast(String((res.data as any)?.error ?? 'comment rejected'))
       }
@@ -617,31 +628,31 @@ export const useComments = create<CommentsState>((set, get) => {
       return res.ok
     },
 
-    async create(body, h) {
+    async create(body, h, files, opts) {
       const { draft, me } = get()
-      if (!draft || !body.trim()) { h?.fail('send-failed'); return }
+      if (!draft || !hasContent({ body, files })) { h?.fail('send-failed'); return }
       const id = uuid()
       const mentions = mentionsIn(body.trim(), mentionPeople(get().events, me ?? undefined))
       const ok = await get().send([{
         id: uuid(), ts: now(), type: 'create', commentId: id,
         nodeKey: draft.nodeKey, frame: draft.frame, anchor: draft.anchor,
-        author: postAuthor(me), body: body.trim(), ...(mentions ? { mentions } : {}),
-      }], draft.board, h, newDraftKey(draft))
+        author: postAuthor(me), body: body.trim(), ...(mentions ? { mentions } : {}), ...(files?.length ? { files } : {}),
+      }], draft.board, h, newDraftKey(draft), opts)
       // only the composer that sent it closes: another opened since (on the same element) keeps its words
       if (ok && get().draft === draft) set({ draft: null, active: id, commentMode: false })
     },
 
     async reply(threadId, body) { await get().replyOk(threadId, body) },
-    async replyOk(threadId, body, h) {
-      if (!body.trim()) { h?.fail('send-failed'); return false }
+    async replyOk(threadId, body, h, files, opts) {
+      if (!hasContent({ body, files })) { h?.fail('send-failed'); return false }
       // route to the thread's ORIGIN log - the viewer may be reading it from another
       // board (frame-scoped display); a reply landing in the wrong log would fork it
       const origin = get().threads.find((t) => t.id === threadId)?.board
       const mentions = mentionsIn(body.trim(), mentionPeople(get().events, get().me ?? undefined))
       return get().send([{
         id: uuid(), ts: now(), type: 'reply', commentId: uuid(), parentId: threadId,
-        author: postAuthor(get().me), body: body.trim(), ...(mentions ? { mentions } : {}),
-      }], origin, h, replyDraftKey(threadId))
+        author: postAuthor(get().me), body: body.trim(), ...(mentions ? { mentions } : {}), ...(files?.length ? { files } : {}),
+      }], origin, h, replyDraftKey(threadId), opts)
     },
 
     async resolve(threadId, reopen = false, h) {
@@ -659,11 +670,14 @@ export const useComments = create<CommentsState>((set, get) => {
       return !!me?.id && !!msg.author?.id && msg.author.id === me.id
     },
 
-    async edit(threadId, msgId, body, h) {
+    async edit(threadId, msgId, body, h, files, opts) {
       const words = body.trim()
-      if (!words) { h?.fail('send-failed'); return false }
-      const origin = get().threads.find((t) => t.id === threadId)?.board
-      return get().send([{ id: uuid(), ts: now(), type: 'edit', commentId: msgId, author: postAuthor(get().me), body: words }], origin, h)
+      // words, files or both (plan D7): files absent keeps the message's own
+      const t = get().threads.find((x) => x.id === threadId)
+      const kept = files ?? (t?.id === msgId ? t.files : t?.replies.find((r) => r.id === msgId)?.files)
+      if (!hasContent({ body: words, files: kept })) { h?.fail('send-failed'); return false }
+      const origin = t?.board
+      return get().send([{ id: uuid(), ts: now(), type: 'edit', commentId: msgId, author: postAuthor(get().me), body: words, ...(files !== undefined ? { files } : {}) }], origin, h, undefined, opts)
     },
 
     async remove(threadId, msgId, h) {

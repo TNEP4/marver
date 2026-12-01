@@ -65,8 +65,8 @@ interface QueueState {
   forget(session: string): void
   /** `extra.frames` (spec 41, Quick fix): the frames the follow-up is about, sent as `frames` (the server adds them to
    *  the requeued card's reservation); `extra.files` (0.42): a Quick fix's or a read-back note's files, the FileRefs the
-   *  store answered, sent as `files` */
-  act(card: JamCard, action: JamAction, body?: string, extra?: { frames?: string[]; files?: FileRef[] }): Promise<boolean>
+   *  store answered, sent as `files`; `extra.onRefused`: a refusal's status, words and `missing` file ids (409), for the composer's chips */
+  act(card: JamCard, action: JamAction, body?: string, extra?: { frames?: string[]; files?: FileRef[]; onRefused?(r: { status: number; error: string; missing?: string[] }): void }): Promise<boolean>
   /** a session run's choice (spec 29b): give it back, run it in the background, drop it - at its generation */
   runAct(card: JamCard, action: 'again' | 'background' | 'drop'): Promise<boolean>
   /** the start sheet's switches, and which session takes the work */
@@ -157,6 +157,10 @@ export const useJamQueue = create<QueueState>((set, get) => {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-mv-c': csrf() },
         body: JSON.stringify({ id: card.id, rev: card.rev, action, ...(body !== undefined ? { body } : {}), ...(extra?.frames?.length ? { frames: extra.frames } : {}), ...(extra?.files?.length ? { files: extra.files } : {}) }),
       }).catch(() => null)
+      if (res && !res.ok && extra?.onRefused) {
+        const d = await res.clone().json().catch(() => null) as { error?: unknown; missing?: unknown } | null
+        extra.onRefused({ status: res.status, error: String(d?.error ?? 'refused'), ...(Array.isArray(d?.missing) ? { missing: d.missing.filter((x): x is string => typeof x === 'string') } : {}) })
+      }
       await get().load()   // the card as it is now (its new rev) before the caller acts again
       return !!res?.ok
     },

@@ -75,6 +75,10 @@ describe('the dev server (spec 31 B.4, C.2-C.6)', () => {
     expect((await api('comments/main', { events: [{ id: id('xb'), ts: Date.now(), type: 'delete', commentId: 'old-mine', board: 'resolve-all' }] })).status).toBe(400)
     expect((await del('old-theirs')).status).toBe(403)
     expect((await edit('old-mine', '   ')).status).toBe(400)
+    // 0.42 (plan D7): an edit says words or files; one saying neither is refused, and so is a batch whose edits together
+    // leave the message empty
+    expect((await api('comments/main', { events: [{ id: id('ed'), ts: Date.now(), type: 'edit', commentId: 'old-mine', asks: true }] })).status).toBe(400)
+    expect((await api('comments/main', { events: [{ id: id('ed'), ts: Date.now(), type: 'edit', commentId: 'old-mine', body: 'kept' }, { id: id('ed'), ts: Date.now() + 1, type: 'edit', commentId: 'old-mine', body: '' }] })).status).toBe(400)
     expect((await del('old-mine')).status).toBe(200)
     expect(readLog(dir(), 'main').find((e) => e.type === 'delete')).toMatchObject({ commentId: 'old-mine', author: { email: OWNER.email } })
     expect((await edit('old-mine', 'back?')).status).toBe(409)

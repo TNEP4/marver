@@ -43,8 +43,9 @@ export function checkMessageFiles(_root: string, _board: string, incoming: Comme
   return null
 }
 
-/** Is this ref a stored blob on that board, its sidecar matching? (packets and `comments list --json` list only these) */
-export function verifyRef(_root: string, _board: string, _ref: FileRef): boolean {
+/** Is this ref a stored blob on that board, its sidecar matching? (packets and `comments list --json` list only these)
+ *  `hash`: re-hash the bytes too (the packet does - a Codex run can write the store, plan D1). */
+export function verifyRef(_root: string, _board: string, _ref: FileRef, _opts: { hash?: boolean } = {}): boolean {
   return false
 }
 

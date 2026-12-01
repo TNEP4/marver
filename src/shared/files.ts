@@ -20,7 +20,7 @@ export interface FileRef {
   type: FileType
   /** in bytes */
   size: number
-  /** images only, from a header parse; left out when the parse fails */
+  /** images: always, from a header parse - an image whose size its header does not give is refused (plan D11) */
   w?: number
   h?: number
 }
@@ -97,8 +97,9 @@ export function imageSize(b: Uint8Array, type: FileType): { w: number; h: number
     return null
   }
   if (type === 'image/jpeg') {
-    // a bounded walk over the segments: the first MB, every length checked, at most 10 000 segments
-    const end = Math.min(b.length, 2 ** 20)
+    // a bounded walk over the segments: every length checked, at most 10 000 segments (each step skips a whole segment,
+    // so the walk is cheap on the largest file the store takes)
+    const end = b.length
     let i = 2
     for (let n = 0; n < 10_000 && i + 4 <= end; n++) {
       if (b[i] !== 0xff) return null
@@ -158,9 +159,9 @@ export function validFileRef(x: unknown): x is FileRef {
   if (!validName(o.name)) return false
   if (typeof o.type !== 'string' || !FILE_TYPES.includes(o.type as FileType)) return false
   if (!posInt(o.size)) return false
+  // an image always carries its size (plan D11: one whose header gives none is never stored); nothing else does
   const hasW = 'w' in o, hasH = 'h' in o
-  if (hasW !== hasH) return false
-  if (hasW && (!previewable(o.type) || !posInt(o.w) || !posInt(o.h))) return false
+  if (previewable(o.type) ? !hasW || !hasH || !posInt(o.w) || !posInt(o.h) || tooLarge({ w: o.w, h: o.h }) : hasW || hasH) return false
   return true
 }
 
