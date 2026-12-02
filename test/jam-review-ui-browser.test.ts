@@ -115,7 +115,7 @@ describe('the review card (spec 41 section 3)', () => {
   skippable('a thumbnail opens its frame page; the frame bar: the stepper with the name, New and 2/7, Both / Before / After, expand; a desktop frame stacks Before over After', async () => {
     await open('scene=review-answer')
     await ev(`document.querySelectorAll('[data-jam-overview] .jm-rv-thumb')[0].click(), 1`)
-    await until(`!!document.querySelector('.jm-rv-bar')`)
+    await until(`!!document.querySelector('[data-jam-bar="frame"]')`)
     await both('scene=review-frame&page=1', 'frame')
     expect(await ev(`document.querySelector('[data-jam-frame-name] .nm').textContent`)).toBe('01-rows')
     expect(await ev(`document.querySelector('[data-jam-frame-name] .of').textContent`)).toBe('1/7')
@@ -128,6 +128,68 @@ describe('the review card (spec 41 section 3)', () => {
     expect(await ev(`[...document.querySelectorAll('.jm-rv-well .cap')].map((e) => e.textContent)`)).toEqual(['Before', 'After'])
     // the bar is 32 px
     expect((await box('.jm-rv-bar')).h).toBe(32)
+  })
+
+  skippable('page 0: the frame bar sits between the answer and the overview - "Overview 7 frames", ‹ off, no Both / Before / After, expand; same height, place and expand as on a frame page', async () => {
+    await both('scene=review-answer', 'overview')
+    const words = await box('[data-jam-answer]'), bar = await box('[data-jam-bar="overview"]'), well = await box('[data-jam-overview]')
+    expect(bar).not.toBeNull()
+    expect(bar.h).toBe(32)
+    expect(bar.y).toBeGreaterThanOrEqual(words.bottom)
+    expect(well.y).toBeGreaterThanOrEqual(bar.bottom)
+    // the order in the card: the words, the bar, the well
+    expect(await ev(`[...document.querySelector('.jm-rv').children].map((e) => e.matches('[data-jam-answer]') ? 'words' : e.matches('.jm-rv-bar') ? 'bar' : e.matches('[data-jam-overview]') ? 'well' : null).filter(Boolean)`)).toEqual(['words', 'bar', 'well'])
+    expect(await ev(`document.querySelector('[data-jam-frame-name] .nm').textContent`)).toBe('Overview')
+    expect(await ev(`document.querySelector('[data-jam-frame-name] .of').textContent`)).toBe('7 frames')
+    expect(await ev(`!!document.querySelector('.jm-rv-bar [data-jam-new]')`)).toBe(false)
+    expect(await ev(`document.querySelector('.jm-rv-bar [aria-label="Previous frame"]').disabled`)).toBe(true)
+    expect(await ev(`document.querySelector('.jm-rv-bar [aria-label="Next frame"]').disabled`)).toBe(false)
+    expect(await ev(`!!document.querySelector('[data-jam-flip]')`)).toBe(false)
+    const expand = await box('.jm-rv-bar .jm-rv-expand')
+    expect(expand).not.toBeNull()
+    // the dim count reads like a frame page's 2/7
+    expect(await ev(`getComputedStyle(document.querySelector('[data-jam-frame-name] .of')).color === getComputedStyle(document.querySelector('[data-jam-frame-name] .cr')).color`)).toBe(true)
+    // expand: focus review, as F
+    await hover('.jm-rv-bar .jm-rv-expand')
+    await until(`document.querySelector('.sh-tip')?.textContent === 'Focus reviewF'`, 2000)
+    await ev(`document.querySelector('.jm-rv-bar .jm-rv-expand').click(), 1`)
+    expect(await ev(`window.__b.focus`)).toBe(1)
+    // a frame page's bar: the same height, left and width, expand in the same place
+    await open('scene=review-answer&page=1')
+    const fbar = await box('[data-jam-bar="frame"]'), fexpand = await box('.jm-rv-bar .jm-rv-expand')
+    expect([fbar.x, fbar.w, fbar.h]).toEqual([bar.x, bar.w, bar.h])
+    expect([fexpand.x, fexpand.w]).toEqual([expand.x, expand.w])
+  })
+
+  skippable('page 0\'s stepper: › opens the first frame, whose ‹ goes back to the overview; the last frame\'s › is off', async () => {
+    await open('scene=review-answer')
+    await ev(`document.querySelector('.jm-rv-bar [aria-label="Next frame"]').click(), 1`)
+    await until(`document.querySelector('[data-jam-bar="frame"] [data-jam-frame-name] .nm')?.textContent === '01-rows'`)
+    expect(await ev(`document.querySelector('[data-jam-frame-name] .of').textContent`)).toBe('1/7')
+    expect(await ev(`[...document.querySelectorAll('[data-jam-flip] button')].map((b) => b.textContent)`)).toEqual(['Both', 'Before', 'After'])
+    expect(await ev(`document.querySelector('.jm-rv-bar [aria-label="Previous frame"]').disabled`)).toBe(false)
+    await ev(`document.querySelector('.jm-rv-bar [aria-label="Previous frame"]').click(), 1`)
+    await until(`!!document.querySelector('[data-jam-bar="overview"]') && !!document.querySelector('[data-jam-overview]')`)
+    expect(await ev(`window.__b.pages`)).toEqual([1, 0])
+    await open('scene=review-answer&page=7')
+    expect(await ev(`document.querySelector('[data-jam-frame-name] .nm').textContent`)).toBe('08-no-votes')
+    expect(await ev(`document.querySelector('[data-jam-frame-name] .of').textContent`)).toBe('7/7')
+    expect(await ev(`document.querySelector('.jm-rv-bar [aria-label="Next frame"]').disabled`)).toBe(true)
+  })
+
+  skippable('page 0\'s label opens the name popover - every frame, none ringed; a tile opens that frame and closes it', async () => {
+    await open('scene=review-answer')
+    await ev(`document.querySelector('[data-jam-frame-name]').click(), 1`)
+    await until(`!!document.querySelector('[data-jam-pop]')`)
+    await shot('overview-popover')
+    const bar = await box('.jm-rv-bar'), pop = await box('[data-jam-pop]')
+    expect(Math.round(pop.w)).toBe(Math.round(bar.w))
+    expect(Math.round(pop.y - bar.bottom)).toBe(6)
+    expect(await ev(`document.querySelectorAll('[data-jam-pop] .jm-rv-thumb').length`)).toBe(7)
+    expect(await ev(`document.querySelectorAll('[data-jam-pop] .jm-rv-thumb.on').length`)).toBe(0)
+    await ev(`document.querySelectorAll('[data-jam-pop] .jm-rv-thumb')[2].click(), 1`)
+    await until(`!document.querySelector('[data-jam-pop]') && document.querySelector('[data-jam-frame-name] .nm')?.textContent === '04-agent-reads'`)
+    expect(await ev(`document.querySelector('[data-jam-frame-name] .of').textContent`)).toBe('3/7')
   })
 
   skippable('the name popover: as wide as the bar, 6 px under it, 4 columns, the current frame ringed; a click opens that frame and closes it', async () => {
@@ -152,6 +214,8 @@ describe('the review card (spec 41 section 3)', () => {
     expect(p.h).toBeLessThanOrEqual(13 * 1.5 * 2 + 1)
     expect(await ev(`document.querySelector('.jm-rv-short .more').textContent`)).toBe('more')
     expect(await ev(`!!document.querySelector('.jm-rv-step.one') && !document.querySelector('.jm-rv-bar .ar')`)).toBe(true)
+    // no page 0, so no Overview: the one bar is the frame's
+    expect(await ev(`document.querySelectorAll('.jm-rv-bar').length === 1 && !document.querySelector('[data-jam-bar="overview"]') && !!document.querySelector('[data-jam-bar="frame"] [data-jam-flip]')`)).toBe(true)
     await until(`document.querySelector('[data-jam-pair]')?.dataset.jamPair === 'side'`)
     const shots = await ev(`[...document.querySelectorAll('.jm-rv-well .jm-shot')].map((e) => { const r = e.getBoundingClientRect(); return { x: r.x, right: r.right, y: r.y } })`)
     expect(Math.round(shots[1].x - shots[0].right)).toBe(32)

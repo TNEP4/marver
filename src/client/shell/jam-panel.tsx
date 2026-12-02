@@ -567,8 +567,9 @@ function Overview({ pages, cols, seen, onOpen }: { pages: FramePage[]; cols: num
 /**
  * A run's review (spec 41 section 3, frames 20, 20b, 21, 22, 29c, 34): 560 px and full height on every page. The head -
  * the blue dot, the title, the review stepper ‹ 3 of 5 ›, ⋯ and ×. Then the page: page 0 (the answer and the changed
- * frames' overview) when 2 or more frames changed, else the reply over the one frame; a frame page's 32 px bar (the frame
- * stepper with its name popover, Both / Before / After, expand) and the black well. Under a rule, the one verdict row -
+ * frames' overview) when 2 or more frames changed, else the reply over the one frame; the 32 px bar (the frame stepper with
+ * its name popover, Both / Before / After, expand) and the black well. On page 0 the bar sits between the answer and the
+ * overview: the stepper reads "Overview · N frames" (‹ off, › the first frame), no Both / Before / After, expand. Under a rule, the one verdict row -
  * Give feedback · Quick fix | Keep for later · Approve all changes, keys only in their tooltips - or, in Quick fix, its
  * composer: frame chips, the words, Send.
  *
@@ -629,6 +630,8 @@ export function ReviewDetail(p: {
   const at = Math.min(Math.max(0, p.page ?? p.active ?? 0), Math.max(0, pages.length - 1))
   const cur = pages[at]
   const frame = cur && cur !== 'answer' ? cur : undefined
+  // page 0, the overview (2 or more changed frames)
+  const ov = answer && at === 0
   const fi = frame ? frames.indexOf(frame) : -1
   const seen = p.seen ?? []
   const goPage = (i: number, o: CmdOpts, thumb = false) => { if (p.onPage) p.onPage(i, o, thumb); else { const h = cmd(thumb ? 'jam-frame-tab' : 'jam-page', o); p.onTab?.(i); endAfterFrames(h) } }
@@ -746,7 +749,7 @@ export function ReviewDetail(p: {
       )}
 
       {/* the words: page 0's reply in full, one frame's two lines, no frame's whole reply - at most 40 % of the panel */}
-      {(answer && at === 0) || !frames.length ? (
+      {ov || !frames.length ? (
         <div className="jm-rv-words jm-reply jm-rv-answer" data-jam-answer="">
           <Marver size={22} />
           <p>{p.reply}{p.by && <span className="who">{p.by}</span>}</p>
@@ -761,31 +764,33 @@ export function ReviewDetail(p: {
         </div>
       ) : null}
 
-      {answer && at === 0 && <Overview pages={frames} cols={narrow ? 2 : 3} seen={seen} onOpen={(i) => goPage(i, CLICK, true)} />}
-
-      {frame && (
+      {/* the 32 px bar: on a frame page, and on page 0 between the answer and the overview (the stepper reads Overview,
+          N frames; ‹ off; no Both / Before / After there - expand opens focus review on page 0) */}
+      {(frame || ov) && (
         <>
-          <div ref={bar} className="jm-fbar jm-rv-bar">
+          <div ref={bar} className="jm-fbar jm-rv-bar" data-jam-bar={ov ? 'overview' : 'frame'}>
             {frames.length > 1 ? (
               <span className="jm-rv-step">
-                <Tip {...stepTip('Previous frame', '⌥←')}><button className="ar" aria-label="Previous frame" onClick={() => goPage(at - 1, CLICK)}><Caret dir="l" /></button></Tip>
+                <Tip {...stepTip('Previous frame', '⌥←')}><button className={`ar${at <= 0 ? ' off' : ''}`} aria-label="Previous frame" disabled={at <= 0} onClick={() => goPage(at - 1, CLICK)}><Caret dir="l" /></button></Tip>
                 <button className={`lb${p.pop ? ' on' : ''}`} data-jam-frame-name="" aria-expanded={!!p.pop} onClick={() => p.onPop?.(!p.pop, CLICK)}>
-                  <span className="nm">{frameLabel(frame.frame)}</span>{frame.new && <span className="jm-newtag" data-jam-new="">New</span>}
-                  {frame.gone && <span className="gone">Not on the canvas now</span>}
-                  <span className="of">{fi + 1}/{frames.length}</span><span className="cr"><Caret dir="d" size={10} /></span>
+                  {frame ? <>
+                    <span className="nm">{frameLabel(frame.frame)}</span>{frame.new && <span className="jm-newtag" data-jam-new="">New</span>}
+                    {frame.gone && <span className="gone">Not on the canvas now</span>}
+                  </> : <span className="nm">Overview</span>}
+                  <span className="of">{frame ? `${fi + 1}/${frames.length}` : `${frames.length} frames`}</span><span className="cr"><Caret dir="d" size={10} /></span>
                 </button>
-                <Tip {...stepTip('Next frame', '⌥→')}><button className={`ar${fi >= frames.length - 1 ? ' off' : ''}`} aria-label="Next frame" disabled={fi >= frames.length - 1} onClick={() => goPage(at + 1, CLICK)}><Caret dir="r" /></button></Tip>
+                <Tip {...stepTip('Next frame', '⌥→')}><button className={`ar${at >= pages.length - 1 ? ' off' : ''}`} aria-label="Next frame" disabled={at >= pages.length - 1} onClick={() => goPage(at + 1, CLICK)}><Caret dir="r" /></button></Tip>
               </span>
-            ) : (
+            ) : frame && (
               <span className="jm-rv-step one"><span className="lb"><span className="nm">{frameLabel(frame.frame)}</span>{frame.new && <span className="jm-newtag" data-jam-new="">New</span>}{frame.gone && <span className="gone">Not on the canvas now</span>}</span></span>
             )}
             <span className="sp" />
-            <Tip label="Both / Before / After" keys="B" delay={700}>
+            {frame && <Tip label="Both / Before / After" keys="B" delay={700}>
               <div className={`jm-ftabs${frame.new || p.more ? ' off' : ''}`} data-jam-flip="" aria-disabled={frame.new || p.more || undefined}>{(['both', 'before', 'after'] as const).map((v) => (
                 <button key={v} className={v === view ? 'on' : undefined} aria-pressed={v === view} tabIndex={frame.new || p.more ? -1 : 0}
                   onClick={() => { if (frame.new || p.more) return; const h = cmd('jam-before-after', { ...CLICK, arg: v }); p.onFlip(v); endAfterFrames(h) }}>{v === 'both' ? 'Both' : v === 'before' ? 'Before' : 'After'}</button>
               ))}</div>
-            </Tip>
+            </Tip>}
             {p.onFocus && <Tip label="Focus review" keys="F" delay={700}><button className="jm-rv-expand" aria-label="Focus review" onClick={() => p.onFocus!(CLICK)}><FrameCornersIcon size={15} /></button></Tip>}
           </div>
           {p.pop && frames.length > 1 && (
@@ -796,7 +801,8 @@ export function ReviewDetail(p: {
               </div>
             </div>
           )}
-          <FrameWell key={frame.frame} page={frame} view={view} onSize={sized} />
+          {ov && <Overview pages={frames} cols={narrow ? 2 : 3} seen={seen} onOpen={(i) => goPage(i, CLICK, true)} />}
+          {frame && <FrameWell key={frame.frame} page={frame} view={view} onSize={sized} />}
         </>
       )}
       {!frames.length && <span className="jm-rv-fill" />}

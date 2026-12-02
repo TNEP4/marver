@@ -737,7 +737,8 @@ const rows = (): Row[] => {
         'Shift+Enter': (o) => { const h = cmd('jam-more', o); if (reviewBusy()) { h.noop('busy'); return } sync(h, () => ui.setMoreOpen(true)) },
         ArrowRight: (o) => void decideAndNext(panelCard!.id, 'later', o),
         ArrowLeft: (o) => { stepReview(-1, cmd('jam-back', o)) },
-        b: (o) => sync(cmd('jam-before-after', o), () => ui.flip()),
+        // B flips on a frame page; page 0 (the overview) has no Both / Before / After - nothing to switch
+        b: (o) => { const h = cmd('jam-before-after', o); if (pagesOf(panelCard!)[ui.page] === 'answer') { h.noop('overview'); return } sync(h, () => ui.flip()) },
         'Alt+ArrowLeft': (o) => toPage(ui.page - 1, pagesNow(panelCard), o),
         'Alt+ArrowRight': (o) => toPage(ui.page + 1, pagesNow(panelCard), o),
         f: (o) => openFocus(o),
