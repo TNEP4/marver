@@ -79,7 +79,8 @@ export const CANDIDATE_WAIVERS = ['memory-no-canvas']
  * smoke window lands on; Home v2's glass blur is the new cost); 1.2.1 the same, under that decision (Settings v2 on the same glass; 448.3 MB
  * measured on 11 Nov, GPU 316.3 MB); 1.3.0 the same, under that decision (Paste for a local canvas; 444.3 MB measured on
  * 29 Nov, GPU 315.0 MB); 1.3.1 the same, under that decision (Nic, 2 Dec: "Approved - now let's ship both the canvas and
- * the app", asked for the waiver; exact corners and the one full-screen item add no window or view). Every other version
+ * the app", asked for the waiver; exact corners and the one full-screen item add no window or view; 450.4 MB measured on 2 Dec,
+ * GPU 317.8 MB). Every other version
  * names none (#3).
  */
 export const RELEASE_WAIVERS = { '1.0.0': ['memory-no-canvas'], '1.0.1': ['memory-no-canvas'], '1.1.0': ['memory-no-canvas'], '1.2.0': ['memory-no-canvas'], '1.2.1': ['memory-no-canvas'], '1.3.0': ['memory-no-canvas'], '1.3.1': ['memory-no-canvas'] }

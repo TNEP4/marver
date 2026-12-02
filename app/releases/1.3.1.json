@@ -1,0 +1,116 @@
+{
+  "v": 1,
+  "version": "1.3.1",
+  "status": "published",
+  "kind": "production",
+  "repo": "TNEP4/marver-app",
+  "tag": "v1.3.1",
+  "source": {
+    "sha": "9dcbe46e46facb6305d35cfacff5f9f3e4b778cb",
+    "branch": "main"
+  },
+  "companion": "0.41.0",
+  "tagTarget": "2fb18a895a71439c50c888d594b7e77ac67bfad0",
+  "release": {
+    "id": 466333349,
+    "url": "https://github.com/TNEP4/marver-app/releases/tag/untagged-e6de801aebddbf683089"
+  },
+  "assets": [
+    {
+      "name": "Marver-darwin-arm64-1.3.1.zip",
+      "bytes": 121069550,
+      "sha256": "8d3cc39fecef6bdfbcd0646c3bb64a38b158734c7a061f077c1976080093dd5a"
+    },
+    {
+      "name": "Marver-arm64.dmg",
+      "bytes": 131531803,
+      "sha256": "8b815901bd031b58b9200f6f99baa38245c5373665850987a206e8db691b0c1b"
+    },
+    {
+      "name": "releases.json",
+      "bytes": 567,
+      "sha256": "55586e13b9d07a0c16f86234a605b4d71d45f876d1a2f189c728fbf556a0d2cd"
+    }
+  ],
+  "acceptance": {
+    "by": "Nic Touron",
+    "at": "2026-12-02T13:28:53.775Z",
+    "evidence": {
+      "version": "1.3.1",
+      "dmg": "8b815901bd031b58b9200f6f99baa38245c5373665850987a206e8db691b0c1b",
+      "zip": "8d3cc39fecef6bdfbcd0646c3bb64a38b158734c7a061f077c1976080093dd5a",
+      "mac": "Mac17,8 (Apple silicon): install items in a clean tart VM on it (s7-131b, cloned from tahoe-base, deleted after), 2 Dec",
+      "macos": "26.6.2",
+      "google": "refused",
+      "checks": {
+        "install-open": "pass",
+        "notarised": "pass",
+        "not-translocated": "pass",
+        "notice-ask": "pass",
+        "notice-banner": "pass",
+        "dock-badge": "pass",
+        "notice-denied": "pass",
+        "settings-link": "pass",
+        "signin": "pass",
+        "shared-card": "pass",
+        "live-picture": "pass",
+        "exact-corners": "pass",
+        "one-full-screen-item": "pass"
+      },
+      "notes": "Run on these exact bytes (the draft's DMG and zip, release 466333349, downloaded with gh api into a fresh folder and hash-checked against the draft's digests and the release state's: dmg 8b815901..., zip 8d3cc39f...; the DMG copied into a fresh clone of tahoe-base, its hash checked again in the VM, and given Safari's quarantine flag), 2 Dec, clean macOS 26.6.2 (no Marver in /Applications, no ~/.marver; Gatekeeper: assessments enabled, developer id enabled): the DMG mounted (Marver 1.3.1); Marver double-clicked - the disk-image question ('Safari downloaded this disk image today at 1:20 PM. Apple checked it for malicious software and none was detected'), Open; the silent move (/Applications/Marver.app there before the second answer; app.jsonl: update move moved 1.3.1); the second question, Open; Home's empty state; running from /Applications/Marver.app (no AppTranslocation process); spctl accepted, Notarized Developer ID, Developer ID Application: Nicolas Touron (PXV6WER853); codesign design.marver.app, team PXV6WER853; CFBundleShortVersionString and CFBundleVersion 1.3.1; app.jsonl start: release flavour, electron 45.0.0, chrome 156.0.8078.48; app-live.json written (scheme 1, version 1.3.1). one-full-screen-item: View shows one full-screen item, AppKit's 'Enter Full Screen' (fn-F), on Home and on a canvas tab (vm/shots/s7-131b-5-view.png, -23.png); clicking it entered full screen and clicking it again left it (app.jsonl window enter-full-screen, leave-full-screen). Its title stays 'Enter Full Screen' while in full screen (cosmetic, noted). Ctrl-Cmd-F could not be pressed in the VM (its VNC sends no Cmd chords, checked in TextEdit as well); it runs through keys.ts's before-input-event exactly as in 1.3.0 (unit-tested; the removed menu item only displayed it). A first 1.3.1 draft (466313008) failed this check in a clean VM - two items, NSFullScreenMenuItemEverywhere did not keep AppKit's out - and was abandoned and deleted; this draft is the fix. exact-corners: Node 22.23.1 and @marver-design/marver 0.42.0 from npm in the VM, marver init + dev (a stand-in claude on PATH so Live Jam is on; git and python3 stubbed to stop the developer-tools prompt), the canvas opened in the app, J started a session, the ring drawn: in full screen all four corners square, the 2 px line running solid into each corner pixel (vm/shots/s7-131b-24-fs.png; not the faded ring of an unknown corner); windowed, the ring's line curves along the window's 16 pt rounded corner at the bottom left (the corner's pixels mapped: the teal arc follows the window's clip, vm/shots/s7-131b-22.png); full screen in and out again with no reload: square, then the curve again (s7-131b-24-fs.png, s7-131b-26-win.png). The window's corner on this machine, from the release's own probe on the build Mac: 16 (public safe-area corner adaptation = private _effectiveCornerRadius); 10 on macOS 12-15 is the table's, not measured. Not run by hand: a reload while the view sits below the strip (unit-tested: cornersFor placed, cornersSent reset per commit). The no-canvas memory check: 450.4 MB (GPU 317.8 MB in the first build of this version), waived under the 1.2.0 decision (Nic, 2 Dec). Not re-run by hand: notice-ask, notice-banner, dock-badge, notice-denied, settings-link, signin, shared-card, live-picture - carried over from Nic's hand checks of 0.3.0 on 31 Oct (#53), as for 1.0.0 through 1.3.0 by Nic's decision; 1.3.1 does not touch the notices, the Dock, Settings, sign-in or pictures. google 'refused': unchanged (#53 finding 2), not retried."
+    }
+  },
+  "notary": {
+    "app": [
+      "0a56c121-caf3-408a-b194-24681af5c3ca"
+    ],
+    "dmg": [
+      "278b3272-5cc7-4c4c-a38f-64ef3628db49"
+    ]
+  },
+  "dr": "identifier \"design.marver.app\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = PXV6WER853",
+  "immutable": true,
+  "smokeReport": "smoke-1796217253639.json",
+  "knownFailures": [
+    {
+      "name": "memory-no-canvas",
+      "measured": 450.4,
+      "unit": "MB",
+      "budget": 200,
+      "detail": "450.4 MB footprint, mean of 3 reads 10 s apart: browser 56.5, utility 8.9 (NetworkService), app pages 64.2 (3 renderers), crashpad 2.4, GPU 318.5 counted (33.4 with a canvas open: -285.1); RSS beside it 658.0 MB counted, 658.0 MB all 7 processes; over the 200 MB budget - the limit stays (Nic, 23 Oct): the numbers go to Nic",
+      "decision": "Nic, 24 Oct: app 0.2 ships with it, the 200 MB limit unchanged; 29 Oct: it no longer blocks (A3 closed); investigated later"
+    }
+  ],
+  "steps": {
+    "preflight": "2026-12-02T13:11:59.471Z",
+    "freeze": "2026-12-02T13:11:59.532Z",
+    "build": "2026-12-02T13:14:13.647Z",
+    "app-hashed": "2026-12-02T13:14:13.760Z",
+    "app-zipped": "2026-12-02T13:14:19.679Z",
+    "notarize-app": "2026-12-02T13:15:34.454Z",
+    "staple-app": "2026-12-02T13:15:35.737Z",
+    "zip": "2026-12-02T13:15:41.603Z",
+    "dmg-built": "2026-12-02T13:15:50.049Z",
+    "dmg-signed": "2026-12-02T13:15:50.546Z",
+    "dmg-accepted": "2026-12-02T13:17:22.363Z",
+    "dmg-stapled": "2026-12-02T13:17:23.351Z",
+    "dmg": "2026-12-02T13:17:23.362Z",
+    "verify": "2026-12-02T13:17:30.929Z",
+    "feed": "2026-12-02T13:17:30.944Z",
+    "draft": "2026-12-02T13:17:32.914Z",
+    "upload": "2026-12-02T13:18:30.189Z",
+    "check-draft": "2026-12-02T13:19:10.510Z",
+    "publish": "2026-12-02T13:29:00.579Z"
+  },
+  "check": {
+    "at": 1796218140707,
+    "problems": [],
+    "latest": {
+      "owner": "1.3.1",
+      "agreeing": 18,
+      "reads": 18
+    },
+    "immutable": true,
+    "status": "published"
+  }
+}
