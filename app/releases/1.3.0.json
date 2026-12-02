@@ -1,0 +1,114 @@
+{
+  "v": 1,
+  "version": "1.3.0",
+  "status": "published",
+  "kind": "production",
+  "repo": "TNEP4/marver-app",
+  "tag": "v1.3.0",
+  "source": {
+    "sha": "1bcd9579e422ad08bf805fbd597c213d7384f201",
+    "branch": "main"
+  },
+  "companion": "0.40.0",
+  "tagTarget": "2fb18a895a71439c50c888d594b7e77ac67bfad0",
+  "release": {
+    "id": 462372573,
+    "url": "https://github.com/TNEP4/marver-app/releases/tag/untagged-360a4a39507da7dec262"
+  },
+  "assets": [
+    {
+      "name": "Marver-darwin-arm64-1.3.0.zip",
+      "bytes": 121068945,
+      "sha256": "52a507fae351aeb2831c95a99e5ff91e3f31bee3dd9b5bc7540c04da46b6f82c"
+    },
+    {
+      "name": "Marver-arm64.dmg",
+      "bytes": 131536907,
+      "sha256": "36f4c58ff0cc2f48e1f2c56dea487403bbb3cd5dea5ef0f444ace20289e500e9"
+    },
+    {
+      "name": "releases.json",
+      "bytes": 561,
+      "sha256": "91ddf878ef59d853ba569c3560ccef0849f9f0783643b54dc3e14820d7b9660f"
+    }
+  ],
+  "acceptance": {
+    "by": "Nic Touron",
+    "at": "2026-12-02T09:43:52.226Z",
+    "evidence": {
+      "version": "1.3.0",
+      "dmg": "36f4c58ff0cc2f48e1f2c56dea487403bbb3cd5dea5ef0f444ace20289e500e9",
+      "zip": "52a507fae351aeb2831c95a99e5ff91e3f31bee3dd9b5bc7540c04da46b6f82c",
+      "mac": "Mac17,8 (Apple silicon): install items in a clean tart VM on it (s7-130, cloned from tahoe-base, deleted after), 2 Dec",
+      "macos": "26.6.2",
+      "google": "refused",
+      "checks": {
+        "install-open": "pass",
+        "notarised": "pass",
+        "not-translocated": "pass",
+        "notice-ask": "pass",
+        "notice-banner": "pass",
+        "dock-badge": "pass",
+        "notice-denied": "pass",
+        "settings-link": "pass",
+        "signin": "pass",
+        "shared-card": "pass",
+        "live-picture": "pass"
+      },
+      "notes": "Run on these exact bytes (the draft's DMG and zip, downloaded from the draft (release 462372573) with gh api into a fresh folder and hash-checked; the draft's digests read back and matching the release state's: dmg 36f4c58f..., zip 52a507fa...; the DMG copied into a fresh clone of tahoe-base, its hash checked again in the VM, and given Safari's quarantine flag), 2 Dec, clean macOS 26.6.2 (no Marver in /Applications, no ~/.marver before; Gatekeeper: assessments enabled, developer id enabled): the DMG opened and mounted (Marver 1.3.0); Marver double-clicked in its window - the disk-image question ('This item is on the disk image \"Marver-arm64.dmg\". Safari downloaded this disk image today at 9:27 AM. Apple checked it for malicious software and none was detected'), Open; the silent move (/Applications/Marver.app there before the second answer; app.jsonl: update move moved 1.3.0); macOS's second question ('This file was downloaded on an unknown date. Apple checked it...'), Open; Home's empty state 'No canvas running yet' with its three cards (vm/shots/s7-130-4-home.png); running from /Applications/Marver.app (not translocated: no AppTranslocation process); spctl: accepted, Notarized Developer ID, Developer ID Application: Nicolas Touron (PXV6WER853); codesign design.marver.app, team PXV6WER853; version 1.3.0 (CFBundleShortVersionString and CFBundleVersion; app.jsonl start: release flavour, electron 45.0.0, chrome 156.0.8078.48); app-live.json written (scheme 1, version 1.3.0); update.json clear. New in 1.3.0, on these bytes: Node 22.23.1 installed in the VM, a fresh repo with @marver-design/marver 0.42.0 from npm, marver init, marver dev on localhost:4805 - the app opened it in its own tab on its own (Home's board: Paste test, Ready to review); marver draw new welcome --name paste; 'pasted from the clipboard' put on the VM's clipboard (pbcopy, read back with pbpaste); the drawing opened in the app, a right-click on its empty part showed Comment here, Paste, Select all, Zoom to fit, Copy path (vm/shots/s7-130-8-menu.png); Paste put a text element 'pasted from the clipboard' at the right-clicked point with no prompt (vm/shots/s7-130-9-pasted.png; marver draw describe sketches/paste: 1 element, 'pasted from the clipboard', box 184,249 253x25, by owner). The View menu on that 0.42.0 canvas lists Tidy (U), Target (T), Inspect (⌥T) and Laser (L) (vm/shots/s7-130-10-view.png); it also shows Toggle Full Screen twice (fn-F and ctrl-cmd-F; macOS 26 adds its own item - cosmetic, noted for 1.3.1). Not re-run by hand: a shared canvas refused the clipboard read (covered by the app's unit and prod tests, unchanged since the 29 Nov build); notice-ask, notice-banner, dock-badge, notice-denied, settings-link, signin, shared-card, live-picture - carried over from Nic's hand checks of 0.3.0 on 31 Oct (#53), as for 1.0.0 through 1.2.1 by Nic's decision; 1.3.0 does not touch the notices, the Dock, Settings or sign-in (it adds the clipboard read for a checked local canvas and the View menu's Target, Inspect, Laser and Tidy). google 'refused': not shown to work, unchanged (#53 finding 2); not retried."
+    }
+  },
+  "notary": {
+    "app": [
+      "76ad26bd-e52d-488a-a6c2-b36477a3a686"
+    ],
+    "dmg": [
+      "d69d1bed-1c8c-47cd-a70c-8771473e1366"
+    ]
+  },
+  "dr": "identifier \"design.marver.app\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = PXV6WER853",
+  "immutable": true,
+  "smokeReport": "smoke-1795958902773.json",
+  "knownFailures": [
+    {
+      "name": "memory-no-canvas",
+      "measured": 442.4,
+      "unit": "MB",
+      "budget": 200,
+      "detail": "442.4 MB footprint, mean of 3 reads 10 s apart: browser 53.8, utility 8.8 (NetworkService), app pages 64.4 (3 renderers), crashpad 2.4, GPU 313.0 counted (32.8 with a canvas open: -280.2); RSS beside it 652.7 MB counted, 652.7 MB all 7 processes; over the 200 MB budget - the limit stays (Nic, 23 Oct): the numbers go to Nic",
+      "decision": "Nic, 24 Oct: app 0.2 ships with it, the 200 MB limit unchanged; 29 Oct: it no longer blocks (A3 closed); investigated later"
+    }
+  ],
+  "steps": {
+    "preflight": "2026-11-29T13:26:10.947Z",
+    "freeze": "2026-11-29T13:26:11.023Z",
+    "build": "2026-11-29T13:28:22.780Z",
+    "app-hashed": "2026-11-29T13:28:22.890Z",
+    "app-zipped": "2026-11-29T13:28:28.516Z",
+    "notarize-app": "2026-11-29T13:29:30.095Z",
+    "staple-app": "2026-11-29T13:29:31.597Z",
+    "zip": "2026-11-29T13:29:37.194Z",
+    "dmg-built": "2026-11-29T13:29:44.623Z",
+    "dmg-signed": "2026-11-29T13:29:45.112Z",
+    "dmg-accepted": "2026-11-29T13:31:05.626Z",
+    "dmg-stapled": "2026-11-29T13:31:06.681Z",
+    "dmg": "2026-11-29T13:31:06.689Z",
+    "verify": "2026-11-29T13:31:13.795Z",
+    "feed": "2026-11-29T13:31:13.811Z",
+    "draft": "2026-11-29T13:31:15.490Z",
+    "upload": "2026-11-29T13:31:54.309Z",
+    "check-draft": "2026-11-29T13:32:28.115Z",
+    "publish": "2026-12-02T09:43:58.707Z"
+  },
+  "check": {
+    "at": 1796204638853,
+    "problems": [],
+    "latest": {
+      "owner": "1.3.0",
+      "agreeing": 18,
+      "reads": 18
+    },
+    "immutable": true,
+    "status": "published"
+  }
+}
