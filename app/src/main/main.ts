@@ -37,7 +37,7 @@
 import './guard.ts'
 import { mkdirSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import { app, crashReporter, dialog, powerMonitor, protocol, shell } from 'electron'
+import { app, crashReporter, dialog, powerMonitor, protocol, shell, systemPreferences } from 'electron'
 import { installSpies } from './testing/spies.ts'
 import { note, provide, startTesting, testMode } from './testing/index.ts'
 import { provideTrustHooks } from './testing/trust.ts'
@@ -83,6 +83,7 @@ import { DEEP_LINK_SCHEME, deepLinkArg } from '../../../src/shared/deep-link.ts'
 import { startAppLive } from './app-live.ts'
 import { fetchUpdate } from './canvas-fetch.ts'
 import { openDeepLink } from './views.ts'
+import { keepOneFullScreenItem } from './menu.ts'
 import { allTabs } from './tabs.ts'
 import { realpathSync } from 'node:fs'
 
@@ -141,6 +142,9 @@ function start(): void {
 
   // 8. the app pages' scheme (served on persist:app only, sessions.ts)
   protocol.registerSchemesAsPrivileged([{ scheme: APP_SCHEME, privileges: { standard: true, secure: true } }])
+  // app 1.3.1: one full-screen item in View - AppKit's own kept out before NSApp finishes launching and any menu is set
+  // (menu.ts FULL_SCREEN_DEFAULTS)
+  keepOneFullScreenItem(systemPreferences)
 
   // 9. the files, read once before ready; Home's state (first launch, Recently here)
   const files = readFiles(home)
