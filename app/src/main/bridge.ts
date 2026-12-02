@@ -72,17 +72,21 @@
  * - `checkPagePayload` takes the sender's kind: Home's own fields (`tab:activate`'s `cancel` and `keys`, `link:open`'s
  *   `via: 'key'` with its `keys`) are kept from Home alone - stripped, or for `link:open` refused, from anyone else;
  *   `home:action` gains `copy-link`, `copy-path` and `reveal` by id, and `via: 'key'` with `keys`.
+ *
+ * **Spec 41 section 2** (app 1.3.1): `corners` is main's one sender of `mv:corners { doc, tl, tr, br, bl }`, the window's
+ * corner radii (corners.ts), only to the document named while it is the tab's admitted, trusted one, as `immersiveState`.
  */
 import { randomBytes } from 'node:crypto'
 import { ipcMain, webFrameMain, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents, type WebFrameMain } from 'electron'
 import {
   APP_MENU_IDS, BOUNDS, CANVAS_CHANNELS, FEATURE, PERF_BOUNDS, UNSAVED_WHY, WATCH_WHY, WHY, type WatchWhy,
   type AppState, type Busy, type CaptureAnswer, type CaptureRect, type ExportPdfAnswer, type DocAnswer, type Hello, type ImmersiveAnswer, type ImmersiveWish, type Inset, type MenuIn, type MenuItem, type OpenItem, type PerfAsk, type PerfCam,
-  type PerfMsg, type PerfSize, type Present, type Presented, type Theme, type Why,
+  type PerfMsg, type PerfSize, type Present, type Presented, type Theme, type Why, type Corners,
 } from '../../../src/shared/app-api.ts'
 import { CH, INVOKES as INVOKE_LIST, SENDERS, type PageKind, type UpdateToken } from '../shared/channels.ts'
 import { appCmd, noticeAnswered, pageCommand, pageEnd, withAppCmd } from './commands.ts'
 import { checkOpened, checkOpenItem } from '../shared/open-item.ts'
+import { checkCorners } from './corners.ts'
 import { checkShowTarget, type ShowTarget } from '../../../src/shared/deep-link.ts'
 import { mainFrameOf, safely } from './frames.ts'
 import { adapterFor, attachNav, type NavEvent } from './nav.ts'
@@ -181,6 +185,11 @@ export interface Bridge {
   /** `mv:immersive-state { doc, n, on, end? }` to the tab's document `doc`, only while it is the admitted, trusted one;
    *  false otherwise (the next compose answers again) */
   immersiveState(tabId: string, doc: string, s: ImmersiveAnswer): boolean
+
+  // ---- spec 41 section 2 (app 1.3.1) ----
+  /** `mv:corners { doc, tl, tr, br, bl }` to the tab's document `doc`, only while it is the admitted, trusted one and the
+   *  corners pass `checkCorners`; false otherwise (views.ts sends again at the next compose) */
+  corners(tabId: string, doc: string, c: Corners): boolean
 }
 
 /** What the bridge asks of the rest of main (main.ts passes them at install). */
@@ -973,6 +982,18 @@ export function installBridge(o: BridgeOptions = {}): Bridge {
       const msg = { doc, n: a.n, on: a.on, ...(a.end === true ? { end: true } : {}) }
       const sent = sendCanvas(id, CANVAS_CHANNELS.immersiveState, msg)
       trace('immersive', { wc: id, tab: tabId, n: a.n, on: a.on, end: a.end === true, sent })
+      return sent
+    },
+    // spec 41 section 2: the window's corners to the document named, while it is the tab's admitted, trusted one - the
+    // same gate as immersiveState; the four values checked as the preload and the shell check them
+    corners(tabId, doc, c) {
+      const id = tabWc.get(tabId)
+      const rec = id === undefined ? undefined : docs.get(id)
+      if (id === undefined || !rec?.doc || rec.doc !== doc || !isTrusted(id)) { trace('corners', { tab: tabId, sent: false, why: 'not admitted' }); return false }
+      const v = checkCorners(c)
+      if (!v) { trace('corners', { wc: id, tab: tabId, sent: false, why: 'payload' }); return false }
+      const sent = sendCanvas(id, CANVAS_CHANNELS.corners, { doc, ...v })
+      trace('corners', { wc: id, tab: tabId, ...v, sent })
       return sent
     },
   }

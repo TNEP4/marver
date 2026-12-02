@@ -98,6 +98,9 @@ export interface TabReports {
   immersiveGrant?: 'on' | 'ended'
   /** spec 32 C8: the last wish `n` main answered (the gate's, views.ts), reset with the reports */
   immersiveAnswered?: number
+  /** spec 41 section 2: the corners last sent to this document (corners.ts `cornersKey`, views.ts), reset with the
+   *  reports at every commit, so a new document gets them at its first compose after its hello */
+  cornersSent?: string
 }
 
 /**

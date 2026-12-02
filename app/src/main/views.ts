@@ -52,7 +52,7 @@ import { startCommand } from '../shared/command.ts'
 import { parseLink, remoteFaviconPick, remoteStart, shellDestination } from '../shared/links.ts'
 import { LOGO_MAX, LOGO_MIME, sniffLogo } from '../../../src/shared/logo-sniff.ts'
 import { effects, provideEffectHooks } from './effects.ts'
-import type { AppState, ImmersiveAnswer, MenuIn, MenuItem, Present, Presented } from '../../../src/shared/app-api.ts'
+import type { AppState, Corners, ImmersiveAnswer, MenuIn, MenuItem, Present, Presented } from '../../../src/shared/app-api.ts'
 import { FEATURE } from '../../../src/shared/app-api.ts'
 import { WINDOW_EVENTS, type AppBody, type AppKind, type TabIdent } from '../../../src/shared/app-perf.ts'
 import type { CmdIn, CmdVia } from '../../../src/shared/perf-records.ts'
@@ -67,13 +67,14 @@ import { attachKeys, digitOf, type AppCommand } from './keys.ts'
 import { activated, appCmd, askedLoad, askedShown, cmdTabsChanged, cmdWindowGone, currentAppCmd, expectWindow, holdCmd, setBeforeCmd, tabDocument, tabFailed, waitForDoc, windowCause, type AppCmdHandle, type KeyFrom } from './commands.ts'
 import { beforeStrip, focusOwner, focusShown, focusStrip, focusStripQuiet, f6, track, type Owner } from './focus.ts'
 import { gateOf, step, type Grant, type ViewFacts } from './immersive-gate.ts'
+import { cornersFor, cornersKey, macosMajor } from './corners.ts'
 import { buildNow, HELP_URL, invalidateMenu, startMenu, type MenuModel, type MenuToken } from './menu.ts'
 import { crashReloaded, currentPill, onPillAction, setCondition, setPillPorts } from './pill.ts'
 import {
   activate, activeTab, addressOf, allTabs, applyRestore, cameraKept, canLoad, canvasOrder, closeTab, cycleFrom, displayState, forDigit, getTab, guard,
   guardAll, hasBridge, hashOnly, isActive, isCanvasTab, keptDoc, keyOf, linkOpens, liveDoc, onCommit, onDocumentGone, onFail, onInPage, onRegistry, onRemoteAbort, onRemoteCommit, onReport, onUnloaded, openRemoteTab, openSettingsTab,
   ordered, parseTabsFile, remoteLinkPlan, remoteTab, reopenTab, restorePlan, safePath, savedPathIn, setTabsPorts, sheetBox, showForLink, sheetConfirmed, sheetText, snapshotFile, startReopen, stuckUnloads, tabName,
-  unloadClosing, viewlessAct, type GuardAction, type GuardAnswer, type Sheet, type Tab, type TabsFile,
+  unloadClosing, viewlessAct, type GuardAction, type GuardAnswer, type Layout, type Sheet, type Tab, type TabsFile,
 } from './tabs.ts'
 import {
   copyDetails, forgetTab, hangDecision, hangSheetText, onAttemptFailed, onLifted, onlineTick, onShown, onViewClosed, pageOffers, personReload, recover,
@@ -148,6 +149,9 @@ export interface TrustPort {
   /** spec 32 C2, C8: `mv:immersive-state` to the tab's document `doc` while admitted and trusted (bridge.ts
    *  `immersiveState`, the one sender); without it views.ts calls the installed bridge's */
   immersiveState?(tabId: string, doc: string, s: ImmersiveAnswer): boolean
+  /** spec 41 section 2: `mv:corners` to the tab's document `doc` while admitted and trusted (bridge.ts `corners`, the
+   *  one sender); without it views.ts calls the installed bridge's */
+  corners?(tabId: string, doc: string, c: Corners): boolean
 }
 
 /**
@@ -1653,6 +1657,26 @@ function immersiveFor(t: Tab, w: ViewFacts): boolean {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Spec 41 section 2 (app 1.3.1): the window's exact corners, the views.ts glue. window.ts calls `cornersTo` for every
+// canvas tab at every compose with the window's full screen and where the tab's view is placed; the value (corners.ts
+// `cornersFor`) goes to the tab's admitted, trusted document only when it differs from what that document was last sent
+// (`reports.cornersSent`, reset at every commit). Only once the document said hello: main's admit can reach a frame
+// before its preload listens (bridge.ts sends it again at dom-ready for that reason), and a hello proves the preload
+// admitted and listening; onReport's `changed()` composes right after it, so that compose is the first send. A send
+// that could not go out is made again by the next compose. An unknown macOS major sends nothing (the ring stays faded).
+
+function cornersTo(t: Tab, w: { fullScreen: boolean; placed: Layout }): void {
+  if (t.kind !== 'local' || !t.doc?.trusted || !t.doc.doc || !t.reports.hello) return
+  const c = cornersFor({ macosMajor: macosMajor(), fullScreen: w.fullScreen, placed: w.placed === 'below' })
+  if (!c) return
+  const key = cornersKey(c)
+  if (t.reports.cornersSent === key) return
+  const sent = trust.corners ? trust.corners(t.id, t.doc.doc, c) : bridgeNow()?.corners(t.id, t.doc.doc, c) ?? false
+  if (sent) t.reports.cornersSent = key
+  j('corners', { tab: t.id, ...c, sent })
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Spec 32 D6.4: the workspaces whose Recently here card Home hides - the running ones, and those an open gone tab
 // shows (a workspace never has a recent card beside a tab's card). `runningWorkspaces` stays as it is: it also feeds
 // the quit's `flushRecent` and `notes.quitting`, which stamp `lastSeen = now`.
@@ -2032,7 +2056,7 @@ export function startViews(i: StartInput): void {
   })
   watchWindowEvents()
   // spec 32 B1.4, C8: what each compose reads of views.ts - the menu's state and the immersive gate's answer per tab
-  setComposePorts({ immersive: immersiveFor, menuOpen })
+  setComposePorts({ immersive: immersiveFor, corners: cornersTo, menuOpen })
   // B12.4: any app command closes the menu before it runs - but its own open requests, which replace it (B3.2)
   setBeforeCmd((name) => { if (name !== 'tab-menu' && name !== 'tabs-more') closeMenu() })
   // B3.6, B12.6: the strip's renderer crashed or hangs - the menu's grown view taken back at once

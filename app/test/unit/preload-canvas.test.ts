@@ -246,3 +246,60 @@ describe('the canvas preload: immersive play (spec 32 C2)', () => {
     expect(heard).toEqual([])
   })
 })
+
+describe('the canvas preload: the window\'s corners (spec 41 section 2, app 1.3.1)', () => {
+  interface CoApi { onCorners(fn: (c: unknown) => void): () => void; hello(p: unknown): void }
+  const C26 = { tl: 16, tr: 16, br: 16, bl: 16 }
+  it('onCorners hears mv:corners for this admitted document alone, each of the four 0..64 and finite, unknown fields stripped', async () => {
+    const api = await load({ reopen: false, inset: 44 }) as unknown as CoApi
+    const heard: unknown[] = []
+    api.onCorners((c) => heard.push(c))
+    main(CANVAS_CHANNELS.corners, { doc: DOC, ...C26 })                                // before the admit: not this document's
+    main(CANVAS_CHANNELS.admit, { doc: DOC })
+    main(CANVAS_CHANNELS.corners, { doc: DOC, ...C26, x: 1 })
+    main(CANVAS_CHANNELS.corners, { doc: 'B'.repeat(22), tl: 0, tr: 0, br: 0, bl: 0 })   // another document's
+    for (const bad of [{ tl: 16, tr: 16, br: 16 }, { ...C26, bl: 65 }, { ...C26, tl: -1 }, { ...C26, tr: '16' }, { ...C26, br: Infinity }, { ...C26, bl: Number.NaN }, { ...C26, tl: null }]) {
+      main(CANVAS_CHANNELS.corners, { doc: DOC, ...bad })
+    }
+    main(CANVAS_CHANNELS.corners, null)
+    main(CANVAS_CHANNELS.corners, { doc: DOC, tl: 0, tr: 0, br: 10, bl: 10 })
+    expect(heard).toEqual([C26, { tl: 0, tr: 0, br: 10, bl: 10 }])
+    expect(wire.sent.filter((s) => s.ch === CANVAS_CHANNELS.corners)).toEqual([])   // main to canvas only: the page says nothing back
+  })
+  it('the last value is held and handed at once to a listener that comes later; a bad message never replaces it; unsubscribe stops it', async () => {
+    const api = await load({ reopen: false, inset: 44 }) as unknown as CoApi
+    const early: unknown[] = []
+    const none: unknown[] = []
+    api.onCorners((c) => none.push(c))()                                                // subscribed and gone before any value
+    main(CANVAS_CHANNELS.admit, { doc: DOC })
+    const late0: unknown[] = []
+    api.onCorners((c) => late0.push(c))
+    expect(late0).toEqual([])                                                           // nothing came yet: nothing replayed
+    main(CANVAS_CHANNELS.corners, { doc: DOC, tl: 0, tr: 0, br: 0, bl: 0 })           // full screen
+    main(CANVAS_CHANNELS.corners, { doc: DOC, ...C26 })
+    main(CANVAS_CHANNELS.corners, { doc: DOC, ...C26, tl: 99 })                         // dropped: the 16s stay
+    const late: unknown[] = []
+    const off = api.onCorners((c) => late.push(c))
+    expect(late).toEqual([C26])
+    ;(late[0] as Record<string, number>).tl = 3                                         // the page's copy, never the held one
+    const later: unknown[] = []
+    api.onCorners((c) => later.push(c))
+    expect(later).toEqual([C26])
+    off()
+    main(CANVAS_CHANNELS.corners, { doc: DOC, tl: 0, tr: 0, br: 16, bl: 16 })
+    expect(late).toHaveLength(1)
+    expect(later.at(-1)).toEqual({ tl: 0, tr: 0, br: 16, bl: 16 })
+    expect(none).toEqual([])
+    expect(late0).toEqual([{ tl: 0, tr: 0, br: 0, bl: 0 }, C26, { tl: 0, tr: 0, br: 16, bl: 16 }])
+  })
+  it('a listener that throws never stops the others; a non-function is ignored', async () => {
+    const api = await load({ reopen: false, inset: 44 }) as unknown as CoApi
+    const heard: unknown[] = []
+    api.onCorners(() => { throw new Error('the page') })
+    api.onCorners((c) => heard.push(c))
+    expect(typeof api.onCorners('nope' as never)).toBe('function')
+    main(CANVAS_CHANNELS.admit, { doc: DOC })
+    main(CANVAS_CHANNELS.corners, { doc: DOC, ...C26 })
+    expect(heard).toEqual([C26])
+  })
+})

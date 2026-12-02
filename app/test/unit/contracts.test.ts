@@ -4,7 +4,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { TabPageView } from '../../src/shared/channels.ts'
-import type { GuardAction, GuardAllAction, GuardConsent } from '../../src/main/tabs.ts'
+import type { GuardAction, GuardAllAction, GuardConsent, Tab, TabReports } from '../../src/main/tabs.ts'
+import type { ComposePorts } from '../../src/main/window.ts'
+import type { Corners } from '../../../src/shared/app-api.ts'
 
 describe('the guard\'s action (v1.14 r3 #2)', () => {
   it('is a value, and a load carries its URL', () => {
@@ -55,5 +57,20 @@ describe('the tab page\'s failure states (v1.14 r3 #3)', () => {
     const odd: TabPageView = { ...base, page: 'unreachable', origin: 'o', probe: { state: 'ok', lastAt: null } }
     expect(views.every((v) => 'retained' in v && 'probe' in v)).toBe(true)
     expect([bare, odd]).toHaveLength(2)
+  })
+})
+
+describe('spec 41 section 2: the corners port and what the bridge sends (app 1.3.1)', () => {
+  it('compose asks views.ts for every canvas tab\'s corners beside the immersive gate; a port without it is not a ComposePorts', () => {
+    const ports: ComposePorts = { immersive: () => true, corners: () => {}, menuOpen: () => false }
+    // @ts-expect-error the corners port is required beside immersive
+    const noCorners: ComposePorts = { immersive: () => true, menuOpen: () => false }
+    // @ts-expect-error its facts are full screen and where the view is placed, a Layout
+    ports.corners({} as Tab, { fullScreen: false, placed: 'top' })
+    const reports: TabReports = { safety: 'fresh', cornersSent: '16,16,16,16' }
+    // @ts-expect-error what was sent is kept as cornersKey's text
+    const asObject: TabReports = { safety: 'fresh', cornersSent: { tl: 16 } }
+    const sent: Corners = { tl: 0, tr: 0, br: 16, bl: 16 }
+    expect([noCorners, reports.cornersSent, asObject, sent.br]).toHaveLength(4)
   })
 })

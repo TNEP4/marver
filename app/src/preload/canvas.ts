@@ -35,12 +35,18 @@
  * Each wish is stamped with `n`, this document's own counter from 1 (a new document is a new preload); `onImmersive`
  * hears `mv:immersive-state` only for this document's admitted `doc` and only for the last `n` sent, so an answer to an
  * older wish never acts after a newer one. The shell never sees `n`.
+ *
+ * Spec 41 section 2 (app 1.3.1): `mv:corners` - the window's corner radii - is taken only for this document's admitted
+ * `doc` and only with all four of `tl`, `tr`, `br`, `bl` finite numbers from 0 to 64 (what the shell's `applyCorners`
+ * accepts); anything else is dropped and the last good value kept. The last value is held and handed at once to a
+ * listener that comes after it (`onCorners`), so a shell that subscribes late still draws the window's corners.
+ * `onPresent` and the presentation are untouched.
  */
 import { contextBridge, ipcRenderer } from 'electron'
 import {
   APP_API_VERSION, BOUNDS, CANVAS_CHANNELS, CAPTURE_WHY, EXPORT_PDF_WHY, MENU_IN, OPEN_RESULTS, PDF_JOB, PERF_BOUNDS,
   type AppState, type CaptureAnswer, type CaptureAsk, type CaptureWhy, type DocAnswer, type ExportPdfAnswer, type ExportPdfAsk, type ExportPdfWhy, type MarverAppV1, type MenuClick, type MenuIn, type OpenItem, type OpenResult,
-  type PerfMsg, type PerfProbeAsk, type Present, type Presented,
+  type Corners, type PerfMsg, type PerfProbeAsk, type Present, type Presented,
 } from '../../../src/shared/app-api.ts'
 import { checkOpenItem } from '../shared/open-item.ts'
 import { checkShowTarget, type ShowTarget } from '../../../src/shared/deep-link.ts'
@@ -67,6 +73,9 @@ const probeFns = new Set<(a: PerfProbeAsk) => void>()
 const openFns = new Set<(p: OpenItem) => OpenResult | Promise<OpenResult>>()
 const showFns = new Set<(t: ShowTarget | null) => void>()
 const immersiveFns = new Set<(s: { on: boolean; end?: boolean }) => void>()
+const cornersFns = new Set<(c: Corners | null) => void>()
+/** spec 41: the window's corners main last sent this document (null: none yet) */
+let corners: Corners | null = null
 /** spec 32 C2: the last wish's `n` (0: none sent yet) */
 let wishN = 0
 /** the display's rate main last said (`display` ask) */
@@ -184,6 +193,14 @@ ipcRenderer.on(CANVAS_CHANNELS.immersiveState, (_e, m: Record<string, unknown> |
   for (const fn of [...immersiveFns]) { try { fn({ ...s }) } catch { /* the page's own */ } }
 })
 
+// spec 41 section 2: the window's corners, for this document alone, each 0..64 CSS px; held for a late listener
+ipcRenderer.on(CANVAS_CHANNELS.corners, (_e, m: Record<string, unknown> | null) => {
+  if (!m || !doc || m.doc !== doc || !within(m.tl, 64) || !within(m.tr, 64) || !within(m.br, 64) || !within(m.bl, 64)) return
+  const c: Corners = { tl: m.tl, tr: m.tr, br: m.br, bl: m.bl }
+  corners = c
+  for (const fn of [...cornersFns]) { try { fn({ ...c }) } catch { /* the page's own */ } }
+})
+
 // A4: a live picture of this document's view (A4.6 #35)
 const WHYS = new Set<string>(CAPTURE_WHY)
 const side = (v: unknown): v is number => whole(v, BOUNDS.captureLong) && v >= 1
@@ -257,5 +274,12 @@ const api: MarverAppV1 = {
     say('immersive')({ on, n: wishN })
   },
   onImmersive: listen(immersiveFns),
+  // spec 41 section 2: the window's corners; a listener that comes after a value hears it at once
+  onCorners: (fn: (c: Corners | null) => void) => {
+    if (typeof fn !== 'function') return () => {}
+    cornersFns.add(fn)
+    if (corners) { const c = { ...corners }; try { fn(c) } catch { /* the page's own */ } }
+    return () => { cornersFns.delete(fn) }
+  },
 }
 contextBridge.exposeInMainWorld('marverApp', api)

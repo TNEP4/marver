@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.hoisted(() => { (globalThis as { matchMedia?: unknown }).matchMedia ??= () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
 import {
   BOUNDS, CANVAS_CHANNELS, CAPTURE_WHY, FEATURE, LIVE_BOUNDS, LIVE_KINDS, LIVE_TITLES_MAX, LIVE_WIRE, OPEN_RESULTS,
-  type CaptureAnswer, type ImmersiveAnswer, type LiveEvent, type LiveItem, type LiveKind, type MarverAppV1, type OpenItem, type OpenResult,
+  type CaptureAnswer, type Corners, type ImmersiveAnswer, type LiveEvent, type LiveItem, type LiveKind, type MarverAppV1, type OpenItem, type OpenResult,
 } from '../../../src/shared/app-api.ts'
 import { MOTION } from '../../../src/shared/immersive.ts'
 import { MODES } from '../../../src/shared/perf-records.ts'
@@ -20,6 +20,7 @@ import {
 } from '../../src/shared/channels.ts'
 import { ICON_NAMES } from '../../src/pages/dom.ts'
 import type { Bridge } from '../../src/main/bridge.ts'
+import type { ComposePorts } from '../../src/main/window.ts'
 import { overrideTimings, T } from '../../src/main/timings.ts'
 
 describe('the features a slot file lists (A4.6 #2)', () => {
@@ -184,6 +185,19 @@ describe('spec 32\'s amendments (F1-F3b), frozen at the contract commit (G3)', (
     expect(MODES).toContain('immersive')
     const wv: WindowView = { rev: 1, focused: true, fullScreen: false, immersive: true }
     expect(wv.immersive).toBe(true)
+  })
+  it('spec 41 section 2 (app 1.3.1): mv:corners, main to canvas, with the optional onCorners and the bridge\'s one sender', () => {
+    expect(CANVAS_CHANNELS.corners).toBe('mv:corners')
+    // every canvas channel is its own name
+    expect(new Set(Object.values(CANVAS_CHANNELS)).size).toBe(Object.keys(CANVAS_CHANNELS).length)
+    const old: MarverAppV1 = { v: 1, topInset: 0, reopen: false, hello() {}, theme() {}, busy() {}, menu() {}, onAppState: () => () => {}, onMenuClick: () => () => {} }
+    expect(old.onCorners).toBeUndefined()
+    const keys: (keyof Bridge)[] = ['corners']
+    const c: Corners = { tl: 16, tr: 16, br: 16, bl: 16 }
+    // @ts-expect-error all four corners, always
+    const three: Corners = { tl: 16, tr: 16, br: 16 }
+    const ports: (keyof ComposePorts)[] = ['immersive', 'corners', 'menuOpen']
+    expect([keys, c, three, ports]).toHaveLength(4)
   })
   it('Home\'s inputs: cancel and keys on tab:activate, the card actions, why missing; a hung tab', () => {
     const cancel: TabActivate = { id: 't1', via: 'key', cancel: true }

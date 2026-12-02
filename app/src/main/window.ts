@@ -94,9 +94,13 @@ let turn = 0
  * Spec 32 B1.4, C8.2: what each compose reads of views.ts (set by it, as `setFocusPorts` is): the strip's Marver menu
  * open (plan.ts `menu`: the strip grows to the window), and, for every canvas tab, the immersive gate's answer -
  * views.ts runs `gateOf` and `step`, stores the grant, sends the answer, and says whether the strip shows for it.
+ * Spec 41 section 2 (app 1.3.1): beside it, for every canvas tab, the window's corners - views.ts computes them
+ * (corners.ts `cornersFor`) from the window's full screen and where the tab's view is placed, and sends them to the
+ * admitted, trusted document only when they changed for it.
  */
 export interface ComposePorts {
   immersive(tab: Tab, facts: ViewFacts): boolean
+  corners(tab: Tab, facts: { fullScreen: boolean; placed: Layout }): void
   menuOpen(): boolean
 }
 let composePorts: ComposePorts | null = null
@@ -519,10 +523,13 @@ function composeOnce(o: { focus?: 'shown' }): void {
   // views.ts answers its document and says whether the strip shows; the active tab's answer goes to the plan
   let immersive = false
   if (composePorts) {
+    // spec 41 section 2: full screen read once a turn; each canvas's corners follow it and where its view is placed
+    const fullScreen = win!.isFullScreen()
     for (const t of allTabs()) {
       if (t.kind !== 'local') continue
       const shown = composePorts.immersive(t, { active: t === a, view: content.has(t.id), page: pageShows(t), placed: placed(t), seeThrough: seeThrough(t) })
       if (t === a && !shown) immersive = true
+      composePorts.corners(t, { fullScreen, placed: placed(t) })
     }
   }
   // spec 32 B1.2: the menu's state is main's, read at every compose - a mark, a pill or a resize never shrinks it

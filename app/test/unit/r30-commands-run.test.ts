@@ -30,7 +30,11 @@ const m = vi.hoisted(() => ({
   minimized: 0,
   hidden: 0,
   // spec 32 B1.4, C8: window.ts's ports views.ts sets, the strip's readiness and trouble, what main sent the strip
-  composePorts: null as null | { immersive(tab: unknown, facts: unknown): boolean; menuOpen(): boolean },
+  composePorts: null as null | { immersive(tab: unknown, facts: unknown): boolean; corners(tab: unknown, facts: unknown): void; menuOpen(): boolean },
+  /** spec 41: while on, the mock's compose() calls `corners(tab, { fullScreen, placed })` for every canvas tab */
+  cornersOn: false,
+  placed: new Map<string, 'full' | 'below'>(),
+  allTabs: null as null | (() => { id: string; kind: string }[]),
   composes: 0,
   menuOpen: false,
   /** the view facts a case sets per tab id: the mock's compose() calls `immersive(tab, facts)` for each */
@@ -129,6 +133,7 @@ vi.mock('../../src/main/window.ts', () => ({
     const p = m.composePorts
     if (!p) return
     for (const [id, f] of m.facts) { const t = m.getTab?.(id); if (t) m.stripShown.set(id, p.immersive(t, f)) }
+    if (m.cornersOn) for (const t of m.allTabs?.() ?? []) if (t.kind === 'local') p.corners(t, { fullScreen: m.fullScreen, placed: m.placed.get(t.id) ?? 'full' })
     m.menuOpen = p.menuOpen()
   },
   setComposePorts: (p: typeof m.composePorts) => { m.composePorts = p },
@@ -197,6 +202,8 @@ const { compose } = await import('../../src/main/window.ts')
 const { workspaceOf } = await import('../../src/main/deep-link.ts')
 const { buildDeepLink } = await import('../../../src/shared/deep-link.ts')
 m.getTab = (id) => tabs.getTab(id)
+m.allTabs = () => tabs.allTabs()
+const { setSystemVersion } = await import('../../src/main/corners.ts')
 
 // ---- the run -----------------------------------------------------------------------------------------------------------
 
@@ -213,6 +220,8 @@ const asks: { tab: string; ask: PerfAsk }[] = []
 const menuClicks: unknown[][] = []
 const immersiveSent: Record<string, unknown>[] = []
 let immersiveSends = true
+const cornersSent: Record<string, unknown>[] = []
+let cornersSends = true
 const navFns = new Map<string, (e: unknown) => void>()
 let docN = 0
 const docs = new Map<string, string>()
@@ -241,6 +250,8 @@ const trust = {
   reopenNext: () => {},
   // spec 32 C2: the one sender of `mv:immersive-state` (bridge.ts's own is unit-tested in bridge-immersive)
   immersiveState: (tab: string, doc: string, s: Record<string, unknown>) => { immersiveSent.push({ tab, doc, ...s }); return immersiveSends },
+  // spec 41: the one sender of `mv:corners` (bridge.ts's own is unit-tested in bridge-corners)
+  corners: (tab: string, doc: string, c: Record<string, unknown>) => { cornersSent.push({ tab, doc, ...c }); return cornersSends },
   pages: {
     onReady: () => {},
     handle: (ch: string, fn: (wc: unknown, p: unknown) => unknown) => bridge.handle(ch, (ctx, p) => fn(ctx.wc, p)),
@@ -2168,5 +2179,78 @@ describe('a 0.29.0 canvas in app 1.0.1 (#54)', () => {
     await tick()
     expect(cmdLines()).toEqual([])
     expect(menuClicks.at(-1)).toEqual([t.id, 'mark-all-seen', 'tab-menu'])
+  })
+})
+
+describe('spec 41 section 2: the window\'s corners, the views.ts glue (through the mock\'s compose)', () => {
+  const C26 = { tl: 16, tr: 16, br: 16, bl: 16 }
+  const mine = (t: { id: string }) => cornersSent.filter((x) => x.tab === t.id).map(({ tab: _t, doc: _d, ...c }) => c)
+  beforeEach(() => { m.cornersOn = true; cornersSent.length = 0; cornersSends = true; m.placed.clear(); setSystemVersion(() => '26.6.2') })
+  afterEach(() => { m.cornersOn = false; m.fullScreen = false; setSystemVersion(null) })
+
+  it('the first compose after the document\'s hello sends the table\'s corners to its doc, once; nothing again while they hold', async () => {
+    const t = await canvas()
+    expect(cornersSent.filter((x) => x.tab === t.id)).toEqual([{ tab: t.id, doc: docs.get(t.id), ...C26 }])
+    expect(t.reports.cornersSent).toBe('16,16,16,16')
+    compose(); compose()
+    expect(mine(t)).toEqual([C26])
+  })
+
+  it('every change goes: full screen in and out, the view placed below the strip and back', async () => {
+    const t = await canvas()
+    m.fullScreen = true
+    compose(); compose()
+    m.fullScreen = false
+    compose()
+    m.placed.set(t.id, 'below')
+    compose(); compose()
+    m.placed.set(t.id, 'full')
+    compose()
+    expect(mine(t)).toEqual([C26, { tl: 0, tr: 0, br: 0, bl: 0 }, C26, { tl: 0, tr: 0, br: 16, bl: 16 }, C26])
+  })
+
+  it('a new document (a reload) starts over: nothing before its hello, then its own first send, though the corners did not change', async () => {
+    const t = await canvas()
+    const first = docs.get(t.id)
+    navFns.get(t.id)!({ kind: 'commit', gen: 1, url: `${t.reg!.origin}/`, attributed: true, instance: t.reg!.instance })
+    compose()
+    expect(t.reports.cornersSent).toBeUndefined()
+    expect(mine(t)).toEqual([C26])
+    reportFn!(t.id, docs.get(t.id)!, { hello: { version: '0.41.0', board: null, page: `PAGE_${docs.get(t.id)}` }, safety: 'fresh', busy: { busy: false, unsaved: false, why: [] } })
+    expect(cornersSent.filter((x) => x.tab === t.id).map((x) => x.doc)).toEqual([first, docs.get(t.id)])
+    expect(docs.get(t.id)).not.toBe(first)
+    expect(mine(t)).toEqual([C26, C26])
+  })
+
+  it('a send that could not go out is made again by the next compose (recorded only when sent)', async () => {
+    cornersSends = false
+    const t = await canvas()
+    expect(t.reports.cornersSent).toBeUndefined()
+    cornersSends = true
+    compose()
+    expect(t.reports.cornersSent).toBe('16,16,16,16')
+    compose()
+    expect(mine(t)).toEqual([C26, C26])
+  })
+
+  it('macOS 12-15: 10 px; a major not in the table: nothing at all, in a window or full screen', async () => {
+    setSystemVersion(() => '15.7.1')
+    const t = await canvas()
+    expect(mine(t)).toEqual([{ tl: 10, tr: 10, br: 10, bl: 10 }])
+    setSystemVersion(() => '27.0')
+    const u = await canvas()
+    m.fullScreen = true
+    compose()
+    expect(mine(u)).toEqual([])
+    expect(u.reports.cornersSent).toBeUndefined()
+  })
+
+  it('an untrusted document gets nothing', async () => {
+    const t = await canvas()
+    t.doc!.trusted = false
+    t.reports.cornersSent = undefined
+    m.fullScreen = true
+    compose()
+    expect(mine(t)).toEqual([C26])
   })
 })

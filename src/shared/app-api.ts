@@ -30,6 +30,11 @@
  * optional `MarverAppV1.immersive` and `onImmersive` (a shell gates on the method); and two optional `LiveEvent` fields,
  * `work` and `titles` (unknown fields are stripped, so a 0.31 app ignores them), the titles bounded by the new
  * `LIVE_TITLES_MAX`. `LIVE_KINDS`, `LIVE_BOUNDS` and `LIVE_WIRE` are unchanged.
+ *
+ * Spec 41 section 2 (app 1.3.1, marver 0.41.0), `v` still 1, no new FEATURE name: `mv:corners` (main to canvas; on the
+ * wire `{ doc, tl, tr, br, bl }`), the window's corner radii in CSS px, each 0 to 64, sent only on change to the
+ * admitted, trusted document, with the optional `MarverAppV1.onCorners` (0.41.0's shell gates on the method; an app
+ * before 1.3.1 sends nothing and the ring stays faded).
  */
 
 export const APP_API_VERSION = 1
@@ -176,6 +181,8 @@ export const CANVAS_CHANNELS = {
   immersive: 'mv:immersive',
   /** spec 32 C2: main's answer to the wish (main to canvas, `{ doc, ...ImmersiveAnswer }`) */
   immersiveState: 'mv:immersive-state',
+  /** spec 41 section 2 (app 1.3.1): the window's corner radii (main to canvas, `{ doc, ...Corners }`), sent on change */
+  corners: 'mv:corners',
 } as const
 
 /** Bounds main checks again (A2.14 #19): unknown fields are stripped, a known one of the wrong type or past its bound refuses the message. */
