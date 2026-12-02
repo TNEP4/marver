@@ -11,7 +11,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { REPOS, T, assetNames, takeLock } from '../../scripts/release.mjs'
-import { Crash, gitIn, makeWorld, said, type Snap, type World } from '../harness/release-world.ts'
+import { Crash, MACOS_26, gitIn, makeWorld, said, type Snap, type World } from '../harness/release-world.ts'
 
 const P = REPOS.production
 const TR = REPOS.test
@@ -634,6 +634,32 @@ describe('release.mjs (A5.1 #11, #33)', { timeout: 300_000 }, () => {
       w.bump('1.2.1', { highlights: false })
       await stops(w, ['1.2.1'], /the 1\.2\.1 section's Highlights: the section does not start with "### Highlights"/)
       expect(w.builds).toEqual([])
+      expect(w.probes, 'before 1.3.1 the corners probe is never asked').toEqual([])
+    })
+
+    it('spec 41: from 1.3.1 the corners probe runs at preflight into the state folder; a radius off the table, a macOS not in it, or a probe that cannot run refuses before anything is made', async () => {
+      w.bump('1.3.1')
+      w.corners = { ...MACOS_26, radius: 18, public: 18, private: 18 }
+      await stops(w, ['1.3.1'], /the window's corners \(test\/native\/corners\.swift\): the window's corner radius is 18 px on macOS 26; app\/src\/main\/corners\.ts's table says 16/)
+      w.corners = { ...MACOS_26, macos: 27 }
+      await stops(w, ['1.3.1'], /macOS 27 is not in app\/src\/main\/corners\.ts's table/)
+      w.corners = null
+      await stops(w, ['1.3.1'], /the corners probe \(test\/native\/corners\.swift\) did not run: swiftc failed/)
+      expect(w.builds).toEqual([])
+      expect(existsSync(stateDir(w, '1.3.1'))).toBe(false)
+      expect(w.shared()).toBeNull()
+      expect(w.probes.map((x) => [x.src, x.dir])).toEqual(Array(3).fill([join(w.app, 'test', 'native', 'corners.swift'), join(stateDir(w, '1.3.1'), 'probe')]))
+      // the table's radius: preflight passes and records what the probe read
+      w.corners = { ...MACOS_26 }
+      await ok(w, ['1.3.1'])
+      expect(w.state('1.3.1').steps.preflight.corners).toEqual({ macos: 26, radius: 16, public: 16, private: 16 })
+      // and 1.3.1's acceptance names exact-corners
+      const f = w.evidence('1.3.1')
+      const ev = JSON.parse(readFileSync(f, 'utf8'))
+      delete ev.checks['exact-corners']
+      writeFileSync(f, JSON.stringify(ev))
+      await stops(w, ['1.3.1', `--accept=${f}`], /the required check exact-corners is missing/)
+      await accept(w, '1.3.1')
     })
 
     it('signing continuity (#8): an app whose signature does not satisfy the committed DR stops at its first check, and nothing is uploaded', async () => {
@@ -807,7 +833,12 @@ describe('release.mjs --test (A5.1 #4, #31, #43)', { timeout: 300_000 }, () => {
     await ok(w, ['0.99.2', '--test'])
     await ok(w, ['0.99.2', '--publish', '--test'])
     expect(w.record('0.99.2')).toMatchObject({ status: 'published', kind: 'candidate', knownFailures: [{ name: 'memory-no-canvas', measured: 226.9, budget: 200 }] })
+    // spec 41: a candidate, numbered below 1.3.1, runs the corners probe too
+    expect(w.probes.length).toBeGreaterThan(0)
     w.bump('0.99.3')
+    w.corners = { ...MACOS_26, radius: 10, public: 10, private: 10 }
+    await stops(w, ['0.99.3', '--test'], /the window's corner radius is 10 px on macOS 26/)
+    w.corners = { ...MACOS_26 }
     w.failing = [{ name: 'launch-warm', measured: 1400, budget: 1000 }]
     await stops(w, ['0.99.3', '--test'], /the build failed/)
     w.failing = []

@@ -17,7 +17,9 @@
  *   0 preflight     refusals only: a clean tree, pushed (marver's main for production); the versions (#5) above the
  *                   floor; a dated, committed CHANGELOG section naming its companion marver version (from 1.2.1, and
  *                   for every candidate, opening with its Highlights, spec 33 E2), published on
- *                   npm; no release or tag vX.Y.Z but this state's draft; gh able to write; immutability on; notarytool
+ *                   npm; no release or tag vX.Y.Z but this state's draft; gh able to write; immutability on; notarytool;
+ *                   from 1.3.1 and for every candidate, the window's corner radius on this Mac (test/native/corners.swift,
+ *                   compiled into the state folder) equal to app/src/main/corners.ts's table for its macOS (spec 41)
  *   1 freeze        the source SHA, the notes and their sha256 (and the Highlights, the feed's notes), the feed, the DR
  *   2 build         scripts/build.mjs's buildRelease with the feed baked in, the smoke whole, into .release/X.Y.Z/
  *   3 notarize-app  the built app's tree hash first (app-hashed), then its ZIP submitted without --wait (#7)
@@ -54,6 +56,7 @@ import { userInfo } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { FEEDS } from '../tsdown.config.ts'
 import { APP, BuildFailure, BUNDLE_ID, IDENTITY, MIN_MACOS, PRODUCT, feedKind } from './build.mjs'
+import { CORNER_RADIUS } from '../src/main/corners.ts'
 
 // ---- the frozen names (A5.1 #41) ------------------------------------------------------------------------------------
 
@@ -99,7 +102,16 @@ export const FILES = { app: 'Marver.app', stapled: 'stapled/Marver.app', dmgBuil
 /** #11's frozen acceptance list, for every production release whatever its notes say; 1.0.0 adds #37's matrix */
 export const ACCEPTANCE_IDS = ['install-open', 'notarised', 'not-translocated', 'notice-ask', 'notice-banner', 'dock-badge',
   'notice-denied', 'settings-link', 'signin', 'shared-card', 'live-picture']
-export const requiredChecks = (v) => (v === '1.0.0' ? [...ACCEPTANCE_IDS, 'install-matrix'] : [...ACCEPTANCE_IDS])
+/**
+ * spec 41 section 2 (app 1.3.1): the window's exact corners, checked by hand on the clean Mac from 1.3.1 on - the Live Jam
+ * ring's corner on a 0.41.0+ canvas matches the window's to the pixel in a screenshot, full screen is square, and a reload
+ * while the view sits below the strip keeps square top corners. Not in ACCEPTANCE_IDS: 1.0.0-1.3.0 were accepted
+ * without it, and their records are judged by the list they had.
+ */
+export const CORNERS_CHECK = 'exact-corners'
+export const requiredChecks = (v) => [
+  ...ACCEPTANCE_IDS, ...(v === '1.0.0' ? ['install-matrix'] : []), ...(cmpVersion(v, '1.3.1') >= 0 ? [CORNERS_CHECK] : []),
+]
 /** The record's four statuses (#11, step 14); `abandoned` is only ever a final in the shared record */
 export const RECORD_STATUSES = ['published', 'superseded', 'check-failed', 'withdrawn']
 
@@ -247,6 +259,34 @@ export function highlightsOf(text) {
 }
 /** From 1.2.1 every release, and every candidate (which numbers below it), must open with its Highlights (spec 33 E2). */
 export const needsHighlights = (version, test) => !!test || cmpVersion(version, '1.2.1') >= 0
+
+/**
+ * spec 41 section 2: from 1.3.1 every release, and every candidate (built from the same source, which sends `mv:corners`),
+ * runs test/native/corners.swift on the build machine at preflight.
+ */
+export const needsCorners = (version, test) => !!test || cmpVersion(version, '1.3.1') >= 0
+
+/**
+ * The corners probe's answer judged against src/main/corners.ts's table (spec 41 section 2): refused when the probe gave
+ * no macOS major, the major is not in the table, the radius could not be read or differs from the table's, macOS 26 or
+ * later gave no public value (`edgeInsets(for: .safeArea(cornerAdaptation:))`), or the public and the private
+ * (`_effectiveCornerRadius`) values disagree. Returns `{ ok: true, corners }` (what preflight records) or `{ ok: false, why }`.
+ */
+export function judgeCorners(probe, table = CORNER_RADIUS) {
+  if (!probe || typeof probe !== 'object' || Array.isArray(probe)) return { ok: false, why: ['the probe printed no JSON object'] }
+  const major = probe.macos
+  if (!Number.isInteger(major)) return { ok: false, why: [`the probe gave no macOS major (${JSON.stringify(major)})`] }
+  const num = (x) => typeof x === 'number' && Number.isFinite(x)
+  const want = Object.hasOwn(table, major) ? table[major] : null
+  const why = []
+  if (want === null) why.push(`macOS ${major} is not in app/src/main/corners.ts's table (${Object.keys(table).join(', ')}): measure the window's corner on it and add it`)
+  if (!num(probe.radius)) why.push(`the probe could not read the window's corner radius on macOS ${major}`)
+  else if (want !== null && probe.radius !== want) why.push(`the window's corner radius is ${probe.radius} px on macOS ${major}; app/src/main/corners.ts's table says ${want}`)
+  if (major >= 26 && !num(probe.public)) why.push(`macOS ${major} gave no public radius (NSView.edgeInsets(for: .safeArea(cornerAdaptation:)))`)
+  if (num(probe.public) && num(probe.private) && probe.public !== probe.private) why.push(`the public radius ${probe.public} and the private _effectiveCornerRadius ${probe.private} disagree`)
+  if (why.length) return { ok: false, why }
+  return { ok: true, corners: { macos: major, radius: probe.radius, public: num(probe.public) ? probe.public : null, private: num(probe.private) ? probe.private : null } }
+}
 
 /** The asset URL of a version's release (the feed's `url`, check-public's reads) */
 export const assetUrl = (repo, v, name) => `https://github.com/${repo}/releases/download/v${v}/${name}`
@@ -537,6 +577,19 @@ export function realPorts({ toolLog = () => {} } = {}) {
     },
     github: githubPort(x),
     build: async (o) => (await import('./build.mjs')).buildRelease(o),
+    corners: {
+      /** spec 41 section 2: the Swift probe `src`, compiled with swiftc -O into `dir` (the state folder) and run: one
+       *  NSWindow with the app's style, never shown. Its JSON line, or Unreadable */
+      probe: async (src, dir) => {
+        mkdirSync(dir, { recursive: true })
+        const bin = join(dir, 'corners')
+        const c = x('/usr/bin/swiftc', ['-O', src, '-o', bin], { timeout: 600_000 })
+        if (c.status !== 0) throw new Unreadable(`swiftc ${src} failed (exit ${c.status}): ${tail(c.out)}`)
+        const r = x(bin, [], { timeout: 60_000 })
+        if (r.status !== 0) throw new Unreadable(`${bin} failed (exit ${r.status}): ${tail(r.out)}`)
+        try { return JSON.parse(r.stdout.trim().split('\n').at(-1)) } catch { throw new Unreadable(`${bin} printed no JSON: ${tail(r.out)}`) }
+      },
+    },
   }
 }
 
@@ -1023,6 +1076,16 @@ async function preflight(cx) {
     const hl = needsHighlights(cx.version, cx.test) ? highlightsOf(section.text) : null
     if (hl?.error) bad.push(`the ${cx.version} section's Highlights: ${hl.error} (playbooks/release/APP-NOTES.md)`)
   }
+  // spec 41 section 2: the window's corner on this Mac is the table's for its macOS - else the app draws a ring corner
+  // that is not the window's (run here, on the build machine, into the state folder)
+  let corners = null
+  if (needsCorners(cx.version, cx.test)) {
+    try {
+      const j = judgeCorners(await cx.p.corners.probe(join(cx.app, 'test', 'native', 'corners.swift'), at(cx, 'probe')))
+      if (j.ok) corners = j.corners
+      else bad.push(`the window's corners (test/native/corners.swift): ${j.why.join('; ')}`)
+    } catch (err) { if (!(err instanceof Unreadable)) throw err; bad.push(`the corners probe (test/native/corners.swift) did not run: ${err.message}`) }
+  }
   const dr = (git.show(cx.root, 'HEAD', `${cx.appRel}/build/designated-requirement.txt`) ?? '').trim()
   if (!dr.includes(`identifier "${BUNDLE_ID}"`) || !dr.includes('anchor apple generic')) bad.push('app/build/designated-requirement.txt is missing or not the Developer ID form (#8)')
   // GitHub
@@ -1047,7 +1110,7 @@ async function preflight(cx) {
   }
   // the repository is this release's from here (#10)
   if (!cx.shared.owner) { cx.shared.owner = { version: cx.version, state: cx.dir, at: now(cx) }; saveShared(cx) }
-  mark(cx, 'preflight', { head, branch, floor, companions })
+  mark(cx, 'preflight', { head, branch, floor, companions, ...(corners ? { corners } : {}) })
 }
 
 /** 1: what the release is made of, read from the commit */

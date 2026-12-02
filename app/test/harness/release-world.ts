@@ -14,7 +14,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { BuildFailure, feedKind } from '../../scripts/build.mjs'
-import { REPOS, Stop, Unreadable, assetNames, isCandidate, needsHighlights, realPorts, run } from '../../scripts/release.mjs'
+import { REPOS, Stop, Unreadable, assetNames, isCandidate, needsHighlights, realPorts, requiredChecks, run } from '../../scripts/release.mjs'
 
 export class Crash extends Error {
   constructor(where: string) { super(`crash: ${where}`); this.name = 'Crash' }
@@ -352,6 +352,8 @@ const git = (cwd: string, args: string[]) => execFileSync('git', ['-c', 'commit.
 /** A version's CHANGELOG; from 1.2.1, and for every candidate, it opens with its Highlights (spec 33 E2), as release.mjs asks. */
 export const changelog = (version: string, { date = '2026-11-09', companion = '0.29.0', highlights = needsHighlights(version, isCandidate(version)) } = {}) =>
   `# Changelog - the Marver Mac app\n\n## ${version} - ${date}\n\n${highlights ? `${HIGHLIGHTS}\n\n` : ''}- **Updates arrive by themselves.** Needs a canvas on marver ${companion}.\n\n## 0.3.0 - unreleased (spec 28 A4)\n\n- Earlier.\n`
+/** spec 41: test/native/corners.swift's line on macOS 26.6.2 (2 Dec, the build Mac) */
+export const MACOS_26 = { macos: 26, radius: 16, public: 16, private: 16, _cornerRadius: 16, _effectiveCornerRadius: 16, safeH: [32, 78, 0, 16], safeV: [32, 0, 16, 0] }
 export const HIGHLIGHTS = '### Highlights\n- Updates arrive by themselves\n- Settings in glass\n- D switches light and dark'
 
 export interface World {
@@ -366,6 +368,9 @@ export interface World {
   bump(version: string, o?: { companion?: string; push?: boolean; highlights?: boolean }): void
   /** smoke checks the next builds fail at a measured number: a named one lands in build.json's knownFailures, any other fails the build */
   failing: { name: string; measured: number; budget: number }[]
+  /** spec 41: what the corners probe answers (`null`: it could not run); every probe asked, with its source and folder */
+  corners: Record<string, unknown> | null
+  probes: { src: string; dir: string }[]
   worktree(name: string): string
   evidence(version: string, o?: Record<string, unknown>): string
   /** the whole world - checkout, origin, shared folder and every fake - kept, to be restored at the same path */
@@ -411,6 +416,14 @@ export function makeWorld(version: string, { test = false } = {}): World {
     clock, notary, github: gh,
     codesign: tools.codesign, stapler: tools.stapler, spctl: tools.spctl, lipo: tools.lipo,
     npm: { published: async (v: string) => npm.has(v) },
+    // spec 41: the Swift probe never runs here - the world answers as macOS 26.6.2 did on 2 Dec
+    corners: {
+      probe: async (src: string, dir: string) => {
+        w.probes.push({ src, dir })
+        if (!w.corners) throw new Unreadable('swiftc failed (exit 1): no Xcode')
+        return w.corners
+      },
+    },
     build: async (o: { feed: string; into: string; adhoc: boolean; smoke: boolean; tamper: boolean; knownFail: string[] }) => {
       builds.push(o)
       const v = JSON.parse(readFileSync(join(o.into, '..', '..', 'package.json'), 'utf8')).version
@@ -426,6 +439,8 @@ export function makeWorld(version: string, { test = false } = {}): World {
   const w: World = {
     base, repo, app, home, clock, gh, notary, tools, builds, lines, npm, ports,
     failing: [],
+    corners: { ...MACOS_26 },
+    probes: [],
     run: (argv, o = {}) => run(argv, { ports, app: o.app ?? app, home, log: (s: string) => { lines.push(s) } }),
     state: (v, a = app) => { const f = join(a, '.release', v, 'state.json'); return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null },
     shared: (t = test) => { const f = join(home, `${(t ? REPOS.test : REPOS.production).replace('/', '-')}.json`); return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null },
@@ -447,7 +462,7 @@ export function makeWorld(version: string, { test = false } = {}): World {
       const s = w.state(v)
       const names = assetNames(v)
       const ev = { version: v, dmg: s.files[names.dmg].sha256, zip: s.files[names.zip].sha256, mac: 'Mac mini M2 (clean)', macos: '26.1',
-        checks: Object.fromEntries(['install-open', 'notarised', 'not-translocated', 'notice-ask', 'notice-banner', 'dock-badge', 'notice-denied', 'settings-link', 'signin', 'shared-card', 'live-picture', ...(v === '1.0.0' ? ['install-matrix'] : [])].map((id) => [id, 'pass'])),
+        checks: Object.fromEntries(requiredChecks(v).map((id: string) => [id, 'pass'])),
         google: 'accepted', notes: '', ...o }
       const f = join(base, `evidence-${v}-${randomUUID().slice(0, 8)}.json`)
       writeFileSync(f, JSON.stringify(ev, null, 2))
@@ -471,6 +486,8 @@ export function makeWorld(version: string, { test = false } = {}): World {
       builds.length = 0
       lines.length = 0
       npm.clear(); npm.add('0.28.0'); npm.add('0.29.0')
+      w.corners = { ...MACOS_26 }
+      w.probes.length = 0
     },
     cleanupMounts: () => {
       // a DMG left mounted by a failed case: detach anything under this world

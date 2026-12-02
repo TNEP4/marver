@@ -12,7 +12,9 @@ import {
   ACCEPTANCE_IDS, REPOS, T, assetNames, changelogSection, cmpVersion, companionVersions, feedText, ghFieldsPayload, isCandidate,
   judgeEvidence, notaryAppName, notaryDmgName, notaryOutcome, publishArgs, reconcileAssets, releaseBody, requiredChecks, sha256,
   submissionsOf, treeHash, versionAgreement, versionFloor, NPM_NAME, waiversFor, highlightsOf, needsHighlights,
+  CORNERS_CHECK, judgeCorners, needsCorners,
 } from '../../scripts/release.mjs'
+import { CORNER_RADIUS } from '../../src/main/corners.ts'
 
 const V = '1.0.0'
 const P = REPOS.production
@@ -178,6 +180,23 @@ describe('the acceptance (#11, r2 #5)', () => {
     expect(requiredChecks('1.0.1')).toEqual(ACCEPTANCE_IDS)
     expect(requiredChecks('1.0.0')).toEqual([...ACCEPTANCE_IDS, 'install-matrix'])
   })
+  it('spec 41: exact-corners is required from 1.3.1 on, never before - 1.0.0-1.3.0 keep the list they were accepted with', () => {
+    expect(CORNERS_CHECK).toBe('exact-corners')
+    for (const v of ['1.0.1', '1.1.0', '1.2.0', '1.2.1', '1.3.0']) expect(requiredChecks(v), v).toEqual(ACCEPTANCE_IDS)
+    for (const v of ['1.3.1', '1.3.2', '1.4.0', '2.0.0']) expect(requiredChecks(v), v).toEqual([...ACCEPTANCE_IDS, 'exact-corners'])
+    expect(ACCEPTANCE_IDS).not.toContain('exact-corners')
+    const ev131 = { ...ev, version: '1.3.1' }
+    const j131 = (e: unknown) => judgeEvidence(e, { version: '1.3.1', zip: hex('a'), dmg: hex('b'), digests: { [assetNames('1.3.1').zip]: `sha256:${hex('a')}`, [N.dmg]: `sha256:${hex('b')}` } })
+    expect(j131(ev131)).toEqual({ ok: false, why: ['the required check exact-corners is missing'] })
+    expect(j131({ ...ev131, checks: { ...checks, 'exact-corners': 'pass' } })).toEqual({ ok: true, why: [] })
+  })
+  it('the published 1.3.0 record still passes the judge of its own version', async () => {
+    const { readFileSync } = await import('node:fs')
+    const rec = JSON.parse(readFileSync(join(import.meta.dirname, '..', '..', 'releases', '1.3.0.json'), 'utf8'))
+    const ev = rec.acceptance.evidence
+    expect(ev?.checks, 'the record keeps its evidence').toBeTruthy()
+    for (const id of requiredChecks('1.3.0')) expect(ev.checks[id], id).toBe('pass')
+  })
   it('admits evidence of the exact bytes with every required check passed, Google either way', () => {
     expect(judge(ev)).toEqual({ ok: true, why: [] })
     expect(judge({ ...ev, google: 'accepted', checks: { ...checks, 'extra-look': 'fail' } }).ok).toBe(true)
@@ -251,5 +270,41 @@ describe('spec 33 E2: the Highlights', () => {
     const section = changelogSection(read('CHANGELOG.md'), JSON.parse(read('package.json')).version)
     expect(section).toHaveProperty('date')
     expect(highlightsOf(section.text)).toHaveProperty('lines')
+  })
+})
+
+describe('spec 41 section 2: the corners probe at preflight', () => {
+  const M26 = { macos: 26, radius: 16, public: 16, private: 16, safeH: [32, 78, 0, 16], safeV: [32, 0, 16, 0] }
+  it('from 1.3.1, and for every candidate; never for 1.3.0 or before', () => {
+    expect([needsCorners('1.3.0', false), needsCorners('1.3.1', false), needsCorners('1.10.0', false), needsCorners('0.99.1', true), needsCorners('1.2.1', false)]).toEqual([false, true, true, true, false])
+  })
+  it('the table is the app\'s own (src/main/corners.ts): one table for main and the release', () => {
+    expect(CORNER_RADIUS[26]).toBe(16)
+    expect(judgeCorners({ macos: 14, radius: 10, public: null, private: 10 }, CORNER_RADIUS).ok).toBe(true)
+  })
+  it('passes macOS 26.6.2\'s answer (2 Dec) and records what it read', () => {
+    expect(judgeCorners(M26)).toEqual({ ok: true, corners: { macos: 26, radius: 16, public: 16, private: 16 } })
+    // no private value (a later macOS may drop it): the public one alone stands
+    expect(judgeCorners({ ...M26, private: null })).toEqual({ ok: true, corners: { macos: 26, radius: 16, public: 16, private: null } })
+    // before macOS 26 there is no public value: the private one is the radius
+    expect(judgeCorners({ macos: 15, radius: 10, public: null, private: 10 })).toEqual({ ok: true, corners: { macos: 15, radius: 10, public: null, private: 10 } })
+  })
+  it('fails when the radius differs from the table for this macOS', () => {
+    expect(judgeCorners({ ...M26, radius: 18, public: 18, private: 18 })).toEqual({ ok: false, why: ["the window's corner radius is 18 px on macOS 26; app/src/main/corners.ts's table says 16"] })
+    expect(judgeCorners({ macos: 13, radius: 12, public: null, private: 12 }).why).toEqual(["the window's corner radius is 12 px on macOS 13; app/src/main/corners.ts's table says 10"])
+  })
+  it('fails when the macOS major is missing from the table, whatever the radius', () => {
+    expect(judgeCorners({ ...M26, macos: 27 }).why).toEqual(["macOS 27 is not in app/src/main/corners.ts's table (12, 13, 14, 15, 26): measure the window's corner on it and add it"])
+    expect(judgeCorners({ macos: 11, radius: 10, public: null, private: 10 }).ok).toBe(false)
+  })
+  it('fails when nothing could be read, macOS 26 gives no public value, or the public and private values disagree', () => {
+    expect(judgeCorners({ ...M26, radius: null, public: null, private: null }).why).toEqual([
+      "the probe could not read the window's corner radius on macOS 26", 'macOS 26 gave no public radius (NSView.edgeInsets(for: .safeArea(cornerAdaptation:)))',
+    ])
+    expect(judgeCorners({ ...M26, public: null }).why).toEqual(['macOS 26 gave no public radius (NSView.edgeInsets(for: .safeArea(cornerAdaptation:)))'])
+    expect(judgeCorners({ ...M26, private: 12 }).why).toEqual(['the public radius 16 and the private _effectiveCornerRadius 12 disagree'])
+  })
+  it('fails on anything that is not the probe\'s object', () => {
+    for (const bad of [null, 'x', [], {}, { macos: '26', radius: 16 }, { macos: 26.5, radius: 16 }]) expect(judgeCorners(bad).ok, JSON.stringify(bad)).toBe(false)
   })
 })
