@@ -649,6 +649,27 @@ export function ReviewDetail(p: {
   // one changed frame: the reply clamped to 2 lines, "more" unclamps it in place
   const [long, setLong] = useState(false)
   const bar = useRef<HTMLDivElement>(null)
+  // the popover sits 6 px under the bar, as wide as it, read after layout: the bar is lower on the overview (under the
+  // answer) than on a frame page, and the popover's height is the room left under it, so its last row stays reachable
+  const [popAt, setPopAt] = useState<{ top: number; left: number; width: number; max: number } | null>(null)
+  useLayoutEffect(() => {
+    if (!p.pop) { if (popAt) setPopAt(null); return }
+    const b = bar.current
+    const box = b?.offsetParent as HTMLElement | null
+    if (!b || !box) return
+    const top = b.offsetTop + 32 + 6
+    const next = { top, left: b.offsetLeft, width: b.offsetWidth, max: Math.max(120, box.clientHeight - top - 16) }
+    if (!popAt || popAt.top !== next.top || popAt.left !== next.left || popAt.width !== next.width || popAt.max !== next.max) setPopAt(next)
+  })
+  // the panel resized under an open popover (no render of its own): measure again
+  const [, setPopTick] = useState(0)
+  useEffect(() => {
+    const box = bar.current?.offsetParent
+    if (!p.pop || !box) return
+    const ro = new ResizeObserver(() => setPopTick((n) => n + 1))
+    ro.observe(box)
+    return () => ro.disconnect()
+  }, [p.pop])
   // the popover closes on a click outside it and its label
   useEffect(() => {
     if (!p.pop) return
@@ -793,10 +814,10 @@ export function ReviewDetail(p: {
             </Tip>}
             {p.onFocus && <Tip label="Focus review" keys="F" delay={700}><button className="jm-rv-expand" aria-label="Focus review" onClick={() => p.onFocus!(CLICK)}><FrameCornersIcon size={15} /></button></Tip>}
           </div>
-          {p.pop && frames.length > 1 && (
-            <div className="jm-rv-pop" data-jam-pop="" style={{ top: (bar.current?.offsetTop ?? 0) + 32 + 6, left: bar.current?.offsetLeft ?? 16, width: bar.current?.offsetWidth ?? 0 }}>
-              <div className="jm-rv-grid" style={{ gridTemplateColumns: `repeat(4, ${Math.floor(((bar.current?.offsetWidth ?? 400) - 40 - 36) / 4)}px)` }}>
-                {frames.map((f, i) => <Thumb key={f.frame} page={f} w={Math.floor(((bar.current?.offsetWidth ?? 400) - 40 - 36) / 4)} on={i === fi} seen={seen.includes(f.frame)}
+          {p.pop && popAt && frames.length > 1 && (
+            <div className="jm-rv-pop" data-jam-pop="" style={{ top: popAt.top, left: popAt.left, width: popAt.width, maxHeight: popAt.max }}>
+              <div className="jm-rv-grid" style={{ gridTemplateColumns: `repeat(4, ${Math.floor((popAt.width - 40 - 36) / 4)}px)` }}>
+                {frames.map((f, i) => <Thumb key={f.frame} page={f} w={Math.floor((popAt.width - 40 - 36) / 4)} on={i === fi} seen={seen.includes(f.frame)}
                   onClick={() => { goPage(answer ? i + 1 : i, CLICK, true); p.onPop?.(false, CLICK) }} />)}
               </div>
             </div>

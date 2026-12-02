@@ -240,8 +240,23 @@ describe('Quick fix gathers frames; Esc keeps the draft (spec 41 section 3)', ()
     await sleep(200)
     expect(await ui('view')).toBe(view0)
     expect(await ev(`!!document.querySelector('[data-jam-flip]')`)).toBe(false)
+    // ⌥← on the overview: nothing before it, the page stays 0
+    await keyEvent({ key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37, modifiers: 1 })
+    await sleep(200)
+    expect(await ui('page')).toBe(0)
+    expect(await ev(`!!document.querySelector('[data-jam-bar="overview"]')`)).toBe(true)
+    // F on the overview: focus review opens on page 0; F again comes back to the card's overview
+    await key('f')
+    await until(`window.__mvJamUi.getState().focus === true`, 3000)
+    expect(await ui('page')).toBe(0)
+    await key('f')
+    await until(`window.__mvJamUi.getState().focus === false && !!document.querySelector('[data-jam-bar="overview"]')`, 3000)
+    // the name popover opened on the overview closes on a page change: it belongs to the bar it opened under, which moves
+    await ev(`document.querySelector('[data-jam-bar="overview"] [data-jam-frame-name]').click(), 1`)
+    await until(`!!document.querySelector('[data-jam-pop]')`, 3000)
     await right(true)    // page 0 -> frame 1
     await until(`!!document.querySelector('[data-jam-bar="frame"]')`, 3000)
+    expect(await ev(`[window.__mvJamUi.getState().pop, !!document.querySelector('[data-jam-pop]')]`)).toEqual([false, false])
     const f1 = await ev(`document.querySelector('[data-jam-frame-name] .nm').textContent`)
     await shiftEnter()
     await until(`document.activeElement?.matches('[data-jam-quickfix] textarea')`, 3000)

@@ -2435,7 +2435,7 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 .jm-rv-thumb.sm .pic .jm-newtag { position: absolute; left: 5px; bottom: 5px; z-index: 1; font-size: 9.5px; line-height: 15px; padding: 0 6px }
 .jm-rv-thumb .tick { position: absolute; right: 5px; bottom: 5px; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; background: rgba(10, 10, 12, .66); color: #fff }
 
-/* a frame page's one 32 px bar */
+/* the review's one 32 px bar: on a frame page, and on the overview between the answer and the well */
 .jm-fbar.jm-rv-bar { flex: none; flex-wrap: nowrap; height: 32px; gap: 2px }
 .jm-rv-bar .jm-ftabs, .jm-rv-bar .jm-ftabs button { border-radius: 999px }
 .jm-rv-bar .jm-ftabs { margin-right: 2px; flex: none }
@@ -2444,8 +2444,8 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 .jm-rv-expand { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; flex: none; border: 0; border-radius: 999px;
   background: none; color: var(--glass-ink-2); cursor: pointer }
 .jm-rv-expand:hover { background: var(--glass-hover); color: var(--glass-ink) }
-/* the name's popover: #141418, as wide as the bar, 6 px under it */
-.jm-rv-pop { position: absolute; z-index: 45; padding: 20px; border-radius: 18px; background: #141418; box-sizing: border-box; max-height: 60%; overflow-y: auto;
+/* the name's popover: #141418, as wide as the bar, 6 px under it, no taller than the room under it (set in jam-panel) */
+.jm-rv-pop { position: absolute; z-index: 45; padding: 20px; border-radius: 18px; background: #141418; box-sizing: border-box; overflow-y: auto;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, .08), 0 20px 50px -16px rgba(0, 0, 0, .6) }
 .jm-rv-pop .jm-rv-grid { gap: 18px 12px; justify-content: space-between }
 .jm-rv-pop .jm-rv-thumb .nm { font-size: 11px; line-height: 14px; color: rgba(245, 245, 247, .66) }

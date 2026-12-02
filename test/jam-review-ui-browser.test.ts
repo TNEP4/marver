@@ -207,6 +207,40 @@ describe('the review card (spec 41 section 3)', () => {
     expect(await ev(`!!document.querySelector('.jm-rv-bar [data-jam-new]')`)).toBe(true)
   })
 
+  skippable('the name popover follows the bar: kept open from frame 1 to the overview and back, it stays 6 px under the bar each time', async () => {
+    // the gallery keeps the popover open across pages (the shell closes it); a script click presses nothing outside it
+    await open('scene=review-frame&page=1&pop=1')
+    const under = async () => Math.round((await box('[data-jam-pop]')).y - (await box('.jm-rv-bar')).bottom)
+    expect(await under()).toBe(6)
+    const frameY = (await box('.jm-rv-bar')).y
+    await ev(`document.querySelector('.jm-rv-bar [aria-label="Previous frame"]').click(), 1`)
+    await until(`document.querySelector('.jm-rv-bar')?.dataset.jamBar === 'overview' && !!document.querySelector('[data-jam-pop]')`)
+    expect((await box('.jm-rv-bar')).y).toBeGreaterThan(frameY)
+    expect(await under()).toBe(6)
+    await ev(`document.querySelector('.jm-rv-bar [aria-label="Next frame"]').click(), 1`)
+    await until(`document.querySelector('.jm-rv-bar')?.dataset.jamBar === 'frame' && !!document.querySelector('[data-jam-pop]')`)
+    expect(await under()).toBe(6)
+  })
+
+  skippable('a short window: the overview\'s popover ends inside the panel and scrolls to its last row', async () => {
+    const t = await browser!.tab()
+    try {
+      await browser!.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 440, deviceScaleFactor: 1, mobile: false }, t)
+      await open('scene=review-answer', t)
+      await ev(`document.querySelector('[data-jam-frame-name]').click(), 1`, t)
+      await until(`!!document.querySelector('[data-jam-pop]')`, 10_000, t)
+      await sleep(200)
+      await shot('overview-popover-short', t)
+      const panel = await box('.jm-rv', t), pop = await box('[data-jam-pop]', t), bar = await box('.jm-rv-bar', t)
+      expect(Math.round(pop.y - bar.bottom)).toBe(6)
+      expect(pop.bottom).toBeLessThanOrEqual(panel.bottom)
+      expect(await ev(`(() => { const p = document.querySelector('[data-jam-pop]'); return p.scrollHeight > p.clientHeight })()`, t)).toBe(true)
+      await ev(`(() => { const p = document.querySelector('[data-jam-pop]'); p.scrollTop = p.scrollHeight; return 1 })()`, t)
+      const last = await ev(`(() => { const a = [...document.querySelectorAll('[data-jam-pop] .jm-rv-thumb')]; const r = a[a.length - 1].getBoundingClientRect(); return r.bottom })()`, t)
+      expect(last).toBeLessThanOrEqual(pop.bottom)
+    } finally { await browser!.closeTab(t) }
+  })
+
   skippable('one changed frame: no page 0, the reply on 2 lines with "more", the bar names the frame only, a phone pair side by side', async () => {
     await both('scene=review-one', 'one')
     expect(await ev(`!!document.querySelector('[data-jam-overview]')`)).toBe(false)
