@@ -250,7 +250,7 @@ describe('the canvas preload: immersive play (spec 32 C2)', () => {
 describe('the canvas preload: the window\'s corners (spec 41 section 2, app 1.3.1)', () => {
   interface CoApi { onCorners(fn: (c: unknown) => void): () => void; hello(p: unknown): void }
   const C26 = { tl: 16, tr: 16, br: 16, bl: 16 }
-  it('onCorners hears mv:corners for this admitted document alone, each of the four 0..64 and finite, unknown fields stripped', async () => {
+  it('onCorners hears mv:corners for this admitted document alone, each of the four 0..64 and finite, unknown fields stripped; a bad value for this document clears (null, once)', async () => {
     const api = await load({ reopen: false, inset: 44 }) as unknown as CoApi
     const heard: unknown[] = []
     api.onCorners((c) => heard.push(c))
@@ -263,10 +263,10 @@ describe('the canvas preload: the window\'s corners (spec 41 section 2, app 1.3.
     }
     main(CANVAS_CHANNELS.corners, null)
     main(CANVAS_CHANNELS.corners, { doc: DOC, tl: 0, tr: 0, br: 10, bl: 10 })
-    expect(heard).toEqual([C26, { tl: 0, tr: 0, br: 10, bl: 10 }])
+    expect(heard).toEqual([C26, null, { tl: 0, tr: 0, br: 10, bl: 10 }])   // the first bad one clears, once
     expect(wire.sent.filter((s) => s.ch === CANVAS_CHANNELS.corners)).toEqual([])   // main to canvas only: the page says nothing back
   })
-  it('the last value is held and handed at once to a listener that comes later; a bad message never replaces it; unsubscribe stops it', async () => {
+  it('the last value is held and handed at once to a listener that comes later; a bad message clears it, never replays a stale one; unsubscribe stops it', async () => {
     const api = await load({ reopen: false, inset: 44 }) as unknown as CoApi
     const early: unknown[] = []
     const none: unknown[] = []
@@ -277,7 +277,11 @@ describe('the canvas preload: the window\'s corners (spec 41 section 2, app 1.3.
     expect(late0).toEqual([])                                                           // nothing came yet: nothing replayed
     main(CANVAS_CHANNELS.corners, { doc: DOC, tl: 0, tr: 0, br: 0, bl: 0 })           // full screen
     main(CANVAS_CHANNELS.corners, { doc: DOC, ...C26 })
-    main(CANVAS_CHANNELS.corners, { doc: DOC, ...C26, tl: 99 })                         // dropped: the 16s stay
+    main(CANVAS_CHANNELS.corners, { doc: DOC, ...C26, tl: 99 })                         // refused: cleared, nothing held
+    const gone: unknown[] = []
+    api.onCorners((c) => gone.push(c))
+    expect(gone).toEqual([])
+    main(CANVAS_CHANNELS.corners, { doc: DOC, ...C26 })
     const late: unknown[] = []
     const off = api.onCorners((c) => late.push(c))
     expect(late).toEqual([C26])
@@ -290,7 +294,8 @@ describe('the canvas preload: the window\'s corners (spec 41 section 2, app 1.3.
     expect(late).toHaveLength(1)
     expect(later.at(-1)).toEqual({ tl: 0, tr: 0, br: 16, bl: 16 })
     expect(none).toEqual([])
-    expect(late0).toEqual([{ tl: 0, tr: 0, br: 0, bl: 0 }, C26, { tl: 0, tr: 0, br: 16, bl: 16 }])
+    expect(late0).toEqual([{ tl: 0, tr: 0, br: 0, bl: 0 }, C26, null, C26, { tl: 0, tr: 0, br: 16, bl: 16 }])
+    expect(gone).toEqual([C26, { tl: 0, tr: 0, br: 16, bl: 16 }])
   })
   it('a listener that throws never stops the others; a non-function is ignored', async () => {
     const api = await load({ reopen: false, inset: 44 }) as unknown as CoApi

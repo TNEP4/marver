@@ -194,8 +194,17 @@ ipcRenderer.on(CANVAS_CHANNELS.immersiveState, (_e, m: Record<string, unknown> |
 })
 
 // spec 41 section 2: the window's corners, for this document alone, each 0..64 CSS px; held for a late listener
+// (a message for this document whose values the shell would refuse clears the held value and tells the listeners `null`,
+// once, so the ring goes back to faded rather than keeping a stale corner - spec 41: "a value that is not a finite number
+// from 0 to 64, a missing key, or null clears all four"; Codex r1)
 ipcRenderer.on(CANVAS_CHANNELS.corners, (_e, m: Record<string, unknown> | null) => {
-  if (!m || !doc || m.doc !== doc || !within(m.tl, 64) || !within(m.tr, 64) || !within(m.br, 64) || !within(m.bl, 64)) return
+  if (!m || !doc || m.doc !== doc) return
+  if (!within(m.tl, 64) || !within(m.tr, 64) || !within(m.br, 64) || !within(m.bl, 64)) {
+    if (corners === null) return
+    corners = null
+    for (const fn of [...cornersFns]) { try { fn(null) } catch { /* the page's own */ } }
+    return
+  }
   const c: Corners = { tl: m.tl, tr: m.tr, br: m.br, bl: m.bl }
   corners = c
   for (const fn of [...cornersFns]) { try { fn({ ...c }) } catch { /* the page's own */ } }
