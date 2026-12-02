@@ -163,9 +163,11 @@ The review card is 560 px wide and runs the full height of the window (0.41). It
 5 ›` to step through the reviews waiting (`←` `→`), **⋯** and **×**. Below it, one page at a time:
 
 - **The answer** - when the run changed two frames or more, the first page is the agent's reply in full, "by Claude
-  Code · 0:47" (the agent that did the run and how long it worked), and every changed frame as a thumbnail. Click one
-  to open its page.
-- **A page per changed frame** - the frame's **before and after** in a dark well: one above the other for a wide frame
+  Code · 0:47" (the agent that did the run and how long it worked), then the frame bar - **‹ Overview · 5 frames ›**
+  and the full-screen button (0.42.1) - and every changed frame as a thumbnail. Click one, or `›` / `⌥→`, to open its
+  page; the full-screen button (`F`) opens focus review from here.
+- **A page per changed frame** - under the same frame bar, now with **Both · Before · After**, the frame's **before
+  and after** in a dark well: one above the other for a wide frame
   (a laptop), side by side for a tall one (a phone), whichever shows each larger. **Both · Before · After** shows one
   alone, and `B` steps through them; your choice stays as you move to the next frame and the next review. `⌥←` `⌥→`
   move between frames; click the frame's name for all of them at once, the ones you have seen ticked. A frame the run
@@ -206,7 +208,8 @@ and left the one you pointed at unchanged, the capture's thread moves onto the n
 ## Focus review
 
 `F` on the review card (or its expand button, or ⋯ Focus review) shows the same pages full screen on black, to scan a
-run quickly and decide (0.41). It opens on the page you were on; `F` or `Esc` takes you back to the card there. In the
+run quickly and decide (0.41). It opens on the page you were on; `F` or `Esc` takes you back to the card there. On the
+answer page its bar reads **Overview · 5 frames**, with no Both · Before · After until you are on a frame (0.42.1). In the
 Mac app the tab strip folds away to its thin band while it is open, as in play with Hide UI, and comes back when it
 closes.
 
