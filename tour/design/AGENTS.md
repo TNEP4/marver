@@ -1,4 +1,4 @@
-<!-- marver:managed 8e31e31b333627844295306b3e3e24c8e8a2a3fdc4a0c2d824018be94ede2350 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
+<!-- marver:managed 0b3c701c1f923c18c07e8c890091bb6885caae184807cb9ba6c1c96c4cfc0d06 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
 # Design canvas - agent contract
 
 You design by writing files. The canvas at the printed localhost URL reflects them live.
@@ -118,7 +118,8 @@ Two channels carry element-precise feedback - honor both:
     (one frame file). Work within the scope it names.
 - **A pinned comment** on an element: run `npx marver comments list --open --json` - each
   thread carries the anchored element (tag, quoted text, css path, frame for a screen;
-  exact element id and file-derived words, or paper coordinates, for a drawing). Work that
+  exact element id and file-derived words, or paper coordinates, for a drawing) and each
+  message's files with their `path` (open the owner's; others' are context). Work that
   queue per instructions/iterate.md; read the anchor before the words. For drawings read
   instructions/draw.md, hold with `work start <drawing>`, keep ids, and re-pin with
   `comments move <thread> --element <id>` or `--paper x,y`. Polish in place, no scene snapshot.
