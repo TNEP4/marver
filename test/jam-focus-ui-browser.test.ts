@@ -172,7 +172,7 @@ describe('focus review: the look (spec 41 section 4)', () => {
     expect(await ev(`document.querySelector('[data-jam-focus-mid]').textContent`)).toBe('11-search')
   })
 
-  skippable('Space held shows the Befores in place of the Afters; page 0 and a new frame dim the view switch', async () => {
+  skippable('Space held shows the Befores in place of the Afters; a new frame dims the view switch, page 0 has none', async () => {
     await open('scene=focus-frame&hold=1')
     expect(await ev(`[...document.querySelectorAll('.jf-lab > b')].map((b) => b.textContent)`)).toEqual(['Before', 'Before'])
     expect(await ev(`[...document.querySelectorAll('.jf-pic img')].every((i) => i.src.includes('before'))`)).toBe(true)
@@ -188,7 +188,52 @@ describe('focus review: the look (spec 41 section 4)', () => {
     expect(await ev(`getComputedStyle(document.querySelector('.jf-seg')).opacity`)).toBe('0.3')
     expect(await ev(`getComputedStyle(document.querySelector('.jf-seg')).pointerEvents`)).toBe('none')
     await open('scene=focus-answer')
-    expect(await ev(`getComputedStyle(document.querySelector('.jf-seg')).opacity`)).toBe('0.3')
+    expect(await ev(`!!document.querySelector('.jf-seg')`)).toBe(false)
+  })
+
+  skippable('page 0, the overview: the bar reads Overview with a dim "7 frames", centred, no Both / Before / After; a frame page brings them back', async () => {
+    for (const theme of ['light', 'dark']) {
+      await open(`scene=focus-answer&theme=${theme}`)
+      await shot(`overview-bar-${theme}`)
+      expect(await ev(`document.querySelector('[data-jam-focus-mid]').dataset.jamFocusMid`)).toBe('overview')
+      expect(await ev(`document.querySelector('[data-jam-focus-mid]').textContent`)).toBe('Overview7 frames')
+      // the focus view's own type: the name at 600 13 px, the count dim at 500 12 px .5
+      const nm = await ev(`(() => { const c = getComputedStyle(document.querySelector('[data-jam-focus-mid] .nm')); return [c.fontSize, c.fontWeight, c.color] })()`)
+      expect(nm).toEqual(['13px', '600', 'rgb(245, 245, 247)'])
+      const dim = await ev(`(() => { const c = getComputedStyle(document.querySelector('[data-jam-focus-mid] .dim')); return [c.fontSize, c.fontWeight, c.color] })()`)
+      expect(dim).toEqual(['12px', '500', 'rgba(245, 245, 247, 0.5)'])
+      const mid = (await box('[data-jam-focus-mid]'))!
+      expect(Math.abs(mid.x + mid.w / 2 - 640)).toBeLessThanOrEqual(1)
+      expect(await ev(`!!document.querySelector('.jf-seg')`)).toBe(false)
+      // the rest of the bar as before: ⋯ and Back to the card
+      expect(await ev(`[...document.querySelectorAll('.jf-bar .jf-ib')].map((b) => b.getAttribute('aria-label'))`)).toEqual(['More', 'Back to the card'])
+    }
+    // a frame page: its name and "1 / 7", the switch back
+    await ev(`__focus.set({ page: 1 })`)
+    await sleep(150)
+    expect(await ev(`document.querySelector('[data-jam-focus-mid]').dataset.jamFocusMid`)).toBe('')
+    expect(await ev(`document.querySelector('[data-jam-focus-mid]').textContent`)).toBe('01-hero1 / 7')
+    expect(await ev(`getComputedStyle(document.querySelector('.jf-seg')).opacity`)).toBe('1')
+    // a narrow window (720 px), a long title and a long frame name: the title, its count and the centred name never meet
+    // (Codex r1): the overview folds its "N frames", a frame page its "2 / 5"
+    await size(720, 800)
+    try {
+      for (const page of [0, 1]) {
+        await open('scene=focus-answer', 720, 800)
+        await ev(`__focus.set({ page: ${page} })`)
+        await sleep(150)
+        await ev(`(() => { document.querySelector('.jf-bar h3').textContent = 'A very long review title that goes on and on past the middle'; const nm = document.querySelector('[data-jam-focus-mid] .nm'); if (${page}) nm.textContent = 'a-very-long-frame-name-that-goes-on-and-on'; return 1 })()`)
+        await sleep(50)
+        const left = await ev(`Math.max(...[...document.querySelectorAll('.jf-bar > h3, .jf-bar > .dim, .jf-bar > .jf-dot')].map((e) => e.getBoundingClientRect().right))`) as number
+        const mid = (await box('[data-jam-focus-mid]'))!
+        expect(left, `page ${page}`).toBeLessThanOrEqual(mid.x)
+        if (page === 0) expect(await ev(`getComputedStyle(document.querySelector('[data-jam-focus-mid] .dim')).display`)).toBe('none')
+      }
+    } finally { await size(1280, 800) }
+    // one changed frame: no overview, so the switch stays
+    await open('scene=focus-one')
+    expect(await ev(`document.querySelector('[data-jam-focus-mid]').dataset.jamFocusMid`)).toBe('')
+    expect(await ev(`!!document.querySelector('.jf-seg')`)).toBe(true)
   })
 
   skippable('page 0: the reply centred at 21 px, who ran it, the changed frames four to a row at 196 px; a click opens one', async () => {

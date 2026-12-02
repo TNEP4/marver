@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Browser } from './browser.ts'
@@ -220,6 +220,54 @@ describe('focus review on a real canvas (spec 41 section 4)', () => {
     await spaceUp()
     await escape()
     await until(`!document.querySelector('[data-jam-focus-review]')`, 5000)
+  })
+
+  skippable('page 0, the overview: the bar reads Overview · 15 frames with no Both / Before / After; B is a recorded no-op; ⌥← and ↑ stay, ⌥→ goes to frame 1 and back; the last frame\'s ⌥→ stays', async () => {
+    await openReview(many)
+    await ev(`window.__mvJamUi.getState().setPage(0), 1`)
+    await press('f')
+    await until(`!!document.querySelector('[data-jam-focus-review]')`, 5000)
+    expect(await ui('page')).toBe(0)
+    expect(await ev(`document.querySelector('[data-jam-focus-mid]').dataset.jamFocusMid`)).toBe('overview')
+    expect(await ev(`document.querySelector('[data-jam-focus-mid]').textContent`)).toBe('Overview15 frames')
+    expect(await ev(`!!document.querySelector('.jf-seg')`)).toBe(false)
+    await pic('overview')
+    // B: nothing to switch - recorded as a no-op with the card's reason, never a failure; the view kept (B's records only:
+    // the Space hold's from the case before may still be on their way)
+    const view0 = await ui('view')
+    const flips = () => { try { return readFileSync(join(root, 'design', '.local', 'perf', 'page.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.kind === 'cmd' && r.cmd === 'jam-before-after' && r.keys === 'b') } catch { return [] } }
+    const flips0 = flips().length
+    await press('b')
+    await sleep(200)
+    expect(await ui('view')).toBe(view0)
+    let rec: Record<string, unknown>[] = []
+    for (let i = 0; i < 50 && !rec.length; i++) { await ev(`(window.__mvRecorder?.send(), 1)`); await sleep(100); rec = flips().slice(flips0) }
+    expect(rec).toEqual([expect.objectContaining({ phase: 'once', outcome: 'noop', why: 'overview' })])
+    // the start of the list: ⌥← and ↑ stay on the overview
+    await keyEvent({ key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37, modifiers: 1 })
+    await keyEvent({ key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 })
+    await sleep(200)
+    expect(await ui('page')).toBe(0)
+    expect(await ev(`document.querySelector('[data-jam-focus-mid]').dataset.jamFocusMid`)).toBe('overview')
+    // ⌥→ to frame 1: its name and the switch; ⌥← back to the overview
+    await optRight()
+    await until(`window.__mvJamUi.getState().page === 1`, 3000)
+    expect(await ev(`document.querySelector('[data-jam-focus-mid] .nm').textContent`)).toBe('f01')
+    expect(await ev(`!!document.querySelector('.jf-seg')`)).toBe(true)
+    await keyEvent({ key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37, modifiers: 1 })
+    await until(`window.__mvJamUi.getState().page === 0`, 3000)
+    expect(await ev(`document.querySelector('[data-jam-focus-mid]').textContent`)).toBe('Overview15 frames')
+    // the last frame: ⌥→ stays
+    await ev(`window.__mvJamUi.getState().setPage(15), 1`)
+    await sleep(150)
+    await optRight()
+    await sleep(200)
+    expect(await ui('page')).toBe(15)
+    expect(await ev(`document.querySelector('[data-jam-focus-mid] .nm').textContent`)).toBe('f15')
+    expect(await ui('focus')).toBe(true)
+    await escape()
+    await until(`!document.querySelector('[data-jam-focus-review]')`, 5000)
+    await ev(`(window.__mvJamUi.getState().close(), 1)`)
   })
 
   skippable('a control reached by Tab owns ⏎ and Space: a filmstrip tile opens its page and nothing is decided (Codex P1); a held key\'s repeats do nothing behind it', async () => {

@@ -233,7 +233,8 @@ export const COMMANDS = {
   'jam-later': se('jam', { noop: ['busy'], failed: REFUSED }),
   // `end` (not in R12's table): no review left to step back to
   'jam-back': se('jam', { noop: ['end'], failed: REFUSED }),
-  'jam-before-after': se('jam', { failed: REFUSED }),
+  // `overview` (not in R12's table): B on a review's page 0, which has no Both / Before / After
+  'jam-before-after': se('jam', { noop: ['overview'], failed: REFUSED }),
   // `end` (not in R12's table): ⌥← ⌥→ at the last tab
   'jam-frame-tab': se('jam', { noop: ['end'], failed: REFUSED }),
   'jam-confirm': se('jam', { failed: REFUSED }),

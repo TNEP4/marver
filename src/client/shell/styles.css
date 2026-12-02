@@ -2435,7 +2435,7 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 .jm-rv-thumb.sm .pic .jm-newtag { position: absolute; left: 5px; bottom: 5px; z-index: 1; font-size: 9.5px; line-height: 15px; padding: 0 6px }
 .jm-rv-thumb .tick { position: absolute; right: 5px; bottom: 5px; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; background: rgba(10, 10, 12, .66); color: #fff }
 
-/* a frame page's one 32 px bar */
+/* the review's one 32 px bar: on a frame page, and on the overview between the answer and the well */
 .jm-fbar.jm-rv-bar { flex: none; flex-wrap: nowrap; height: 32px; gap: 2px }
 .jm-rv-bar .jm-ftabs, .jm-rv-bar .jm-ftabs button { border-radius: 999px }
 .jm-rv-bar .jm-ftabs { margin-right: 2px; flex: none }
@@ -2444,8 +2444,8 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 .jm-rv-expand { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; flex: none; border: 0; border-radius: 999px;
   background: none; color: var(--glass-ink-2); cursor: pointer }
 .jm-rv-expand:hover { background: var(--glass-hover); color: var(--glass-ink) }
-/* the name's popover: #141418, as wide as the bar, 6 px under it */
-.jm-rv-pop { position: absolute; z-index: 45; padding: 20px; border-radius: 18px; background: #141418; box-sizing: border-box; max-height: 60%; overflow-y: auto;
+/* the name's popover: #141418, as wide as the bar, 6 px under it, no taller than the room under it (set in jam-panel) */
+.jm-rv-pop { position: absolute; z-index: 45; padding: 20px; border-radius: 18px; background: #141418; box-sizing: border-box; overflow-y: auto;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, .08), 0 20px 50px -16px rgba(0, 0, 0, .6) }
 .jm-rv-pop .jm-rv-grid { gap: 18px 12px; justify-content: space-between }
 .jm-rv-pop .jm-rv-thumb .nm { font-size: 11px; line-height: 14px; color: rgba(245, 245, 247, .66) }
@@ -2510,12 +2510,19 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 .jf-bar .mid { position: absolute; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 8px; max-width: 36vw;
   font: 600 13px -apple-system, system-ui, sans-serif; color: #f5f5f7; white-space: nowrap }
 .jf-bar .mid .nm { overflow: hidden; text-overflow: ellipsis; min-width: 0 }
+/* a narrow window (the app's 720 px): the title and the centred name never meet - the title to 20vw, the name to 24vw,
+   and the overview's "N frames" folds away as a frame page's "2 / 5" does (Codex r1, 0.42.1) */
+@media (max-width: 900px) {
+  .jf-bar h3 { max-width: 20vw }
+  .jf-bar .mid { max-width: 24vw }
+  .jf-bar .mid[data-jam-focus-mid="overview"] .dim { display: none }
+}
 .jf .new { padding: 1px 7px; border-radius: 999px; background: rgba(0,136,255,.28); color: #7cc4ff; font: 600 10px/14px -apple-system, system-ui, sans-serif; flex: none }
 .jf-ib { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 999px; border: 0; padding: 0;
   background: none; color: rgba(245,245,247,.7); flex: none }
 .jf-ib:hover, .jf-ib.on { background: rgba(255,255,255,.12); color: #fff }
 .jf-ib.sm { width: 26px; height: 26px }
-/* Both / Before / After, dark; dimmed and inert where there is nothing to switch (page 0, a new frame) */
+/* Both / Before / After, dark; dimmed and inert where there is nothing to switch (a new frame); not drawn on page 0 */
 .jf-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255,255,255,.08); flex: none }
 .jf-seg button { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 0; border-radius: 999px; background: none;
   font: 500 11.5px -apple-system, system-ui, sans-serif; color: rgba(245,245,247,.66); white-space: nowrap }

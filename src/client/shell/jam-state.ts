@@ -104,8 +104,10 @@ export const useJamUi = create<JamUi>((set, get) => ({
   select(id) { set({ selected: id }) },
   // B: Both -> Before -> After -> Both
   flip() { set((s) => ({ view: s.view === 'both' ? 'before' : s.view === 'before' ? 'after' : 'both' })) },
-  setTab(i) { set({ tab: i, page: i }) },
-  setPage(i) { set({ page: i, tab: i }) },
+  // a page change closes the frames popover: it belongs to the bar it opened under, which moves between the overview
+  // and a frame page
+  setTab(i) { set({ tab: i, page: i, pop: false }) },
+  setPage(i) { set({ page: i, tab: i, pop: false }) },
   setSeen(card, frames) { set((s) => ({ seen: { ...s.seen, [card]: frames } })) },
   setPane(pane) { set({ pane }) },
   setFocus(on) { set({ focus: on }) },

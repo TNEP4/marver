@@ -169,6 +169,8 @@ export function FocusView(p: FocusProps) {
   const showCount = fit.count
   const gone = isFrame(cur) && cur.gone
   const switchOff = !isFrame(cur) || !!cur.new
+  // page 0 of 2 or more changed frames
+  const overview = answer && cur === 'answer'
 
   if (p.done !== undefined) {
     return (
@@ -193,20 +195,29 @@ export function FocusView(p: FocusProps) {
         <BlueDot />
         <h3>{p.title}</h3>
         {p.of && <span className="dim">{p.of[0]} of {p.of[1]}</span>}
-        {isFrame(cur) && (
+        {isFrame(cur) ? (
           <span className="mid" data-jam-focus-mid="">
             <span className="nm">{frameName(cur.frame)}</span>
             {cur.new && <span className="new">New</span>}
             {gone && <span className="dim">Not on the canvas now</span>}
             {!showCount && frames.length > 1 && <span className="dim">{pos} / {frames.length}</span>}
           </span>
+        ) : overview && (
+          // page 0, the overview: as the card's bar reads it, "Overview · N frames"
+          <span className="mid" data-jam-focus-mid="overview">
+            <span className="nm">Overview</span>
+            <span className="dim">{frames.length} frames</span>
+          </span>
         )}
         <span className="sp" />
-        <div className={`jf-seg${switchOff ? ' off' : ''}`} aria-disabled={switchOff || undefined}>
-          {(['both', 'before', 'after'] as const).map((v) => (
-            <button key={v} className={v === p.view && !switchOff ? 'on' : undefined} tabIndex={switchOff ? -1 : 0} onClick={() => p.onView(v)}>{v[0].toUpperCase() + v.slice(1)}</button>
-          ))}
-        </div>
+        {/* Both / Before / After: on a frame page only - the overview has nothing to switch */}
+        {!overview && (
+          <div className={`jf-seg${switchOff ? ' off' : ''}`} aria-disabled={switchOff || undefined}>
+            {(['both', 'before', 'after'] as const).map((v) => (
+              <button key={v} className={v === p.view && !switchOff ? 'on' : undefined} tabIndex={switchOff ? -1 : 0} onClick={() => p.onView(v)}>{v[0].toUpperCase() + v.slice(1)}</button>
+            ))}
+          </div>
+        )}
         <Tip inv label="More"><button className={`jf-ib${p.menu ? ' on' : ''}`} aria-label="More" aria-expanded={!!p.menu} data-jam-focus-more="" onClick={() => p.onMenu(!p.menu)}><DotsGlyph /></button></Tip>
         <Tip inv label="Back to the card" keys="F" delay={KEY_TIP}><button className="jf-ib" aria-label="Back to the card" onClick={() => p.onClose()}><XIcon size={14} /></button></Tip>
       </div>

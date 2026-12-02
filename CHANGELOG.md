@@ -2,6 +2,18 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
+## 0.42.1 - 2026-12-02
+
+### Highlights
+
+- **A review that changed several frames shows the way in.** Its first page, the overview, now carries the frame bar
+  between the agent's answer and the thumbnails: **‹ Overview · 5 frames ›**, with `›` to the first frame and the
+  full-screen button for focus review. Before, that page showed the answer and a grid with no bar, and it was not clear
+  the thumbnails open each frame or how to review them one by one. **Both · Before · After** shows from the first
+  frame on, where it applies; on the last frame `›` is off. Focus review's overview reads the same - **Overview · 5
+  frames**, no Both · Before · After until a frame - and `B` there does nothing instead of refusing.
+  ([Live Jam review](docs/jam-session.md#review))
+
 ## 0.42.0 - 2026-12-02
 
 ### Highlights
