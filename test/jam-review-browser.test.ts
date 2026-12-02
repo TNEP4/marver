@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Browser } from './browser.ts'
@@ -236,9 +236,15 @@ describe('Quick fix gathers frames; Esc keeps the draft (spec 41 section 3)', ()
     // page 0: the bar reads Overview, no Both / Before / After - B there switches nothing (a no-op, the view kept)
     await until(`document.querySelector('[data-jam-bar="overview"] [data-jam-frame-name] .nm')?.textContent === 'Overview'`, 3000)
     const view0 = await ui('view')
+    const flips = () => { try { return readFileSync(join(root, 'design', '.local', 'perf', 'page.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.kind === 'cmd' && r.cmd === 'jam-before-after') } catch { return [] } }
+    const flips0 = flips().length
     await key('b')
     await sleep(200)
     expect(await ui('view')).toBe(view0)
+    // recorded as a no-op with its reason, never a failure or silence (Codex r1)
+    let rec: Record<string, unknown>[] = []
+    for (let i = 0; i < 50 && !rec.length; i++) { await ev(`(window.__mvRecorder?.send(), 1)`); await sleep(100); rec = flips().slice(flips0) }
+    expect(rec).toEqual([expect.objectContaining({ phase: 'once', outcome: 'noop', why: 'overview' })])
     expect(await ev(`!!document.querySelector('[data-jam-flip]')`)).toBe(false)
     // ⌥← on the overview: nothing before it, the page stays 0
     await keyEvent({ key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37, modifiers: 1 })

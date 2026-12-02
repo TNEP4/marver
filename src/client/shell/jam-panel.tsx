@@ -650,7 +650,8 @@ export function ReviewDetail(p: {
   const [long, setLong] = useState(false)
   const bar = useRef<HTMLDivElement>(null)
   // the popover sits 6 px under the bar, as wide as it, read after layout: the bar is lower on the overview (under the
-  // answer) than on a frame page, and the popover's height is the room left under it, so its last row stays reachable
+  // answer) than on a frame page, and the popover's height is the room left under it - never more, even when that is
+  // little (a short window): it scrolls inside, so its last row stays reachable (Codex r1)
   const [popAt, setPopAt] = useState<{ top: number; left: number; width: number; max: number } | null>(null)
   useLayoutEffect(() => {
     if (!p.pop) { if (popAt) setPopAt(null); return }
@@ -658,7 +659,7 @@ export function ReviewDetail(p: {
     const box = b?.offsetParent as HTMLElement | null
     if (!b || !box) return
     const top = b.offsetTop + 32 + 6
-    const next = { top, left: b.offsetLeft, width: b.offsetWidth, max: Math.max(120, box.clientHeight - top - 16) }
+    const next = { top, left: b.offsetLeft, width: b.offsetWidth, max: Math.max(0, box.clientHeight - top - 16) }
     if (!popAt || popAt.top !== next.top || popAt.left !== next.left || popAt.width !== next.width || popAt.max !== next.max) setPopAt(next)
   })
   // the panel resized under an open popover (no render of its own): measure again
