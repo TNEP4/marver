@@ -38,7 +38,8 @@
  *
  * Spec 41 section 2 (app 1.3.1): `mv:corners` - the window's corner radii - is taken only for this document's admitted
  * `doc` and only with all four of `tl`, `tr`, `br`, `bl` finite numbers from 0 to 64 (what the shell's `applyCorners`
- * accepts); anything else is dropped and the last good value kept. The last value is held and handed at once to a
+ * accepts); another document's message is dropped, and a bad value for this one clears the held value (listeners hear
+ * `null` once, the ring fades back). The last value is held and handed at once to a
  * listener that comes after it (`onCorners`), so a shell that subscribes late still draws the window's corners.
  * `onPresent` and the presentation are untouched.
  */
