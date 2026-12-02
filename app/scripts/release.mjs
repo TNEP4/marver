@@ -112,11 +112,10 @@ export const ACCEPTANCE_IDS = ['install-open', 'notarised', 'not-translocated', 
  */
 export const CORNERS_CHECK = 'exact-corners'
 /**
- * app 1.3.1: View's full screen, checked by hand on the clean Mac from 1.3.1 on - View shows Toggle Full Screen once,
- * with ⌃⌘F, and ⌃⌘F toggles full screen; fn-F is pressed too and what it does (toggles, or nothing) goes in the
- * evidence's notes and, before publishing, in the CHANGELOG's detail. No test can say this: the duplicate is AppKit's
- * own item, kept out by a default registered before ready (menu.ts), and only the real app on macOS 26 shows whether
- * AppKit read it. Not in ACCEPTANCE_IDS, for the same reason as CORNERS_CHECK.
+ * app 1.3.1: View's full screen, checked by hand on the clean Mac from 1.3.1 on - View shows one full-screen item (AppKit's
+ * own, fn-F), and ⌃⌘F still toggles full screen (keys.ts, before any page). No test can say this: the duplicate came
+ * from AppKit inserting its own item beside ours, and only the real app on macOS 26 shows the menu AppKit builds.
+ * Not in ACCEPTANCE_IDS, for the same reason as CORNERS_CHECK.
  */
 export const FULL_SCREEN_MENU_CHECK = 'one-full-screen-item'
 export const requiredChecks = (v) => [

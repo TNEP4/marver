@@ -5,7 +5,7 @@
 ### Highlights
 - With marver 0.41.0, the Live Jam ring follows your window's rounded corners exactly
 - In full screen the ring's corners are square, like the screen's
-- The View menu shows Toggle Full Screen once again, with ⌃⌘F
+- The View menu shows full screen once again; ⌃⌘F still toggles it
 
 Use it with canvases on marver 0.41.0; older canvases keep working as before.
 
@@ -13,7 +13,8 @@ Use it with canvases on marver 0.41.0; older canvases keep working as before.
   macOS 26, 10 px on macOS 12 to 15 - so the ring around a Jam session draws one line along the window's rounded edge
   instead of fading out near each corner. In full screen its four corners are square; when a canvas sits below the tab
   strip, its top corners are square. On a macOS version Marver has not measured, the ring keeps its faded corners.
-- **Toggle Full Screen, once.** On macOS 26 the View menu listed it twice; it is one item again, with ⌃⌘F.
+- **Full screen, once.** On macOS 26 the View menu listed Toggle Full Screen twice; now it shows the Mac's own item
+  (fn-F), as other Mac apps do, and ⌃⌘F still toggles full screen.
 
 ## 1.3.0 - 2026-11-29
 

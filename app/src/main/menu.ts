@@ -12,8 +12,8 @@
  * count) and its trust when the menu is built; a click acts only if all three still hold.
  *
  * The native-only commands (hide, hide others, minimize, full screen) keep their roles in the menu: their key
- * equivalents never fire while a page has focus, since before-input-event ran the same command first. Full screen is
- * one item (app 1.3.1): AppKit's own is kept out (`keepOneFullScreenItem`, main.ts, before ready).
+ * equivalents never fire while a page has focus, since before-input-event ran the same command first. Full screen has
+ * no item of ours (app 1.3.1): AppKit's own is the one in View, and ⌃⌘F is keys.ts's (see "One full-screen item").
  *
  * Pure (no Electron import): `menuTemplate(model, acts)` is unit-tested; `views.ts` builds and applies it,
  * rebuilt (debounced 100 ms) when the active tab, its items or a tab's state change. A2's items: all of A2.7 but
@@ -137,8 +137,7 @@ export function menuTemplate(m: MenuModel, acts: MenuActs): MenuItemConstructorO
       // trust still hold - never whichever tab is active by then. The keys are the app's (keys.ts: the active tab)
       cmd('reload', 'Reload Canvas', { id: 'reload', enabled: a.canReload, click: tabItem(a.token, 'reload') }),
       cmd('force-reload', 'Force Reload', { id: 'force-reload', enabled: a.canReload, click: tabItem(a.token, 'force-reload') }), sep,
-      // the one full-screen item: AppKit's own is kept out by FULL_SCREEN_DEFAULTS (below), registered before any menu
-      { role: 'togglefullscreen', accelerator: 'Ctrl+Cmd+F' },
+      // no full-screen item of ours (app 1.3.1): AppKit adds its own here (fn-F), and ⌃⌘F is keys.ts's - see below
       cmd('devtools', 'Developer Tools'),
     ] },
     ...(jamItems.length ? [{ label: 'Jam', submenu: jamItems.map(canvasItem) }] : []),
@@ -165,28 +164,14 @@ export function menuTemplate(m: MenuModel, acts: MenuActs): MenuItemConstructorO
 
 // ---------------------------------------------------------------------------------------------------------------
 // One full-screen item (app 1.3.1)
-
-/**
- * macOS 26 showed View's full screen twice: our role item ("Toggle Full Screen", ⌃⌘F) and AppKit's own (fn-F). AppKit
- * adds its item to a menu it takes for View whenever the user default `NSFullScreenMenuItemEverywhere` is not NO and the
- * menu holds no item whose action is AppKit's `toggleFullScreen:` - and Electron's `togglefullscreen` role sends its own
- * `toggleFullScreenMode:`, so AppKit never sees ours. Earlier Electron versions set this default to NO in their
- * application delegate; Electron 45 does not (checked 2 Dec: the string is absent from its Electron Framework binary),
- * while AppKit on macOS 26.6.2 still reads it (the string is in the dyld shared cache beside
- * `NSApplicationShouldAddDictationMenuItem`, the default for the other item AppKit inserts). So the app registers it
- * itself, before the main script reaches ready (main.ts): in the registration domain only (`registerDefaults` writes
- * nothing to the app's preferences, and a `defaults write` still wins). The route kept, not the role item dropped: ours
- * carries ⌃⌘F (keys.ts runs it before a page sees it, and it names the item in the menu), AppKit's showed fn-F; whether
- * fn-F still toggles full screen without AppKit's item is the system's to say, and is checked in the real app: the
- * release's `one-full-screen-item` hand check (scripts/release.mjs, from 1.3.1) covers both, the one item and fn-F.
- */
-export const FULL_SCREEN_DEFAULTS: Readonly<Record<string, boolean>> = Object.freeze({ NSFullScreenMenuItemEverywhere: false })
-
-/** Register FULL_SCREEN_DEFAULTS through `systemPreferences` (Electron, macOS). False when it could not. */
-export function keepOneFullScreenItem(sp: { registerDefaults?(d: Record<string, string | boolean | number>): void } | null | undefined): boolean {
-  if (typeof sp?.registerDefaults !== 'function') return false
-  try { sp.registerDefaults({ ...FULL_SCREEN_DEFAULTS }); return true } catch { return false }
-}
+//
+// macOS 26 showed View's full screen twice: our `togglefullscreen` role item (⌃⌘F) and AppKit's own (fn-F). AppKit
+// adds its item to the View menu whenever no item there sends its `toggleFullScreen:` - and Electron's role sends its
+// own `toggleFullScreenMode:`, so AppKit never sees ours. A first try registered `NSFullScreenMenuItemEverywhere` NO
+// before ready: the 1.3.1 draft's acceptance in a clean macOS 26.6.2 VM (2 Dec) still showed both items, so it does not
+// govern this insertion. The app now keeps no full-screen item of its own and lets AppKit's be the one, as TextEdit's
+// "Enter Full Screen" (fn-F) is. ⌃⌘F is not lost: keys.ts matches it in `before-input-event` on every app view (the
+// window is all views), so it toggles full screen as before; the menu just shows AppKit's fn-F.
 
 // ---------------------------------------------------------------------------------------------------------------
 // The rebuild: debounced 100 ms

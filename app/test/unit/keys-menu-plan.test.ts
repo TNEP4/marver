@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { MenuItemConstructorOptions } from 'electron'
 import { matchKey, type AppCommand } from '../../src/main/keys.ts'
-import { FULL_SCREEN_DEFAULTS, keepOneFullScreenItem, menuTemplate, type MenuActs, type MenuModel } from '../../src/main/menu.ts'
+import { menuTemplate, type MenuActs, type MenuModel } from '../../src/main/menu.ts'
 import { GROUND, plan } from '../../src/main/plan.ts'
 
 type K = Parameters<typeof matchKey>[0]
@@ -147,35 +147,19 @@ describe('the menu bar (A2.7)', () => {
     expect(item(file, 'Reveal in Finder').enabled).toBeUndefined()
   })
 
-  it('app 1.3.1: one full-screen item in the whole menu bar - View\'s role item with ⌃⌘F, the key keys.ts runs', () => {
+  it('app 1.3.1: no full-screen item of ours anywhere in the menu bar - AppKit adds its own to View (fn-F), and ⌃⌘F stays keys.ts\'s', async () => {
     for (const m of [model(), model({ canvas: null }), model({ active: { ...model().active, kind: 'remote' } })]) {
       const all = menuTemplate(m, acts()).flatMap((top) => [top, ...((top.submenu as MenuItemConstructorOptions[] | undefined) ?? [])])
-      const fs = all.filter((i) => i.role === 'togglefullscreen' || /full ?screen/i.test(String(i.label ?? '')))
-      expect(fs).toEqual([{ role: 'togglefullscreen', accelerator: 'Ctrl+Cmd+F' }])
-      expect(sub(menuTemplate(m, acts()), 'View')).toContainEqual(fs[0])
+      expect(all.filter((i) => i.role === 'togglefullscreen' || /full ?screen/i.test(String(i.label ?? '')) || i.accelerator === 'Ctrl+Cmd+F')).toEqual([])
     }
+    // the key still toggles full screen: matched before any page sees it
     expect(matchKey(key({ control: true, meta: true, key: 'f', code: 'KeyF' }))).toBe('fullscreen')
-  })
-
-  it('app 1.3.1: AppKit\'s own full-screen item is kept out by NSFullScreenMenuItemEverywhere NO, registered (never written) before ready', async () => {
-    expect(FULL_SCREEN_DEFAULTS).toEqual({ NSFullScreenMenuItemEverywhere: false })
-    expect(Object.isFrozen(FULL_SCREEN_DEFAULTS)).toBe(true)
-    const calls: unknown[] = []
-    expect(keepOneFullScreenItem({ registerDefaults: (d) => { calls.push(d) } })).toBe(true)
-    expect(calls).toEqual([{ NSFullScreenMenuItemEverywhere: false }])
-    // not on this platform, or the call throws: the app goes on
-    expect(keepOneFullScreenItem(undefined)).toBe(false)
-    expect(keepOneFullScreenItem({})).toBe(false)
-    expect(keepOneFullScreenItem({ registerDefaults: () => { throw new Error('no') } })).toBe(false)
-    // main.ts registers it with Electron's systemPreferences before ready, so before any menu is built (views.ts
-    // startMenu runs inside whenReady)
+    // the first try (NSFullScreenMenuItemEverywhere NO, registered before ready) is gone: it did not keep AppKit's item out
     const { readFileSync } = await import('node:fs')
     const { join } = await import('node:path')
     const main = readFileSync(join(import.meta.dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8')
-    const at = main.indexOf('keepOneFullScreenItem(systemPreferences)')
-    expect(at).toBeGreaterThan(0)
-    expect(at).toBeLessThan(main.indexOf('app.whenReady()'))
-    expect(main.indexOf('keepOneFullScreenItem(systemPreferences)', at + 1)).toBe(-1)
+    expect(main).not.toContain('NSFullScreenMenuItemEverywhere')
+    expect(main).not.toContain('keepOneFullScreenItem')
   })
 
   it('Reload Canvas and Force Reload are tab items: their keys, and a click reloads the tab the menu was built for only while it holds', () => {
