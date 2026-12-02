@@ -12,7 +12,7 @@ import {
   ACCEPTANCE_IDS, REPOS, T, assetNames, changelogSection, cmpVersion, companionVersions, feedText, ghFieldsPayload, isCandidate,
   judgeEvidence, notaryAppName, notaryDmgName, notaryOutcome, publishArgs, reconcileAssets, releaseBody, requiredChecks, sha256,
   submissionsOf, treeHash, versionAgreement, versionFloor, NPM_NAME, waiversFor, highlightsOf, needsHighlights,
-  CORNERS_CHECK, judgeCorners, needsCorners,
+  CORNERS_CHECK, FULL_SCREEN_MENU_CHECK, judgeCorners, needsCorners,
 } from '../../scripts/release.mjs'
 import { CORNER_RADIUS } from '../../src/main/corners.ts'
 
@@ -183,12 +183,16 @@ describe('the acceptance (#11, r2 #5)', () => {
   it('spec 41: exact-corners is required from 1.3.1 on, never before - 1.0.0-1.3.0 keep the list they were accepted with', () => {
     expect(CORNERS_CHECK).toBe('exact-corners')
     for (const v of ['1.0.1', '1.1.0', '1.2.0', '1.2.1', '1.3.0']) expect(requiredChecks(v), v).toEqual(ACCEPTANCE_IDS)
-    for (const v of ['1.3.1', '1.3.2', '1.4.0', '2.0.0']) expect(requiredChecks(v), v).toEqual([...ACCEPTANCE_IDS, 'exact-corners'])
+    expect(FULL_SCREEN_MENU_CHECK).toBe('one-full-screen-item')
+    for (const v of ['1.3.1', '1.3.2', '1.4.0', '2.0.0']) expect(requiredChecks(v), v).toEqual([...ACCEPTANCE_IDS, 'exact-corners', 'one-full-screen-item'])
     expect(ACCEPTANCE_IDS).not.toContain('exact-corners')
+    expect(ACCEPTANCE_IDS).not.toContain('one-full-screen-item')
     const ev131 = { ...ev, version: '1.3.1' }
     const j131 = (e: unknown) => judgeEvidence(e, { version: '1.3.1', zip: hex('a'), dmg: hex('b'), digests: { [assetNames('1.3.1').zip]: `sha256:${hex('a')}`, [N.dmg]: `sha256:${hex('b')}` } })
-    expect(j131(ev131)).toEqual({ ok: false, why: ['the required check exact-corners is missing'] })
-    expect(j131({ ...ev131, checks: { ...checks, 'exact-corners': 'pass' } })).toEqual({ ok: true, why: [] })
+    expect(j131(ev131)).toEqual({ ok: false, why: ['the required check exact-corners is missing', 'the required check one-full-screen-item is missing'] })
+    expect(j131({ ...ev131, checks: { ...checks, 'exact-corners': 'pass' } })).toEqual({ ok: false, why: ['the required check one-full-screen-item is missing'] })
+    expect(j131({ ...ev131, checks: { ...checks, 'one-full-screen-item': 'pass' } })).toEqual({ ok: false, why: ['the required check exact-corners is missing'] })
+    expect(j131({ ...ev131, checks: { ...checks, 'exact-corners': 'pass', 'one-full-screen-item': 'pass' } })).toEqual({ ok: true, why: [] })
   })
   it('the published 1.3.0 record still passes the judge of its own version', async () => {
     const { readFileSync } = await import('node:fs')

@@ -109,8 +109,17 @@ export const ACCEPTANCE_IDS = ['install-open', 'notarised', 'not-translocated', 
  * without it, and their records are judged by the list they had.
  */
 export const CORNERS_CHECK = 'exact-corners'
+/**
+ * app 1.3.1: View's full screen, checked by hand on the clean Mac from 1.3.1 on - View shows Toggle Full Screen once,
+ * with ⌃⌘F, and ⌃⌘F toggles full screen; fn-F is pressed too and what it does (toggles, or nothing) goes in the
+ * evidence's notes and, before publishing, in the CHANGELOG's detail. No test can say this: the duplicate is AppKit's
+ * own item, kept out by a default registered before ready (menu.ts), and only the real app on macOS 26 shows whether
+ * AppKit read it. Not in ACCEPTANCE_IDS, for the same reason as CORNERS_CHECK.
+ */
+export const FULL_SCREEN_MENU_CHECK = 'one-full-screen-item'
 export const requiredChecks = (v) => [
-  ...ACCEPTANCE_IDS, ...(v === '1.0.0' ? ['install-matrix'] : []), ...(cmpVersion(v, '1.3.1') >= 0 ? [CORNERS_CHECK] : []),
+  ...ACCEPTANCE_IDS, ...(v === '1.0.0' ? ['install-matrix'] : []),
+  ...(cmpVersion(v, '1.3.1') >= 0 ? [CORNERS_CHECK, FULL_SCREEN_MENU_CHECK] : []),
 ]
 /** The record's four statuses (#11, step 14); `abandoned` is only ever a final in the shared record */
 export const RECORD_STATUSES = ['published', 'superseded', 'check-failed', 'withdrawn']

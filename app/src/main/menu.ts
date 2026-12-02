@@ -177,7 +177,8 @@ export function menuTemplate(m: MenuModel, acts: MenuActs): MenuItemConstructorO
  * itself, before the main script reaches ready (main.ts): in the registration domain only (`registerDefaults` writes
  * nothing to the app's preferences, and a `defaults write` still wins). The route kept, not the role item dropped: ours
  * carries ⌃⌘F (keys.ts runs it before a page sees it, and it names the item in the menu), AppKit's showed fn-F; whether
- * fn-F still toggles full screen without AppKit's item is the system's to say, and is checked in the real app.
+ * fn-F still toggles full screen without AppKit's item is the system's to say, and is checked in the real app: the
+ * release's `one-full-screen-item` hand check (scripts/release.mjs, from 1.3.1) covers both, the one item and fn-F.
  */
 export const FULL_SCREEN_DEFAULTS: Readonly<Record<string, boolean>> = Object.freeze({ NSFullScreenMenuItemEverywhere: false })
 

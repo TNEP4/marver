@@ -659,6 +659,12 @@ describe('release.mjs (A5.1 #11, #33)', { timeout: 300_000 }, () => {
       delete ev.checks['exact-corners']
       writeFileSync(f, JSON.stringify(ev))
       await stops(w, ['1.3.1', `--accept=${f}`], /the required check exact-corners is missing/)
+      // and the full-screen menu check, from 1.3.1 too
+      const g = w.evidence('1.3.1')
+      const ev2 = JSON.parse(readFileSync(g, 'utf8'))
+      delete ev2.checks['one-full-screen-item']
+      writeFileSync(g, JSON.stringify(ev2))
+      await stops(w, ['1.3.1', `--accept=${g}`], /the required check one-full-screen-item is missing/)
       await accept(w, '1.3.1')
     })
 
