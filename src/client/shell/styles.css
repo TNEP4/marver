@@ -2515,7 +2515,7 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
   background: none; color: rgba(245,245,247,.7); flex: none }
 .jf-ib:hover, .jf-ib.on { background: rgba(255,255,255,.12); color: #fff }
 .jf-ib.sm { width: 26px; height: 26px }
-/* Both / Before / After, dark; dimmed and inert where there is nothing to switch (page 0, a new frame) */
+/* Both / Before / After, dark; dimmed and inert where there is nothing to switch (a new frame); not drawn on page 0 */
 .jf-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255,255,255,.08); flex: none }
 .jf-seg button { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 0; border-radius: 999px; background: none;
   font: 500 11.5px -apple-system, system-ui, sans-serif; color: rgba(245,245,247,.66); white-space: nowrap }

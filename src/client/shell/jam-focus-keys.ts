@@ -95,12 +95,14 @@ export function focusPage(i: number, o: CmdOpts): void {
   toPage(i, n, o)
 }
 export function focusStep(d: 1 | -1, o: CmdOpts): void { focusPage(useJamUi.getState().page + d, o) }
-/** B: Both, Before, After - on a frame page with a Before (page 0 and a new frame have nothing to switch) */
+/** B: Both, Before, After - on a frame page with a Before. Page 0 (the overview) has no Both / Before / After: B there is
+ *  a no-op, as on the card (jam-keys.ts); a new frame has nothing to switch */
 export function focusFlip(o: CmdOpts): void {
   const h = cmd('jam-before-after', o)
   const ui = useJamUi.getState()
   const p = focusPages(focusCard())[ui.page]
-  if (!p || p === 'answer' || p.new) { h.fail('refused'); return }
+  if (p === 'answer') { h.noop('overview'); return }
+  if (!p || p.new) { h.fail('refused'); return }
   sync(h, () => ui.flip())
 }
 /** one of Both, Before, After clicked */
