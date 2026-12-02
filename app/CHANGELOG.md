@@ -10,7 +10,7 @@
 Use it with canvases on marver 0.41.0; older canvases keep working as before.
 
 - **The Live Jam ring fits the window.** Marver now tells a canvas the exact corners of the window it sits in - 16 px on
-  macOS 26, 10 px on macOS 13 to 15 - so the ring around a Jam session draws one line along the window's rounded edge
+  macOS 26, 10 px on macOS 12 to 15 - so the ring around a Jam session draws one line along the window's rounded edge
   instead of fading out near each corner. In full screen its four corners are square; when a canvas sits below the tab
   strip, its top corners are square. On a macOS version Marver has not measured, the ring keeps its faded corners.
 - **Toggle Full Screen, once.** On macOS 26 the View menu listed it twice; it is one item again, with ⌃⌘F.
