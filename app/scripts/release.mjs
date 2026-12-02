@@ -78,9 +78,11 @@ export const CANDIDATE_WAIVERS = ['memory-no-canvas']
  * the laptop without the XDR - 266.7 to 498.4 MB measured on 11 Nov, the GPU process 136-360 MB, rising with the display the
  * smoke window lands on; Home v2's glass blur is the new cost); 1.2.1 the same, under that decision (Settings v2 on the same glass; 448.3 MB
  * measured on 11 Nov, GPU 316.3 MB); 1.3.0 the same, under that decision (Paste for a local canvas; 444.3 MB measured on
- * 29 Nov, GPU 315.0 MB). Every other version names none (#3).
+ * 29 Nov, GPU 315.0 MB); 1.3.1 the same, under that decision (Nic, 2 Dec: "Approved - now let's ship both the canvas and
+ * the app", asked for the waiver; exact corners and the one full-screen item add no window or view). Every other version
+ * names none (#3).
  */
-export const RELEASE_WAIVERS = { '1.0.0': ['memory-no-canvas'], '1.0.1': ['memory-no-canvas'], '1.1.0': ['memory-no-canvas'], '1.2.0': ['memory-no-canvas'], '1.2.1': ['memory-no-canvas'], '1.3.0': ['memory-no-canvas'] }
+export const RELEASE_WAIVERS = { '1.0.0': ['memory-no-canvas'], '1.0.1': ['memory-no-canvas'], '1.1.0': ['memory-no-canvas'], '1.2.0': ['memory-no-canvas'], '1.2.1': ['memory-no-canvas'], '1.3.0': ['memory-no-canvas'], '1.3.1': ['memory-no-canvas'] }
 /** The smoke checks a build may pass failing at a measured number: a candidate's, else this version's own */
 export const waiversFor = (version, test) => (test ? [...CANDIDATE_WAIVERS] : [...(RELEASE_WAIVERS[version] ?? [])])
 /** the companion's npm name (#2): the repo's own package, read from its package.json - never a bare `marver`, which is someone else's */

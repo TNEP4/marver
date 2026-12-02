@@ -59,7 +59,7 @@ describe('the version floor (#5, r2 #7)', () => {
 })
 
 describe('the CHANGELOG section (#11 step 0)', () => {
-  it('waivers: a candidate may fail only memory-no-canvas; 1.0.0, 1.0.1, 1.1.0, 1.2.0, 1.2.1 and 1.3.0 the same by Nic\'s decision; every other version none', () => {
+  it('waivers: a candidate may fail only memory-no-canvas; 1.0.0, 1.0.1, 1.1.0, 1.2.0, 1.2.1, 1.3.0 and 1.3.1 the same by Nic\'s decision; every other version none', () => {
     expect(waiversFor('0.99.3', true)).toEqual(['memory-no-canvas'])
     expect(waiversFor('1.0.0', false)).toEqual(['memory-no-canvas'])
     expect(waiversFor('1.0.1', false)).toEqual(['memory-no-canvas'])
@@ -71,7 +71,9 @@ describe('the CHANGELOG section (#11 step 0)', () => {
     expect(waiversFor('1.2.1', false)).toEqual(['memory-no-canvas'])
     // 1.3.0 under the same decision (444.3 MB, GPU 315.0 MB; 1bcd9579)
     expect(waiversFor('1.3.0', false)).toEqual(['memory-no-canvas'])
-    for (const v of ['1.0.2', '1.2.2', '1.3.1', '2.0.0']) expect(waiversFor(v, false)).toEqual([])
+    // 1.3.1 under the same decision (Nic, 2 Dec)
+    expect(waiversFor('1.3.1', false)).toEqual(['memory-no-canvas'])
+    for (const v of ['1.0.2', '1.2.2', '1.3.2', '2.0.0']) expect(waiversFor(v, false)).toEqual([])
   })
 
   it('the companion is looked up on npm under the repo\'s own package name, never a bare marver (0.99.1\'s first run)', () => {
