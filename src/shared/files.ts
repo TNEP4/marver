@@ -61,7 +61,6 @@ export function parseFilesCap(f: unknown): FilesCap | undefined {
  *  (`AS_HEADER`, the opaque id), refused 409 `{ code: 'account' }` under another session. */
 export const TOUCH_HEADER = 'x-mv-touch'
 export const AS_HEADER = 'x-mv-as'
-export const FILES_CAP_QUERY = 'files=2'
 /** The 507 refusals' words and codes (plan specs/43 section 2). */
 export const FULL_CANVAS = "This canvas's storage is full"
 export const FULL_MINE = 'You have used your space on this canvas'

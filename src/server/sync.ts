@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { appendEvents, diffEvents, listBoards, readLog, type CommentEvent } from './comments.ts'
 import { blobPath, LocalStoreError, localStore, storeExpected, validBoard, verifyRef, type Store } from './files.ts'
 import { deletedMessages, replay } from '../shared/events.ts'
-import { AS_HEADER, FILE_ID, FILE_LIMITS, hasContent, parseFilesCap, sameStored, TOUCH_HEADER, validFileRef, validFileRefs, type FileRef, type FilesCap } from '../shared/files.ts'
+import { AS_HEADER, FILE_ID, FILES_CAP_QUERY, FILE_LIMITS, hasContent, parseFilesCap, sameStored, TOUCH_HEADER, validFileRef, validFileRefs, type FileRef, type FilesCap } from '../shared/files.ts'
 import { isDrawAnchor, validDrawAnchor } from '../shared/anchor.ts'
 import { operatorId, publicCommentEvent, publishableAgentEvent, reservedMarverName } from '../shared/agent-events.ts'
 import { CLI_TOKEN_CHARS, MIN_CLI_TOKEN } from './auth.ts'
@@ -495,10 +495,6 @@ export function notSentWords(files: FileNotSent[]): string[] {
   return [...by].map(([why, fs]) => `${fs.length} file${fs.length === 1 ? ' of a comment' : 's of comments'} already on the canvas could not be sent: ${words[why]} - ${names(fs)}`)
 }
 
-/** The query that asks a canvas for `files` (Codex code r1 #7): a 0.43 server names them only to a client that says it
- *  writes files bound to its account - never to a 0.42 shell, whose uploads it would refuse. The same string as
- *  `FILES_CAP_QUERY` in src/shared/files.ts (the server's package) - imported from there once both are merged. */
-const FILES_CAP_QUERY = 'files=2'
 
 /** What a server's comment API takes (`GET /__mv/api/capabilities`, 0.31): anything but a JSON answer that says so
  *  (an older server's 404, its gate page) is an older server - nothing new is sent to it. */
