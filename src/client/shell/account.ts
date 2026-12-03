@@ -8,6 +8,10 @@
  * email: the page never learns another's); `null` while it is unknown - signed out, or `/me` not answered yet - and then
  * no draft is read or written and no upload starts. Set by comments-store.ts from what it learns; read here by drafts.ts
  * and file-upload.ts, which must not import the store (it imports them).
+ *
+ * The store derives it from its `me`, which it only ever takes whole from one answer - the email and the id together,
+ * from the newest answer about who is in (audit C): a slow /me about the account that was in, or a profile answer after
+ * another account signed in, is never taken, so this is never one person's id under another's name.
  */
 import { useSyncExternalStore } from 'react'
 import { WS } from './api.ts'

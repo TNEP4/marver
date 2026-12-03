@@ -137,16 +137,21 @@ const loadMentionSeen = (): Record<string, number> => {
   try { return JSON.parse(localStorage.getItem(scoped('mv-mention-seen')) ?? '{}') } catch { return {} }
 }
 const csrf = () => /(?:^|;\s*)mv_c=([\w-]+)/.exec(document.cookie)?.[1] ?? ''
+/** The order of what this page hears about who is in (plan specs/43 section 8, audit C): every call to the comment API
+ *  takes the next tick when it is sent, and a sign-in's or a claim's answer takes one when it arrives (its cookie is set
+ *  then). An answer that says who is in - /me, a 401, a sign-in - is taken only if nothing newer has been taken, so a
+ *  slow answer about the account that was in never overwrites the one in now. */
+let tick = 0
 /** One call to the comment API. Only JSON is an answer (spec 36): a page - an old server's sign-in page with its 200,
  *  a proxy's error page - or a body that will not parse is status 0, never `ok`. That 200 page once made a reviewer's
- *  comments look sent (#31). A call with no answer in 20 s is abandoned (thrown) - the outbox sends a write again. */
-const api = async (path: string, body?: unknown) => {
+ *  comments look sent (#31). A call with no answer in 20 s is abandoned (thrown) - the outbox sends a write again. `at`: its tick (above). */
+const api = async (path: string, body?: unknown, at = ++tick) => {
   const res = await request(path, body === undefined ? { signal: AbortSignal.timeout(20_000) } : {
     method: 'POST', headers: { 'content-type': 'application/json', 'x-mv-c': csrf() },
     body: JSON.stringify(body), signal: AbortSignal.timeout(20_000),
   })
   const data = /json/.test(res.headers.get('content-type') ?? '') ? await res.json().catch(() => null) : null
-  return { ok: res.ok && data !== null, status: data === null && res.ok ? 0 : res.status, data: (data ?? {}) as any }
+  return { ok: res.ok && data !== null, status: data === null && res.ok ? 0 : res.status, data: (data ?? {}) as any, at }
 }
 
 /** What a refused write said (0.42): the composer marks a chip failed "Upload again" for each `missing` id (409). */
@@ -182,6 +187,9 @@ export const newDraftKey = (d: { board?: string; frame: string; nodeKey: string;
   return `n:${d.board ?? ''}:${d.frame}:${d.nodeKey}:${(h >>> 0).toString(36)}`
 }
 const sameAccount = (a: string, b?: string) => !!b && a.trim().toLowerCase() === b.trim().toLowerCase()
+/** One person in both: the same email and the same opaque id. */
+const sameMe = (a: Me | null, b: Me | null) =>
+  !!a && !!b && typeof a.email === 'string' && typeof b.email === 'string' && sameAccount(a.email, b.email) && a.id === b.id
 /** The server's clock less this browser's (from /me, spec 36): events are stamped on the server's time, so a reviewer
  *  whose clock runs fast is not refused ("timestamp out of bounds") on every write. */
 let skew = 0
@@ -382,10 +390,17 @@ export const useComments = create<CommentsState>((set, get) => {
     } catch { /* keep what we have */ }
   }
 
+  /** The tick (above) of the answer this page's `me` and `signedOut` come from, and of the latest /me sent. */
+  let held = 0
+  let meAsked = 0
+  /** May an answer sent (a sign-in's: arrived) at `at` say who is in? Only if nothing newer was taken - then it is. */
+  const fresher = (at: number) => { if (at < held) return false; held = at; return true }
   /** What every answer says about the session (spec 36 §4): a 401 is signed out, said at once - by the poll, the live
    *  stream, a send - so a reviewer learns it before writing, not after. Only /me or a stored write says it is back. */
-  const heard = (r: { status: number; data: any }) => {
+  const heard = (r: { status: number; data: any; at: number }) => {
     if (r.status !== 401 || get().local) return
+    // a 401 for a call sent before a newer answer was taken (a sign-in since) says nothing about now
+    if (!fresher(r.at)) return
     const mode = r.data?.signIn === 'marver-id' || r.data?.signIn === 'password' ? r.data.signIn : get().signInMode
     if (!get().signedOut || mode !== get().signInMode) set({ signedOut: true, signInMode: mode ?? 'password' })
   }
@@ -407,7 +422,8 @@ export const useComments = create<CommentsState>((set, get) => {
       union(asSentBy(p.events, p.id ?? (sameAccount(p.account, get().me?.email) ? get().me?.id : undefined)))
       outbox.drop(p.key)
       showOutbox()
-      if (get().signedOut) set({ signedOut: false })
+      // back in - unless something newer than this write's call has said otherwise since (a 401, another sign-in)
+      if (get().signedOut && r.at >= held) set({ signedOut: false })
       return 'stored'
     }
     if (r.status === 403 && r.data?.code === 'csrf') { void api('me').catch(() => {}); return 'wait' }   // /me mends mv_c
@@ -446,9 +462,14 @@ export const useComments = create<CommentsState>((set, get) => {
    *  the visit), and while signed out (a sign-in in another tab is noticed here). */
   let known = false
   const identify = async () => {
-    const me = await api('me').catch(() => null)
+    const at = ++tick
+    meAsked = at
+    const me = await api('me', undefined, at).catch(() => null)
     if (!me) return
     if (me.status === 404) { apiOff = true; known = true; return }   // static serve: no comments API at all
+    // stale (audit C): another /me was sent since - its answer is the one to take - or a newer answer was taken (a
+    // sign-in here, a 401): this one would make the page someone it no longer is
+    if (at !== meAsked || !fresher(at)) return
     if (me.ok) { known = true; adoptMe(me.data); return }
     if (me.status >= 400 && me.status < 500) known = true
     if (me.status === 401) {
@@ -465,7 +486,8 @@ export const useComments = create<CommentsState>((set, get) => {
     if (get().pending.some((p) => !p.refused)) await flush()
   }
   /** /me's answer, taken in: who I am, my boards, the server's clock and how this canvas signs people in. Another account
-   *  than before (a sign-in in another tab) reads the capabilities again: storage full is per person. */
+   *  than before (a sign-in in another tab) reads the capabilities again: storage full is per person. Only ever the
+   *  newest answer (identify): `me` is taken whole from it, its email and id together. */
   const adoptMe = (d: any) => {
     if (typeof d.now === 'number') skew = d.now - Date.now()
     const was = get().me?.id
@@ -478,6 +500,15 @@ export const useComments = create<CommentsState>((set, get) => {
       ...(d.user ? { signedOut: false } : {}),
     })
     set(derive(get().events))   // waiting words become mine once I am known
+  }
+  /** A sign-in's (or a claim's) answer: the session its cookie set is the newest word on who is in - a /me or a 401 sent
+   *  before it is stale (audit C). `me` whole from it; then /me again for what it does not carry (the boards). */
+  const signedIn = (d: any, also: Partial<CommentsState> = {}) => {
+    fresher(++tick)
+    set({ me: { ...d.user, ...(d.id ? { id: d.id } : {}) }, owner: d.role === 'owner', needsIdentity: false, signedOut: false, ...also })
+    set(derive(get().events))   // waiting words of this account become mine
+    void get().flush()
+    capsAt = 0; void refreshCaps(true)
   }
   /** Into the outbox, and its composer's words out of the drafts - in one synchronous step, so no reload, redirect or
    *  unmount can leave the same words both waiting and in a composer (sent twice), or in neither. */
@@ -763,26 +794,31 @@ export const useComments = create<CommentsState>((set, get) => {
     async signIn(email, password, h) {
       const res = await identityWrite('auth/signin', { email, password }, h)
       if (!res.ok || !res.data?.user) return res.data?.error ?? 'sign-in failed'
-      set({ me: { ...res.data.user, ...(res.data.id ? { id: res.data.id } : {}) }, owner: res.data.role === 'owner', needsIdentity: false, signedOut: false })
-      void get().flush()
-      capsAt = 0; void refreshCaps()
+      signedIn(res.data)
       return null
     },
     async claim(token, password, name, avatar, h) {
       const res = await identityWrite('auth/claim', { token, password, name, avatar }, h)
       if (!res.ok || !res.data?.user) return res.data?.error ?? 'claim failed'
-      set({ me: { ...res.data.user, ...(res.data.id ? { id: res.data.id } : {}) }, owner: res.data.role === 'owner', needsIdentity: false, inviteToken: null, signedOut: false })
-      void get().flush()
-      capsAt = 0; void refreshCaps()
+      signedIn(res.data, { inviteToken: null })
       return null
     },
     async saveProfile(patch, h) {
+      const was = get().me
       const res = await identityWrite('profile', patch, h)
       if (!res.ok) return res.data?.error ?? 'could not save - try again'
       // the answer (`publicUser`) carries no opaque id: the account stays the one it was (r2 #33) - a profile change
-      // never makes this page someone else, nor unknown
-      const id = get().me?.id
-      set({ me: { ...res.data.user, ...(id ? { id } : {}) } })
+      // never makes this page someone else, nor unknown. Taken only for the person it was written as, still the one in
+      // (audit C): another account signed in meanwhile - here, or in another tab, so the write went as theirs - and the
+      // answer is not this page's; who is in is asked instead. (A dev server has one person.)
+      const user = res.data?.user as Me | undefined
+      if (!get().local && (!was || !user || !sameMe(get().me, was) || !sameMe({ ...user, id: was.id }, was))) {
+        void identify()
+        return 'signed in as someone else now - check who is in and try again'
+      }
+      // a /me sent before this write would bring the old profile back: it is older than this answer
+      held = Math.max(held, res.at)
+      set({ me: { ...res.data.user, ...(was?.id ? { id: was.id } : {}) } })
       return null
     },
     signInAgain() {
