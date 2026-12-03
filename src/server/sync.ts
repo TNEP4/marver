@@ -151,7 +151,47 @@ export interface SyncOpts { pullMs?: number; now?: () => number }
  * event pulled into its log (`readPulled`, noted before it is appended), and a backfill only for an own event the canvas
  * holds as the same event (`backfillRefs`) - a message only the canvas has never sends a file from here.
  */
-export async function syncOnce(root: string, collab: Collab, opts: SyncOpts = {}): Promise<Record<string, BoardSync>> {
+/** One sync at a time per repo (security verification r1, audit B): a run reads which events were pulled
+ *  (`sync-pulled.json`) before it awaits the canvas, so two runs at once - the dev server's loop and a `comments sync`,
+ *  or two loops - could each see the other's pulled event as this repo's own, and rewrite each other's record. In this
+ *  process the runs queue; across processes `design/.local/sync.lock` names its holder, and a run that finds a live
+ *  holder stops at once ("another sync is running") - the dev loop tries again on its next tick. */
+const syncChains = new Map<string, Promise<unknown>>()
+export function syncOnce(root: string, collab: Collab, opts: SyncOpts = {}): Promise<Record<string, BoardSync>> {
+  const prev = syncChains.get(root) ?? Promise.resolve()
+  const run = prev.then(() => withSyncLock(root, () => syncOnceHeld(root, collab, opts)))
+  const tail = run.catch(() => {})
+  syncChains.set(root, tail)
+  void tail.then(() => { if (syncChains.get(root) === tail) syncChains.delete(root) })
+  return run
+}
+export const SYNC_BUSY = 'another comments sync is running on this repo - try again in a moment'
+const pidAlive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' } }
+async function withSyncLock<T>(root: string, fn: () => Promise<T>): Promise<T> {
+  const dir = join(root, 'design', '.local')
+  mkdirSync(dir, { recursive: true })
+  const p = join(dir, 'sync.lock')
+  const mine = `${process.pid} ${randomBytes(8).toString('hex')}`
+  for (let tries = 0; ; tries++) {
+    try {
+      const fd = openSync(p, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600)
+      try { writeSync(fd, mine) } finally { closeSync(fd) }
+      break
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || tries > 0) throw tries > 0 ? new Error(SYNC_BUSY) : e
+      let pid = NaN
+      try { pid = Number(readFileSync(p, 'utf8').split(' ')[0]) } catch { /* gone meanwhile: try again */ }
+      // a holder that is alive keeps it, however long its pulls take; one that died left it - taken back once
+      if (Number.isSafeInteger(pid) && pid > 0 && pidAlive(pid)) throw new Error(SYNC_BUSY)
+      try { unlinkSync(p) } catch { /* someone else took it back first */ }
+    }
+  }
+  try { return await fn() } finally {
+    try { if (readFileSync(p, 'utf8') === mine) unlinkSync(p) } catch { /* already gone */ }
+  }
+}
+
+async function syncOnceHeld(root: string, collab: Collab, opts: SyncOpts): Promise<Record<string, BoardSync>> {
   const dir = join(root, 'design', 'comments')
   const auth = { authorization: `Bearer ${collab.token}` }
   const base = collab.url.replace(/\/+$/, '')

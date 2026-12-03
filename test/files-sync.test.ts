@@ -1125,3 +1125,38 @@ describe('syncOnce against a real published canvas (0.43)', () => {
     } finally { rmSync(filler, { recursive: true, force: true }) }
   })
 })
+
+describe('one sync at a time per repo (security verification r1, audit B)', () => {
+  it('two runs started together in one process run one after the other, both whole', async () => {
+    const { root, dir, done } = repo()
+    const srv = await published()
+    try {
+      const { ref } = await local(root, 'main', 'c.md', 'two runs at once')
+      appendEvents(dir, 'main', [create('t1', { files: [ref] })])
+      const [a, b] = await Promise.all([syncOnce(root, opCollab(srv.url)), syncOnce(root, opCollab(srv.url))])
+      expect(a.main).toMatchObject({ pushed: 1 })
+      expect(b.main).toMatchObject({ pushed: 0 })
+      // the second began after the first ended: one touch, one upload, one post - never two of each interleaved
+      expect(srv.log.filter((l) => l.startsWith('PUT') || l.startsWith('POST'))).toEqual([`PUT touch main/${ref.id}`, `PUT bytes main/${ref.id}`, 'POST main 1'])
+      expect(existsSync(join(root, 'design', '.local', 'sync.lock'))).toBe(false)
+    } finally { await srv.close(); done() }
+  })
+  it('another live process holding the lock: the run stops at once and says so; a dead holder\'s lock is taken back', async () => {
+    const { root, dir, done } = repo()
+    const srv = await published()
+    try {
+      appendEvents(dir, 'main', [create('t1', { body: 'words' })])
+      const lock = join(root, 'design', '.local', 'sync.lock')
+      mkdirSync(join(root, 'design', '.local'), { recursive: true })
+      // the test runner's parent: a live pid that is not this process
+      writeFileSync(lock, `${process.ppid} abc`)
+      await expect(syncOnce(root, opCollab(srv.url))).rejects.toThrow(/another comments sync is running/)
+      expect(srv.log.filter((l) => l.startsWith('POST'))).toEqual([])
+      expect(readFileSync(lock, 'utf8')).toBe(`${process.ppid} abc`)
+      // a pid no process has: taken back, the run goes, the lock gone after
+      writeFileSync(lock, '2147483646 dead')
+      expect((await syncOnce(root, opCollab(srv.url))).main).toMatchObject({ pushed: 1 })
+      expect(existsSync(lock)).toBe(false)
+    } finally { await srv.close(); done() }
+  })
+})

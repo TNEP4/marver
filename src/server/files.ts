@@ -697,7 +697,9 @@ async function commit(h: HeldDir, id: string, tmp: string, fd: number, bytes: Bu
         }
       } finally { if (fd2 !== null) closeSync(fd2) }
     }
-    if (room) {
+    // a sidecar still there is still counted (storedUsage reads sidecars): bytes lost under it are a repair that adds no
+    // charge and no file, never a 507 at capacity (security verification r1)
+    if (room && !(sc.state === 'ok' && sameStored(refOf(sc.stored), stored))) {
       // new after all: charged now, under the store lock this commit holds (every live reservation beside it - its own
       // charged nothing)
       const person = room.s.kind === 'published' && !room.who.exempt

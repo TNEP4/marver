@@ -572,6 +572,23 @@ describe('a duplicate upload whose blob goes while its body streams (audit D)', 
   })
 })
 
+describe('bytes lost under a sidecar that stays (security verification r1)', () => {
+  it('a re-upload at capacity repairs them: 201, charged nothing more - the sidecar was still counted', async () => {
+    store = withLimits(store, { perPerson: 16 * KiB, canvas: 32 * KiB })
+    const x = md('lost bytes'), y = md('the other')
+    expect((await put('main', x, 'a')).status).toBe(201)
+    expect((await put('main', y, 'b')).status).toBe(201)
+    expect(storedUsage(store)).toMatchObject({ charge: 32 * KiB, count: 2 })
+    // the bytes go, the sidecar and the uploader record stay: still counted, still a's
+    rmSync(join(store.dir, 'main', `${idOf(x)}.txt`))
+    expect(storedUsage(store, 'a').mine).toEqual({ charge: 16 * KiB, count: 1 })
+    const r = await put('main', x, 'a')
+    expect(r.status).toBe(201)
+    expect(storedUsage(store)).toMatchObject({ charge: 32 * KiB, count: 2 })
+    expect(storedUsage(store, 'a').mine).toEqual({ charge: 16 * KiB, count: 1 })
+  })
+})
+
 // ---- reads through the held chain (audit E) ----------------------------------------------------------------------------
 
 describe.each([
