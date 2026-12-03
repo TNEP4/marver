@@ -7,7 +7,7 @@
  * grammar agrees with the package's `parseFilesTarget` on a table of targets; the remote session's user agent carries
  * ` MarverFiles/1` once, which the package's `downloadMode` reads as `direct`, and no other session's does.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APP_FILES_MARKER, downloadMode } from '../../../src/shared/files.ts'
 import { parseFilesTarget } from '../../../src/server/files.ts'
 import { filesTarget, filesUrlOn } from '../../src/main/files-route.ts'
@@ -92,8 +92,13 @@ async function load(testRun: boolean): Promise<void> {
   b = await import('../../src/main/bridge.ts')
   t = await import('../../src/main/testing/index.ts')
   b.installBridge()
+  // the tab's own canvas (main.ts wires tabs.ts's TabRemote.origin; security review F3)
+  s.setRemoteTabOrigin(() => tabOrigin)
 }
-beforeEach(() => load(false))
+/** the origin the tab was opened for - the view's own unless a case says otherwise */
+let tabOrigin = ORIGIN
+beforeEach(() => { tabOrigin = ORIGIN; vi.useFakeTimers({ toFake: ['Date'] }); return load(false) })
+afterEach(() => { vi.useRealTimers() })
 
 /** A shared canvas's view as views.ts makes it: registered remote with the bridge. */
 function remoteView(): FakeWc {
@@ -103,6 +108,7 @@ function remoteView(): FakeWc {
 }
 /** `persist:remote`'s `will-download` for this item; true when it let the download through to the save sheet. */
 function download(wc: unknown, it: ReturnType<typeof item>, frame: unknown = (wc as FakeWc | null)?.mainFrame ?? null): boolean {
+  vi.advanceTimersByTime(2000)   // past the one-save-a-second gap (F5): each case is one click
   let cancelled = false
   ;(s.remoteSession() as unknown as { listeners: Map<string, Fn> }).listeners.get('will-download')!({ preventDefault: () => { cancelled = true } }, it, wc, frame)
   return !cancelled
@@ -110,19 +116,20 @@ function download(wc: unknown, it: ReturnType<typeof item>, frame: unknown = (wc
 
 /** The refusal's reason for this item, so each case is refused for the reason it tests. */
 const why = (wc: unknown, it: ReturnType<typeof item>, frame: unknown = (wc as FakeWc | null)?.mainFrame ?? null) =>
-  s.refuseRemoteDownload(wc as never, it as never, frame as never)
+  (vi.advanceTimersByTime(2000), s.refuseRemoteDownload(wc as never, it as never, frame as never))
 const OFF = 'not a file of this canvas'
 
 describe('a shared canvas\'s download (plan specs/43 section 6, r1 #18)', () => {
   it('a file of the canvas\'s own files route, clicked in the view in use, goes to the save sheet - a redirect within the route too', () => {
     const wc = remoteView()
-    expect(s.refuseRemoteDownload(wc as never, item() as never, wc.mainFrame as never)).toBeNull()
+    expect(why(wc, item())).toBeNull()
     expect(download(wc, item())).toBe(true)
     expect(download(wc, item({ chain: [`${ORIGIN}/__mv/api/files/main/${ID}`] }))).toBe(true)
     expect(download(wc, item({ chain: [FILE, `${ORIGIN}/__mv/api/files/other-board/f-${'b'.repeat(64)}?name=x.png`] }))).toBe(true)
     // a port of its own is part of the origin, and kept
     wc.url = 'https://pilot.example.com:8443/#/b/main'
     wc.mainFrame.origin = 'https://pilot.example.com:8443'
+    tabOrigin = 'https://pilot.example.com:8443'
     expect(download(wc, item({ chain: [`https://pilot.example.com:8443/__mv/api/files/main/${ID}`], initiator: 'https://pilot.example.com:8443' }))).toBe(true)
   })
 
@@ -299,5 +306,32 @@ describe('the user-agent marker (D4)', () => {
       expect(fx.sessions.get(p).ua, p).toBe(BASE_UA)
       expect(fx.sessions.get(p).uaSets, p).toBe(0)
     }
+  })
+})
+
+describe('app 1.4.0 security review (F3, F5)', () => {
+  it('F3: a view that went to another https host saves nothing of that host, even a files-route URL there', () => {
+    const wc = remoteView()
+    const other = 'https://elsewhere.example.org'
+    wc.url = `${other}/x`
+    wc.mainFrame.origin = other
+    expect(why(wc, item({ chain: [`${other}/__mv/api/files/main/${ID}`], initiator: other }))).toBe('not its canvas')
+    // and nothing is a shared canvas's file before main.ts says which canvas the tab is
+    s.setRemoteTabOrigin(() => undefined)
+    wc.url = `${ORIGIN}/#/b/main`
+    wc.mainFrame.origin = ORIGIN
+    expect(why(wc, item())).toBe('not its canvas')
+  })
+  it('F5: one save a second per view - a click that fires several links gets one save sheet', () => {
+    const wc = remoteView()
+    expect(why(wc, item())).toBeNull()
+    expect(s.refuseRemoteDownload(wc as never, item() as never, wc.mainFrame as never)).toBe('too many at once')
+    vi.advanceTimersByTime(999)
+    expect(s.refuseRemoteDownload(wc as never, item() as never, wc.mainFrame as never)).toBe('too many at once')
+    vi.advanceTimersByTime(2)
+    expect(s.refuseRemoteDownload(wc as never, item() as never, wc.mainFrame as never)).toBeNull()
+    // another view has its own second
+    const wc2 = remoteView()
+    expect(s.refuseRemoteDownload(wc2 as never, item() as never, wc2.mainFrame as never)).toBeNull()
   })
 })

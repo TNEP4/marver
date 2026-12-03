@@ -45,8 +45,8 @@ import { overrideTimings } from './timings.ts'
 import { totalmem } from 'node:os'
 import { applyTheme, ensureHome, noticesState, noticesWriter, onChange, readFiles, readTabsFile, readUpdateFile, setNoticesState, settingsSet, startFiles, tabsWriter, values, writeUpdateFile } from './config.ts'
 import { flushRecent, flushShared, isFirstLaunch, mountPages, noteGone, noteHomeShown, noteShared, noteVerified, startHome } from './home.ts'
-import { installNavigationPolicy, localSession, onSameCanvasOpen, remoteTestSwitches, setupAppSession } from './sessions.ts'
-import { installBridge } from './bridge.ts'
+import { installNavigationPolicy, localSession, onSameCanvasOpen, remoteTestSwitches, setRemoteTabOrigin, setupAppSession } from './sessions.ts'
+import { installBridge, tabOf } from './bridge.ts'
 import { createRegistry, type RegistryEntry } from './registry.ts'
 import { fetchLogo, installDispatcher, probeProof } from './proof.ts'
 import { attachNav } from './nav.ts'
@@ -203,6 +203,8 @@ function start(): void {
     })
     if (__MV_TEST__ && testMode()) provideTrustHooks()
     startTabs()
+    // a shared canvas saves its files only from the tab opened for that canvas (app 1.4.0, security review F3)
+    setRemoteTabOrigin((id) => { const tab = tabOf(id); return tab ? getTab(tab)?.remote?.origin : undefined })
     // the recorder: after the bridge, before the views (A3.8 #53)
     recorder.start({ bridge, home, flavour: __MARVER_RELEASE__ ? 'release' : 'dev', config: () => values().config })
     for (const b of moveRecords) recorder.event('update', null, b)

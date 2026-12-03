@@ -297,7 +297,8 @@ export function withFilesMarker(ua: string): string {
  * r1 #18). Only a file of the canvas's own files route, saved on purpose from the view in use:
  * - a webContents the bridge registered `remote`, focused (the shown tab the person is using);
  * - started by its main frame - `will-download`'s initiating frame, still attached, with no parent, the view's own
- *   main frame - so a frame inside a picture or note never saves anything;
+ *   main frame. This keeps a cross-origin frame from saving anything; a same-origin frame can still reach its parent's
+ *   document and click a link there (F4), which is bounded by the rest: only a files-route URL of this very canvas;
  * - with a user gesture (`hasUserGesture`: the shell clicks its `<a download>` inside the person's click), and by
  *   web content of the view's committed origin (`getInitiatorOrigin`, which Electron names the way to tell whose
  *   download it is; `''` when not started by a page);
@@ -305,7 +306,16 @@ export function withFilesMarker(ua: string): string {
  *   (`filesUrlOn`): never `blob:` or `data:`, another host, or a route that is not a file.
  * Anything missing or throwing (a webContents gone mid-check) is a refusal.
  */
-export function refuseRemoteDownload(wc: WebContents | null | undefined, item: DownloadItem, frame: WebFrameMain | null | undefined): string | null {
+/** The shared canvas a remote view's tab was opened for (tabs.ts `TabRemote.origin`, fixed for the tab's life), set by
+ *  main.ts - sessions.ts never imports tabs.ts. Unset: nothing is a shared canvas's file. */
+let tabOriginOf: (webContentsId: number) => string | undefined = () => undefined
+export function setRemoteTabOrigin(fn: (webContentsId: number) => string | undefined): void { tabOriginOf = fn }
+/** One save a second per view (0.43 security review F5): one click can fire many links, and Electron has no "this site
+ *  wants to download several files" prompt - a stack of save sheets is refused past the first. */
+const lastSave = new Map<number, number>()
+const SAVE_GAP_MS = 1000
+
+export function refuseRemoteDownload(wc: WebContents | null | undefined, item: DownloadItem, frame: WebFrameMain | null | undefined, now: number = Date.now()): string | null {
   try {
     if (!wc || wc.isDestroyed() || kindOf(wc.id) !== 'remote') return 'not a shared canvas'
     if (!wc.isFocused()) return 'not in use'
@@ -315,8 +325,14 @@ export function refuseRemoteDownload(wc: WebContents | null | undefined, item: D
     const origin = shownOrigin(wc)
     if (!origin || !origin.startsWith('https://') || frame.origin !== origin) return 'not its origin'
     if (item.getInitiatorOrigin() !== origin) return 'started elsewhere'
+    // the origin the tab was opened for, not merely the one it shows (F3): a remote view may navigate to any https
+    // host (a sign-in hop), and a page there must never borrow the shared canvas's way to save files
+    if (tabOriginOf(wc.id) !== origin) return 'not its canvas'
     const chain = item.getURLChain()
     if (!Array.isArray(chain) || chain.length === 0 || !chain.every((u) => filesUrlOn(u, origin))) return 'not a file of this canvas'
+    const last = lastSave.get(wc.id)
+    if (last !== undefined && now - last < SAVE_GAP_MS) return 'too many at once'
+    lastSave.set(wc.id, now)
     return null
   } catch { return 'unreadable' }
 }
