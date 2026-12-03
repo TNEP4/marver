@@ -29,9 +29,9 @@ vi.mock('../src/server/files.ts', async (orig) => {
   const actual = await orig<typeof import('../src/server/files.ts')>()
   return {
     ...actual,
-    verifyRef: (root: string, board: string, ref: FileRef, opts: { hash?: boolean } = {}) => {
+    verifyRef: (store: import('../src/server/files.ts').Store, board: string, ref: FileRef, opts: { hash?: boolean } = {}) => {
       fake.calls.push({ board, id: ref.id, hash: opts.hash })
-      return fake.real ? actual.verifyRef(root, board, ref, opts) : fake.stored.has(`${board}/${ref.id}`)
+      return fake.real ? actual.verifyRef(store, board, ref, opts) : fake.stored.has(`${board}/${ref.id}`)
     },
   }
 })
@@ -458,7 +458,7 @@ describe('files-jam: the packet\'s files', () => {
 const real = await vi.importActual<typeof import('../src/server/files.ts')>('../src/server/files.ts')
 const sReady = await (async () => {
   const root = mkdtempSync(join(tmpdir(), 'mv-files-probe-'))
-  try { writeFileSync(join(root, 'a.md'), '# probe\n'); await real.storeFile(root, 'home', join(root, 'a.md'), 'a.md'); return true } catch { return false } finally { rmSync(root, { recursive: true, force: true }) }
+  try { writeFileSync(join(root, 'a.md'), '# probe\n'); await real.storeFile(real.localStore(root), 'home', join(root, 'a.md'), 'a.md'); return true } catch { return false } finally { rmSync(root, { recursive: true, force: true }) }
 })()
 describe.skipIf(!sReady)('files-jam: against the real store (package S)', () => {
   it('packetFiles lists stored blobs by their real path and leaves out one whose bytes changed', async () => {
@@ -467,8 +467,8 @@ describe.skipIf(!sReady)('files-jam: against the real store (package S)', () => 
     const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64')
     writeFileSync(join(root, 'shot.png'), PNG)
     writeFileSync(join(root, 'notes.md'), '# The plan\nUse the outline badge.\n')
-    const p1 = await real.storeFile(root, 'home', join(root, 'shot.png'), 'shot.png')
-    const m1 = await real.storeFile(root, 'home', join(root, 'notes.md'), 'notes.md')
+    const p1 = await real.storeFile(real.localStore(root), 'home', join(root, 'shot.png'), 'shot.png')
+    const m1 = await real.storeFile(real.localStore(root), 'home', join(root, 'notes.md'), 'notes.md')
     const brief: Brief = { asks: [{ id: 'e1', owner: true, rev: 'e1', body: 'x', ts: 1, files: [p1, m1] }], history: [] }
     const out = packetFiles(root, { board: 'home', brief })
     expect(out.map((f) => [f.path, f.name])).toEqual([[`design/.local/files/home/${p1.id}.png`, 'shot.png'], [`design/.local/files/home/${m1.id}.txt`, 'notes.md']])

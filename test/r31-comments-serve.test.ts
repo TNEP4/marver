@@ -67,7 +67,7 @@ async function streamFrom(session: string, thread: string): Promise<string> {
 describe('a published canvas (spec 31 C.4, C.6)', () => {
   it('takes deletes, the author\'s only; a deleted message travels to browsers without its words', async () => {
     const caps = await fetch(`http://localhost:${PORT}/__mv/api/capabilities`, { headers: H(member.session) })
-    expect(await caps.json()).toEqual({ delete: true })
+    expect(await caps.json()).toEqual({ delete: true, files: expect.objectContaining({ max: 10 * 2 ** 20, perMessage: 10 }) })
     const c = id(), r = id()
     // an older client's events: as before - no capabilities asked, no op, no delete
     expect((await post(owner.session, [{ id: id(), ts: Date.now(), type: 'create', commentId: c, frame: 'x/y', anchor: {}, author: { email: 'owner@x.test', name: 'Owner' }, body: 'the secret plan' }])).status).toBe(200)

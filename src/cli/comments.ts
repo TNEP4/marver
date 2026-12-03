@@ -37,7 +37,7 @@ import { runningAgent } from '../server/jam/agent.ts'
 import { readDevInfo } from '../server/work.ts'
 import { isDrawAnchor, readTarget, uncheckedAnchor, type Anchor, type AnchorCheck, type AnchorTarget } from '../shared/anchor.ts'
 import { FILE_LIMITS, filesPath, type FileRef } from '../shared/files.ts'
-import { checkMessageFiles, storeFile, verifyRef } from '../server/files.ts'
+import { checkMessageFiles, localStore, storeFile, verifyRef } from '../server/files.ts'
 
 const ask = (q: string, hide = false): Promise<string> => new Promise((done) => {
   const rl = createInterface({ input: process.stdin, output: process.stdout })
@@ -140,7 +140,7 @@ export async function commentsCommand(root: string, action: string, value: strin
       }
       if (files) {
         // the same checks the dev server's comment write runs: each ref a stored blob on THIS board, matching its sidecar
-        const refused = checkMessageFiles(root, t.board, [event], readLog(dir, t.board))
+        const refused = checkMessageFiles(localStore(root), t.board, [event], readLog(dir, t.board))
         if (refused) throw new Error(`the reply was not written - ${refused.error}`)
       }
       appendEvents(dir, t.board, [event])
@@ -439,7 +439,7 @@ const filesNote = (files?: FileRef[]) => (files?.length ? ` [${files.length} fil
 
 /** A message's files for `list --json`: each `FileRef` with `path`, repo-relative, when the blob is stored on that board
  *  and matches the ref - null when it is missing (a clone of the repo has the comments, not their files) or changed. */
-const listedFiles = (root: string, board: string, files: FileRef[]) => files.map((f) => ({ ...f, path: verifyRef(root, board, f) ? filesPath(board, f) : null }))
+const listedFiles = (root: string, board: string, files: FileRef[]) => files.map((f) => ({ ...f, path: verifyRef(localStore(root), board, f) ? filesPath(board, f) : null }))
 
 /** `reply --file`: each path stored through the store's own write path (size, hash, type, pixels - files.ts), in order;
  *  the first refusal stops the command with its words and the file's name. Nothing is appended by this step. */
@@ -455,7 +455,7 @@ const storeAll = async (root: string, board: string, paths: string[]): Promise<F
     if (size === 0) throw new Error(`${name}: the file is empty`)
     if (size > FILE_LIMITS.local.max) throw new Error(`${name}: Over 25 MB`)
     let ref: FileRef
-    try { ref = await storeFile(root, board, abs, name) } catch (err) { throw new Error(`${name}: ${(err as Error).message}`) }
+    try { ref = await storeFile(localStore(root), board, abs, name) } catch (err) { throw new Error(`${name}: ${(err as Error).message}`) }
     if (out.some((f) => f.id === ref.id)) throw new Error(`${name}: the same file is named twice`)
     out.push(ref)
   }

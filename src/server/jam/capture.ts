@@ -22,7 +22,7 @@ import { LASER_STYLE } from './types.ts'
 import { LASER_RELS, LASER_SHAPES } from '../../shared/laser-path.ts'
 import { PICTURES } from '../../shared/stroke.ts'
 import { FILE_LIMITS, filesPath, validFileRef, type FileRef } from '../../shared/files.ts'
-import { verifyRef } from '../files.ts'
+import { localStore, verifyRef } from '../files.ts'
 import type { PacketFile } from './packet.ts'
 
 export const CAPTURE_ID = /^cap-\d{10,16}-[a-z0-9]{4,12}$/
@@ -487,7 +487,7 @@ export function packetPictures(root: string, brief: Brief): PacketPicture[] {
  *  bytes re-hashed (a Codex run can write the store, plan D1); each path once per source. `owner`: the owner's own -
  *  their ledgered messages (`Msg.owner`, which `textOf` gave files only from owner-ledgered events) and their captures;
  *  anything else is context only. */
-export function packetFiles(root: string, member: { board: string; brief: Brief }, verify: (root: string, board: string, ref: FileRef, opts: { hash?: boolean }) => boolean = verifyRef): PacketFile[] {
+export function packetFiles(root: string, member: { board: string; brief: Brief }, verify: (root: string, board: string, ref: FileRef, opts: { hash?: boolean }) => boolean = (r, b, ref, o) => verifyRef(localStore(r), b, ref, o)): PacketFile[] {
   const out: PacketFile[] = []
   const seen = new Set<string>()
   const add = (board: string | undefined, refs: unknown, from: PacketFile['from'], owner: boolean, msg?: string) => {

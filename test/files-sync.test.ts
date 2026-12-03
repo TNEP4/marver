@@ -31,8 +31,8 @@ const resolve = (thread: string): CommentEvent => ({ id: `rs-${thread}-${Math.ra
 const me = { email: owner.email }
 const whys = (held: { id: string; why: string }[]) => Object.fromEntries(held.map((h) => [h.id, h.why]))
 
-/** A published canvas behind a fake fetch: the real 0.42 validator (it refuses any `files`), or - when the answer
- *  announces `files` - one that takes them. Every POST body is kept. */
+/** A published canvas behind a fake fetch: a 0.42 one (it refuses any `files`), or - when the answer announces
+ *  `files` - the real validator, which takes them (0.43). Every POST body is kept. */
 function canvas(caps: Record<string, unknown>) {
   const events: CommentEvent[] = [], batches: CommentEvent[][] = []
   const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
@@ -49,7 +49,7 @@ function canvas(caps: Record<string, unknown>) {
       const incoming = JSON.parse(String(options.body)).events as CommentEvent[]
       batches.push(incoming)
       const takesFiles = !!caps.files
-      const bad = validateEvents(takesFiles ? incoming.map(({ files: _f, ...e }) => e as CommentEvent) : incoming, events, owner, 'main', { operator: true })
+      const bad = !takesFiles && incoming.some((e) => e.files !== undefined) ? 'this canvas does not take files yet' : validateEvents(incoming, events, owner, 'main', { operator: true })
       if (bad) return send(400, { error: bad })
       events.push(...incoming); return send(200, { accepted: incoming.length })
     }

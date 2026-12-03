@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { apiMiddleware } from '../src/server/api.ts'
-import { storeFile } from '../src/server/files.ts'
+import { localStore, storeFile } from '../src/server/files.ts'
 import { createJam } from '../src/server/jam/daemon.ts'
 import { jamLive } from '../src/server/jam/live.ts'
 import { claudeAdapter } from '../src/server/jam/adapter/claude.ts'
@@ -66,8 +66,8 @@ describe('a read-back note sent again after a lost answer, every file removed', 
     jamLive.act = (id, rev, action, body, extra) => jam.act(id, rev, action, body, extra)
     try {
       writeFileSync(join(root, 'a.md'), 'the plan\n'); writeFileSync(join(root, 'b.md'), 'the other plan\n')
-      const a = await storeFile(root, 'home', join(root, 'a.md'), 'a.md')
-      const b = await storeFile(root, 'home', join(root, 'b.md'), 'b.md')
+      const a = await storeFile(localStore(root), 'home', join(root, 'a.md'), 'a.md')
+      const b = await storeFile(localStore(root), 'home', join(root, 'b.md'), 'b.md')
       const rec: CaptureRecord = {
         format: 'marver.jam.capture', v: 1, id: `cap-${Date.now()}-retr`,
         context: { canvas: 'test', board: 'home', review: true }, view: { board: 'home', frames: ['demo/a'], theme: 'light' },
