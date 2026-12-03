@@ -16,7 +16,7 @@
 import { chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { join } from 'node:path'
-import { appendEvents, diffEvents, listBoards, readLog, type CommentEvent } from './comments.ts'
+import { appendEvents, diffEvents, listBoards, readLog, shareable, type CommentEvent } from './comments.ts'
 import { blobPath, LocalStoreError, localStore, storeExpected, validBoard, verifyRef, type Store } from './files.ts'
 import { deletedMessages, replay } from '../shared/events.ts'
 import { AS_HEADER, FILE_ID, FILES_CAP_QUERY, FILE_LIMITS, hasContent, parseFilesCap, sameStored, TOUCH_HEADER, validFileRef, validFileRefs, type FileRef, type FilesCap } from '../shared/files.ts'
@@ -146,6 +146,10 @@ export interface SyncOpts { pullMs?: number; now?: () => number }
  * (`chunkEvents`); a file not on this machine, a file the canvas refused, an event no request can carry are held, with
  * what depends on them. A transient failure (429, 5xx, the network) leaves its events for the next run and fails this
  * one, as before.
+ *
+ * A blob leaves this machine only for one of this repo's own events (0.43 security audit, finding B): never for an
+ * event pulled into its log (`readPulled`, noted before it is appended), and a backfill only for an own event the canvas
+ * holds as the same event (`backfillRefs`) - a message only the canvas has never sends a file from here.
  */
 export async function syncOnce(root: string, collab: Collab, opts: SyncOpts = {}): Promise<Record<string, BoardSync>> {
   const dir = join(root, 'design', 'comments')
@@ -179,6 +183,10 @@ export async function syncOnce(root: string, collab: Collab, opts: SyncOpts = {}
   const failures: string[] = []
   const held: Record<string, Held[]> = {}
   const filesNotSent: Record<string, FileNotSent[]> = {}
+  // the events naming files this log took from a canvas (finding B): never this repo's own, never a reason to send a
+  // blob. Unreadable: nothing naming files is taken, and no blob is sent - said, the run failed
+  const pulledHere = readPulled(root)
+  if (!pulledHere) failures.push('design/.local/sync-pulled.json cannot be read - no file is sent, and no comment with files taken, until it can')
   try {
     for (const board of boards) {
       const old = legacy?.board === board
@@ -186,7 +194,19 @@ export async function syncOnce(root: string, collab: Collab, opts: SyncOpts = {}
       const res = await fetch(`${base}/__mv/api/comments/${board}`, { headers: auth })
       if (!res.ok) { failures.push(`${board}: pull ${res.status}`); continue }
       const { events: remote } = await res.json() as { events: CommentEvent[] }
-      const pulled = appendEvents(dir, board, admitted(readLog(dir, board), remote, bindings)).length
+      const before = readLog(dir, board)
+      let incoming = admitted(before, remote, bindings)
+      // what of it names files and is new here: noted as pulled BEFORE it joins the log, or not taken this run
+      const had = new Set(before.map((e) => e.id))
+      const filed = incoming.filter((e) => e && typeof e.id === 'string' && !had.has(e.id) && e.files !== undefined).map((e) => e.id)
+      if (filed.length) {
+        let noted = !!pulledHere
+        if (pulledHere) try { notePulled(root, pulledHere, board, filed) } catch { noted = false; failures.push(`${board}: ${filed.length} comment${filed.length === 1 ? '' : 's'} with files not taken - design/.local/sync-pulled.json could not be written`) }
+        if (!noted) { const skip = new Set(filed); incoming = incoming.filter((e) => !skip.has(e?.id)) }
+      }
+      const pulled = appendEvents(dir, board, incoming).length
+      // never this repo's own: pulled into the log (or not known, the ledger unreadable) - its files are asked for, never sent
+      const foreign = (e: CommentEvent) => !pulledHere || !!pulledHere[board]?.has(e.id)
       let pushed = 0
       const moved = { pulled: 0, sent: 0 }
       let notSent: FileNotSent[] = []
@@ -194,7 +214,8 @@ export async function syncOnce(root: string, collab: Collab, opts: SyncOpts = {}
       if (blobs && !old) {
         moved.pulled += await blobs.pull(board, remote)
         if (rights[board] === 'comment' || operator === true) {
-          const back = await blobs.backfill(board, remote)
+          // only the files of this repo's own events the canvas holds as the same events (finding B)
+          const back = await blobs.backfill(board, remote, backfillRefs(readLog(dir, board), remote, pulledHere ? pulledHere[board] ?? new Set() : null))
           if (back.failed) failures.push(`${board}: ${back.failed} file${back.failed === 1 ? '' : 's'} could not be sent`)
           // what can never go as it is (Codex code r1 #8): no event of this push carries it to be held, so it is said
           notSent = back.notSent
@@ -225,8 +246,10 @@ export async function syncOnce(root: string, collab: Collab, opts: SyncOpts = {}
             let grew = false
             for (const e of candidates) {
               if (keep.has(e.id) || unsentHere.has(e.id) || !Array.isArray(e.files)) continue
+              // the candidate's own refs only; an event pulled here (the canvas has since dropped it) never sends its
+              // files from this machine (finding B) - asked for, and held when the canvas lacks them
               for (const ref of e.files) {
-                const got = await blobs.ensure(board, ref)
+                const got = await blobs.ensure(board, ref, !foreign(e))
                 if (got === 'present') continue
                 if (got === 'transient') unsentHere.add(e.id)
                 else { pre.set(e.id, got === 'refused' ? 'file-refused' : 'file-missing-here'); grew = true }
@@ -258,10 +281,15 @@ export async function syncOnce(root: string, collab: Collab, opts: SyncOpts = {}
           if (r.status === 409 && blobs && Array.isArray(answer?.missing) && answer.missing.length) {
             const ids = new Set(answer.missing.filter((x): x is string => typeof x === 'string'))
             blobs.forget(board, ids)
-            const refs = new Map<string, FileRef>()
-            for (const e of chunk) for (const f of Array.isArray(e.files) ? e.files : []) if (ids.has(f.id) && !refs.has(f.id)) refs.set(f.id, f)
+            // each named by an event of this request; sent only for one of this repo's own (finding B), as that event names it
+            const refs = new Map<string, { ref: FileRef; send: boolean }>()
+            for (const e of chunk) for (const f of Array.isArray(e.files) ? e.files : []) {
+              if (!ids.has(f.id)) continue
+              const send = !foreign(e), had = refs.get(f.id)
+              if (!had || (send && !had.send)) refs.set(f.id, { ref: f, send })
+            }
             let again = refs.size === ids.size
-            for (const ref of refs.values()) if ((await blobs.ensure(board, ref)) !== 'present') again = false
+            for (const { ref, send } of refs.values()) if ((await blobs.ensure(board, ref, send)) !== 'present') again = false
             if (again) { r = await post(); answer = await r.json().catch(() => null) as typeof answer }
           }
           if (r.ok) { pushed += answer?.accepted ?? 0; blobs?.named(board, chunk); continue }
@@ -706,6 +734,58 @@ export function readSyncFiles(root: string): Record<string, CanvasFiles> {
   return out
 }
 
+const pulledFile = (root: string) => join(root, 'design', '.local', 'sync-pulled.json')
+/** The events naming files that sync took INTO this repo's log from a canvas, per board (0.43 security audit, finding
+ *  B): `design/.local/sync-pulled.json`, `{ <board>: [<event id>, ...] }`. A pulled event sits in the log beside this
+ *  repo's own and carries the same ids there and here, so the log alone cannot tell them apart - this can. Never a
+ *  reason to send a blob from this machine. Kept for every canvas (an event is the log's, whichever canvas it came
+ *  from). `null` when the file is there and cannot be read: then nothing is taken that would have to be noted, and no
+ *  blob is sent - forgetting would make what was pulled read as this repo's own. */
+export function readPulled(root: string): Record<string, Set<string>> | null {
+  const out: Record<string, Set<string>> = Object.create(null)
+  let raw: string
+  try { raw = readFileSync(pulledFile(root), 'utf8') } catch (e) { return (e as NodeJS.ErrnoException)?.code === 'ENOENT' ? out : null }
+  let v: unknown
+  try { v = JSON.parse(raw) } catch { return null }
+  if (!isObj(v)) return null
+  for (const [b, ids] of Object.entries(v)) if (Array.isArray(ids)) out[b] = new Set(ids.filter((x): x is string => typeof x === 'string'))
+  return out
+}
+/** `ids` pulled into `board`'s log: noted (in `pulled` and on disk, atomically) BEFORE they are appended. Throws when
+ *  it cannot be kept - the caller then appends nothing that needed it. */
+function notePulled(root: string, pulled: Record<string, Set<string>>, board: string, ids: string[]): void {
+  const next: Record<string, string[]> = Object.create(null)
+  for (const [b, s] of Object.entries(pulled)) next[b] = [...s]
+  next[board] = [...new Set([...(next[board] ?? []), ...ids])]
+  mkdirSync(join(root, 'design', '.local'), { recursive: true })
+  const file = pulledFile(root), tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
+  try { writeFileSync(tmp, JSON.stringify(next) + '\n'); renameSync(tmp, file) } catch (e) { try { unlinkSync(tmp) } catch { /* never written */ } throw e }
+  pulled[board] = new Set(next[board])
+}
+
+/** The blobs backfill may send on a board (0.43 security audit, finding B): only a file that one of this repo's OWN
+ *  events names - in its log and never pulled into it (`pulled`, `readPulled`) - where that event is one sync may
+ *  publish (the build's `shareable` rule, which the push's candidates follow: no Marver note or capture and nothing in
+ *  their threads, judged on this log alone whatever the canvas holds; a Marver event only when publishable) and the
+ *  canvas holds the SAME event (its id) naming the same file. That is what a build seeds (D6). A message only the canvas
+ *  holds - whoever posted it, whatever file id it names - never sends a file from this machine. By file id, the ref as
+ *  this repo's event names it. */
+export function backfillRefs(local: CommentEvent[], remote: CommentEvent[], pulled: ReadonlySet<string> | null): Map<string, FileRef> {
+  const out = new Map<string, FileRef>()
+  if (!pulled) return out
+  const seeds = new Set(shareable(local).map((e) => e.id))
+  const kept = localOnlyThreads(local)
+  const there = new Map<string, CommentEvent>()
+  for (const e of remote) if (e && typeof e === 'object' && typeof e.id === 'string') there.set(e.id, e)
+  for (const e of local) {
+    if (!Array.isArray(e.files) || pulled.has(e.id) || !seeds.has(e.id) || kept.has(threadOf(e)) || (e.agent && !publishableAgentEvent(e, local))) continue
+    const r = there.get(e.id)
+    if (!r || !Array.isArray(r.files)) continue
+    for (const f of e.files) if (validFileRef(f) && !out.has(f.id) && r.files.some((g) => validFileRef(g) && g.id === f.id && sameStored(f, g))) out.set(f.id, f)
+  }
+  return out
+}
+
 /** A stored blob's bytes, re-hashed as read (a Codex run can write the store, 0.42 plan D1): null unless they are the
  *  file the ref names. Opened `O_NOFOLLOW`, a regular file of the ref's size. */
 function readBlob(store: Store, board: string, ref: FileRef): Buffer | null {
@@ -777,20 +857,24 @@ class FileSync {
 
   /** The blob there, for an event about to be sent (plan section 7): known present, or a touch says so; else its bytes
    *  from the local store, verified. `missing-here`: not there and not on this machine; `refused`: the canvas said no
-   *  (413, 415, 507, or bytes it took for others); `transient`: 429, 5xx, the network - this run only. Once per run. */
-  ensure(board: string, ref: FileRef): Promise<BlobState> {
+   *  (413, 415, 507, or bytes it took for others); `transient`: 429, 5xx, the network - this run only. Once per run.
+   *  `send: false` (finding B, an event this repo did not write - pulled into its log): asked, never sent - not there
+   *  is `missing-here`, and that answer is not kept for the run, so this repo's own event naming the file still sends. */
+  ensure(board: string, ref: FileRef, send = true): Promise<BlobState> {
     if (!validBoard(board) || !validFileRef(ref)) return Promise.resolve('refused')
     const key = `${board}/${ref.id}`
     let p = this.memo.get(key)
-    if (!p) { p = this.ensureOnce(board, ref); this.memo.set(key, p) }
+    if (!p && !send) return this.ensureOnce(board, ref, false)
+    if (!p) { p = this.ensureOnce(board, ref, true); this.memo.set(key, p) }
     return p
   }
-  private async ensureOnce(board: string, ref: FileRef): Promise<BlobState> {
+  private async ensureOnce(board: string, ref: FileRef, send: boolean): Promise<BlobState> {
     if (this.isPresent(board, ref.id)) return 'present'
     if (this.wasRefused(board, ref.id)) return 'refused'
     const touch = await this.put(board, ref)
     if (touch.status === 200) return this.took(board, ref, touch.body)
     if (touch.status !== 404) return 'transient'
+    if (!send) return 'missing-here'
     if (!verifyRef(this.store, board, ref, { hash: true })) return 'missing-here'
     const bytes = readBlob(this.store, board, ref)
     if (!bytes) return 'missing-here'
@@ -828,13 +912,16 @@ class FileSync {
   /** Backfill (D6, r1 #11): the blobs of live messages there that this machine has and the canvas does not serve - a
    *  build seeds events, never blobs. Touched, then sent. Returns how many failed for now (the run fails, as for events),
    *  and (Codex code r1 #8) every one that cannot go as it is - larger than the canvas takes, refused by it, or this
-   *  machine's copy not the file named: no event of this push names it to be held, so it is said instead of dropped. */
-  async backfill(board: string, remote: CommentEvent[]): Promise<{ failed: number; notSent: FileNotSent[] }> {
+   *  machine's copy not the file named: no event of this push names it to be held, so it is said instead of dropped.
+   *  `mine` (finding B, `backfillRefs`): the only files it may send - each named by this repo's own event that the canvas
+   *  holds as the same event. A live file there that no such event names is never sent, whatever this store holds. */
+  async backfill(board: string, remote: CommentEvent[], mine: ReadonlyMap<string, FileRef>): Promise<{ failed: number; notSent: FileNotSent[] }> {
     let failed = 0
     const notSent: FileNotSent[] = []
     if (!validBoard(board)) return { failed, notSent }
-    for (const ref of liveRefs(remote)) {
-      if (this.isPresent(board, ref.id) || !verifyRef(this.store, board, ref)) continue
+    for (const live of liveRefs(remote)) {
+      const ref = mine.get(live.id)
+      if (!ref || this.isPresent(board, ref.id) || !verifyRef(this.store, board, ref)) continue
       // never sent: the canvas's validator refuses it (and a 25 MB body only to hear 413 again)
       if (ref.size > this.cap.max) { notSent.push({ id: ref.id, name: ref.name, why: 'too-big-for-canvas' }); continue }
       const got = await this.ensure(board, ref)
