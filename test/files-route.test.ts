@@ -6,7 +6,7 @@ import { deflateSync } from 'node:zlib'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { filesRoute, filesCapability, verifyRef, blobPath, storeFile, type FilesRouteOpts } from '../src/server/files.ts'
+import { filesRoute, filesCapability, localStore, verifyRef, blobPath, storeFile, type FilesRouteOpts } from '../src/server/files.ts'
 import { apiMiddleware } from '../src/server/api.ts'
 import { FILE_LIMITS } from '../src/shared/files.ts'
 
@@ -42,7 +42,7 @@ async function start() {
     const url = new URL(req.url ?? '/', 'http://x')
     if (url.pathname.startsWith('/__mv/api/')) {
       const path = url.pathname.slice('/__mv/api/'.length)
-      if (path.startsWith('files/') && await filesRoute(root, req, res, path, url, { workToken: () => TOKEN, ...opts })) return
+      if (path.startsWith('files/') && await filesRoute(localStore(root), req, res, path, url, { workToken: () => TOKEN, ...opts })) return
     }
     res.statusCode = 404; res.end('{"error":"not found"}')
   })
@@ -321,38 +321,38 @@ describe('GET and HEAD /__mv/api/files/<board>/<id>', () => {
 describe('storeFile, verifyRef and blobPath (the CLI and the packet)', () => {
   it('storeFile runs the same path minus HTTP: a FileRef, the same blob as a PUT, and its refusals in words', async () => {
     const f = join(root, 'hero.png'); writeFileSync(f, PNG)
-    const r = await storeFile(root, 'main', f, 'hero.png')
+    const r = await storeFile(localStore(root), 'main', f, 'hero.png')
     expect(r).toEqual({ id: idOf(PNG), name: 'hero.png', type: 'image/png', size: PNG.length, w: 64, h: 48 })
     expect((await put('main', PNG)).status).toBe(200)
     const exe = join(root, 'a.exe'); writeFileSync(exe, Buffer.concat([Buffer.from('MZ'), Buffer.alloc(50)]))
-    await expect(storeFile(root, 'main', exe, 'a.exe')).rejects.toThrow("Can't attach")
+    await expect(storeFile(localStore(root), 'main', exe, 'a.exe')).rejects.toThrow("Can't attach")
     const big = join(root, 'big.md'); writeFileSync(big, Buffer.alloc(FILE_LIMITS.local.max + 1, 0x61))
-    await expect(storeFile(root, 'main', big, 'big.md')).rejects.toThrow('Over 25 MB')
-    await expect(storeFile(root, '../x', f, 'a.png')).rejects.toThrow()
+    await expect(storeFile(localStore(root), 'main', big, 'big.md')).rejects.toThrow('Over 25 MB')
+    await expect(storeFile(localStore(root), '../x', f, 'a.png')).rejects.toThrow()
     expect(listing('main').filter((x) => x.endsWith('.part'))).toEqual([])
   })
 
   it('verifyRef holds only for a stored, matching blob on that board; with hash it re-reads the bytes', async () => {
     const r = (await put('main', PNG)).json
-    expect(verifyRef(root, 'main', r)).toBe(true)
-    expect(verifyRef(root, 'main', r, { hash: true })).toBe(true)
-    expect(blobPath(root, 'main', r)).toBe(join(store('main'), `${r.id}.png`))
-    expect(verifyRef(root, 'other', r)).toBe(false)
-    expect(verifyRef(root, 'main', { ...r, size: r.size + 1 })).toBe(false)
-    expect(verifyRef(root, 'main', { ...r, w: 65 })).toBe(false)
-    expect(verifyRef(root, 'main', { ...r, extra: 1 } as any)).toBe(false)
+    expect(verifyRef(localStore(root), 'main', r)).toBe(true)
+    expect(verifyRef(localStore(root), 'main', r, { hash: true })).toBe(true)
+    expect(blobPath(localStore(root), 'main', r)).toBe(join(store('main'), `${r.id}.png`))
+    expect(verifyRef(localStore(root), 'other', r)).toBe(false)
+    expect(verifyRef(localStore(root), 'main', { ...r, size: r.size + 1 })).toBe(false)
+    expect(verifyRef(localStore(root), 'main', { ...r, w: 65 })).toBe(false)
+    expect(verifyRef(localStore(root), 'main', { ...r, extra: 1 } as any)).toBe(false)
     // the same size, other bytes (a run wrote the store, plan D1): only the re-hash sees it
     const p = join(store('main'), `${r.id}.png`)
     const changed = Buffer.from(PNG); changed[changed.length - 1] ^= 0xff
     writeFileSync(p, changed)
-    expect(verifyRef(root, 'main', r)).toBe(true)
-    expect(verifyRef(root, 'main', r, { hash: true })).toBe(false)
+    expect(verifyRef(localStore(root), 'main', r)).toBe(true)
+    expect(verifyRef(localStore(root), 'main', r, { hash: true })).toBe(false)
     rmSync(p)
-    expect(verifyRef(root, 'main', r)).toBe(false)
-    expect(blobPath(root, 'main', r)).toBe(null)
+    expect(verifyRef(localStore(root), 'main', r)).toBe(false)
+    expect(blobPath(localStore(root), 'main', r)).toBe(null)
     // never makes the store
     const fresh = realpathSync(mkdtempSync(join(tmpdir(), 'mv-files-empty-')))
-    expect(verifyRef(fresh, 'main', r)).toBe(false)
+    expect(verifyRef(localStore(fresh), 'main', r)).toBe(false)
     expect(existsSync(join(fresh, 'design'))).toBe(false)
     rmSync(fresh, { recursive: true, force: true })
   })
@@ -366,7 +366,7 @@ describe('the files capability', () => {
     const p = (s.address() as { port: number }).port
     try {
       const caps = async () => (await fetch(`http://127.0.0.1:${p}/__mv/api/capabilities`)).json()
-      expect(await caps()).toEqual({ delete: true, resolveAll: true, files: { max: 25 * 2 ** 20, perMessage: 10 } })
+      expect(await caps()).toEqual({ delete: true, resolveAll: true, files: { max: 25 * 2 ** 20, perMessage: 10, uploads: 3 } })
       // through the API: a PUT and a GET answered by the store
       const h = { cookie: 'mv_c=tok', 'x-mv-c': 'tok', 'x-mv-name': 'hero.png' }
       const put1 = await fetch(`http://127.0.0.1:${p}/__mv/api/files/main/${idOf(PNG)}`, { method: 'PUT', headers: h, body: PNG })
@@ -376,8 +376,8 @@ describe('the files capability', () => {
       // the canvas at its cap: full
       const fill = store('fill'); mkdirSync(fill, { recursive: true })
       for (let i = 0; i < 82; i++) writeFileSync(join(fill, `${idOf(Buffer.from(`fill ${i}`))}.json`), JSON.stringify({ type: 'application/pdf', size: 25 * 2 ** 20 }))
-      expect((await caps()).files).toEqual({ max: 25 * 2 ** 20, perMessage: 10, full: true })
-      expect(filesCapability(root, 10 ** 12).files).toEqual({ max: 25 * 2 ** 20, perMessage: 10 })
+      expect((await caps()).files).toEqual({ max: 25 * 2 ** 20, perMessage: 10, uploads: 3, full: true })
+      expect(filesCapability({ ...localStore(root), limits: { ...FILE_LIMITS.local, canvas: 10 ** 12 } }).files).toEqual({ max: 25 * 2 ** 20, perMessage: 10, uploads: 3 })
     } finally { await new Promise((r) => s.close(r)) }
   })
 })

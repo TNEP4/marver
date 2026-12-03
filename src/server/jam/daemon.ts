@@ -38,7 +38,7 @@ import { jamReservations, restoreHolds } from './reserve.ts'
 import { FRAME_NOT_IN_RUN, jamLive, type QueueView } from './live.ts'
 import type { Batch, Brief, Card, JamAdapter, JobPacket, Journal, Msg, Reanchor, Result } from './types.ts'
 import { CAPTURE_ID, captureFrames, captureWords, checkRecord, continues, firstPoint, packetFiles, packetPictures, picturePath, readCapture, storeCapture } from './capture.ts'
-import { verifyRef } from '../files.ts'
+import { localStore, verifyRef } from '../files.ts'
 import { FILE_LIMITS, validFileRefs, type FileRef } from '../../shared/files.ts'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -1276,7 +1276,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     if (refs.length && c0?.kind === 'wrapup') return { ok: false, card: structuredClone(c0), error: 'a session record\'s Quick fix takes no files', status: 400 }
     if (!words.trim() && !refs.length) return { ok: false, card: c0 && structuredClone(c0), error: 'say what more to do' }
     // each file a stored blob on the card's board (plan D8), else nothing is written and the composer marks the chip
-    const missing = c0 ? refs.filter((r) => !verifyRef(root, c0.board, r)).map((r) => r.id) : []
+    const missing = c0 ? refs.filter((r) => !verifyRef(localStore(root), c0.board, r)).map((r) => r.id) : []
     if (missing.length) return { ok: false, card: structuredClone(c0!), error: missing.length === 1 ? 'a file of this Quick fix is not stored - upload it again' : 'files of this Quick fix are not stored - upload them again', status: 409, missing }
     const on = [...new Set(frames ?? [])]
     if (on.length && c0 && !on.every((f) => inRun(q.j, c0, f))) return { ok: false, card: structuredClone(c0), error: FRAME_NOT_IN_RUN }
@@ -1931,7 +1931,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     },
     async capture(raw) {
       // a note's files (0.42, plan D5): kept only when stored on the capture's board - the rest dropped and counted
-      const rec = checkRecord(raw, (board, ref) => verifyRef(root, board, ref))
+      const rec = checkRecord(raw, (board, ref) => verifyRef(localStore(root), board, ref))
       if (typeof rec === 'string') return { ok: false, error: rec }
       // it is still open until it has landed whole - its card made, and queued at once when that is the
       // setting: only then is it no longer open (a record sealed meanwhile waits for it)
@@ -1981,7 +1981,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       if (saved) { redeliver(saved.b, 1, 0); queueChanged(); return { ok: true, card: saved.card } }
       // the card as this action left it - a copy, so the next claim cannot change the answer under the caller
       // (a read-back note's files, 0.42: each checked on the card's board - 409 `missing` for one not stored there)
-      const r = await q.lock((j) => { const out = act(j, id, rev, action, Date.now(), body, extra?.files, (board, ref) => verifyRef(root, board, ref)); if (out.ok) q.persist(); return { ...out, ...(out.card ? { card: structuredClone(out.card) } : {}) } })
+      const r = await q.lock((j) => { const out = act(j, id, rev, action, Date.now(), body, extra?.files, (board, ref) => verifyRef(localStore(root), board, ref)); if (out.ok) q.persist(); return { ...out, ...(out.card ? { card: structuredClone(out.card) } : {}) } })
       if (r.ok) { reserve(); queueChanged(); void pump() }
       return r
     },

@@ -8,7 +8,7 @@ import { existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apiMiddleware } from '../src/server/api.ts'
-import { checkMessageFiles, filesRoute, storeFile, sweepFileTemps, verifyRef } from '../src/server/files.ts'
+import { checkMessageFiles, filesRoute, localStore, storeFile, sweepFileTemps, verifyRef } from '../src/server/files.ts'
 import type { CommentEvent } from '../src/shared/events.ts'
 import type { FileRef } from '../src/shared/files.ts'
 
@@ -105,7 +105,7 @@ beforeAll(async () => {
   bare = createServer(async (rq, rs) => {
     const url = new URL(rq.url ?? '/', 'http://x')
     const path = url.pathname.slice('/__mv/api/'.length)
-    if (path.startsWith('files/') && await filesRoute(root, rq, rs, path, url, {})) return
+    if (path.startsWith('files/') && await filesRoute(localStore(root), rq, rs, path, url, {})) return
     rs.statusCode = 404; rs.end('{}')
   })
   barePort = await listen(bare)
@@ -192,8 +192,8 @@ describe('links: nothing is made or read outside design/.local/files/<board>', (
     const was = before()
     expect((await put('main', PNG)).status).toBe(422)
     expect((await get('main', idOf(PNG))).status).toBe(404)
-    expect(verifyRef(root, 'main', { id: idOf(PNG), name: 'a.png', type: 'image/png', size: PNG.length, w: 64, h: 48 })).toBe(false)
-    await expect(storeFile(root, 'main', join(out, 'secret.png'), 'a.png')).rejects.toThrow(/real directory/)
+    expect(verifyRef(localStore(root), 'main', { id: idOf(PNG), name: 'a.png', type: 'image/png', size: PNG.length, w: 64, h: 48 })).toBe(false)
+    await expect(storeFile(localStore(root), 'main', join(out, 'secret.png'), 'a.png')).rejects.toThrow(/real directory/)
     expect(before()).toEqual(was)
     rmSync(join(root, 'design', '.local'))
     symlinkSync(join(out, 'nowhere'), join(root, 'design', '.local'))
@@ -218,7 +218,7 @@ describe('links: nothing is made or read outside design/.local/files/<board>', (
     const was = before()
     expect((await get('main', idOf(PNG))).status).toBe(404)
     expect((await put('main', PNG)).status).toBe(422)
-    expect(checkMessageFiles(root, 'main', [create([{ id: idOf(PNG), name: 'a.png', type: 'image/png', size: PNG.length, w: 64, h: 48 }]) as CommentEvent], [])?.status).toBe(409)
+    expect(checkMessageFiles(localStore(root), 'main', [create([{ id: idOf(PNG), name: 'a.png', type: 'image/png', size: PNG.length, w: 64, h: 48 }]) as CommentEvent], [])?.status).toBe(409)
     expect(before()).toEqual(was)
     // a symlinked design, and a symlinked .reserve
     rmSync(store('main'))
@@ -237,8 +237,8 @@ describe('links: nothing is made or read outside design/.local/files/<board>', (
     writeFileSync(join(store('main'), `${id}.json`), JSON.stringify({ type: 'image/png', size: PNG.length, w: 64, h: 48 }))
     const ref: FileRef = { id, name: 'a.png', type: 'image/png', size: PNG.length, w: 64, h: 48 }
     expect((await get('main', id)).status).toBe(404)
-    expect(verifyRef(root, 'main', ref)).toBe(false)
-    expect(checkMessageFiles(root, 'main', [create([ref]) as CommentEvent], [])).toMatchObject({ status: 409, missing: [id] })
+    expect(verifyRef(localStore(root), 'main', ref)).toBe(false)
+    expect(checkMessageFiles(localStore(root), 'main', [create([ref]) as CommentEvent], [])).toMatchObject({ status: 409, missing: [id] })
     expect((await put('main', PNG)).status).toBe(422)
     expect(readFileSync(join(out, 'secret.png')).equals(PNG)).toBe(true)
     // the sidecar a link (to a valid sidecar outside), the blob real
@@ -246,7 +246,7 @@ describe('links: nothing is made or read outside design/.local/files/<board>', (
     writeFileSync(join(store('main'), `${id}.png`), PNG)
     symlinkSync(join(out, `${id}.json`), join(store('main'), `${id}.json`))
     expect((await get('main', id)).status).toBe(404)
-    expect(verifyRef(root, 'main', ref)).toBe(false)
+    expect(verifyRef(localStore(root), 'main', ref)).toBe(false)
     expect((await put('main', PNG)).status).toBe(422)
     expect(before()).toEqual(was)
     // the store's lock a link: removed (the link, never its target), the write goes on
@@ -262,7 +262,7 @@ describe('links: nothing is made or read outside design/.local/files/<board>', (
     const t0 = Date.now()
     expect((await get('main', mid)).status).toBe(404)
     expect(Date.now() - t0).toBeLessThan(2000)
-    expect(verifyRef(root, 'main', { id: mid, name: 'a.md', type: 'text/plain', size: md.length }, { hash: true })).toBe(false)
+    expect(verifyRef(localStore(root), 'main', { id: mid, name: 'a.md', type: 'text/plain', size: md.length }, { hash: true })).toBe(false)
   })
 
   it('the sweep: old temps, a half-made commit and stale reservations go; a planted temp link goes without its target; fresh ones stay', async () => {
@@ -288,7 +288,7 @@ describe('links: nothing is made or read outside design/.local/files/<board>', (
     writeFileSync(join(res, 'a'.repeat(24) + '.json'), JSON.stringify({ size: 1, pid: dead, at: Date.now(), id }))
     writeFileSync(join(res, 'b'.repeat(24) + '.json'), JSON.stringify({ size: 1, pid: process.pid, at: Date.now() - 200_000, id }))
     writeFileSync(join(res, 'c'.repeat(24) + '.json'), JSON.stringify({ size: 1, pid: process.pid, at: Date.now(), id }))
-    sweepFileTemps(root)
+    sweepFileTemps(localStore(root))
     expect(readdirSync(d).sort()).toEqual([`${fresh}.json`, `${id}.bbbbbbbbbbbb.part`, `${id}.json`, `${id}.png`].sort())
     expect(readFileSync(join(out, 'target'), 'utf8')).toBe('keep')
     expect(reservations()).toEqual(['c'.repeat(24) + '.json'])
@@ -436,10 +436,10 @@ describe('the comment-write checks (through the dev API\'s comments POST)', () =
   })
 
   it('checkMessageFiles on its own: null without files, and the event already in the log is not judged again', () => {
-    expect(checkMessageFiles(root, 'main', [{ id: eid('e'), ts: Date.now(), type: 'create', commentId: eid('c'), body: 'words only' } as CommentEvent], [])).toBe(null)
+    expect(checkMessageFiles(localStore(root), 'main', [{ id: eid('e'), ts: Date.now(), type: 'create', commentId: eid('c'), body: 'words only' } as CommentEvent], [])).toBe(null)
     const ev = create([{ id: idOf(Buffer.from('gone')), name: 'g.md', type: 'text/plain', size: 4 }], 'x') as CommentEvent
-    expect(checkMessageFiles(root, 'main', [ev], [])).toMatchObject({ status: 409 })
-    expect(checkMessageFiles(root, 'main', [ev], [ev])).toBe(null)
+    expect(checkMessageFiles(localStore(root), 'main', [ev], [])).toMatchObject({ status: 409 })
+    expect(checkMessageFiles(localStore(root), 'main', [ev], [ev])).toBe(null)
   })
 })
 
@@ -510,7 +510,7 @@ describe('a folder swapped for a link while an upload waits for its turn or stre
 // ---- two processes, one store: a child process runs storeFile (the CLI's path) beside this process's route ------------
 
 const FILES_TS = join(import.meta.dirname, '..', 'src', 'server', 'files.ts')
-const CHILD = 'const { storeFile } = await import(process.env.MV_FILES_TS); try { console.log(JSON.stringify({ ok: await storeFile(process.env.MV_R, process.env.MV_B, process.env.MV_P, process.env.MV_N) })) } catch (e) { console.log(JSON.stringify({ error: e.message })) }'
+const CHILD = 'const { localStore, storeFile } = await import(process.env.MV_FILES_TS); try { console.log(JSON.stringify({ ok: await storeFile(localStore(process.env.MV_R), process.env.MV_B, process.env.MV_P, process.env.MV_N) })) } catch (e) { console.log(JSON.stringify({ error: e.message })) }'
 function child(board: string, path: string, name: string): Promise<{ ok?: FileRef; error?: string }> {
   return new Promise((resolve, reject) => {
     execFile(process.execPath, ['--no-warnings', '--input-type=module', '-e', CHILD], { timeout: 30_000, env: { ...process.env, MV_FILES_TS: FILES_TS, MV_R: root, MV_B: board, MV_P: path, MV_N: name } }, (err, stdout) => {
