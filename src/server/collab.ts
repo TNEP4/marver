@@ -1110,6 +1110,9 @@ export function collabHandler(dataDir: string, distDir: string) {
         }
         const incoming = posted.filter((e) => !resent(e))
         if (posted.length && !incoming.length) return json(res, 200, { accepted: 0 }), true
+        // the old all-scenes log takes no files (D12)
+        if (legacy && incoming.some((e) => !!e && typeof e === 'object' && (e as { files?: unknown }).files !== undefined))
+          return json(res, 400, { error: 'the old All Scenes log takes no files' }), true
         // the old all-scenes log: every event needs comment rights on a published board showing its
         // thread's frame; a new thread arrives only by sync (the owner's repo carried it all along)
         if (legacy) {
@@ -1121,9 +1124,6 @@ export function collabHandler(dataDir: string, distDir: string) {
               return json(res, 403, { error: `this thread is on no board you may comment on - ask ${ownerName(dataDir) ?? 'the canvas owner'} for commenting access` }), true
           }
         }
-        // the old all-scenes log takes no files (D12)
-        if (legacy && incoming.some((e) => !!e && typeof e === 'object' && (e as { files?: unknown }).files !== undefined))
-          return json(res, 400, { error: 'the old All Scenes log takes no files' }), true
         const bad = validateEvents(incoming, log, u!, m[1], { operator })
         if (bad) return json(res, 400, { error: bad }), true
         // files (plan specs/43 section 4). The attach rule (D10): each id must be one a live message on this board names
