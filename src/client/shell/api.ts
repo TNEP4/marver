@@ -67,8 +67,13 @@ export function mvFetch(url: string, init: RequestInit = {}): Promise<Response> 
   const headers = extra ? { ...(init.headers as Record<string, string> | undefined), ...extra } : init.headers as Record<string, string> | undefined
   const t0 = performance.now()
   const sent = fetch(url, WS || PERF_RUN ? { ...init, headers: named(headers) } : init)
-  if (!WS) return sent
-  // the server's refusal is told apart here, before any caller's own 409 (a board conflict, a stale tree)
+  return WS ? heard(sent, url, init, headers, t0) : sent
+}
+
+/** A dev request's answer, read before any caller's: the recorder hears it, another canvas's refusal (`x-mv-elsewhere`)
+ *  stops the page - told apart here, before any caller's own 409 (a board conflict, a stale tree) - and a request that
+ *  reaches nothing once the live socket is gone stops it too. Shared by `mvFetch` and `mvXhr`. */
+function heard(sent: Promise<Response>, url: string, init: RequestInit, headers: Record<string, string> | undefined, t0: number): Promise<Response> {
   return sent.then((r) => {
     perfSeams.answered.emit({ url, init, headers, status: r.status, ms: performance.now() - t0 })
     if (r.status !== 409 || r.headers.get('x-mv-elsewhere') !== '1') return r
@@ -80,6 +85,50 @@ export function mvFetch(url: string, init: RequestInit = {}): Promise<Response> 
     if (hmrLost && (e as Error)?.name !== 'AbortError') lost('down')
     throw e
   })
+}
+
+/** The statuses a `Response` may not carry a body with. */
+const NO_BODY = new Set([101, 103, 204, 205, 304])
+/** `mvFetch` over XMLHttpRequest, for a body whose sending a page shows (plan specs/43 section 8, r1 #14): fetch cannot
+ *  say how much of a request body has gone, XHR's `upload.onprogress` can - `onProgress(sent, total)`, only once the
+ *  total is known. Every guard of `mvFetch` holds, in the same order: the perf run's barrier (a write it may not make is
+ *  answered 403 here, never sent), a stopped canvas (answered here, nothing sent), the workspace and run headers, the
+ *  recorder's, and another canvas's `x-mv-elsewhere` refusal stopping the page. The answer is an ordinary `Response`;
+ *  no answer at all throws as fetch does (`TypeError`, `AbortError` for `init.signal`). */
+export function mvXhr(url: string, init: RequestInit = {}, onProgress?: (sent: number, total: number) => void): Promise<Response> {
+  const refused = perfRunGate(url, init)
+  if (refused) return Promise.resolve(refused)
+  if (WS && canvasStopped()) return Promise.resolve(stoppedAnswer())
+  const extra = WS ? perfSeams.requestHeaders(url, init) : undefined
+  const headers = extra ? { ...(init.headers as Record<string, string> | undefined), ...extra } : init.headers as Record<string, string> | undefined
+  const all = WS || PERF_RUN ? named(headers) : headers ?? {}
+  const t0 = performance.now()
+  const sent = new Promise<Response>((resolve, reject) => {
+    const x = new XMLHttpRequest()
+    const signal = init.signal
+    const abort = () => x.abort()
+    const done = () => signal?.removeEventListener('abort', abort)
+    x.open(init.method ?? 'GET', url)
+    x.responseType = 'arraybuffer'
+    for (const [k, v] of Object.entries(all)) x.setRequestHeader(k, v)
+    if (onProgress) x.upload.onprogress = (e) => { if (e.lengthComputable && e.total > 0) onProgress(e.loaded, e.total) }
+    x.onload = () => {
+      done()
+      const h = new Headers()
+      for (const line of x.getAllResponseHeaders().trim().split(/[\r\n]+/)) {
+        const at = line.indexOf(':')
+        if (at > 0) { try { h.append(line.slice(0, at).trim(), line.slice(at + 1).trim()) } catch { /* a header fetch would not take */ } }
+      }
+      try { resolve(new Response(NO_BODY.has(x.status) ? null : x.response as ArrayBuffer, { status: x.status, statusText: x.statusText, headers: h })) } catch (e) { reject(e) }
+    }
+    x.onerror = () => { done(); reject(new TypeError('Failed to fetch')) }
+    x.ontimeout = () => { done(); reject(new DOMException('The request timed out', 'TimeoutError')) }
+    x.onabort = () => { done(); reject(signal?.reason instanceof Error ? signal.reason : new DOMException('The request was aborted', 'AbortError')) }
+    if (signal?.aborted) { reject(signal.reason instanceof Error ? signal.reason : new DOMException('The request was aborted', 'AbortError')); return }
+    signal?.addEventListener('abort', abort)
+    x.send((init.body ?? null) as XMLHttpRequestBodyInit | null)
+  })
+  return WS ? heard(sent, url, init, headers, t0) : sent
 }
 /** A request under /__mv/api/: `api('boards/main', { method: 'PUT', ... })`. */
 export const api = (path: string, init?: RequestInit) => mvFetch(`${ROUTE}/api/${path}`, init)
@@ -248,6 +297,6 @@ if (typeof window !== 'undefined' && !PERF_RUN) guardLeaving(window)
 if (WS && import.meta.hot) import.meta.hot.on('vite:ws:disconnect', () => { hmrLost = true; recordHmrLost(); lost('down'); return new Promise<never>(() => {}) })
 
 // dev-only inspection hook for tests (never installed in published builds)
-if (WS && import.meta.env.DEV) (window as unknown as { __mvLink: unknown }).__mvLink = useLink
+if (WS && import.meta.env.DEV) Object.assign(window, { __mvLink: useLink, __mvXhr: mvXhr })
 // and, in a headless perf run only, the page's own way out: a test sends through the barrier as the shell does
 if (PERF_RUN && import.meta.env.DEV) (window as unknown as { __mvApi: unknown }).__mvApi = { api, withWs }

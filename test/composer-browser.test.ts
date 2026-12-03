@@ -11,6 +11,13 @@ import { Browser } from './browser.ts'
  * shell's own styles.css: every composer state, the chips, sent pictures (1, 2, 3, 4+), the ⋯ menu, the lightbox, the
  * drop veil, View only, "Not on this canvas" and storage full - in light and dark, measured against the kit's CSS
  * values, and shot to MARVER_SHOT_DIR when it is set. Skips without Chrome.
+ *
+ * 0.43 (plan specs/43-files-published-build-plan.md section 8, package C): a ring that fills as the bytes leave; storage
+ * full for this person ("You have used your space on this canvas"); a published reviewer's drafts bound to their
+ * account (another account sees none, and theirs come back with them); the touch before a send (one PUT a file, no
+ * body, `x-mv-touch` and `x-mv-as`; a 404 turns its chip "Upload again" and sends nothing, the words kept); a kept
+ * draft's old files touched when its composer opens; Download by user agent (D4); the legacy all-scenes log takes no
+ * files (D12).
  */
 
 const ROOT = join(import.meta.dirname, 'fixtures', 'jam-gallery')
@@ -20,6 +27,10 @@ let origin = ''
 let s = ''
 /** every request the gallery made for a stored file (a server without files must make none) */
 let fileHits: string[] = []
+/** every write to the files route: a touch's method, headers and body length */
+let fileWrites: { method: string; url: string; touch?: string; as?: string; len: number; csrf?: string }[] = []
+/** every other request under /__mv/api (a comment POST would show here) */
+let apiHits: string[] = []
 
 /** A stand-in picture per file id: an SVG (the gallery has no store; the real route is test/files-comments-browser). */
 const picture = (id: string) => {
@@ -42,8 +53,24 @@ beforeAll(async () => {
       configureServer(server) {
         server.middlewares.use((req, res, next) => {
           const m = /^\/__mv\/api\/files\/([a-z0-9-]+)\/(f-[0-9a-f]{64})/.exec(req.url ?? '')
-          if (!m) return next()
+          if (!m) {
+            if (req.url?.startsWith('/__mv/api/')) apiHits.push(`${req.method} ${req.url}`)
+            return next()
+          }
           fileHits.push(req.url ?? '')
+          if (req.method === 'PUT') {
+            // a touch (0.43): the store's answer - 404 for a file it does not have (an id ending `dead`), else the ref
+            let len = 0
+            req.on('data', (c: Buffer) => { len += c.length })
+            req.on('end', () => {
+              const h = (k: string) => (typeof req.headers[k] === 'string' ? req.headers[k] as string : undefined)
+              fileWrites.push({ method: req.method!, url: req.url!, touch: h('x-mv-touch'), as: h('x-mv-as'), csrf: h('x-mv-c'), len })
+              res.setHeader('content-type', 'application/json')
+              if (m[2].endsWith('dead')) { res.statusCode = 404; res.end('{"error":"no such file"}'); return }
+              res.end(JSON.stringify({ id: m[2], name: decodeURIComponent(h('x-mv-name') ?? 'file'), type: 'application/pdf', size: 1000 }))
+            })
+            return
+          }
           // a file not on this machine (a clone without its blobs): the store's 404
           if (m[2].endsWith('dead')) { res.statusCode = 404; res.setHeader('content-type', 'application/json'); res.end('{"error":"no such file"}'); return }
           res.setHeader('content-type', 'image/svg+xml')
@@ -69,6 +96,8 @@ const ev = (x: string) => browser!.eval(s, x)
 const until = (x: string, ms = 8000) => browser!.until(s, x, ms)
 const open = async (q: string) => {
   fileHits = []
+  fileWrites = []
+  apiHits = []
   await browser!.go(s, `${origin}/?${q}`)
   await until(`!!document.querySelector('.sh-app') && document.fonts.status === 'loaded'`, 30_000)
   // every picture in: no shot of a half-loaded thumbnail
@@ -511,5 +540,167 @@ describe('published canvases (frame 38)', () => {
       expect(await ev(`document.querySelector('[data-full] .cm-send').disabled`)).toBe(false)
       await shot(`full-${theme}`)
     }
+  })
+})
+
+describe('0.43: published canvases take files (plan specs/43 section 8)', () => {
+  const FID = (tail: string) => 'f-' + tail.padStart(64, '0')
+  const PDF_OK = { id: FID('a1'), name: 'Brief.pdf', type: 'application/pdf', size: 4000 }
+  const PDF_DEAD = { id: FID('dead'), name: 'Lost.pdf', type: 'application/pdf', size: 3000 }
+  /** a kept draft for thread t-1's reply box, as `account` (its key `@<account>:r:t-1`), its files touched at `at` */
+  const keepDraft = (account: string, words: string, files: object[], at?: Record<string, number>) => ev(`(() => {
+    localStorage.setItem(${JSON.stringify(`mv-draft:@${account}:r:t-1`)}, ${JSON.stringify(words)})
+    localStorage.setItem(${JSON.stringify(`mv-draft-files:@${account}:r:t-1`)}, JSON.stringify(${JSON.stringify({ v: 1, account, board: 'main', files, ...(at ? { at } : {}) })}))
+    return 1
+  })()`)
+  const reply = '.cm-card .cm-compose'
+  const chipStates = () => ev(`[...document.querySelectorAll('${reply} .cm-fchip')].map((c) => [c.querySelector('.nm')?.textContent, c.dataset.state, c.querySelector('.why')?.textContent ?? null])`)
+  const asUser = (id: string) => ev(`(window.__mvComments.setState({ me: { name: 'Sam', email: 'sam@example.com', id: ${JSON.stringify(id)} } }), 1)`)
+
+  skippable('a file whose bytes are on their way: its ring fills (no spin) once the total is known; the other keeps spinning', async () => {
+    for (const theme of THEMES) {
+      await open(`scene=files-states&theme=${theme}`)
+      const ring = `${stateOf('Uploading 40 %')} .cm-ring`
+      expect(await ev(`document.querySelector('${ring}').classList.contains('det')`)).toBe(true)
+      expect(await ev(`document.querySelector('${ring}').dataset.progress`)).toBe('40')
+      expect((await css(ring, ['animation-name']))[0]).toBe('none')
+      expect((await css(`${stateOf('Uploading')} .cm-ring`, ['animation-name']))[0]).toBe('cm-spin')
+      await shot(`ring-${theme}`)
+    }
+  })
+
+  skippable('this person\'s space used up: the + shows off, its tooltip "You have used your space on this canvas"', async () => {
+    await open('scene=files-published&mode=mine')
+    const plus = '[data-full] .cm-plus'
+    expect(await ev(`document.querySelector('${plus}').classList.contains('off')`)).toBe(true)
+    await hover(plus)
+    await until(`!!document.querySelector('.sh-tip')`, 3000)
+    expect(await ev(`document.querySelector('.sh-tip').textContent`)).toBe('You have used your space on this canvas')
+  })
+
+  skippable('drafts are the account\'s: another account signed in sees none of them (words or files), and the first finds its own again', async () => {
+    await open('scene=files-account&as=u-a')
+    await keepDraft('u-a', 'Words of A', [PDF_OK], { [PDF_OK.id]: Date.now() })
+    await keepDraft('u-b', 'Words of B', [])
+    await open('scene=files-account&as=u-a')
+    await until(`document.querySelector('${reply} textarea')?.value === 'Words of A'`)
+    expect(await chipStates()).toEqual([['Brief.pdf', 'stored', null]])
+    await asUser('u-b')
+    await until(`document.querySelector('${reply} textarea')?.value === 'Words of B'`)
+    expect(await ev(`document.querySelectorAll('${reply} .cm-fchip').length`)).toBe(0)
+    // words typed as B are B's: kept under B's key, A's untouched
+    await ev(`document.querySelector('${reply} textarea').focus(), 1`)
+    await browser!.send('Input.insertText', { text: ' more' }, s)
+    await sleep(150)
+    expect(await ev(`localStorage.getItem('mv-draft:@u-b:r:t-1')`)).toBe('Words of B more')
+    expect(await ev(`localStorage.getItem('mv-draft:@u-a:r:t-1')`)).toBe('Words of A')
+    // nobody known (signed out, /me not answered): nothing read, no +
+    await ev(`(window.__mvComments.setState({ me: null }), 1)`)
+    await sleep(150)
+    expect(await ev(`document.querySelector('${reply} textarea')?.value ?? ''`)).toBe('')
+    await asUser('u-a')
+    await until(`document.querySelector('${reply} textarea')?.value === 'Words of A'`)
+    expect(await chipStates()).toEqual([['Brief.pdf', 'stored', null]])
+    expect(await ev(`!!document.querySelector('${reply} .cm-plus')`)).toBe(true)
+  })
+
+  skippable('a profile saved keeps the account (its answer carries no id): the draft stays on screen', async () => {
+    await open('scene=files-account&as=u-a')
+    await keepDraft('u-a', 'Still mine', [])
+    await open('scene=files-account&as=u-a')
+    await until(`document.querySelector('${reply} textarea')?.value === 'Still mine'`)
+    // saveProfile's answer, as the server gives it (publicUser: no id) - through the store's own path
+    await ev(`(() => {
+      const f = window.fetch
+      window.fetch = async (u, i) => String(u).endsWith('/__mv/api/profile') ? new Response(JSON.stringify({ user: { name: 'Sam S', email: 'sam@example.com' } }), { headers: { 'content-type': 'application/json' } }) : f(u, i)
+      return 1
+    })()`)
+    expect(await ev(`window.__mvComments.getState().saveProfile({ name: 'Sam S' })`)).toBe(null)
+    expect(await ev(`window.__mvComments.getState().me.id`)).toBe('u-a')
+    expect(await ev(`document.querySelector('${reply} textarea').value`)).toBe('Still mine')
+  })
+
+  skippable('the touch before a send: each file one body-less PUT (x-mv-touch, x-mv-as, csrf echo); a 404 turns that chip "Upload again", the words and the other chip stay, nothing is posted', async () => {
+    await open('scene=files-account&as=u-a')
+    await keepDraft('u-a', 'With the guide', [PDF_OK, PDF_DEAD], { [PDF_OK.id]: Date.now(), [PDF_DEAD.id]: Date.now() })
+    await open('scene=files-account&as=u-a')
+    await until(`document.querySelectorAll('${reply} .cm-fchip[data-state="stored"]').length === 2`)
+    // fresh files: no touch when the composer opened
+    await sleep(300)
+    expect(fileWrites).toEqual([])
+    await ev(`document.querySelector('${reply} textarea').focus(), 1`)
+    await key('Enter', 'Enter', 13)
+    await until(`[...document.querySelectorAll('${reply} .cm-fchip')].some((c) => c.dataset.state === 'failed')`)
+    expect(await chipStates()).toEqual([['Brief.pdf', 'stored', null], ['Lost.pdf', 'failed', 'Upload again']])
+    expect(await ev(`document.querySelector('${reply} textarea').value`)).toBe('With the guide')
+    expect(fileWrites.map((w) => [w.method, w.url.split('/').pop(), w.touch, w.as, w.len])).toEqual(expect.arrayContaining([
+      ['PUT', PDF_OK.id, '1', 'u-a', 0], ['PUT', PDF_DEAD.id, '1', 'u-a', 0],
+    ]))
+    expect(fileWrites).toHaveLength(2)
+    expect(apiHits.filter((h) => h.startsWith('POST'))).toEqual([])
+    // the send is off while a chip is failed
+    expect(await ev(`document.querySelector('${reply} .cm-send').disabled`)).toBe(true)
+  })
+
+  skippable('a kept draft whose files are 6 days old (or a 0.42 record with no clock) is touched when its composer opens; a fresh one is not', async () => {
+    await open('scene=files-account&as=u-a')
+    await keepDraft('u-a', 'Old files', [PDF_OK, PDF_DEAD])
+    await open('scene=files-account&as=u-a')
+    await until(`[...document.querySelectorAll('${reply} .cm-fchip')].some((c) => c.dataset.state === 'failed')`)
+    expect(await chipStates()).toEqual([['Brief.pdf', 'stored', null], ['Lost.pdf', 'failed', 'Upload again']])
+    expect(fileWrites.map((w) => w.url.split('/').pop()).sort()).toEqual([PDF_OK.id, PDF_DEAD.id].sort())
+    // the touched file's clock is on disk now: opened again, nothing is touched
+    const at = await ev(`JSON.parse(localStorage.getItem('mv-draft-files:@u-a:r:t-1')).at[${JSON.stringify(PDF_OK.id)}]`)
+    expect(Date.now() - at).toBeLessThan(60_000)
+    await open('scene=files-account&as=u-a')
+    await until(`document.querySelectorAll('${reply} .cm-fchip').length === 1`)
+    await sleep(300)
+    expect(fileWrites).toEqual([])
+  })
+
+  skippable('Download by user agent (D4): a browser fetches the bytes; the Mac app 1.4.0 (MarverFiles/1) clicks a link to the files route with its name; an older app offers no Download (Copy stays)', async () => {
+    const menu = async () => {
+      await hover('[data-msg="m-maya"] .cm-fchip')
+      await click('[data-msg="m-maya"] [data-file-dots]')
+      await until(`!!document.querySelector('[data-file-menu]')`, 3000)
+      return ev(`[...document.querySelectorAll('[data-file-menu] button')].map((b) => b.textContent)`)
+    }
+    const ua = (userAgent: string) => browser!.send('Emulation.setUserAgentOverride', { userAgent }, s)
+    await open('scene=files-account&as=u-a')
+    const own = await ev('navigator.userAgent')
+    try {
+      await ua('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Marver/1.3.1 Chrome/140.0.0.0 Electron/38.1.0 Safari/537.36')
+      await open('scene=files-account&as=u-a')
+      expect(await menu()).toEqual(['Copy'])
+      await ua('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Marver/1.4.0 Chrome/140.0.0.0 Electron/38.1.0 Safari/537.36 MarverFiles/1')
+      await open('scene=files-account&as=u-a')
+      expect(await menu()).toEqual(['Download', 'Copy'])
+      await ev(`(window.__links = [], HTMLAnchorElement.prototype.click = function () { window.__links.push({ href: this.getAttribute('href'), download: this.download }) }, 1)`)
+      await click('[data-file-menu] button')
+      expect(await ev(`window.__links`)).toEqual([{ href: expect.stringMatching(/^\/__mv\/api\/files\/main\/f-[0-9a-f]{64}\?name=Brand%20guide%20v3\.pdf$/), download: 'Brand guide v3.pdf' }])
+      expect(fileHits).toEqual([])   // the app fetches it, not the page
+    } finally { await ua(own).catch(() => {}) }
+    // a browser: the page fetches the bytes, then saves a blob:
+    await open('scene=files-account&as=u-a')
+    await ev(`(window.__links = [], HTMLAnchorElement.prototype.click = function () { window.__links.push({ href: this.href.slice(0, 5), download: this.download }) }, 1)`)
+    expect(await menu()).toEqual(['Download', 'Copy'])
+    await click('[data-file-menu] button')
+    await until(`window.__links.length === 1`, 3000)
+    expect(await ev(`window.__links`)).toEqual([{ href: 'blob:', download: 'Brand guide v3.pdf' }])
+    expect(fileHits).toHaveLength(1)
+  })
+
+  skippable('a thread on the legacy all-scenes log takes no files (D12): no +, a paste does nothing, its files read "Not on this canvas" and are never requested', async () => {
+    await open('scene=files-legacy')
+    expect(await ev(`!!document.querySelector('${reply} .cm-plus')`)).toBe(false)
+    expect(await ev(`!!document.querySelector('${reply} input[type=file]')`)).toBe(false)
+    expect(await ev(`[...document.querySelectorAll('.cm-card .cm-fchip.absent .on')].map((e) => e.textContent)`)).toEqual(['Not on this canvas'])
+    expect(await ev(`(() => {
+      const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array([37, 80, 68, 70, 45])], 'x.pdf'))
+      const t = document.querySelector('${reply} textarea'); t.focus()
+      return t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+    })()`)).toBe(true)   // not taken: the paste went its own way
+    expect(await ev(`document.querySelectorAll('${reply} .cm-fchip').length`)).toBe(0)
+    expect(fileHits).toEqual([])
   })
 })

@@ -9,10 +9,8 @@ import type { FileRef } from '../../shared/files.ts'
 import { avatarFallback } from './comments-store.ts'
 import { CaretIcon, CopyIcon, XIcon } from './icons.tsx'
 import { Tip } from './Tip.tsx'
-import { mvFetch } from './api.ts'
-import { useStore } from './store.ts'
-import { fileUrl, previewUrl } from './file-upload.ts'
-import { copyFile, DownloadSimpleIcon, fileCmd, fmtSize } from './file-chips.tsx'
+import { previewUrl } from './file-upload.ts'
+import { copyFile, DownloadSimpleIcon, downloadFile, fileCmd, fmtSize, saveMode } from './file-chips.tsx'
 
 const rel = (ts: number) => {
   const m = Math.round((Date.now() - ts) / 60_000)
@@ -53,19 +51,9 @@ export function Lightbox({ files, board, at, who, ts, onClose }: { files: FileRe
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
   if (!f) return null
-  const download = async () => {
-    const h = fileCmd('file-download', { via: 'click', in: 'shell' })
-    try {
-      const r = await mvFetch(fileUrl(board, f))
-      if (!r.ok) { h.done(); useStore.getState().toast('could not download - try again'); return }
-      const url = URL.createObjectURL(await r.blob())
-      const a = document.createElement('a')
-      a.href = url; a.download = f.name; a.rel = 'noopener'
-      document.body.appendChild(a); a.click(); a.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 30_000)
-      h.done()
-    } catch { h.done(); useStore.getState().toast('could not download - try again') }
-  }
+  // the menu's Download (file-chips.tsx, plan specs/43 D4): fetched and saved, or a link the Mac app saves - or, in an older
+  // Mac app on a shared canvas, not offered
+  const download = () => downloadFile(board, f, fileCmd('file-download', { via: 'click', in: 'shell' }))
   const { initials, hue } = avatarFallback(who)
   const meta = [fmtSize(f.size), who?.name, ts ? rel(ts) : undefined].filter(Boolean).join(' · ')
   const box = (
@@ -78,9 +66,11 @@ export function Lightbox({ files, board, at, who, ts, onClose }: { files: FileRe
         <b>{f.name}</b><span className="dim">{meta}</span>
         {n > 1 && <span className="mid" data-lightbox-at="">{i + 1} / {n}</span>}
         <span className="sp" />
-        <Tip side="bottom" label={<b>Download</b>}>
-          <button type="button" className="ib" aria-label="Download" onClick={() => void download()}><DownloadSimpleIcon size={17} /></button>
-        </Tip>
+        {saveMode() !== 'hidden' && (
+          <Tip side="bottom" label={<b>Download</b>}>
+            <button type="button" className="ib" aria-label="Download" onClick={() => void download()}><DownloadSimpleIcon size={17} /></button>
+          </Tip>
+        )}
         {/* the picture onto the clipboard as PNG - a sent picture's only Copy (it has no chip, so no ⋯) */}
         <Tip side="bottom" label={<b>Copy</b>}>
           <button type="button" className="ib" aria-label="Copy" data-lightbox-copy="" onClick={() => void copyFile(board, f, fileCmd('file-copy', { via: 'click', in: 'shell' }))}><CopyIcon size={16} /></button>

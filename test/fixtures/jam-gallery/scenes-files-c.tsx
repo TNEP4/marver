@@ -5,10 +5,15 @@
 // message's files as chips), `files-lightbox` (37: a message's three pictures), `files-published` (38: View only, storage
 // full, a server without files, Not on this canvas), `files-drop` (a reply composer in a card, for a synthetic drag),
 // `files-long` (a thread that scrolls, a chip under every message: where the ⋯ menu opens).
+// 0.43 (plan specs/43 section 8): `files-states` gains a ring that fills ("Uploading 40 %"); `files-published&mode=mine`
+// (this person's space used up); `files-account` (a published reviewer, `&as=<id>`: a thread whose reply box keeps its
+// draft per account, a sent PDF with ⋯ for the download modes); `files-legacy` (a thread on the all-scenes log, D12).
 // Stored files are read from `/__mv/api/files/<board>/<id>` - test/composer-browser.test.ts serves pictures there.
 import { useState, type ReactNode } from 'react'
 import { Composer, type ComposerFile } from '../../../src/client/shell/composer.tsx'
 import { SentFiles } from '../../../src/client/shell/file-chips.tsx'
+import { noteProgress } from '../../../src/client/shell/file-upload.ts'
+import { ALL_SCENES } from '../../../src/shared/board-tree.ts'
 import { ThreadCard } from '../../../src/client/shell/Comments.tsx'
 import { useComments } from '../../../src/client/shell/comments-store.ts'
 import type { FileRef, FileType } from '../../../src/shared/files.ts'
@@ -31,10 +36,10 @@ const stored = (r: FileRef): ComposerFile => ({ key: `k-${r.id}`, state: 'stored
 const LOCAL = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="40"><rect width="64" height="40" fill="#0f2a24"/><rect x="8" y="8" width="14" height="14" rx="4" fill="#5ee0b4"/><rect x="28" y="10" width="28" height="6" rx="3" fill="#fff" opacity=".8"/></svg>')}`
 
 /** the canvas's comment state for a scene: a local owner, and a server that stores files (or not, or full) */
-function useCaps(files: 'on' | 'off' | 'full' = 'on', extra: Record<string, unknown> = {}) {
+function useCaps(files: 'on' | 'off' | 'full' | 'mine' = 'on', extra: Record<string, unknown> = {}) {
   useState(() => {
     useComments.setState({
-      local: true, me: { name: 'Nic', email: '' } as never, caps: { delete: true, ...(files === 'off' ? {} : { files: { max: 25 * MB, perMessage: 10, ...(files === 'full' ? { full: true } : {}) } }) },
+      local: true, me: { name: 'Nic', email: '' } as never, caps: { delete: true, ...(files === 'off' ? {} : { files: { max: 25 * MB, perMessage: 10, ...(files === 'full' ? { full: true } : files === 'mine' ? { mineFull: true } : {}) } }) },
       ownership: { [BOARD]: new Set(['m-nic', 'm-nic-2']) }, ...extra,
     } as never)
     return 1
@@ -79,6 +84,8 @@ const many = (): ComposerFile[] => [
 
 function States() {
   useCaps()
+  // a file whose bytes are 40 % sent (mvXhr's progress, 0.43): its ring fills instead of spinning
+  useState(() => { noteProgress('u40', 0.4); return 1 })
   const SHOT = shot('Screenshot 15.03.png')
   return (
     <div className="c30"><style>{CSS}</style>
@@ -87,6 +94,7 @@ function States() {
         <Live label="Typing" text="The avatars still overlap too much, tighter like" focus />
         <Live label="Pasted screenshot" text="Like this one" files={[stored(SHOT)]} />
         <Live label="Uploading" text="Like this one" files={[{ key: 'u1', state: 'uploading', name: 'Screenshot 15.03.png', size: 388 * 1024, preview: LOCAL }]} />
+        <Live label="Uploading 40 %" text="Like this one" files={[{ key: 'u40', state: 'uploading', name: 'Screenshot 15.03.png', size: 388 * 1024, preview: LOCAL }]} />
         <Live label="Failed" text="Like this one" files={[{ key: 'f1', state: 'failed', name: 'Screenshot 15.03.png', size: 388 * 1024, preview: LOCAL, why: 'Retry' }]} />
         <Live label="Refused" text="Recording of the bug" files={[{ key: 'r1', state: 'refused', name: 'Recording 15.10.mov', size: 31 * MB, why: 'Over 25 MB' }, { key: 'r2', state: 'refused', name: 'setup.exe', size: 2 * MB, why: "Can't attach" }]} />
         <Live label="Files only" files={[stored(shot('Screenshot 15.03.png')), stored(PDF())]} />
@@ -192,7 +200,7 @@ function LightboxScene() {
 function PublishedScene() {
   const mode = q.get('mode') ?? 'view'
   // a published reader (no local owner): read rights only on this board, files on a server that has none
-  useCaps(mode === 'full' ? 'full' : 'off', mode === 'view' ? { local: false, me: { name: 'Sam', email: 'sam@example.com', id: 'u-sam' }, myBoards: { [BOARD]: 'view' } } : {})
+  useCaps(mode === 'full' ? 'full' : mode === 'mine' ? 'mine' : 'off', mode === 'view' ? { local: false, me: { name: 'Sam', email: 'sam@example.com', id: 'u-sam' }, myBoards: { [BOARD]: 'view' } } : {})
   const t = thread({
     replies: [{ id: 'm-maya', author: MAYA, ts: Date.now() - 12 * 60_000, body: 'Agree. A tighter stack, and the sizes from the brand guide:', files: [shot('Stack reference.png', 640, 400, 512 * 1024), PDF()] }],
   })
@@ -224,7 +232,30 @@ function DropScene() {
   return <><style>{CSS}</style><Card t={t} /></>
 }
 
+/** A published reviewer (0.43): `&as=` names their opaque id (u-a by default). The reply box keeps its draft per account;
+ *  the stand-in answers a touch of an id ending `dead` 404. */
+function AccountScene() {
+  useState(() => {
+    useComments.setState({
+      local: false, me: { name: 'Sam', email: 'sam@example.com', id: q.get('as') ?? 'u-a' }, myBoards: { [BOARD]: 'comment' }, ownership: null,
+      caps: { delete: true, files: { max: 10 * MB, perMessage: 10, uploads: 2 } },
+    } as never)
+    return 1
+  })
+  const t = thread({ author: MAYA, replies: [{ id: 'm-maya', author: MAYA, ts: Date.now() - 12 * 60_000, body: 'The guide:', files: [PDF()] }] })
+  return <><style>{CSS}</style><Card t={t} /></>
+}
+
+/** A thread on the legacy all-scenes log (D12): no + on a server that stores files, its files "Not on this canvas". */
+function LegacyScene() {
+  useCaps()
+  const t = thread({ board: ALL_SCENES, replies: [{ id: 'm-maya', author: MAYA, ts: Date.now() - 12 * 60_000, body: 'From before boards:', files: [PDF()] }] })
+  return <><style>{CSS}</style><Card t={t} /></>
+}
+
 export const scenes: Record<string, () => ReactNode> = {
+  'files-account': AccountScene,
+  'files-legacy': LegacyScene,
   'files-states': States,
   'files-thread': ThreadScene,
   'files-sent': SentScene,
