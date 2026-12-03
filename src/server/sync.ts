@@ -13,12 +13,14 @@
  * and ended by rotating MARVER_CLI_TOKEN - never the operator's secret itself,
  * which is traded for one and then forgotten.
  */
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
+import { chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { appendEvents, diffEvents, listBoards, readLog, type CommentEvent } from './comments.ts'
+import { blobPath, storeFile, validBoard, verifyRef } from './files.ts'
 import { deletedMessages, replay } from '../shared/events.ts'
-import { hasContent, type FilesCap } from '../shared/files.ts'
+import { AS_HEADER, FILE_ID, FILE_LIMITS, hasContent, imageSize, parseFilesCap, previewable, sameStored, sniffType, TOUCH_HEADER, validFileRef, validFileRefs, type FileRef, type FilesCap } from '../shared/files.ts'
 import { isDrawAnchor, validDrawAnchor } from '../shared/anchor.ts'
 import { operatorId, publicCommentEvent, publishableAgentEvent, reservedMarverName } from '../shared/agent-events.ts'
 import { CLI_TOKEN_CHARS, MIN_CLI_TOKEN } from './auth.ts'
@@ -124,8 +126,23 @@ export function saveCollab(root: string, collab: Collab) {
   try { unlinkSync(legacyCollabFile(root)) } catch { /* nothing there */ }
 }
 
-/** One full exchange. Returns per-board counts, or throws on auth/network failure. */
-export async function syncOnce(root: string, collab: Collab): Promise<Record<string, { pulled: number; pushed: number; held?: number }>> {
+/** What one exchange did on a board: events in and out, events kept here, and (0.43) blobs in and out. */
+export interface BoardSync { pulled: number; pushed: number; held?: number; files?: { pulled: number; sent: number } }
+/** Knobs for tests: the pull's deadline (60 s) and the clock. */
+export interface SyncOpts { pullMs?: number; now?: () => number }
+
+/**
+ * One full exchange. Returns per-board counts, or throws on auth/network failure.
+ *
+ * With a canvas that stores files (0.43, plan specs/43 section 7), each board also: pulls the blobs its live messages
+ * name that this machine lacks (verified, bounded - `FileSync.pull`); sends the blobs of its live messages the canvas
+ * does not serve (the build seeds events, never blobs - D6, read-only boards too for the operator); and before every
+ * request, sends the blobs its events name (a touch, then the bytes). Requests are cut where the canvas is left valid
+ * (`chunkEvents`); a file not on this machine, a file the canvas refused, an event no request can carry are held, with
+ * what depends on them. A transient failure (429, 5xx, the network) leaves its events for the next run and fails this
+ * one, as before.
+ */
+export async function syncOnce(root: string, collab: Collab, opts: SyncOpts = {}): Promise<Record<string, BoardSync>> {
   const dir = join(root, 'design', 'comments')
   const auth = { authorization: `Bearer ${collab.token}` }
   const base = collab.url.replace(/\/+$/, '')
@@ -148,42 +165,108 @@ export async function syncOnce(root: string, collab: Collab): Promise<Record<str
   // what the server takes (spec 31 C.6): an older one has no `delete` - its validator refuses the type and with it the
   // whole batch, so a delete is held back here (never sent) until the server says it takes them
   const caps = await serverCapabilities(base, auth)
+  const operator = session?.operator ?? collab.operator ?? (caps.agentEvents ? true : undefined)
+  // blobs (0.43): only with a canvas that says it stores them
+  const blobs = caps.files ? new FileSync(root, base, auth, caps.files, typeof myId === 'string' && /^[0-9a-f]{24}$/.test(myId) ? myId : undefined, opts) : null
 
   const boards = [...new Set([...Object.keys(rights), ...listBoards(dir), ...(legacy ? [legacy.board] : [])])]
-  const out: Record<string, { pulled: number; pushed: number; held?: number }> = {}
+  const out: Record<string, BoardSync> = {}
   const failures: string[] = []
   const held: Record<string, Held[]> = {}
-  for (const board of boards) {
-    const old = legacy?.board === board
-    if (!(board in rights) && !old) continue  // local-only board: nothing published to sync with
-    const res = await fetch(`${base}/__mv/api/comments/${board}`, { headers: auth })
-    if (!res.ok) { failures.push(`${board}: pull ${res.status}`); continue }
-    const { events: remote } = await res.json() as { events: CommentEvent[] }
-    const pulled = appendEvents(dir, board, admitted(readLog(dir, board), remote, bindings)).length
-    let pushed = 0
-    if (rights[board] === 'comment' || old) {
-      // Agent replies share the ordinary thread log; notes and captures stay on this machine.
-      const local = readLog(dir, board)
-      const marverThreads = localOnlyThreads(local, remote)
-      const shipped = old ? threadIds(local, (e) => legacy!.frames.includes(e.frame ?? '')) : null
-      // an edit of a message deleted since (here or there) is never sent: the server refuses it, and with it the batch
-      const gone = deletedMessages([...local, ...remote])
-      const candidates = diffEvents(local, remote.map((e) => e.id)).filter((e) => (!e.agent || publishableAgentEvent(e, local)) && !marverThreads.has(threadOf(e)) && (!shipped || shipped.has(threadOf(e))) && (caps.delete || e.type !== 'delete') && !(e.type === 'edit' && gone.has(e.commentId ?? '')))
-      // what the server would refuse - and with it the whole batch, every exchange - is kept here, said, never sent
-      const keptHere = unauthorized(candidates, [...local, ...remote], { email: collab.email, id: myId }, { ...caps, operator: session?.operator ?? collab.operator ?? (caps.agentEvents ? true : undefined) }, remote)
-      if (keptHere.length) held[board] = keptHere
-      const keep = new Set(keptHere.map((h) => h.id))
-      const missing = candidates.filter((e) => !keep.has(e.id))
-      for (let i = 0; i < missing.length; i += 100) {
-        const r = await fetch(`${base}/__mv/api/comments/${board}`, {
-          method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
-          body: JSON.stringify({ events: missing.slice(i, i + 100).map(publicCommentEvent) }),
-        })
-        if (r.ok) pushed += (await r.json() as any).accepted ?? 0
-        else failures.push(`${board}: push ${r.status} ${((await r.json().catch(() => null)) as any)?.error ?? ''}`.trim())
+  try {
+    for (const board of boards) {
+      const old = legacy?.board === board
+      if (!(board in rights) && !old) continue  // local-only board: nothing published to sync with
+      const res = await fetch(`${base}/__mv/api/comments/${board}`, { headers: auth })
+      if (!res.ok) { failures.push(`${board}: pull ${res.status}`); continue }
+      const { events: remote } = await res.json() as { events: CommentEvent[] }
+      const pulled = appendEvents(dir, board, admitted(readLog(dir, board), remote, bindings)).length
+      let pushed = 0
+      const moved = { pulled: 0, sent: 0 }
+      // the blobs of what is live there (never on the legacy board, D12): pulled when missing here, sent when missing there
+      if (blobs && !old) {
+        moved.pulled += await blobs.pull(board, remote)
+        if (rights[board] === 'comment' || operator === true) {
+          const back = await blobs.backfill(board, remote)
+          if (back.failed) failures.push(`${board}: ${back.failed} file${back.failed === 1 ? '' : 's'} could not be sent`)
+        }
       }
+      if (rights[board] === 'comment' || old) {
+        // Agent replies share the ordinary thread log; notes and captures stay on this machine.
+        const local = readLog(dir, board)
+        const marverThreads = localOnlyThreads(local, remote)
+        const shipped = old ? threadIds(local, (e) => legacy!.frames.includes(e.frame ?? '')) : null
+        // an edit of a message deleted since (here or there) is never sent: the server refuses it, and with it the batch
+        const gone = deletedMessages([...local, ...remote])
+        const candidates = diffEvents(local, remote.map((e) => e.id)).filter((e) => (!e.agent || publishableAgentEvent(e, local)) && !marverThreads.has(threadOf(e)) && (!shipped || shipped.has(threadOf(e))) && (caps.delete || e.type !== 'delete') && !(e.type === 'edit' && gone.has(e.commentId ?? '')))
+        // the legacy board takes no files (D12): judged as a canvas without them
+        const boardCaps = { ...caps, files: old ? undefined : caps.files, operator }
+        const account = { email: collab.email, id: myId }
+        const context = [...local, ...remote]
+        // what the server would refuse - and with it the whole request, every exchange - is kept here, said, never sent.
+        // Holds decided by the blobs and by the cuts join `pre` and are judged again, so what depends on them follows
+        const pre = new Map<string, Held['why']>()
+        const unsentHere = new Set<string>()
+        let keptHere: Held[] = [], plan: { chunks: CommentEvent[][]; held: string[]; big: string[] } = { chunks: [], held: [], big: [] }
+        for (;;) {
+          keptHere = unauthorized(candidates, context, account, boardCaps, remote, pre)
+          const keep = new Set(keptHere.map((h) => h.id))
+          // blobs first (plan section 7): every file an event to be sent names, on the canvas before the request
+          if (blobs && !old) {
+            let grew = false
+            for (const e of candidates) {
+              if (keep.has(e.id) || unsentHere.has(e.id) || !Array.isArray(e.files)) continue
+              for (const ref of e.files) {
+                const got = await blobs.ensure(board, ref)
+                if (got === 'present') continue
+                if (got === 'transient') unsentHere.add(e.id)
+                else { pre.set(e.id, got === 'refused' ? 'file-refused' : 'file-missing-here'); grew = true }
+                break
+              }
+            }
+            if (grew) continue
+          }
+          // a transient failure is not a hold (nothing is said about it, the next run tries again) - but what depends on
+          // it waits with it, by the same rules
+          const unsent = unsentHere.size
+            ? new Set(unauthorized(candidates, context, account, boardCaps, remote, new Map([...pre, ...[...unsentHere].map((id) => [id, 'file-refused'] as const)])).map((h) => h.id))
+            : keep
+          plan = chunkEvents(candidates.filter((e) => !unsent.has(e.id)), remote)
+          if (!plan.held.length) break
+          for (const id of plan.held) pre.set(id, plan.big.includes(id) ? 'too-big-to-send' : 'needs-held-change')
+        }
+        if (keptHere.length) held[board] = keptHere
+        if (unsentHere.size) failures.push(`${board}: ${unsentHere.size} event${unsentHere.size === 1 ? '' : 's'} wait for a file the canvas could not take now`)
+        for (const chunk of plan.chunks) {
+          const post = () => fetch(`${base}/__mv/api/comments/${board}`, {
+            method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
+            body: JSON.stringify({ events: chunk.map(publicCommentEvent) }),
+          })
+          let r = await post()
+          let answer = await r.json().catch(() => null) as { accepted?: number; error?: string; missing?: unknown } | null
+          // a blob the canvas no longer has (a new volume, a cache that was wrong): forgotten, sent again, and the request
+          // tried once more
+          if (r.status === 409 && blobs && Array.isArray(answer?.missing) && answer.missing.length) {
+            const ids = new Set(answer.missing.filter((x): x is string => typeof x === 'string'))
+            blobs.forget(board, ids)
+            const refs = new Map<string, FileRef>()
+            for (const e of chunk) for (const f of Array.isArray(e.files) ? e.files : []) if (ids.has(f.id) && !refs.has(f.id)) refs.set(f.id, f)
+            let again = refs.size === ids.size
+            for (const ref of refs.values()) if ((await blobs.ensure(board, ref)) !== 'present') again = false
+            if (again) { r = await post(); answer = await r.json().catch(() => null) as typeof answer }
+          }
+          if (r.ok) { pushed += answer?.accepted ?? 0; blobs?.named(board, chunk); continue }
+          failures.push(`${board}: push ${r.status} ${answer?.error ?? ''}`.trim())
+          // the cuts were judged one after another: a later request may count on this one, so none is sent after it
+          break
+        }
+      }
+      if (blobs) moved.sent += blobs.sentOn(board)
+      out[board] = { pulled, pushed, ...(held[board]?.length ? { held: held[board].length } : {}), ...(moved.pulled || moved.sent ? { files: moved } : {}) }
     }
-    out[board] = { pulled, pushed, ...(held[board]?.length ? { held: held[board].length } : {}) }
+  } finally {
+    // what was learned about the canvas's blobs is kept even when a board failed half way
+    blobs?.save()
   }
   saveHeld(root, held)
   // a partial exchange must never read as a clean one - the caller decides retry vs surface
@@ -195,12 +278,14 @@ export async function syncOnce(root: string, collab: Collab): Promise<Record<str
  *  account and every edit, delete or re-pin against the original message's author. After connecting under another
  *  address, an event written under the old one - or a change to a message the old one wrote, which this machine still
  *  lets you make (own.json) - would be refused there, and with it every comment in its batch, every 30 s. */
-export interface Held { id: string; type: string; why: 'another-account' | 'message-of-another-account' | 'thread-kept-here' | 'before-connect' | 'anchor-refused' | 'body-refused' | 'needs-operator' | 'old-canvas' | 'agent-refused' | 'name-refused' | 'no-files' | 'too-big-for-canvas' | 'depends-on-held' | 'needs-held-change' }
-/** `caps.files` (0.42): what the server says it stores - without it (every published canvas before 0.43, and a caller
- *  that passes no caps) every event carrying a `files` key stays here, since an older validator refuses it and with it
- *  the whole chunk of 100.
- *  `remote` (0.42): the events the server already holds, for the prospective replay there (default: `log` less `events`). */
-export function unauthorized(events: CommentEvent[], log: CommentEvent[], account?: string | { email?: string; id?: string }, caps?: { operator?: boolean; agentEvents?: boolean; drawAnchors?: boolean; files?: FilesCap }, remote?: CommentEvent[]): Held[] {
+export interface Held { id: string; type: string; why: 'another-account' | 'message-of-another-account' | 'thread-kept-here' | 'before-connect' | 'anchor-refused' | 'body-refused' | 'needs-operator' | 'old-canvas' | 'agent-refused' | 'name-refused' | 'no-files' | 'too-big-for-canvas' | 'depends-on-held' | 'needs-held-change' | 'file-missing-here' | 'file-refused' | 'too-big-to-send' }
+/** `caps.files` (0.42): what the server says it stores - without it (every published canvas before 0.43, the legacy
+ *  all-scenes board (plan specs/43 D12), and a caller that passes no caps) every event carrying a `files` key stays here,
+ *  since that validator refuses it and with it the whole request.
+ *  `remote` (0.42): the events the server already holds, for the prospective replay there (default: `log` less `events`).
+ *  `pre` (0.43, plan specs/43 section 7): holds decided outside this pure judgement - a file not on this machine, a file
+ *  the canvas refused, a run no request can carry - so that what depends on them follows by the same rules. */
+export function unauthorized(events: CommentEvent[], log: CommentEvent[], account?: string | { email?: string; id?: string }, caps?: { operator?: boolean; agentEvents?: boolean; drawAnchors?: boolean; files?: FilesCap }, remote?: CommentEvent[], pre?: ReadonlyMap<string, Held['why']>): Held[] {
   const acct = typeof account === 'string' ? { email: account } : account ?? {}
   const myEmail = (acct.email ?? '').toLowerCase(), myId = acct.id ?? ''
   // mine: my address, or - where this transport carries opaque ids (a password or invite session) - my id; unknown
@@ -234,6 +319,11 @@ export function unauthorized(events: CommentEvent[], log: CommentEvent[], accoun
     // past what this canvas takes - a file over its max, more files than a message takes there, or no list at all
     // (a hand-edited log): its validator would refuse the event, and with it the chunk
     else if (e.files !== undefined && (!Array.isArray(e.files) || e.files.length > caps!.files!.perMessage || e.files.some((f) => !(typeof f?.size === 'number' && f.size <= caps!.files!.max)))) why = 'too-big-for-canvas'
+    // a ref the validator cannot take (a hand-edited log): refused there, and with it the request - past what it takes
+    else if (e.files !== undefined && !validFileRefs(e.files, caps!.files!.perMessage)) why = 'too-big-for-canvas'
+    // one event no request can carry (0.43): the server reads at most 256 KB a request, sync cuts at 200 KB
+    else if (eventBytes(e) + BODY_OVERHEAD > POST_BYTES) why = 'too-big-to-send'
+    else if (pre?.has(e.id)) why = pre.get(e.id)!
     else if (draw && !validDrawAnchor(e.anchor)) why = 'anchor-refused'
     else if (e.body !== undefined && (typeof e.body !== 'string' || e.body.length > 10_000)) why = 'body-refused'
     else if ((e.agent || draw) && caps && caps.operator === false) why = 'needs-operator'
@@ -362,10 +452,13 @@ export function heldWords(held: Held[]): string[] {
     'old-canvas': 'the canvas runs an older marver - publish it again',
     'agent-refused': 'this Marver event cannot be published',
     'name-refused': 'Marver is a reserved name',
-    'no-files': 'files reach published canvases with marver 0.43 - kept local',
+    'no-files': 'this canvas takes no files here - publish it with marver 0.43 or later (the old all-scenes threads take none)',
     'too-big-for-canvas': 'a file is larger than this canvas takes',
     'depends-on-held': 'an earlier change to this comment is kept local',
     'needs-held-change': 'without a later change kept local it would leave the comment empty',
+    'file-missing-here': 'a file of this comment is not on this machine - kept local',
+    'file-refused': 'a file was refused by this canvas - kept local',
+    'too-big-to-send': 'it is too large to send to the canvas',
   }
   return [...by].map(([why, hs]) => `${what(hs)} kept local: ${words[why as Held['why']]}`)
 }
@@ -380,19 +473,387 @@ export async function serverCapabilities(base: string, headers: Record<string, s
     const r = await fetch(`${base.replace(/\/+$/, '')}/__mv/api/capabilities`, { headers })
     if (!r.ok || !(r.headers.get('content-type') ?? '').includes('application/json')) return { delete: false }
     const b = await r.json() as { delete?: unknown; agentEvents?: unknown; drawAnchors?: unknown; files?: unknown }
-    const files = filesCapOf(b?.files)
+    // the one parser the shell uses too (0.43): `uploads` and `gen` kept, anything malformed is a server without files
+    const files = parseFilesCap(b?.files)
     return { delete: b?.delete === true, ...(b?.agentEvents === true ? { agentEvents: true } : {}), ...(b?.drawAnchors === true ? { drawAnchors: true } : {}), ...(files ? { files } : {}) }
   } catch { return { delete: false } }
 }
 
-/** A server's `files` capability (0.42): only an object whose `max` and `perMessage` are positive safe integers counts
- *  (`full` only when `true`); anything else is a server without files. */
-export function filesCapOf(f: unknown): FilesCap | undefined {
-  if (!f || typeof f !== 'object' || Array.isArray(f)) return undefined
-  const { max, perMessage, full } = f as Record<string, unknown>
-  const n = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
-  if (!n(max) || !n(perMessage)) return undefined
-  return { max, perMessage, ...(full === true ? { full: true } : {}) }
+// ---- files on a published canvas (0.43, plan specs/43 section 7) ----------------------------------------------------
+
+/** A request's limits: the server takes at most 100 events and reads at most 256 KB; sync cuts at 200 KB of the whole
+ *  serialized body, so a request always fits with room to spare. */
+export const POST_EVENTS = 100
+export const POST_BYTES = 200 * 1024
+const BODY_OVERHEAD = Buffer.byteLength('{"events":[]}')
+/** An event's bytes as a request carries it. */
+const eventBytes = (e: CommentEvent): number => { try { return Buffer.byteLength(JSON.stringify(publicCommentEvent(e))) } catch { return Infinity } }
+
+/** A message's events as the server's replay takes them (by time, then id; the first create or reply; each later edit
+ *  replacing what it carries) - does it end with words or files? Deleted, or no message at all: nothing to judge. */
+function leftWithContent(events: CommentEvent[]): boolean {
+  const ordered = [...events].sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : 1))
+  if (ordered.some((e) => e.type === 'delete')) return true
+  const first = ordered.find((e) => e.type === 'create' || e.type === 'reply')
+  if (!first) return true
+  const filesIn = (e: CommentEvent) => (Array.isArray(e.files) ? e.files.filter(validFileRef) : undefined)
+  let state: { body?: unknown; files?: unknown } = { body: first.body, files: filesIn(first) }
+  // replay applies a reply in its second pass, in order: an edit before it finds nothing; a create is there for all
+  let on = first.type === 'create'
+  for (const e of ordered) {
+    if (e === first) { on = true; continue }
+    if (!on || e.type !== 'edit') continue
+    state = { body: e.body !== undefined ? e.body : state.body, files: filesIn(e) ?? state.files }
+  }
+  return hasContent(state)
+}
+
+/**
+ * The requests a push makes (plan section 7, r1 #9, r2 #28): the events keep their order (a parent before what hangs on
+ * it) and are cut at most every 100 events and 200 KB - and only where the server is left valid: every message touched
+ * so far, as the remote log plus everything sent up to the cut leaves it, has words or files (deleted ones excepted). The
+ * server judges each request alone (`leavesContent`), so a cut between an edit that clears the words and the one that
+ * adds the files would be refused, and with it the request.
+ *
+ * Where no valid cut lies inside the limits, `held` names the smallest run from there that makes one (or everything
+ * left, when nothing does) - the caller holds it `needs-held-change` with its dependents and plans again; `big` an event
+ * that alone is over 200 KB (`unauthorized` holds those first; this is the guard).
+ */
+export function chunkEvents(send: CommentEvent[], remote: CommentEvent[]): { chunks: CommentEvent[][]; held: string[]; big: string[] } {
+  const msgOf = (e: CommentEvent) => ((e.type === 'create' || e.type === 'reply' || e.type === 'edit' || e.type === 'delete') && typeof e.commentId === 'string' && e.commentId ? e.commentId : null)
+  const add = (m: Map<string, CommentEvent[]>, e: CommentEvent) => { const id = msgOf(e); if (id) m.set(id, [...(m.get(id) ?? []), e]) }
+  const there = new Map<string, CommentEvent[]>()
+  for (const e of remote) if (e && typeof e === 'object' && typeof e.id === 'string' && typeof e.ts === 'number') add(there, e)
+  const sizes = send.map(eventBytes)
+  const chunks: CommentEvent[][] = []
+  for (let i = 0; i < send.length;) {
+    // what this request would add, and the messages it would leave empty
+    const added = new Map<string, CommentEvent[]>()
+    const empty = new Set<string>()
+    const apply = (e: CommentEvent) => {
+      const id = msgOf(e)
+      if (!id) return
+      add(added, e)
+      if (leftWithContent([...(there.get(id) ?? []), ...added.get(id)!])) empty.delete(id)
+      else empty.add(id)
+    }
+    let bytes = BODY_OVERHEAD, k = i, cut = i
+    for (; k < send.length; k++) {
+      const more = sizes[k] + (k > i ? 1 : 0)
+      if (k - i >= POST_EVENTS || bytes + more > POST_BYTES) break
+      bytes += more
+      apply(send[k])
+      if (!empty.size) cut = k + 1
+    }
+    if (cut > i) {
+      const chunk = send.slice(i, cut)
+      for (const e of chunk) add(there, e)
+      chunks.push(chunk)
+      i = cut
+      continue
+    }
+    if (k === i) return { chunks, held: [send[i].id], big: [send[i].id] }
+    while (k < send.length && empty.size) apply(send[k++])
+    return { chunks, held: send.slice(i, k).map((e) => e.id), big: [] }
+  }
+  return { chunks, held: [], big: [] }
+}
+
+/** The files a board's live messages name, from its events as the server sent them: each id once, deleted messages'
+ *  files gone with their words, only valid refs (replay's own filter). */
+export function liveRefs(events: CommentEvent[]): FileRef[] {
+  const ok = events.filter((e) => e && typeof e === 'object' && typeof e.id === 'string' && typeof e.ts === 'number')
+  const out = new Map<string, FileRef>()
+  const take = (files?: FileRef[]) => { for (const f of files ?? []) if (!out.has(f.id)) out.set(f.id, f) }
+  for (const t of replay(ok)) { take(t.files); for (const r of t.replies) take(r.files) }
+  return [...out.values()]
+}
+
+/** How long sync trusts that a canvas holds a blob it sent or saw (the canvas keeps a touched blob 7 days). */
+export const PRESENT_MS = 24 * 3_600_000
+/** A pull: its whole deadline, and a run's bounds (the rest waits for the next run). */
+export const PULL_MS = 60_000
+export const PULL_FILES = 40
+export const PULL_BYTES = 200 * 2 ** 20
+/** A pull cut short is tried again after 1 min, doubling to 1 h; one whose bytes are not the file named, after 24 h. */
+const BACKOFF_MS = 60_000, BACKOFF_MAX_MS = 3_600_000, QUARANTINE_MS = 24 * 3_600_000
+/** A blob the canvas refused (too large, a type it does not take, its storage full) is not sent again for an hour -
+ *  sync runs every 30 s, and each try would carry up to 10 MB to be refused again. */
+const REFUSED_MS = 3_600_000
+/** The refusals that hold an event (`file-refused`); anything else that is not a success is transient. */
+const REFUSALS = new Set([400, 413, 415, 507])
+
+interface PullMark { next: number; fails: number; why: 'transport' | 'mismatch' }
+/** What this machine knows of one canvas's blobs: per board, when each was last known present there, pulls that failed
+ *  and when to try them again, blobs it refused. Valid only for one `gen` (the canvas's store; a new volume is a new
+ *  one). */
+interface CanvasFiles { gen?: string; present: Record<string, Record<string, number>>; pulls: Record<string, Record<string, PullMark>>; refused: Record<string, Record<string, number>> }
+
+const syncFilesFile = (root: string) => join(root, 'design', '.local', 'sync-files.json')
+const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x)
+/** `{ board: { id: value } }` read back from disk: only board names, file ids and values that parse. */
+function table<T>(x: unknown, each: (v: unknown) => T | undefined): Record<string, Record<string, T>> {
+  const out: Record<string, Record<string, T>> = {}
+  if (!isObj(x)) return out
+  for (const [b, ids] of Object.entries(x)) {
+    if (!validBoard(b) || !isObj(ids)) continue
+    const row: Record<string, T> = {}
+    for (const [id, v] of Object.entries(ids)) { const t = each(v); if (FILE_ID.test(id) && t !== undefined) row[id] = t }
+    out[b] = row
+  }
+  return out
+}
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+const pullMark = (v: unknown): PullMark | undefined =>
+  isObj(v) && num(v.next) !== undefined && num(v.fails) !== undefined && (v.why === 'transport' || v.why === 'mismatch') ? { next: v.next as number, fails: v.fails as number, why: v.why } : undefined
+
+/** `design/.local/sync-files.json`, by canvas origin (never synced; a convenience - lost, sync touches again). */
+export function readSyncFiles(root: string): Record<string, CanvasFiles> {
+  const out: Record<string, CanvasFiles> = Object.create(null)
+  let raw: unknown
+  try { raw = JSON.parse(readFileSync(syncFilesFile(root), 'utf8')) } catch { return out }
+  if (!isObj(raw)) return out
+  for (const [origin, v] of Object.entries(raw)) {
+    if (!isObj(v)) continue
+    out[origin] = { ...(typeof v.gen === 'string' ? { gen: v.gen } : {}), present: table(v.present, num), pulls: table(v.pulls, pullMark), refused: table(v.refused, num) }
+  }
+  return out
+}
+
+/** A stored blob's bytes, re-hashed as read (a Codex run can write the store, 0.42 plan D1): null unless they are the
+ *  file the ref names. Opened `O_NOFOLLOW`, a regular file of the ref's size. */
+function readBlob(root: string, board: string, ref: FileRef): Buffer | null {
+  const p = blobPath(root, board, ref)
+  if (!p) return null
+  let fd: number
+  try { fd = openSync(p, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)) } catch { return null }
+  try {
+    const st = fstatSync(fd)
+    if (!st.isFile() || st.size !== ref.size) return null
+    const b = Buffer.alloc(ref.size)
+    let n = 0
+    while (n < b.length) { const r = readSync(fd, b, n, b.length - n, n); if (r <= 0) break; n += r }
+    if (n !== b.length || `f-${createHash('sha256').update(b).digest('hex')}` !== ref.id) return null
+    return b
+  } catch { return null } finally { closeSync(fd) }
+}
+
+type BlobState = 'present' | 'missing-here' | 'refused' | 'transient'
+
+/** The blob half of one exchange with one canvas: what it holds (the presence cache), what it lacks (sent), what this
+ *  machine lacks (pulled, verified). One per `syncOnce`; `save` keeps what it learned. */
+class FileSync {
+  private all: Record<string, CanvasFiles>
+  private state: CanvasFiles
+  private readonly origin: string
+  private readonly memo = new Map<string, Promise<BlobState>>()
+  private readonly sent = new Map<string, number>()
+  private budget = { files: PULL_FILES, bytes: PULL_BYTES }
+
+  constructor(private readonly root: string, private readonly base: string, private readonly auth: Record<string, string>, private readonly cap: FilesCap, private readonly as: string | undefined, private readonly opts: SyncOpts) {
+    this.all = readSyncFiles(root)
+    this.origin = originOf(base)
+    const had = Object.hasOwn(this.all, this.origin) ? this.all[this.origin] : undefined
+    // a different `gen` is a new store there (a new volume): nothing known of the old one holds
+    this.state = had && had.gen === cap.gen ? had : { ...(cap.gen ? { gen: cap.gen } : {}), present: {}, pulls: {}, refused: {} }
+  }
+
+  private now(): number { return (this.opts.now ?? Date.now)() }
+  /** Known present there: seen or sent under this same `gen`, within 24 h. A canvas that names no `gen` is never trusted. */
+  private isPresent(board: string, id: string): boolean {
+    const at = this.cap.gen && this.state.gen === this.cap.gen ? this.state.present[board]?.[id] : undefined
+    return at !== undefined && this.now() - at < PRESENT_MS && at <= this.now()
+  }
+  private mark(board: string, id: string): void { (this.state.present[board] ??= {})[id] = this.now() }
+  private wasRefused(board: string, id: string): boolean { const at = this.state.refused[board]?.[id]; return at !== undefined && this.now() - at < REFUSED_MS && at <= this.now() }
+
+  /** Every blob a request's accepted events name: the canvas touched each as it took them. */
+  named(board: string, events: CommentEvent[]): void {
+    for (const e of events) for (const f of Array.isArray(e.files) ? e.files : []) if (validFileRef(f)) this.mark(board, f.id)
+  }
+  /** A `409 { missing }`: what the cache said is wrong - dropped, and asked again. */
+  forget(board: string, ids: Iterable<string>): void {
+    for (const id of ids) { delete this.state.present[board]?.[id]; this.memo.delete(`${board}/${id}`) }
+  }
+  /** How many blobs this run sent to that board. */
+  sentOn(board: string): number { return this.sent.get(board) ?? 0 }
+
+  /** The blob there, for an event about to be sent (plan section 7): known present, or a touch says so; else its bytes
+   *  from the local store, verified. `missing-here`: not there and not on this machine; `refused`: the canvas said no
+   *  (413, 415, 507, or bytes it took for others); `transient`: 429, 5xx, the network - this run only. Once per run. */
+  ensure(board: string, ref: FileRef): Promise<BlobState> {
+    if (!validBoard(board) || !validFileRef(ref)) return Promise.resolve('refused')
+    const key = `${board}/${ref.id}`
+    let p = this.memo.get(key)
+    if (!p) { p = this.ensureOnce(board, ref); this.memo.set(key, p) }
+    return p
+  }
+  private async ensureOnce(board: string, ref: FileRef): Promise<BlobState> {
+    if (this.isPresent(board, ref.id)) return 'present'
+    if (this.wasRefused(board, ref.id)) return 'refused'
+    const touch = await this.put(board, ref)
+    if (touch.status === 200) return this.took(board, ref, touch.body)
+    if (touch.status !== 404) return 'transient'
+    if (!verifyRef(this.root, board, ref, { hash: true })) return 'missing-here'
+    const bytes = readBlob(this.root, board, ref)
+    if (!bytes) return 'missing-here'
+    const full = await this.put(board, ref, bytes)
+    if (full.status === 200 || full.status === 201) {
+      const got = this.took(board, ref, full.body)
+      if (got === 'present') this.sent.set(board, this.sentOn(board) + 1)
+      return got
+    }
+    if (REFUSALS.has(full.status)) { (this.state.refused[board] ??= {})[ref.id] = this.now(); return 'refused' }
+    return 'transient'
+  }
+  /** The canvas's answer is the blob this ref names (its type, size and picture size): else it holds another under that
+   *  id - the request would be refused 400, so the event is kept. */
+  private took(board: string, ref: FileRef, body: unknown): BlobState {
+    const ok = isObj(body) && body.id === ref.id && sameStored(ref, body as never)
+    if (!ok) { (this.state.refused[board] ??= {})[ref.id] = this.now(); return 'refused' }
+    this.mark(board, ref.id)
+    return 'present'
+  }
+  /** A touch (no body) or the bytes. Never follows a redirect; the status, 0 when nothing came back. */
+  private async put(board: string, ref: FileRef, bytes?: Buffer): Promise<{ status: number; body?: unknown }> {
+    try {
+      const r = await fetch(`${this.base}/__mv/api/files/${board}/${ref.id}`, {
+        method: 'PUT', redirect: 'error',
+        signal: AbortSignal.timeout(bytes ? FILE_LIMITS.published.bodyMs + 30_000 : 30_000),
+        headers: { ...this.auth, 'x-mv-name': encodeURIComponent(ref.name), ...(this.as ? { [AS_HEADER]: this.as } : {}), ...(bytes ? { 'content-type': 'application/octet-stream' } : { [TOUCH_HEADER]: '1' }) },
+        body: bytes ? new Uint8Array(bytes.buffer as ArrayBuffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(0),
+      })
+      const body = r.status === 200 || r.status === 201 ? await r.json().catch(() => undefined) : await r.arrayBuffer().then(() => undefined, () => undefined)
+      return { status: r.status, body }
+    } catch { return { status: 0 } }
+  }
+
+  /** Backfill (D6, r1 #11): the blobs of live messages there that this machine has and the canvas does not serve - a
+   *  build seeds events, never blobs. Touched, then sent. Returns how many failed for now (the run fails, as for events). */
+  async backfill(board: string, remote: CommentEvent[]): Promise<{ failed: number }> {
+    let failed = 0
+    if (!validBoard(board)) return { failed }
+    for (const ref of liveRefs(remote)) {
+      if (ref.size > this.cap.max || this.isPresent(board, ref.id) || !verifyRef(this.root, board, ref)) continue
+      if ((await this.ensure(board, ref)) === 'transient') failed++
+    }
+    return { failed }
+  }
+
+  /** The pull (plan section 7, r1 #4, r2 #31): each live blob there that is not in the local store, at most 40 files and
+   *  200 MB a run (the rest next run), each a GET that never follows a redirect, under a 60 s deadline, committed only
+   *  when it is exactly the ref named (`pullInto`). A transport failure waits 1 min, doubling to 1 h; bytes that are not
+   *  the file wait 24 h. Never fails the run: the events are here either way, and the chip says the file is not. */
+  async pull(board: string, remote: CommentEvent[]): Promise<number> {
+    if (!validBoard(board)) return 0
+    const live = liveRefs(remote)
+    const ids = new Set(live.map((r) => r.id))
+    const marks = this.state.pulls[board] ?? {}
+    for (const id of Object.keys(marks)) if (!ids.has(id)) delete marks[id]
+    let n = 0
+    for (const ref of live) {
+      if (ref.size > FILE_LIMITS.local.max || verifyRef(this.root, board, ref)) continue
+      const mark = marks[ref.id]
+      if (mark && mark.next > this.now()) continue
+      if (this.budget.files <= 0 || ref.size > this.budget.bytes) continue
+      this.budget.files--
+      this.budget.bytes -= ref.size
+      const got = await this.pullOne(board, ref)
+      if (got === 'stored') { delete marks[ref.id]; this.mark(board, ref.id); n++; continue }
+      const fails = mark?.why === got ? mark.fails + 1 : 1
+      marks[ref.id] = { why: got, fails, next: this.now() + (got === 'mismatch' ? QUARANTINE_MS : Math.min(BACKOFF_MS * 2 ** (fails - 1), BACKOFF_MAX_MS)) }
+    }
+    if (Object.keys(marks).length) this.state.pulls[board] = marks
+    else delete this.state.pulls[board]
+    return n
+  }
+  private async pullOne(board: string, ref: FileRef): Promise<'stored' | 'mismatch' | 'transport'> {
+    const signal = AbortSignal.timeout(this.opts.pullMs ?? PULL_MS)
+    let res: Response
+    try { res = await fetch(`${this.base}/__mv/api/files/${board}/${ref.id}`, { headers: this.auth, redirect: 'error', signal }) } catch { return 'transport' }
+    if (res.status !== 200) { await res.body?.cancel().catch(() => undefined); return 'transport' }
+    try { return await pullInto(this.root, board, ref, res, signal) } catch { return 'transport' }
+  }
+
+  /** Keep what was learned: presence older than 24 h and refusals older than an hour are dropped. */
+  save(): void {
+    const now = this.now()
+    const prune = <T>(t: Record<string, Record<string, T>>, keep: (v: T) => boolean) => {
+      for (const b of Object.keys(t)) { for (const id of Object.keys(t[b])) if (!keep(t[b][id])) delete t[b][id]; if (!Object.keys(t[b]).length) delete t[b] }
+    }
+    prune(this.state.present, (at) => now - at < PRESENT_MS)
+    prune(this.state.refused, (at) => now - at < REFUSED_MS)
+    prune(this.state.pulls, () => true)
+    this.all[this.origin] = this.state
+    try {
+      mkdirSync(join(this.root, 'design', '.local'), { recursive: true })
+      const file = syncFilesFile(this.root), tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
+      writeFileSync(tmp, JSON.stringify(this.all, null, 1) + '\n')
+      renameSync(tmp, file)
+    } catch { /* a cache: without it, the next run touches again */ }
+  }
+}
+
+/** The store's verified write of pulled bytes (package S, `src/server/files.ts`): streamed into an exclusive temp, cut at
+ *  `min(ref.size, local max)`, hashed, committed only when the hash is the ref's id and the sniffed type, size and
+ *  picture size are the ref's; throws otherwise. */
+type StoreExpected = (store: unknown, board: string, ref: FileRef, body: AsyncIterable<Uint8Array>, opts?: { signal?: AbortSignal }) => Promise<unknown>
+
+/**
+ * A pulled blob into the local store (plan section 7, D11: pulls trust nothing). `res` is the canvas's 200; its body is
+ * handed to the store's `storeExpected` as it arrives. `'stored'` only when the store then holds exactly the ref;
+ * `'mismatch'` when the bytes were refused; throws when the transfer itself failed (cut, deadline) - a transport
+ * failure, tried again sooner.
+ */
+export async function pullInto(root: string, board: string, ref: FileRef, res: Response, signal?: AbortSignal): Promise<'stored' | 'mismatch'> {
+  const stream = res.body
+  if (!stream) return 'mismatch'
+  let cut = false
+  async function* body(): AsyncGenerator<Uint8Array> {
+    const reader = stream!.getReader()
+    try {
+      for (;;) {
+        let r: ReadableStreamReadResult<Uint8Array>
+        try { r = await reader.read() } catch (e) { cut = true; throw e }
+        if (r.done) return
+        yield r.value
+      }
+    } finally { reader.cancel().catch(() => undefined) }
+  }
+  // the store's own entry when this marver has it (0.43's files.ts), else the TODO-S stand-in below
+  const files = await import('./files.ts') as unknown as { storeExpected?: StoreExpected; localStore?: (root: string) => unknown }
+  const write: StoreExpected = files.storeExpected ?? storeExpectedTodoS
+  const store = files.localStore ? files.localStore(root) : root
+  try { await write(store, board, ref, body(), { signal }) } catch (e) {
+    if (cut || signal?.aborted) throw new Error(`the pull was cut: ${(e as Error)?.message ?? e}`)
+    return 'mismatch'
+  }
+  return verifyRef(root, board, ref) ? 'stored' : 'mismatch'
+}
+
+/**
+ * TODO-S: a stand-in for package S's `storeExpected` until f43-store is merged (part 2 removes it). The same checks -
+ * bytes counted as they arrive and cut at `min(ref.size, local max)`, the hash, the sniffed type and the picture size
+ * against the ref - then committed through `storeFile` from a temp outside the repo. Not streamed to disk.
+ */
+async function storeExpectedTodoS(store: unknown, board: string, ref: FileRef, body: AsyncIterable<Uint8Array>): Promise<FileRef> {
+  const root = store as string
+  const cap = Math.min(ref.size, FILE_LIMITS.local.max)
+  const parts: Uint8Array[] = []
+  let n = 0
+  for await (const c of body) { n += c.length; if (n > cap) throw new Error('more bytes than the file named'); parts.push(c) }
+  const bytes = Buffer.concat(parts)
+  if (bytes.length !== ref.size || `f-${createHash('sha256').update(bytes).digest('hex')}` !== ref.id) throw new Error('not the file named')
+  const type = sniffType(bytes, ref.name)
+  const dims = type && previewable(type) ? imageSize(bytes, type) : null
+  if (type !== ref.type || (dims ? dims.w !== ref.w || dims.h !== ref.h : ref.w !== undefined || ref.h !== undefined)) throw new Error('not the file named')
+  const tmp = mkdtempSync(join(tmpdir(), 'mv-pull-'))
+  try {
+    writeFileSync(join(tmp, 'blob'), bytes)
+    const got = await storeFile(root, board, join(tmp, 'blob'), ref.name)
+    if (got.id !== ref.id) throw new Error('not the file named')
+    return got
+  } finally { rmSync(tmp, { recursive: true, force: true }) }
 }
 
 /** What of a pull may join the local log (spec 31, Codex r4): the server validated each event against ITS log, which

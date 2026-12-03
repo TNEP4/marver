@@ -3,10 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { appendEvents, readLog, type CommentEvent } from '../src/server/comments.ts'
-import { filesCapOf, heldWords, readHeld, serverCapabilities, syncOnce, unauthorized } from '../src/server/sync.ts'
+import { heldWords, readHeld, serverCapabilities, syncOnce, unauthorized } from '../src/server/sync.ts'
 import { validateEvents } from '../src/server/collab.ts'
 import { replay } from '../src/shared/events.ts'
-import type { FileRef } from '../src/shared/files.ts'
+import { parseFilesCap, type FileRef } from '../src/shared/files.ts'
 
 // 0.42 files (plan specs/42-files-build-plan.md section 8, package A): sync holds every event carrying files from a
 // server that does not store them, every file over the server's max, and what depends on a held event - so nothing
@@ -16,7 +16,8 @@ const owner = { email: 'nic@test.dev', name: 'Nic', role: 'owner' as const, crea
 const MB = 2 ** 20
 let clock = Date.now() - 3_600_000
 const tick = () => (clock += 10)
-const ref = (n: number, size = 1000): FileRef => ({ id: `f-${n.toString(16).padStart(64, '0')}`, name: `shot-${n}.png`, type: 'image/png', size, w: 64, h: 64 })
+const made = new Map<string, FileRef>()
+const ref = (n: number, size = 1000): FileRef => { const r: FileRef = { id: `f-${n.toString(16).padStart(64, '0')}`, name: `shot-${n}.png`, type: 'image/png', size, w: 64, h: 64 }; made.set(r.id, r); return r }
 // ids as the published validator takes them (8-64 char tokens): `m('t1')` is message t1's id, `ev-…` its event's
 const m = (id: string) => `msg-${id}-0000`
 const create = (id: string, o: Partial<CommentEvent> = {}): CommentEvent => ({ id: `ev-${m(id)}`, ts: tick(), type: 'create', commentId: m(id), frame: 'demo/hero', board: 'main', author: { email: owner.email, name: owner.name }, body: `about ${id}`, ...o })
@@ -37,6 +38,9 @@ function canvas(caps: Record<string, unknown>) {
     if (p === 'boards') return send(200, { rights: { main: 'comment' } })
     if (p === 'me') return send(200, { id: 'a'.repeat(24), operator: true })
     if (p === 'comments/main' && options?.method !== 'POST') return send(200, { events })
+    // a canvas that takes files (0.43) holds every blob these tests name: a touch finds it
+    const blob = /^files\/main\/(f-[0-9a-f]{64})$/.exec(p)
+    if (blob && options?.method === 'PUT' && caps.files && made.has(blob[1])) { const { name: _n, ...stored } = made.get(blob[1])!; return send(200, { ...stored, name: 'x.png' }) }
     if (p === 'comments/main' && options?.method === 'POST') {
       const incoming = JSON.parse(String(options.body)).events as CommentEvent[]
       batches.push(incoming)
@@ -56,6 +60,10 @@ describe('serverCapabilities: files', () => {
     const m = answer({ delete: true, files: { max: 10 * MB, perMessage: 10, full: true } })
     try { expect(await serverCapabilities('http://canvas.test')).toEqual({ delete: true, files: { max: 10 * MB, perMessage: 10, full: true } }) } finally { m.mockRestore() }
   })
+  it('keeps uploads and gen (0.43, the shared parser)', async () => {
+    const m = answer({ delete: true, files: { max: 10 * MB, perMessage: 10, uploads: 2, gen: 'g-1', mineFull: true } })
+    try { expect((await serverCapabilities('http://canvas.test')).files).toEqual({ max: 10 * MB, perMessage: 10, uploads: 2, gen: 'g-1', mineFull: true }) } finally { m.mockRestore() }
+  })
   it('a pre-0.42 answer (no files), an older server (404) and a gate page all mean no files', async () => {
     for (const [body, type, status] of [[{ delete: true, agentEvents: true }, 'application/json', 200], [{ error: 'unknown' }, 'application/json', 404], ['<html>sign in</html>', 'text/html', 200]] as const) {
       const m = answer(body, type, status)
@@ -64,9 +72,9 @@ describe('serverCapabilities: files', () => {
   })
   it('anything but positive safe integers is no files; full counts only when true', () => {
     for (const bad of [null, true, [], 'yes', {}, { max: 0, perMessage: 10 }, { max: -1, perMessage: 10 }, { max: 1.5, perMessage: 10 }, { max: '10', perMessage: 10 }, { max: 10 }, { max: 10, perMessage: 0 }, { max: 2 ** 60, perMessage: 10 }])
-      expect(filesCapOf(bad)).toBeUndefined()
-    expect(filesCapOf({ max: 5, perMessage: 2, full: 'yes' })).toEqual({ max: 5, perMessage: 2 })
-    expect(filesCapOf({ max: 5, perMessage: 2, extra: 1 })).toEqual({ max: 5, perMessage: 2 })
+      expect(parseFilesCap(bad)).toBeUndefined()
+    expect(parseFilesCap({ max: 5, perMessage: 2, full: 'yes' })).toEqual({ max: 5, perMessage: 2 })
+    expect(parseFilesCap({ max: 5, perMessage: 2, extra: 1 })).toEqual({ max: 5, perMessage: 2 })
   })
 })
 
@@ -77,7 +85,7 @@ describe('unauthorized: files', () => {
     expect(whys(held)).toEqual({ [t.id]: 'no-files', [r.id]: 'no-files', [clear.id]: 'no-files' })
     // no caps at all is no files too
     expect(whys(unauthorized([t], [], me))).toEqual({ [t.id]: 'no-files' })
-    expect(heldWords(held)).toEqual(['3 events kept local: files reach published canvases with marver 0.43 - kept local'])
+    expect(heldWords(held)).toEqual(['3 events kept local: this canvas takes no files here - publish it with marver 0.43 or later (the old all-scenes threads take none)'])
   })
   it("holds a file over the server's max ('too-big-for-canvas'); one within it goes", () => {
     const files = { max: 10 * MB, perMessage: 10 }
