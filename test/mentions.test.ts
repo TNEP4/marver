@@ -149,9 +149,9 @@ describe('validateEvents - v1.1 tightenings', () => {
     expect(validateEvents([{ ...base, type: 'reanchor', commentId: 'c-mine01', frame: 'demo/other', anchor: { el: {} } } as any], own, me, 'main')).toMatch(/another frame/)
     expect(validateEvents([{ ...base, type: 'reanchor', commentId: 'c-mine01', anchor: { el: {} } } as any], own, me, 'main')).toBeNull()
   })
-  it('requires a non-blank body on create and reply', () => {
-    expect(validateEvents([{ ...base, type: 'create', commentId: 'c-n10000', body: '  ' } as any], log, me, 'main')).toMatch(/body/)
-    expect(validateEvents([{ ...base, type: 'reply', commentId: 'c-n10000', parentId: 'c-exists' } as any], log, me, 'main')).toMatch(/body/)
+  it('requires a non-blank body (or, from 0.43, files) on create and reply', () => {
+    expect(validateEvents([{ ...base, type: 'create', commentId: 'c-n10000', body: '  ' } as any], log, me, 'main')).toMatch(/needs words or files/)
+    expect(validateEvents([{ ...base, type: 'reply', commentId: 'c-n10000', parentId: 'c-exists' } as any], log, me, 'main')).toMatch(/needs words or files/)
   })
   it('refuses a reply reusing ANY existing comment id (replay would discard it)', () => {
     expect(validateEvents([{ ...base, type: 'reply', commentId: 'c-reply01', parentId: 'c-exists', body: 'x' } as any], log, me, 'main')).toMatch(/already exists/)

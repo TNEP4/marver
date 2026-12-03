@@ -9,8 +9,9 @@
  */
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
-import type { CommentEvent } from '../shared/events.ts'
+import { deletedMessages, replay, type CommentEvent } from '../shared/events.ts'
 import { publicCommentEvent, publishableAgentEvent } from '../shared/agent-events.ts'
+import { hasContent } from '../shared/files.ts'
 
 export { diffEvents, replay, type CommentEvent, type EventType, type Thread } from '../shared/events.ts'
 
@@ -115,4 +116,38 @@ export function shareable(events: CommentEvent[]): CommentEvent[] {
   const local = new Set(roots)
   for (const e of events) if (e.type === 'reply' && e.parentId && roots.has(e.parentId) && e.commentId) local.add(e.commentId)
   return events.filter((e) => (!e.agent || publishableAgentEvent(e, events)) && !local.has(e.parentId ?? e.commentId ?? '')).map(publicCommentEvent)
+}
+
+/** The messages (create or reply comment ids) that `incoming` touches and that, as the whole batch leaves them, carry
+ *  neither words nor files (plan specs/43 D7, r1 #8). Each message is judged after every event of the batch - an edit
+ *  that empties the words while another keeps a file passes, an `asks`-only edit (Jam) keeps the words it never
+ *  named - and a deleted one needs no content. `log` is the board's log before the batch; an event already in it is a
+ *  retry the append drops. */
+export function contentless(log: CommentEvent[], incoming: CommentEvent[]): Set<string> {
+  const have = new Set(log.map((e) => e?.id))
+  const fresh = incoming.filter((e) => !!e && typeof e === 'object' && !have.has(e.id))
+  const touched = new Set(fresh.filter((e) => (e.type === 'create' || e.type === 'reply' || e.type === 'edit') && typeof e.commentId === 'string').map((e) => e.commentId!))
+  const out = new Set<string>()
+  if (!touched.size) return out
+  const all = [...log, ...fresh]
+  const gone = deletedMessages(all)
+  for (const t of replay(all)) {
+    for (const m of [t, ...t.replies]) {
+      if (!touched.has(m.id) || gone.has(m.id) || ('deleted' in m && m.deleted)) continue
+      if (!hasContent(m)) out.add(m.id)
+    }
+  }
+  return out
+}
+/** Does every message this batch touches keep words or files (D7)? The one content invariant both servers apply;
+ *  api.ts keeps its stricter payload rule on top. */
+export const leavesContent = (log: CommentEvent[], incoming: CommentEvent[]): boolean => contentless(log, incoming).size === 0
+
+/** The files a board's live messages name (plan specs/43 D1): every create and reply as the log leaves them after its
+ *  edits (an edit with `files` replaces the list, one without keeps it), less deleted messages. What a published canvas
+ *  serves, what a message may re-attach, and what the orphan sweep keeps. */
+export function liveFileIds(events: CommentEvent[]): Set<string> {
+  const out = new Set<string>()
+  for (const t of replay(events)) for (const m of [t, ...t.replies]) for (const f of m.files ?? []) out.add(f.id)
+  return out
 }

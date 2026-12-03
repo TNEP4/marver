@@ -123,15 +123,15 @@ if (ok) {
  * stored through the local store (package S's `storeFile`) on the board, so the packet lists them, checked.
  */
 async function filesRun() {
-  const { storeFile } = await import('../src/server/files.ts')
+  const { localStore, storeFile } = await import('../src/server/files.ts')
   const src = join(root, 'attach')
   mkdirSync(src, { recursive: true })
   writeFileSync(join(src, 'swatch.png'), solidPng([30, 180, 60]))
   writeFileSync(join(src, 'brief.md'), `# Brief\n\nThe secret word for this check is ${SECRET}.\n`)
   let png, md
   try {
-    png = await storeFile(root, 'home', join(src, 'swatch.png'), 'swatch.png')
-    md = await storeFile(root, 'home', join(src, 'brief.md'), 'brief.md')
+    png = await storeFile(localStore(root), 'home', join(src, 'swatch.png'), 'swatch.png')
+    md = await storeFile(localStore(root), 'home', join(src, 'brief.md'), 'brief.md')
   } catch (e) { console.log(`JAM-LIVE FAIL (${which}): the local store refused the files (${(e as Error).message}) - it needs package S`); process.exit(1) }
   const r: CaptureRecord = {
     format: 'marver.jam.capture', v: 1, id: `cap-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,

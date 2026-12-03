@@ -38,8 +38,10 @@ afterAll(async () => {
 
 describe('published drawing comments and the operator boundary', () => {
   it('advertises the new capabilities only to the operator bearer transport', async () => {
-    expect(await (await request(operator, 'capabilities')).json()).toEqual({ delete: true, agentEvents: true, drawAnchors: true })
-    for (const [session, browser] of [[owner, false], [owner, true], [member, false], [operator, true]] as const) expect(await (await request(session, 'capabilities', undefined, browser)).json()).toEqual({ delete: true })
+    // files (0.43) are every caller's; agent events and drawing anchors the operator's alone
+    const files = expect.objectContaining({ max: 10 * 2 ** 20, perMessage: 10 })
+    expect(await (await request(operator, 'capabilities')).json()).toEqual({ delete: true, agentEvents: true, drawAnchors: true, files })
+    for (const [session, browser] of [[owner, false], [owner, true], [member, false], [operator, true]] as const) expect(await (await request(session, 'capabilities', undefined, browser)).json()).toEqual({ delete: true, files })
   })
   it('binds a create to a drawing published on that board, and its node where metadata is available', async () => {
     expect((await post(member, [event({ anchor })])).status).toBe(200)
