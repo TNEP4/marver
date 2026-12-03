@@ -21,10 +21,11 @@ import type { FileRef } from '../../../src/shared/files.ts'
 const q = new URLSearchParams(location.search)
 const jf = (): { adds: unknown[]; sends: unknown[]; answers: unknown[] } => ((window as any).__jf ??= { adds: [], sends: [], answers: [] })
 
-/** The server says it stores files (the composer shows its + only then). */
+/** The server says it stores files (the composer shows its + only then) - a dev server's (`local`: Jam runs only there,
+ *  and since 0.43 a page takes files only once it knows the account it writes as - the dev server's one). */
 function useFilesCap() {
   const [ready, setReady] = useState(false)
-  useEffect(() => { useComments.setState((s) => ({ caps: { ...s.caps, files: { max: 25 * 2 ** 20, perMessage: 10 } } })); setReady(true) }, [])
+  useEffect(() => { useComments.setState((s) => ({ local: true, caps: { ...s.caps, files: { max: 25 * 2 ** 20, perMessage: 10 } } })); setReady(true) }, [])
   return ready
 }
 

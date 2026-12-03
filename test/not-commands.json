@@ -99,7 +99,7 @@
   },
   {
     "file": "src/client/shell/composer.tsx",
-    "fn": "Composer",
+    "fn": "AccountComposer",
     "prop": "onClick",
     "label": "",
     "reason": "caret tracking for the @ list, not a command"

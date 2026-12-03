@@ -89,7 +89,7 @@ function heard(sent: Promise<Response>, url: string, init: RequestInit, headers:
 
 /** The statuses a `Response` may not carry a body with. */
 const NO_BODY = new Set([101, 103, 204, 205, 304])
-/** `mvFetch` over XMLHttpRequest, for a body whose sending a page shows (plan specs/43 section 8, r1 #14): fetch cannot
+/** `mvFetch` over XHR, for a body whose sending a page shows (plan specs/43 section 8, r1 #14): fetch cannot
  *  say how much of a request body has gone, XHR's `upload.onprogress` can - `onProgress(sent, total)`, only once the
  *  total is known. Every guard of `mvFetch` holds, in the same order: the perf run's barrier (a write it may not make is
  *  answered 403 here, never sent), a stopped canvas (answered here, nothing sent), the workspace and run headers, the
@@ -126,7 +126,7 @@ export function mvXhr(url: string, init: RequestInit = {}, onProgress?: (sent: n
     x.onabort = () => { done(); reject(signal?.reason instanceof Error ? signal.reason : new DOMException('The request was aborted', 'AbortError')) }
     if (signal?.aborted) { reject(signal.reason instanceof Error ? signal.reason : new DOMException('The request was aborted', 'AbortError')); return }
     signal?.addEventListener('abort', abort)
-    x.send((init.body ?? null) as XMLHttpRequestBodyInit | null)
+    x.send((init.body ?? null) as Blob | BufferSource | FormData | URLSearchParams | string | null)
   })
   return WS ? heard(sent, url, init, headers, t0) : sent
 }
