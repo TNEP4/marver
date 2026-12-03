@@ -22,7 +22,7 @@ import type { ComposerFile } from './composer.tsx'
 import { CopyIcon, EyeIcon, WarningIcon, XIcon } from './icons.tsx'
 import { Lightbox } from './lightbox.tsx'
 import { directUrl, fileUrl, previewUrl, useProgress } from './file-upload.ts'
-import { mvFetch } from './api.ts'
+import { mvFetch, WS } from './api.ts'
 import { useComments } from './comments-store.ts'
 import { useStore } from './store.ts'
 import { TOP } from './inset.ts'
@@ -137,8 +137,8 @@ export function FileChips({ files, board, onRemove, onRetry, hover }: {
 export const NOT_HERE = 'Not on this machine'
 /** ...and for a file a published canvas does not have (or never had: a build-seeded message, the legacy log). */
 export const NOT_ON_CANVAS = 'Not on this canvas'
-/** Is this page a published canvas's (a dev server's `/me` says `local`)? */
-const onPublished = () => !useComments.getState().local
+/** Is this page a published canvas's? A dev page names its workspace from the start (and its `/me` says `local`). */
+const onPublished = () => !WS && !useComments.getState().local
 /** A file the server answered 404 for: where it is not. */
 export const missingWord = () => (onPublished() ? NOT_ON_CANVAS : NOT_HERE)
 const notThere = () => (onPublished() ? 'the file is not on this canvas' : 'the file is not on this machine')
