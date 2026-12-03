@@ -34,8 +34,9 @@
  * - **`persist:remote`** (A4, A4.6 #40, #41, #50), a shared canvas's - someone else's page: no preload, no proof
  *   dispatcher, its own service workers as in a browser. A webContents the bridge registered `remote` may write the
  *   clipboard and go full screen from an https page, nothing else (media, notifications, geolocation, the local
- *   network, display capture, storage access all denied; the device handler false); every download is cancelled
- *   (Open in Browser covers it). Its main frame goes to any https origin with no credentials and a host that is not
+ *   network, display capture, storage access all denied; the device handler false); every download is cancelled but
+ *   a file of the canvas's own files route saved on purpose from the view in use (`refuseRemoteDownload`, app 1.4.0,
+ *   plan specs/43 section 6), and its user agent carries ` MarverFiles/1` so the page knows (D4). Its main frame goes to any https origin with no credentials and a host that is not
  *   loopback - sign-in hops through other hosts, so no allowlist - and never to http, `about:`, `blob:`,
  *   `javascript:`, `marver-app:` or loopback; a refused navigation to http or mailto goes to `openOutside`.
  *   `window.open` always denies, then an https URL on an open shared canvas's origin, or one the front door opened
@@ -48,9 +49,11 @@
 import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
-import { app, session, shell, type MediaAccessPermissionRequest, type PermissionCheckHandlerHandlerDetails, type PermissionRequest, type Session, type WebContents, type WebPreferences } from 'electron'
+import { app, session, shell, type DownloadItem, type MediaAccessPermissionRequest, type PermissionCheckHandlerHandlerDetails, type PermissionRequest, type Session, type WebContents, type WebFrameMain, type WebPreferences } from 'electron'
+import { APP_FILES_MARKER } from '../../../src/shared/files.ts'
 import { loopbackHost } from '../shared/links.ts'
 import { kindOf } from './bridge.ts'
+import { filesUrlOn } from './files-route.ts'
 import { canvasAddress, installDispatcher, isTrusted, SHELL_DOC, shellDocUrl, targetOf } from './proof.ts'
 import type { RegistryEntry } from './registry.ts'
 import { note, provide, testMode } from './testing/index.ts'
@@ -283,18 +286,58 @@ export function localSession(ws: string): Promise<Session> {
 
 let remote: Session | null = null
 
+/** The remote session's user agent with app 1.4.0's marker (D4) after one space, once: a page reads it with the
+ *  package's `downloadMode` (src/shared/files.ts), which wants it a whole token. */
+export function withFilesMarker(ua: string): string {
+  return ua.split(/\s+/).includes(APP_FILES_MARKER) ? ua : `${ua} ${APP_FILES_MARKER}`
+}
+
 /**
- * The shared canvases' partition, prepared once before the first remote view: its handlers, every download cancelled
- * (journaled in test builds) and, in a test build only, the one test certificate accepted. No proof dispatcher:
- * nothing on it is ever trusted.
+ * Why a shared canvas's download is cancelled, or null when Electron may ask where to save it (plan specs/43 section 6,
+ * r1 #18). Only a file of the canvas's own files route, saved on purpose from the view in use:
+ * - a webContents the bridge registered `remote`, focused (the shown tab the person is using);
+ * - started by its main frame - `will-download`'s initiating frame, still attached, with no parent, the view's own
+ *   main frame - so a frame inside a picture or note never saves anything;
+ * - with a user gesture (`hasUserGesture`: the shell clicks its `<a download>` inside the person's click), and by
+ *   web content of the view's committed origin (`getInitiatorOrigin`, which Electron names the way to tell whose
+ *   download it is; `''` when not started by a page);
+ * - every URL of `getURLChain()` - each redirect too - https on that origin and of the files route's grammar
+ *   (`filesUrlOn`): never `blob:` or `data:`, another host, or a route that is not a file.
+ * Anything missing or throwing (a webContents gone mid-check) is a refusal.
+ */
+export function refuseRemoteDownload(wc: WebContents | null | undefined, item: DownloadItem, frame: WebFrameMain | null | undefined): string | null {
+  try {
+    if (!wc || wc.isDestroyed() || kindOf(wc.id) !== 'remote') return 'not a shared canvas'
+    if (!wc.isFocused()) return 'not in use'
+    const main = wc.mainFrame
+    if (!frame || frame.detached || frame.parent !== null || !main || frame.frameTreeNodeId !== main.frameTreeNodeId) return 'not its main frame'
+    if (item.hasUserGesture() !== true) return 'no gesture'
+    const origin = shownOrigin(wc)
+    if (!origin || !origin.startsWith('https://') || frame.origin !== origin) return 'not its origin'
+    if (item.getInitiatorOrigin() !== origin) return 'started elsewhere'
+    const chain = item.getURLChain()
+    if (!Array.isArray(chain) || chain.length === 0 || !chain.every((u) => filesUrlOn(u, origin))) return 'not a file of this canvas'
+    return null
+  } catch { return 'unreadable' }
+}
+
+/**
+ * The shared canvases' partition, prepared once before the first remote view: its handlers, its user agent marked
+ * (D4), every download but a files-route one cancelled (`refuseRemoteDownload`; journaled in test builds) and, in a
+ * test build only, the one test certificate accepted. No proof dispatcher: nothing on it is ever trusted.
  */
 export function remoteSession(): Session {
   if (remote) return remote
   const ses = session.fromPartition(REMOTE_PARTITION)
   harden(ses, 'remote')
-  ses.on('will-download', (e, item, wc) => {
-    if (__MV_TEST__ && testMode()) note('download', { url: item.getURL(), wc: wc?.id, saved: false, why: 'a shared canvas' })
-    e.preventDefault()
+  // app 1.4.0 (plan specs/43 D4): a shared canvas's page learns this app lets its files route download - it has no
+  // preload to be told through - from its user agent; this partition alone, so no local canvas or app page shows it
+  ses.setUserAgent(withFilesMarker(ses.getUserAgent()))
+  ses.on('will-download', (e, item, wc, frame) => {
+    const why = refuseRemoteDownload(wc, item, frame)
+    if (__MV_TEST__ && testMode()) note('download', { url: item.getURL(), wc: wc?.id, saved: why === null, why })
+    // a test build records the decision and never shows the save sheet, as a local session's does
+    if (why !== null || (__MV_TEST__ && testMode())) e.preventDefault()
   })
   // test builds only: the harness's certificate, by its fingerprint; any other gets Chromium's own verdict (-3), so a
   // bad certificate stays a failure there too
