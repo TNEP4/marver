@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serve } from '../src/server/serve.ts'
 import { claimInvite, createInvite } from '../src/server/auth.ts'
+import { FILES_CAP_QUERY } from '../src/shared/files.ts'
 
 /**
  * Spec 31 C.4 and C.6 on a published canvas (a real serve(), port 5633): the server says it takes deletes; a delete is
@@ -66,8 +67,10 @@ async function streamFrom(session: string, thread: string): Promise<string> {
 
 describe('a published canvas (spec 31 C.4, C.6)', () => {
   it('takes deletes, the author\'s only; a deleted message travels to browsers without its words', async () => {
-    const caps = await fetch(`http://localhost:${PORT}/__mv/api/capabilities`, { headers: H(member.session) })
+    const caps = await fetch(`http://localhost:${PORT}/__mv/api/capabilities?${FILES_CAP_QUERY}`, { headers: H(member.session) })
     expect(await caps.json()).toEqual({ delete: true, files: expect.objectContaining({ max: 10 * 2 ** 20, perMessage: 10 }) })
+    // a 0.42 shell does not ask: no files (Codex code r1 #7)
+    expect(await (await fetch(`http://localhost:${PORT}/__mv/api/capabilities`, { headers: H(member.session) })).json()).toEqual({ delete: true })
     const c = id(), r = id()
     // an older client's events: as before - no capabilities asked, no op, no delete
     expect((await post(owner.session, [{ id: id(), ts: Date.now(), type: 'create', commentId: c, frame: 'x/y', anchor: {}, author: { email: 'owner@x.test', name: 'Owner' }, body: 'the secret plan' }])).status).toBe(200)

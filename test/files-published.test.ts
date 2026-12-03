@@ -1,16 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import type { Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serve } from '../src/server/serve.ts'
+import { can } from '../src/server/collab.ts'
 import { claimInvite, createInvite, issueDeviceSession, opaqueId } from '../src/server/auth.ts'
-import { appendEvents, contentless } from '../src/server/comments.ts'
+import { appendEvents, contentless, readLog, replay } from '../src/server/comments.ts'
 import { activityJobs, snippetOf } from '../src/server/notify.ts'
 import { setBlocked } from '../src/server/share.ts'
 import type { CommentEvent } from '../src/shared/events.ts'
-import type { FileRef } from '../src/shared/files.ts'
+import { FILES_CAP_QUERY, type FileRef } from '../src/shared/files.ts'
 
 /**
  * Files on a published canvas (plan specs/43 sections 3-4, table rows "Published route" and "Validator"), through a
@@ -26,6 +27,9 @@ const u8 = (b: Buffer) => new Uint8Array(b)
 const refOf = (b: Buffer, name = 'n.md'): FileRef => ({ id: idOf(b), name, type: 'text/plain', size: b.length })
 const PW = 'canvas-pw'
 const TOKEN = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0'
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+/** a lock file held by a live process (this one): never taken over, waited for, 503 after 5 s */
+const holdLock = (p: string) => writeFileSync(p, `${randomBytes(12).toString('hex')} ${process.pid}`)
 
 interface Who { email: string; session: string; id: string }
 function canvasRoot(): string {
@@ -270,7 +274,9 @@ describe('a published canvas behind a password gate', () => {
   })
 
   it('capabilities: files with uploads and gen; the canvas\'s room; mineFull never for the owner or operator', async () => {
-    const caps = async (h: Record<string, string>) => ((await (await fetch(`${base}/__mv/api/capabilities`, { headers: h })).json()) as any).files
+    const caps = async (h: Record<string, string>) => ((await (await fetch(`${base}/__mv/api/capabilities?${FILES_CAP_QUERY}`, { headers: h })).json()) as any).files
+    // a 0.42 shell does not ask, and is offered no files: its uploads name no account and would all be refused (r1 #7)
+    for (const h of [cookieH(member), bearerH(operator)]) expect(((await (await fetch(`${base}/__mv/api/capabilities`, { headers: h })).json()) as any).files).toBeUndefined()
     const m = await caps(cookieH(member))
     expect(m).toMatchObject({ max: 10 * 2 ** 20, perMessage: 10, uploads: 2 })
     expect(m.gen).toMatch(/^[\w-]{1,64}$/)
@@ -279,6 +285,95 @@ describe('a published canvas behind a password gate', () => {
     expect((await caps(bearerH(operator))).gen).toBe(m.gen)
     expect(await caps({ cookie: guest })).toMatchObject({ max: 10 * 2 ** 20, gen: m.gen })
     expect(readFileSync(join(data, 'files', '.gen'), 'utf8')).toBe(m.gen)
+  })
+
+  it('two edits that together would empty a message: read, validated, touched and appended one at a time per board - the second is refused (r1 #5)', async () => {
+    const f = md('race edit')
+    expect((await put('main', f, cookieH(member))).status).toBe(201)
+    const msg = create(member, [refOf(f)], 'words')
+    expect((await post('main', [msg], cookieH(member))).status).toBe(200)
+    const edit = (x: Record<string, unknown>, k: number) => ({ id: eid('e'), ts: Date.now() + k, type: 'edit', commentId: msg.commentId, author: { email: member.email, name: 'X' }, ...x })
+    // the blob's lock held: the edit that keeps the file (and clears the words) waits in its touch
+    const lock = join(blobDir('main'), `${idOf(f)}.lock`)
+    holdLock(lock)
+    const a = post('main', [edit({ body: '', files: [refOf(f)] }, 0)], cookieH(member))
+    await sleep(250)
+    // the edit that clears the files (and keeps the words) - alone, each is fine against the log as it was
+    let bDone = false
+    const b = post('main', [edit({ files: [] }, 1)], cookieH(member)).then((r) => { bDone = true; return r })
+    await sleep(250)
+    expect(bDone).toBe(false)
+    unlinkSync(lock)
+    const [ra, rb] = await Promise.all([a, b])
+    expect(ra.status).toBe(200)
+    expect(rb.status).toBe(400)
+    expect((await rb.json()).error).toMatch(/needs words or files/)
+    const m = replay(readLog(join(data, 'comments'), 'main')).find((t) => t.id === msg.commentId)!
+    expect(m.files).toEqual([refOf(f)])
+  })
+
+  it('another process\'s write section on a board (its lock file beside the log) is waited for, then the write lands (r1 #5)', async () => {
+    const lock = join(data, 'comments', 'main.lock')
+    holdLock(lock)
+    let done = false
+    const w = post('main', [create(member, undefined, 'after the other process')], cookieH(member)).then((r) => { done = true; return r })
+    await sleep(300)
+    expect(done).toBe(false)
+    unlinkSync(lock)
+    expect((await w).status).toBe(200)
+    expect(existsSync(lock)).toBe(false)
+  })
+
+  it('a busy blob lock is 503, retryable - the touch PUT and the comment write alike, never 404 or 409 missing (r1 #6)', async () => {
+    const f = md('busy touch')
+    expect((await put('main', f, cookieH(member))).status).toBe(201)
+    const lock = join(blobDir('main'), `${idOf(f)}.lock`)
+    holdLock(lock)
+    const [t, p] = await Promise.all([touch('main', idOf(f), cookieH(member)), post('main', [create(member, [refOf(f)], 'busy')], cookieH(member))])
+    expect(t.status).toBe(503)
+    expect(await t.json()).toEqual({ error: 'the file store is busy - try again' })
+    expect(p.status).toBe(503)
+    expect((await p.json()).missing).toBeUndefined()
+    expect(existsSync(lock)).toBe(true)
+    unlinkSync(lock)
+    expect((await touch('main', idOf(f), cookieH(member))).status).toBe(200)
+    expect((await post('main', [create(member, [refOf(f)], 'not busy')], cookieH(member))).status).toBe(200)
+    // a blob that is genuinely not there is still the 404 / 409 missing
+    const gone = md('never stored')
+    expect((await touch('main', idOf(gone), cookieH(member))).status).toBe(404)
+  }, 30_000)
+
+  it('a board named like an inherited property (`constructor`) is not published: its retained log\'s blob is never served, nobody writes there (r1 #10)', async () => {
+    const f = md('ctor')
+    appendEvents(join(data, 'comments'), 'constructor', [create(member, [refOf(f)], 'retained')])
+    mkdirSync(blobDir('constructor'), { recursive: true })
+    writeFileSync(join(blobDir('constructor'), `${idOf(f)}.json`), JSON.stringify({ type: 'text/plain', size: f.length }))
+    writeFileSync(join(blobDir('constructor'), `${idOf(f)}.txt`), f)
+    for (const h of [cookieH(member), cookieH(owner), bearerH(operator), { cookie: guest }]) {
+      expect((await get('constructor', idOf(f), h)).status).toBe(404)
+      expect((await fetch(`${base}/__mv/api/comments/constructor`, { headers: h })).status).toBe(404)
+    }
+    expect((await put('constructor', md('ctor 2'), bearerH(operator))).status).toBe(403)
+    expect((await touch('constructor', idOf(f), bearerH(operator))).status).toBe(403)
+    expect((await post('constructor', [create(member, undefined, 'hi')], cookieH(member))).status).toBe(403)
+    expect(existsSync(join(blobDir('constructor'), `${idOf(md('ctor 2'))}.txt`))).toBe(false)
+  })
+})
+
+describe('can: own board names only (r1 #10)', () => {
+  it('an inherited name - `constructor`, or one a polluted prototype carries - is never readable or commentable', () => {
+    const user = { email: 'm@x.test', role: 'member' } as any
+    const rights = JSON.parse('{"main":"comment"}') as Record<string, 'read' | 'comment'>
+    for (const b of ['constructor', 'hasownproperty', 'valueof', 'tostring', 'isprototypeof', 'propertyisenumerable', 'tolocalestring']) {
+      expect(/^[a-z0-9][a-z0-9-]*$/.test(b)).toBe(true)
+      expect(can(user, rights, b, 'read')).toBe(false)
+      expect(can(user, rights, b, 'comment')).toBe(false)
+    }
+    const polluted = Object.assign(Object.create({ sneaky: 'comment' }), { main: 'comment' }) as Record<string, 'read' | 'comment'>
+    expect(can(user, polluted, 'sneaky', 'read')).toBe(false)
+    expect(can(user, polluted, 'sneaky', 'comment')).toBe(false)
+    expect(can(user, polluted, 'main', 'read')).toBe(true)
+    expect(can(user, polluted, 'main', 'comment')).toBe(true)
   })
 })
 

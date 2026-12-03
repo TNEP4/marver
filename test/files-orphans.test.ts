@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, lutimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -145,6 +147,60 @@ describe('sweepFileTemps on the published store', () => {
     utimesSync(join(d, `${a}.by.json`), t, t); utimesSync(join(d, `${a}.123456789abc.part`), t, t)
     sweepFileTemps(store)
     expect(readdirSync(d)).toEqual([`${b}.by.json`])
+  })
+
+  /** Run `fn` with node:fs's `name` wrapped so that `before(path)` runs ahead of the first call whose path matches - a
+   *  swap landing between the sweep's listing and its look at one file (files.ts imports node:fs by name, so the
+   *  builtin's ESM bindings are synced to the wrapper, then back). */
+  function onFirst<T>(name: 'lstatSync' | 'openSync', match: (p: string) => boolean, before: () => void, fn: () => T): T {
+    const orig = (fs as any)[name]
+    let fired = false
+    ;(fs as any)[name] = function (this: unknown, p: unknown, ...rest: unknown[]) {
+      if (!fired && typeof p === 'string' && match(p)) { fired = true; before() }
+      return orig.call(this, p, ...rest)
+    }
+    syncBuiltinESMExports()
+    try { return fn() } finally { (fs as any)[name] = orig; syncBuiltinESMExports() }
+  }
+  const HOUR2 = (Date.now() - 2 * 3_600_000) / 1000
+  /** the data dir swapped for a link to `outside`, which holds a copy of the store with every file two hours old */
+  function swapData(outside: string) {
+    renameSync(data, join(base, 'moved'))
+    const copy = (from: string, to: string) => {
+      mkdirSync(to, { recursive: true })
+      for (const f of readdirSync(from, { withFileTypes: true })) {
+        if (f.isDirectory()) copy(join(from, f.name), join(to, f.name))
+        else { writeFileSync(join(to, f.name), readFileSync(join(from, f.name))); utimesSync(join(to, f.name), HOUR2, HOUR2) }
+      }
+    }
+    copy(join(base, 'moved'), outside)
+    symlinkSync(outside, data)
+  }
+
+  it('the data dir swapped for a link mid-sweep (r1 #11): no temp, record or sidecar is removed through it', () => {
+    const d = join(store.dir, 'main'); mkdirSync(d, { recursive: true })
+    const a = idOf(Buffer.from('a'))
+    for (const f of [`${a}.111111111111.part`, `${a}.222222222222.part`, `${a}.by.json`]) { writeFileSync(join(d, f), 'x'); utimesSync(join(d, f), HOUR2, HOUR2) }
+    const outside = join(base, 'outside')
+    // the first look at a temp of the real folder: the listing is done, the data dir becomes a link
+    onFirst('lstatSync', (p) => p.endsWith('.part') && p.startsWith(d), () => swapData(outside), () => sweepFileTemps(store))
+    expect(readdirSync(join(outside, 'files', 'main')).sort()).toEqual([`${a}.111111111111.part`, `${a}.222222222222.part`, `${a}.by.json`].sort())
+    // nothing of the real folder (moved away) was removed through the link either - the next hour's sweep takes them
+    expect(readdirSync(join(base, 'moved', 'files', 'main')).sort()).toEqual([`${a}.111111111111.part`, `${a}.222222222222.part`, `${a}.by.json`].sort())
+  })
+
+  it('the data dir swapped for a link while stale reservations are pruned (r1 #11): none is removed through it', () => {
+    const res = join(store.dir, '.reserve'); mkdirSync(res, { recursive: true })
+    const dead = { pid: 2 ** 22 + 7, at: Date.now() - 7_200_000, until: Date.now() - 3_600_000, key: 'k', disk: 1, charge: 1, count: 1 }
+    const names = ['a'.repeat(24), 'b'.repeat(24)].map((n) => `${n}.json`)
+    for (const n of names) writeFileSync(join(res, n), JSON.stringify(dead))
+    const outside = join(base, 'outside')
+    onFirst('openSync', (p) => p.startsWith(res) && p.endsWith('.json'), () => swapData(outside), () => sweepFileTemps(store))
+    expect(readdirSync(join(outside, 'files', '.reserve')).sort()).toEqual(names.sort())
+    // unswapped, the same sweep prunes them
+    rmSync(data); renameSync(join(base, 'moved'), data)
+    sweepFileTemps(store)
+    expect(readdirSync(res)).toEqual([])
   })
 })
 

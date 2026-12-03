@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { CLI, fixtureRoot, startDev, type Dev } from './dev-server.ts'
 import { appendEvents, readLog, replay, type CommentEvent } from '../src/server/comments.ts'
+import { FILES_CAP_QUERY } from '../src/shared/files.ts'
 
 /**
  * Spec 31 B and C through a real `marver dev` (port 5631): the routes that cannot collide with a board name (boards
@@ -52,7 +53,9 @@ afterAll(async () => {
 describe('the dev server (spec 31 B.4, C.2-C.6)', () => {
   it('says what it takes, and who wrote what here: the migration at start, then every write', async () => {
     // files (0.42): the local store announces what it takes (test/files-route.test.ts holds the details)
-    expect((await api('capabilities', undefined, {})).data).toEqual({ delete: true, resolveAll: true, files: { max: 25 * 2 ** 20, perMessage: 10, uploads: 3 } })
+    expect((await api(`capabilities?${FILES_CAP_QUERY}`, undefined, {})).data).toEqual({ delete: true, resolveAll: true, files: { max: 25 * 2 ** 20, perMessage: 10, uploads: 3 } })
+    // a caller that does not ask (FILES_CAP_QUERY, Codex code r1 #7) is offered no files
+    expect((await api('capabilities', undefined, {})).data).toEqual({ delete: true, resolveAll: true })
     expect((await api('comment-ownership', undefined, {})).status).toBe(403)
     // the profile changes after the start (a connect, a new email): what the start recorded stands
     put('design/.local/profile.json', { email: 'someone@new', name: 'Nic' })

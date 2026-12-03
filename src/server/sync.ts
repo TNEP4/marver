@@ -17,7 +17,7 @@ import { chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, open
 import { createHash, randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { appendEvents, diffEvents, listBoards, readLog, type CommentEvent } from './comments.ts'
-import { blobPath, localStore, storeExpected, validBoard, verifyRef, type Store } from './files.ts'
+import { blobPath, LocalStoreError, localStore, storeExpected, validBoard, verifyRef, type Store } from './files.ts'
 import { deletedMessages, replay } from '../shared/events.ts'
 import { AS_HEADER, FILE_ID, FILE_LIMITS, hasContent, parseFilesCap, sameStored, TOUCH_HEADER, validFileRef, validFileRefs, type FileRef, type FilesCap } from '../shared/files.ts'
 import { isDrawAnchor, validDrawAnchor } from '../shared/anchor.ts'
@@ -839,6 +839,8 @@ export async function pullInto(store: Store, board: string, ref: FileRef, res: R
   try { await storeExpected(store, board, ref, body(), { ms: opts.ms ?? PULL_MS }) } catch (e) {
     const why = (e as Error)?.message ?? String(e)
     if (cut || opts.signal?.aborted || /took too long/.test(why)) throw new Error(`the pull was cut: ${why}`)
+    // this machine's store refused (full, busy, a turn) - possibly before a byte was read: never "not the file"
+    if (e instanceof LocalStoreError) throw new Error(`the file could not be kept here: ${why}`)
     // stopped before the end: more bytes than the ref says - not the file
     if (!ended) return 'mismatch'
     if (size !== ref.size || `f-${hash.digest('hex')}` !== ref.id || REF_LIES.test(why)) return 'mismatch'
