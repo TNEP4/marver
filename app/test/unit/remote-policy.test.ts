@@ -22,6 +22,9 @@ vi.mock('electron', () => {
   const fakeSession = (name: string) => {
     const s = {
       name, handlers: {} as Record<string, Fn>, listeners: new Map<string, Fn>(), verify: null as Fn | null,
+      ua: 'Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Marver/1.4.0 Chrome/140.0.0.0 Electron/45.0.0 Safari/537.36',
+      getUserAgent() { return s.ua },
+      setUserAgent(ua: string) { s.ua = ua },
       setPermissionRequestHandler(f: Fn) { s.handlers.request = f },
       setPermissionCheckHandler(f: Fn) { s.handlers.check = f },
       setDevicePermissionHandler(f: Fn) { s.handlers.device = f },
@@ -134,7 +137,7 @@ describe('the view and its record (A4.6 #40, r1 #8)', () => {
 })
 
 describe('persist:remote (A4.6 #40, #50)', () => {
-  it('its handlers answer for a recorded remote view alone; the device handler false; every download cancelled', () => {
+  it('its handlers answer for a recorded remote view alone; the device handler false; a download from a view not in use cancelled (remote-download.test.ts has the rest)', () => {
     const r = ses()
     expect(ses()).toBe(r)
     const wc = new FakeWc()
