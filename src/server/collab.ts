@@ -15,11 +15,11 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createHash, randomBytes } from 'node:crypto'
-import { readFileSync, statSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { appendEvents, contentless, legacyExposure, listBoards, liveFileIds, readLog, type CommentEvent } from './comments.ts'
-import { checkMessageFiles, MISSING, parseFilesTarget, publishedStore, putFile, refuse, removeOrphans, serveFile, sweepFileTemps, touchFile, touchPut, uploadedBy, filesCapability, type Store } from './files.ts'
-import { AS_HEADER, FILE_LIMITS, hasContent, TOUCH_HEADER, validFileRefs } from '../shared/files.ts'
+import { checkMessageFiles, MISSING, parseFilesTarget, publishedStore, putFile, refuse, Refusal, removeOrphans, serveFile, sweepFileTemps, touchFile, touchPut, uploadedBy, filesCapability, withLockAsync, type Store } from './files.ts'
+import { AS_HEADER, asksFiles, FILE_LIMITS, hasContent, TOUCH_HEADER, validFileRefs } from '../shared/files.ts'
 import { claimInvite, createInvite, inviteInfo, issueDeviceSession, loadStore, normEmail, opaqueId, ownerName, publicUser, revokeUser, sessionIsOperator, sessionUser, signIn, signOut, updateProfile, type User } from './auth.ts'
 import { ceilingsFromRights, commentAllowed, entryAllowed, loadRequests, loadShare, operativeMode, provisionVerdict, putRequest, reconfirmGrant, removeGrant, resolveAccess, resolveRequest, rosterEtag, setBlocked, setGeneralMode, shareState, upsertGrant } from './share.ts'
 import { canvasIdentity, deriveThreads, loadSeen, markSeen, signCanvasJws, unreadCount, verifyCanvasJws, type BoardThreads } from './summary.ts'
@@ -43,11 +43,35 @@ type Rights = Record<string, 'read' | 'comment'>
  *  `dataDir` is what connects the seam to the roster; without a roster the
  *  legacy rule (any signed-in user on a comment board) is exactly what runs. */
 export function can(user: User | null, rights: Rights, board: string, action: 'read' | 'comment' | 'resolve' | 'admin', dataDir?: string): boolean {
-  if (action === 'read') return board in rights
+  // own keys only (Codex code r1 #10): `constructor` passes the board grammar and is in every plain object
+  if (action === 'read') return Object.hasOwn(rights, board)
   if (action === 'admin') return user?.role === 'owner'
-  if (!user || rights[board] !== 'comment') return false
+  if (!user || !Object.hasOwn(rights, board) || rights[board] !== 'comment') return false
   if (!dataDir) return true
   return commentAllowed(dataDir, user, board, ceilingsFromRights(rights))
+}
+
+/** The in-process half of a board's write section: one queue per lock path (so two handlers on one data dir in one
+ *  process queue too). */
+const sections = new Map<string, Promise<void>>()
+/** Enter a board's write section (Codex code r1 #5): this process's queue for the board first, then the cross-process
+ *  lock file `<comments>/<board>.lock` (files.ts `withLockAsync`: its holder's pid in it, reclaimed only from a dead or
+ *  ten-minute holder, a 503 Refusal after 5 s). Resolves to the release, which the caller must call exactly once. */
+export async function boardSection(commentsDir: string, board: string): Promise<() => void> {
+  mkdirSync(commentsDir, { recursive: true })
+  const p = join(commentsDir, `${board}.lock`)
+  const before = sections.get(p) ?? Promise.resolve()
+  let leave!: () => void
+  const mine = new Promise<void>((r) => { leave = r })
+  const tail = before.then(() => mine)
+  sections.set(p, tail)
+  void tail.then(() => { if (sections.get(p) === tail) sections.delete(p) })
+  await before
+  return new Promise<() => void>((entered, refused) => {
+    // the next in this process goes once the lock file is gone, not merely released
+    withLockAsync(p, () => new Promise<void>((out) => entered(out)))
+      .then(() => leave(), (e) => { leave(); refused(e) })
+  })
 }
 
 const EVENT_TYPES = new Set(['create', 'reply', 'edit', 'resolve', 'reopen', 'react', 'profile', 'reanchor', 'delete'])
@@ -874,7 +898,7 @@ export function collabHandler(dataDir: string, distDir: string) {
         }
         // a commenter on that board; or the operator on any published board (r1 #11: restoring blobs on read-only ones)
         const operator = rawTransport(req)
-        if (!can(a.user, rights, t.board, 'comment', dataDir) && !(operator && t.board in rights))
+        if (!can(a.user, rights, t.board, 'comment', dataDir) && !(operator && Object.hasOwn(rights, t.board)))
           return fail(403, { error: `this board is read-only - ask ${ownerName(dataDir) ?? 'the canvas owner'} for commenting access` }), true
         if (req.headers[TOUCH_HEADER] !== undefined) {
           // D10, D2: a touch answers only for a blob this caller may name - uploaded by them, or named by a live message
@@ -906,10 +930,12 @@ export function collabHandler(dataDir: string, distDir: string) {
         // what this server's comment API takes (spec 31 C.6) - a client that finds no `delete` (an older server) holds
         // its deletes back. Resolve-all is the dev server's alone: here a thread is resolved one at a time
         if (path === 'capabilities') {
-          // files (0.43): the canvas's room, and this caller's own (`mineFull`, never the owner's or the operator's)
+          // files (0.43): the canvas's room, and this caller's own (`mineFull`, never the owner's or the operator's) -
+          // only to a caller that asks with `FILES_CAP_QUERY` (Codex code r1 #7): a 0.42 shell names no account on its
+          // uploads and would be refused every one (409 account), so it is never offered the +
           const u = currentUser(req), operator = rawTransport(req)
           const who = u ? { key: opaqueId(dataDir, u.email), exempt: operator || u.role === 'owner' } : undefined
-          return json(res, 200, { delete: true, ...(operator ? { agentEvents: true, drawAnchors: true } : {}), ...filesCapability(fstore, who) }), true
+          return json(res, 200, { delete: true, ...(operator ? { agentEvents: true, drawAnchors: true } : {}), ...(asksFiles(url) ? filesCapability(fstore, who) : {}) }), true
         }
         if (path === 'me') {
           // the session response carries the viewer's OWN opaque id once -
@@ -1091,111 +1117,125 @@ export function collabHandler(dataDir: string, distDir: string) {
         // Authentication applies to retries too: a byte-identical resend is not an agent transport.
         if (!operator && posted.some((e) => e && (e.agent !== undefined || e.agentMeta !== undefined || operatorId(e.id) || operatorId(e.commentId) || reservedMarverName(e.author?.name))))
           return json(res, 400, { error: 'agent provenance, jam- ids and the Marver name are reserved for the operator' }), true
-        const log = readLog(commentsDir, m[1])
-        // A resend of what is stored (spec 36): the browser keeps a write until it hears 200, so a 200 lost on the way
-        // brings the same event again. It is stored - say so (accepted 0), never "that id already exists", which
-        // would leave it refused for ever. Only the SAME event counts: one id reused for other words is refused below.
-        // Two guards keep this from answering anything a probe could use: the stored event must be the caller's OWN
-        // (its author is this session's account - else it falls to the validator, which answers the same whatever
-        // was guessed), and it must be the WHOLE event, byte for byte (mentions aside: the browser sends ids, the log
-        // holds addresses).
-        const held = new Map(log.map((e) => [e.id, e]))
-        const me = normEmail(u!.email)
-        const canon = (e: CommentEvent) => JSON.stringify({ ...e, mentions: undefined })
-        const resent = (e: CommentEvent) => {
-          if (!e || typeof e !== 'object' || typeof e.id !== 'string') return false
-          const h = held.get(e.id)
-          if (!h || (h.author?.email ? normEmail(h.author.email) !== me : !operator && !!e.author)) return false
-          return canon(h) === canon(e)
+        // Read, validate, touch and append are ONE section per board (Codex code r1 #5): the touches await blob locks,
+        // and two writes validated against the same log could each pass while together leaving a message empty (D7).
+        // In this process a queue per board; across processes on one volume (a deploy overlap) a lock file beside the
+        // board's log, under the store's lock rules (a pid-named O_EXCL file, never taken from a live holder, 503 after
+        // 5 s). The log is read inside it, so every check below judges what the append will extend.
+        let release: () => void
+        try { release = await boardSection(commentsDir, m[1]) } catch (e) {
+          return json(res, e instanceof Refusal ? e.status : 503, { error: e instanceof Refusal ? e.message : 'the comments are busy - try again' }), true
         }
-        const incoming = posted.filter((e) => !resent(e))
-        if (posted.length && !incoming.length) return json(res, 200, { accepted: 0 }), true
-        // the old all-scenes log takes no files (D12)
-        if (legacy && incoming.some((e) => !!e && typeof e === 'object' && (e as { files?: unknown }).files !== undefined))
-          return json(res, 400, { error: 'the old All Scenes log takes no files' }), true
-        // the old all-scenes log: every event needs comment rights on a published board showing its
-        // thread's frame; a new thread arrives only by sync (the owner's repo carried it all along)
-        if (legacy) {
-          const events = incoming.filter((e) => !!e && typeof e === 'object')   // the validator below refuses the rest
-          const exposed = legacyExposure([...log, ...events], rights, shows!)
-          for (const ev of events) {
-            if (ev.type === 'create' && !operator) return json(res, 403, { error: 'pin it on a board to comment - this is the old All Scenes log' }), true
-            if (!exposed(ev).some((board) => can(u, rights, board, 'comment', dataDir)))
-              return json(res, 403, { error: `this thread is on no board you may comment on - ask ${ownerName(dataDir) ?? 'the canvas owner'} for commenting access` }), true
+        try {
+          const log = readLog(commentsDir, m[1])
+          // A resend of what is stored (spec 36): the browser keeps a write until it hears 200, so a 200 lost on the way
+          // brings the same event again. It is stored - say so (accepted 0), never "that id already exists", which
+          // would leave it refused for ever. Only the SAME event counts: one id reused for other words is refused below.
+          // Two guards keep this from answering anything a probe could use: the stored event must be the caller's OWN
+          // (its author is this session's account - else it falls to the validator, which answers the same whatever
+          // was guessed), and it must be the WHOLE event, byte for byte (mentions aside: the browser sends ids, the log
+          // holds addresses).
+          const held = new Map(log.map((e) => [e.id, e]))
+          const me = normEmail(u!.email)
+          const canon = (e: CommentEvent) => JSON.stringify({ ...e, mentions: undefined })
+          const resent = (e: CommentEvent) => {
+            if (!e || typeof e !== 'object' || typeof e.id !== 'string') return false
+            const h = held.get(e.id)
+            if (!h || (h.author?.email ? normEmail(h.author.email) !== me : !operator && !!e.author)) return false
+            return canon(h) === canon(e)
           }
-        }
-        const bad = validateEvents(incoming, log, u!, m[1], { operator })
-        if (bad) return json(res, 400, { error: bad }), true
-        // files (plan specs/43 section 4). The attach rule (D10): each id must be one a live message on this board names
-        // already, or one this account uploaded here; the operator may name any blob stored on the board. Anything else
-        // answers exactly as a missing blob - a content hash is not a permission. Then the store's own check.
-        const named = [...new Set(incoming.flatMap((e) => (Array.isArray((e as { files?: unknown }).files) ? (e.files ?? []).map((f) => f.id) : [])))]
-        if (named.length) {
-          if (!operator) {
-            const live = liveFileIds(log), key = opaqueId(dataDir, u!.email)
-            const refused = named.filter((id) => !live.has(id) && !uploadedBy(fstore, m[1], id, key))
-            if (refused.length) return json(res, 409, { error: MISSING, missing: refused }), true
-          }
-          const fileBad = checkMessageFiles(fstore, m[1], incoming, log)
-          if (fileBad) return json(res, fileBad.status, { error: fileBad.error, ...(fileBad.missing ? { missing: fileBad.missing } : {}) }), true
-        }
-        // the board binding holds a reviewer (spec 39 B3): the owner's own sync - a drawing or a node made since the last
-        // publish - is never refused for it, so it can never hold back the rest of a batch (review r2 #2)
-        for (const e of incoming) {
-          if (operator || u?.role === 'owner') break
-          if (e.type !== 'create' || !isDrawAnchor(e.anchor)) continue
-          const frame = e.frame
-          let published = false
-          if (frame && shows?.[m[1]]?.includes(frame) && !frame.split('/').some((p) => p === '..' || p === '.')) {
-            try { published = statSync(join(distDir, '__mv', 'draw-data', `${frame}.excalidraw`)).isFile() } catch { /* no published copy */ }
-          }
-          if (!published)
-            return json(res, 400, { error: 'drawing anchor needs a published drawing on this board' }), true
-          // the build's node map (review r1 #1: real builds write it - an `auto` board has none and is checked by its frames)
-          const nodes = (meta as any).nodes?.[m[1]] ?? meta.boards?.[m[1]]?.nodes
-          if (nodes && (!e.nodeKey || !Object.hasOwn(nodes, e.nodeKey) || nodes[e.nodeKey].frame !== frame))
-            return json(res, 400, { error: 'drawing anchor needs a node of this board showing its frame' }), true
-        }
-        // the inverse projection (07-v1.1 §B): browser mentions arrive as opaque ids
-        // and are stored canonically as emails - the exact mirror of `project`. An
-        // unknown or self id is REFUSED with the same generic error as every other
-        // mention violation: a silent drop would fork the client's copy, and ids are
-        // unforgeable, so the refusal discloses nothing a probe could use.
-        if (!operator && incoming.some((ev) => ev.mentions?.length)) {
-          const targets = mentionTargets()
-          for (const ev of incoming) {
-            if (!ev.mentions?.length) continue
-            const mapped: Mention[] = []
-            for (const mn of ev.mentions) {
-              const email = targets.get(mn.id!)
-              if (!email || email === normEmail(u!.email)) return json(res, 400, { error: 'invalid mentions' }), true
-              mapped.push({ email, label: mn.label })
+          const incoming = posted.filter((e) => !resent(e))
+          if (posted.length && !incoming.length) return json(res, 200, { accepted: 0 }), true
+          // the old all-scenes log takes no files (D12)
+          if (legacy && incoming.some((e) => !!e && typeof e === 'object' && (e as { files?: unknown }).files !== undefined))
+            return json(res, 400, { error: 'the old All Scenes log takes no files' }), true
+          // the old all-scenes log: every event needs comment rights on a published board showing its
+          // thread's frame; a new thread arrives only by sync (the owner's repo carried it all along)
+          if (legacy) {
+            const events = incoming.filter((e) => !!e && typeof e === 'object')   // the validator below refuses the rest
+            const exposed = legacyExposure([...log, ...events], rights, shows!)
+            for (const ev of events) {
+              if (ev.type === 'create' && !operator) return json(res, 403, { error: 'pin it on a board to comment - this is the old All Scenes log' }), true
+              if (!exposed(ev).some((board) => can(u, rights, board, 'comment', dataDir)))
+                return json(res, 403, { error: `this thread is on no board you may comment on - ask ${ownerName(dataDir) ?? 'the canvas owner'} for commenting access` }), true
             }
-            ev.mentions = mapped
           }
-        }
-        // section 5's race: each blob an accepted message names is touched, under its lock, before the append - a sweep
-        // that already took it answers as a missing blob, and one that comes after finds it fresh
-        if (named.length) {
-          const lost: string[] = []
-          for (const id of named) if (!(await touchFile(fstore, m[1], id))) lost.push(id)
-          if (lost.length) return json(res, 409, { error: MISSING, missing: lost }), true
-        }
-        const fresh = appendEvents(commentsDir, m[1], incoming)
-        // the maintained thread counters follow every append (02-home §3) - a published board's only
-        if (fresh.length && !legacy) {
-          const st = threads.get(m[1])
-          threads.set(m[1], deriveThreads([...(st?.events ?? []), ...fresh]))
-        }
-        broadcast(m[1], fresh.map(project), deletedMessages([...log, ...fresh]))   // the stream is a browser transport
-        // activity mail (07-v1.1 §A/§B): a fresh reply pulls its thread back, a
-        // mention pulls its person - history imports never mail (freshness gate)
-        // (the old all-scenes log: its threads' readers are everyone a published board admits)
-        // nothing deleted in the same push (an offline create, then its delete) is ever mailed (Codex r8)
-        const mail = mailable(fresh, log)
-        if (mail.length) notifyCommentActivity(notifyCtx, m[1], mail, legacy ? [...log, ...fresh] : threads.get(m[1])?.events ?? [],
-          (email) => (legacy ? Object.keys(rights).some((b) => mailAllowed(b, email)) : mailAllowed(m[1], email)))
-        return json(res, 200, { accepted: fresh.length }), true
+          const bad = validateEvents(incoming, log, u!, m[1], { operator })
+          if (bad) return json(res, 400, { error: bad }), true
+          // files (plan specs/43 section 4). The attach rule (D10): each id must be one a live message on this board names
+          // already, or one this account uploaded here; the operator may name any blob stored on the board. Anything else
+          // answers exactly as a missing blob - a content hash is not a permission. Then the store's own check.
+          const named = [...new Set(incoming.flatMap((e) => (Array.isArray((e as { files?: unknown }).files) ? (e.files ?? []).map((f) => f.id) : [])))]
+          if (named.length) {
+            if (!operator) {
+              const live = liveFileIds(log), key = opaqueId(dataDir, u!.email)
+              const refused = named.filter((id) => !live.has(id) && !uploadedBy(fstore, m[1], id, key))
+              if (refused.length) return json(res, 409, { error: MISSING, missing: refused }), true
+            }
+            const fileBad = checkMessageFiles(fstore, m[1], incoming, log)
+            if (fileBad) return json(res, fileBad.status, { error: fileBad.error, ...(fileBad.missing ? { missing: fileBad.missing } : {}) }), true
+          }
+          // the board binding holds a reviewer (spec 39 B3): the owner's own sync - a drawing or a node made since the last
+          // publish - is never refused for it, so it can never hold back the rest of a batch (review r2 #2)
+          for (const e of incoming) {
+            if (operator || u?.role === 'owner') break
+            if (e.type !== 'create' || !isDrawAnchor(e.anchor)) continue
+            const frame = e.frame
+            let published = false
+            if (frame && shows?.[m[1]]?.includes(frame) && !frame.split('/').some((p) => p === '..' || p === '.')) {
+              try { published = statSync(join(distDir, '__mv', 'draw-data', `${frame}.excalidraw`)).isFile() } catch { /* no published copy */ }
+            }
+            if (!published)
+              return json(res, 400, { error: 'drawing anchor needs a published drawing on this board' }), true
+            // the build's node map (review r1 #1: real builds write it - an `auto` board has none and is checked by its frames)
+            const nodes = (meta as any).nodes?.[m[1]] ?? meta.boards?.[m[1]]?.nodes
+            if (nodes && (!e.nodeKey || !Object.hasOwn(nodes, e.nodeKey) || nodes[e.nodeKey].frame !== frame))
+              return json(res, 400, { error: 'drawing anchor needs a node of this board showing its frame' }), true
+          }
+          // the inverse projection (07-v1.1 §B): browser mentions arrive as opaque ids
+          // and are stored canonically as emails - the exact mirror of `project`. An
+          // unknown or self id is REFUSED with the same generic error as every other
+          // mention violation: a silent drop would fork the client's copy, and ids are
+          // unforgeable, so the refusal discloses nothing a probe could use.
+          if (!operator && incoming.some((ev) => ev.mentions?.length)) {
+            const targets = mentionTargets()
+            for (const ev of incoming) {
+              if (!ev.mentions?.length) continue
+              const mapped: Mention[] = []
+              for (const mn of ev.mentions) {
+                const email = targets.get(mn.id!)
+                if (!email || email === normEmail(u!.email)) return json(res, 400, { error: 'invalid mentions' }), true
+                mapped.push({ email, label: mn.label })
+              }
+              ev.mentions = mapped
+            }
+          }
+          // section 5's race: each blob an accepted message names is touched, under its lock, before the append - a sweep
+          // that already took it answers as a missing blob, and one that comes after finds it fresh
+          // a store that is busy or failing answers 503, retryable - never the 409 `missing` that refuses for good (r1 #6)
+          if (named.length) {
+            const lost: string[] = []
+            try { for (const id of named) if (!(await touchFile(fstore, m[1], id))) lost.push(id) } catch (e) {
+              return json(res, e instanceof Refusal ? e.status : 503, { error: e instanceof Refusal ? e.message : 'the file store is busy - try again' }), true
+            }
+            if (lost.length) return json(res, 409, { error: MISSING, missing: lost }), true
+          }
+          const fresh = appendEvents(commentsDir, m[1], incoming)
+          // the maintained thread counters follow every append (02-home §3) - a published board's only
+          if (fresh.length && !legacy) {
+            const st = threads.get(m[1])
+            threads.set(m[1], deriveThreads([...(st?.events ?? []), ...fresh]))
+          }
+          broadcast(m[1], fresh.map(project), deletedMessages([...log, ...fresh]))   // the stream is a browser transport
+          // activity mail (07-v1.1 §A/§B): a fresh reply pulls its thread back, a
+          // mention pulls its person - history imports never mail (freshness gate)
+          // (the old all-scenes log: its threads' readers are everyone a published board admits)
+          // nothing deleted in the same push (an offline create, then its delete) is ever mailed (Codex r8)
+          const mail = mailable(fresh, log)
+          if (mail.length) notifyCommentActivity(notifyCtx, m[1], mail, legacy ? [...log, ...fresh] : threads.get(m[1])?.events ?? [],
+            (email) => (legacy ? Object.keys(rights).some((b) => mailAllowed(b, email)) : mailAllowed(m[1], email)))
+          return json(res, 200, { accepted: fresh.length }), true
+        } finally { release() }
       }
       return false
     } catch (err) {

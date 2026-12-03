@@ -1633,7 +1633,11 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
       // what this server's comment API can do (spec 31 C.6): the published side answers the same route, an older one
       // none - a client that finds no `delete` holds its deletes back
       // files (0.42, spec 41 section 6): announced by files.ts only once its route answers - no `files`, no +
-      if (path === 'capabilities' && req.method === 'GET') return json(res, 200, { delete: true, resolveAll: true, ...await import('./files.ts').then((f) => f.filesCapability(f.localStore(root))) })
+      // - and only to a caller that asks with `FILES_CAP_QUERY` (0.43, as the published server: Codex code r1 #7)
+      if (path === 'capabilities' && req.method === 'GET') {
+        const { asksFiles } = await import('../shared/files.ts')
+        return json(res, 200, { delete: true, resolveAll: true, ...(asksFiles(url) ? await import('./files.ts').then((f) => f.filesCapability(f.localStore(root))) : {}) })
+      }
       // the local file store (0.42): PUT, GET and HEAD on files/<board>/<id> - files.ts checks the grammars before
       // anything touches the disk, and hands back (false) what it does not answer
       if (path.startsWith('files/')) {

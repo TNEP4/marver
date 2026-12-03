@@ -10,7 +10,7 @@ import { CLI, fixtureRoot } from './dev-server.ts'
 import { portInUse } from '../src/server/exclusive.ts'
 import { serve } from '../src/server/serve.ts'
 import { claimInvite, createInvite, opaqueId } from '../src/server/auth.ts'
-import { FILE_LIMITS, FULL_CANVAS, FULL_MINE } from '../src/shared/files.ts'
+import { FILE_LIMITS, FILES_CAP_QUERY, FULL_CANVAS, FULL_MINE } from '../src/shared/files.ts'
 
 /**
  * Files on a published canvas in a real Chrome (plan specs/43-files-published-build-plan.md section 10, row "Browser,
@@ -227,7 +227,7 @@ describe('files on a published canvas, in a real Chrome (0.43)', () => {
 
   it('the capabilities announce files; the reviewer attaches through serve: an XHR naming their account, a determinate ring under a slow uplink, then a send that touches the file first; the picture shows inline', async (ctx) => {
     skipNoChrome(ctx)
-    const caps = await fetch(`${ORIGIN}/__mv/api/capabilities`, { headers: { cookie: `mv_s=${reviewer.session}` } }).then((r) => r.json())
+    const caps = await fetch(`${ORIGIN}/__mv/api/capabilities?${FILES_CAP_QUERY}`, { headers: { cookie: `mv_s=${reviewer.session}` } }).then((r) => r.json())
     expect(caps.files).toMatchObject({ max: FILE_LIMITS.published.max, uploads: FILE_LIMITS.published.uploads })
     await openThread(tabs.rev, 'thread-send')
     expect(await plusOff(tabs.rev)).toBe(false)
@@ -365,7 +365,7 @@ describe('files on a published canvas, in a real Chrome (0.43)', () => {
       await hover(tabs.rev, '.cm-card .cm-compose .cm-plus')
       await until(tabs.rev, `document.querySelector('.sh-tip')?.textContent === ${JSON.stringify(FULL_MINE)}`, 3000)
       // the capability says so too, for the reviewer and not for the owner
-      const capOf = (w: Who) => fetch(`${ORIGIN}/__mv/api/capabilities`, { headers: { cookie: `mv_s=${w.session}` } }).then((r) => r.json())
+      const capOf = (w: Who) => fetch(`${ORIGIN}/__mv/api/capabilities?${FILES_CAP_QUERY}`, { headers: { cookie: `mv_s=${w.session}` } }).then((r) => r.json())
       expect((await capOf(reviewer)).files.mineFull).toBe(true)
       expect((await capOf(owner)).files.mineFull).toBeUndefined()
       await openThread(tabs.own, 'thread-full')

@@ -30,6 +30,14 @@ export interface FileRef {
  *  store's generation (a new volume is a new one; sync's presence cache keys on it); `mineFull` - this person's own
  *  allocation is used up (published, never the owner), as `full` is the canvas's. */
 export interface FilesCap { max: number; perMessage: number; full?: boolean; uploads?: number; gen?: string; mineFull?: boolean }
+/** The query a caller adds to `GET /__mv/api/capabilities` to be offered `files` (0.43, Codex code r1 #7): both servers
+ *  announce `files` only to a request that asks with it - `/__mv/api/capabilities?files=2`. A 0.42 shell, whose
+ *  published uploader names no account (`AS_HEADER`) and would see every upload refused 409 `account`, never asks, so it
+ *  is never offered the +. The 0.43 shell and 0.43 sync ask. `2` is the file protocol's version: account-bound writes,
+ *  touches, uploader records. */
+export const FILES_CAP_QUERY = 'files=2'
+/** Does this capabilities request ask for `files` (`FILES_CAP_QUERY`)? */
+export const asksFiles = (url: URL): boolean => url.searchParams.getAll('files').includes('2')
 
 /** The one parser of a server's `files` capability, for the shell and for sync: only an object whose `max` and
  *  `perMessage` are positive safe integers counts; `uploads` only a positive safe integer, `gen` only a short token,

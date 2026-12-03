@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { filesRoute, filesCapability, localStore, verifyRef, blobPath, storeFile, type FilesRouteOpts } from '../src/server/files.ts'
 import { apiMiddleware } from '../src/server/api.ts'
-import { FILE_LIMITS } from '../src/shared/files.ts'
+import { FILE_LIMITS, FILES_CAP_QUERY } from '../src/shared/files.ts'
 
 /**
  * The local file store's route (0.42, plan specs/42-files-build-plan.md sections 4 and 9 "Route"): `PUT` and `GET`/`HEAD`
@@ -365,8 +365,11 @@ describe('the files capability', () => {
     await new Promise<void>((r) => s.listen(0, '127.0.0.1', r))
     const p = (s.address() as { port: number }).port
     try {
-      const caps = async () => (await fetch(`http://127.0.0.1:${p}/__mv/api/capabilities`)).json()
+      const caps = async () => (await fetch(`http://127.0.0.1:${p}/__mv/api/capabilities?${FILES_CAP_QUERY}`)).json()
       expect(await caps()).toEqual({ delete: true, resolveAll: true, files: { max: 25 * 2 ** 20, perMessage: 10, uploads: 3 } })
+      // only a caller that asks is offered files (Codex code r1 #7)
+      expect(await (await fetch(`http://127.0.0.1:${p}/__mv/api/capabilities`)).json()).toEqual({ delete: true, resolveAll: true })
+      expect(await (await fetch(`http://127.0.0.1:${p}/__mv/api/capabilities?files=1`)).json()).toEqual({ delete: true, resolveAll: true })
       // through the API: a PUT and a GET answered by the store
       const h = { cookie: 'mv_c=tok', 'x-mv-c': 'tok', 'x-mv-name': 'hero.png' }
       const put1 = await fetch(`http://127.0.0.1:${p}/__mv/api/files/main/${idOf(PNG)}`, { method: 'PUT', headers: h, body: PNG })

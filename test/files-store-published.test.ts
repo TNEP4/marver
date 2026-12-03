@@ -7,7 +7,8 @@ import { deflateSync } from 'node:zlib'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { localStore, publishedStore, putFile, serveFile, storedUsage, storeExpected, storeFile, touchPut, verifyRef, type Limits, type Store } from '../src/server/files.ts'
+import { LocalStoreError, localStore, publishedStore, putFile, serveFile, storedUsage, storeExpected, storeFile, touchPut, verifyRef, type Limits, type Store } from '../src/server/files.ts'
+import { pullInto } from '../src/server/sync.ts'
 import { FILE_LIMITS, type FileRef } from '../src/shared/files.ts'
 
 /**
@@ -403,6 +404,69 @@ describe('storeExpected: a pulled blob is committed only if it is exactly its re
     expect(Date.now() - t0).toBeLessThan(400)
     const huge = { ...ref(PNG), size: local.limits.max + 1 }
     await expect(storeExpected(local, 'main', huge, chunks(PNG))).rejects.toThrow(/Over 25 MB/)
+    expect(left()).toEqual([])
+  })
+
+  /** a source that hands out `b` in pieces, holding before the last one until `go()`; what it was asked is recorded */
+  function gated(b: Buffer) {
+    let open!: () => void
+    const gate = new Promise<void>((r) => { open = r })
+    const seen = { reads: 0, stopped: false }
+    const half = Math.ceil(b.length / 2)
+    const src: AsyncIterable<Uint8Array> = { [Symbol.asyncIterator]: () => ({
+      async next() {
+        seen.reads++
+        if (seen.reads === 1) return { done: false, value: b.subarray(0, half) }
+        if (seen.reads === 2) { await gate; return { done: false, value: b.subarray(half) } }
+        return { done: true, value: undefined }
+      },
+      async return() { seen.stopped = true; return { done: true, value: undefined } },
+    }) }
+    return { src, seen, go: open }
+  }
+  const resOf = (s: Store) => { const d = join(s.dir, '.reserve'); return existsSync(d) ? readdirSync(d).map((n) => JSON.parse(readFileSync(join(d, n), 'utf8'))) : [] }
+
+  it('takes its turn and its reservation first (disk = ref.size), then streams into an exclusive temp; all released after (r1 #12)', async () => {
+    const local = localStore(join(base, 'repo'))
+    const g = gated(PNG)
+    const pull = storeExpected(local, 'main', ref(PNG), g.src)
+    expect(await until(() => g.seen.reads === 2)).toBe(true)
+    // mid-body: one reservation of the ref's size, the first half already on disk in a temp - no whole-file buffer
+    expect(resOf(local)).toMatchObject([{ disk: PNG.length, key: 'local' }])
+    const temps = left().filter((f) => f.endsWith('.part'))
+    expect(temps).toHaveLength(1)
+    expect(statSync(join(local.dir, 'main', temps[0])).size).toBe(Math.ceil(PNG.length / 2))
+    g.go()
+    expect(await pull).toEqual(ref(PNG))
+    expect(resOf(local)).toEqual([])
+    expect(left().filter((f) => f.endsWith('.part'))).toEqual([])
+    expect(verifyRef(local, 'main', ref(PNG), { hash: true })).toBe(true)
+  })
+
+  it('a store that cannot take it refuses before a byte is read - as the store\'s own failure, which sync retries, never quarantines (r1 #12)', async () => {
+    const local = withLimits(localStore(join(base, 'repo')), { canvas: 10 })
+    const g = gated(PNG)
+    const e = await storeExpected(local, 'main', ref(PNG), g.src).catch((x) => x)
+    expect(e).toBeInstanceOf(LocalStoreError)
+    expect(e.message).toMatch(/storage is full/)
+    expect(g.seen.reads).toBe(0)
+    expect(resOf(local)).toEqual([])
+    expect(left()).toEqual([])
+    // sync's pull reads it as "could not be kept here" (tried again later), not "mismatch"
+    await expect(pullInto(local, 'main', ref(PNG), new Response(new Uint8Array(PNG)))).rejects.toThrow(/could not be kept here/)
+    // a mismatch mid-body releases the reservation and the temp, the source stopped
+    const ok = localStore(join(base, 'repo'))
+    const other = pngOf(64, 48, Buffer.from('tail'))
+    const g2 = gated(other)
+    g2.go()
+    await expect(storeExpected(ok, 'main', ref(PNG, { size: other.length }), g2.src)).rejects.toThrow(/does not match/)
+    expect(resOf(ok)).toEqual([])
+    expect(left()).toEqual([])
+    const g3 = gated(Buffer.concat([PNG, PNG]))
+    g3.go()
+    await expect(storeExpected(ok, 'main', ref(PNG), g3.src)).rejects.toThrow(/larger than its reference/)
+    expect(g3.seen.stopped).toBe(true)
+    expect(resOf(ok)).toEqual([])
     expect(left()).toEqual([])
   })
 })
