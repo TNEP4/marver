@@ -107,6 +107,14 @@ export function notifyCommentActivity(
     relayNotify(ctx, job.template, job.recipient, eventId, { actor: job.actor, snippet: job.snippet, link: job.link })
 }
 
+/** What a mail quotes of a message (plan specs/43 section 4): its words; a message of files alone reads "sent 1 file" /
+ *  "sent N files". A file's name never enters a mail - names are the uploader's text. */
+export function snippetOf(ev: Pick<CommentEvent, 'body' | 'files'>): string | undefined {
+  if (typeof ev.body === 'string' && ev.body.trim()) return ev.body
+  const n = Array.isArray(ev.files) ? ev.files.length : 0
+  return n ? `sent ${n} file${n === 1 ? '' : 's'}` : ev.body
+}
+
 /** The pure half: which (template, recipient, transition) a batch owes. Split
  *  out so the fan-out rules are testable without a relay or a signing key. */
 export function activityJobs(
@@ -129,7 +137,7 @@ export function activityJobs(
       if (!email || email === author || !allowed(email)) continue
       mentioned.add(email)
       jobs.set(transitionId('mention', email, board, ev.commentId ?? ev.id),
-        { template: 'mentioned', recipient: email, actor, snippet: ev.body,
+        { template: 'mentioned', recipient: email, actor, snippet: snippetOf(ev),
           link: threadLink(ev.type === 'reply' ? ev.parentId : ev.commentId) })
     }
     if (ev.type !== 'reply' || !ev.parentId) continue
@@ -147,7 +155,7 @@ export function activityJobs(
     for (const email of recent) {
       if (!allowed(email)) continue
       jobs.set(transitionId('reply', email, board, ev.parentId, window),
-        { template: 'reply', recipient: email, actor, snippet: ev.body, link: threadLink(ev.parentId) })
+        { template: 'reply', recipient: email, actor, snippet: snippetOf(ev), link: threadLink(ev.parentId) })
     }
   }
   return jobs

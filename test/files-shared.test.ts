@@ -210,12 +210,16 @@ describe('the event model with files (plan section 3)', () => {
   })
 })
 
-describe('a published server in 0.42 takes no files', () => {
-  it('validateEvents refuses any event with a files key', () => {
+describe('a published server takes files from 0.43 (plan specs/43 section 4)', () => {
+  it('validateEvents: files on a comment, a reply or an edit, at most 10; words or files on every message', () => {
     const u = { email: 'a@b.co' } as any
     const ev = { id: 'ev-12345678', ts: Date.now(), type: 'create', commentId: 'cm-12345678', board: 'b', body: 'hi', author: { email: 'a@b.co' }, files: [ref()] } as CommentEvent
-    expect(validateEvents([ev], [], u, 'b')).toBe('this canvas does not take files yet')
-    expect(validateEvents([{ ...ev, files: [] }], [], u, 'b')).toBe('this canvas does not take files yet')
+    expect(validateEvents([ev], [], u, 'b')).toBeNull()
+    expect(validateEvents([{ ...ev, body: undefined }], [], u, 'b')).toBeNull()
+    expect(validateEvents([{ ...ev, body: ' ', files: [] }], [], u, 'b')).toBe('a comment needs words or files')
+    expect(validateEvents([{ ...ev, files: Array.from({ length: 11 }, (_, i) => ref({ id: 'f-' + String(i).padStart(64, '0') })) }], [], u, 'b')).toBe('Over 10 files')
+    expect(validateEvents([{ ...ev, files: [{ ...ref(), type: 'text/html' } as any] }], [], u, 'b')).toMatch(/not one this canvas stored/)
+    expect(validateEvents([ev, { id: 'ev-22345678', ts: Date.now(), type: 'resolve', commentId: 'cm-12345678', files: [ref()] } as CommentEvent], [], u, 'b')).toBe('files ride only on a comment, a reply or an edit')
     const { files: _f, ...plain } = ev
     expect(validateEvents([plain], [], u, 'b')).toBeNull()
   })

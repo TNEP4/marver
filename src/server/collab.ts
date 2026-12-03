@@ -17,7 +17,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createHash, randomBytes } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { appendEvents, legacyExposure, listBoards, readLog, type CommentEvent } from './comments.ts'
+import { appendEvents, contentless, legacyExposure, listBoards, liveFileIds, readLog, type CommentEvent } from './comments.ts'
+import { checkMessageFiles, MISSING, parseFilesTarget, publishedStore, putFile, refuse, removeOrphans, serveFile, sweepFileTemps, touchFile, touchPut, uploadedBy, filesCapability, type Store } from './files.ts'
+import { AS_HEADER, FILE_LIMITS, hasContent, TOUCH_HEADER, validFileRefs } from '../shared/files.ts'
 import { claimInvite, createInvite, inviteInfo, issueDeviceSession, loadStore, normEmail, opaqueId, ownerName, publicUser, revokeUser, sessionIsOperator, sessionUser, signIn, signOut, updateProfile, type User } from './auth.ts'
 import { ceilingsFromRights, commentAllowed, entryAllowed, loadRequests, loadShare, operativeMode, provisionVerdict, putRequest, reconfirmGrant, removeGrant, resolveAccess, resolveRequest, rosterEtag, setBlocked, setGeneralMode, shareState, upsertGrant } from './share.ts'
 import { canvasIdentity, deriveThreads, loadSeen, markSeen, signCanvasJws, unreadCount, verifyCanvasJws, type BoardThreads } from './summary.ts'
@@ -51,6 +53,7 @@ export function can(user: User | null, rights: Rights, board: string, action: 'r
 const EVENT_TYPES = new Set(['create', 'reply', 'edit', 'resolve', 'reopen', 'react', 'profile', 'reanchor', 'delete'])
 const ID_RE = /^[\w-]{8,64}$/
 const MAX_BODY_TEXT = 10_000
+const PER_MESSAGE = FILE_LIMITS.published.perMessage
 
 /** An avatar the server will store: a raster data-URI whose ACTUAL decoded bytes
  *  match the declared type. The declared MIME alone is a lie an attacker controls
@@ -136,12 +139,17 @@ export function validateEvents(incoming: CommentEvent[], log: CommentEvent[], u:
       return 'event timestamp out of bounds'
     if (ev.board !== undefined && ev.board !== board) return 'event board does not match the endpoint'
     if (ev.body !== undefined && (typeof ev.body !== 'string' || ev.body.length > MAX_BODY_TEXT)) return 'body too long'
-    // files reach published canvases with 0.43 (spec 41 section 6): this server stores none and announces no `files`, so
-    // an event naming one could never be served or checked - refused, never absorbed
-    if ((ev as { files?: unknown }).files !== undefined) return 'this canvas does not take files yet'
+    // files (0.43, plan specs/43 section 4): on a comment, a reply or an edit only, a list of at most 10 valid refs -
+    // whether each is stored here and the caller may name it is the POST's (the attach rule, then checkMessageFiles)
+    const files = (ev as { files?: unknown }).files
+    if (files !== undefined) {
+      if (ev.type !== 'create' && ev.type !== 'reply' && ev.type !== 'edit') return 'files ride only on a comment, a reply or an edit'
+      if (Array.isArray(files) && files.length > PER_MESSAGE) return `Over ${PER_MESSAGE} files`
+      if (!validFileRefs(files, PER_MESSAGE)) return 'a file in this message is not one this canvas stored'
+    }
     // a mail trigger must never fire for an event replay would shrug at - and a blank
-    // comment is not a comment (the UI already refuses to send one)
-    if ((ev.type === 'create' || ev.type === 'reply') && !ev.body?.trim()) return 'a comment needs a body'
+    // comment is not a comment (the UI already refuses to send one): words, or files (D7)
+    if ((ev.type === 'create' || ev.type === 'reply') && !hasContent(ev)) return 'a comment needs words or files'
     if (badMentions(ev, !!opts.operator)) return 'invalid mentions'
     if (ev.asks !== undefined && (typeof ev.asks !== 'boolean' || !['create', 'reply', 'edit'].includes(ev.type))) return 'asks is a flag on a comment'
     // a resolve-all's operation id (0.31, spec 31 B.3) rides its resolves and their Undo's reopens only
@@ -214,6 +222,9 @@ export function validateEvents(incoming: CommentEvent[], log: CommentEvent[], u:
       }
     }
   }
+  // the content invariant (D7): every message the batch touches keeps words or files as the whole batch leaves it -
+  // an edit emptying the words of a message with no files is refused; an `asks`-only edit (Jam) keeps its words
+  if (contentless(log, incoming).size) return 'a comment needs words or files - delete it instead'
   return null
 }
 
@@ -396,12 +407,28 @@ export function collabHandler(dataDir: string, distDir: string) {
   const cookie = (req: IncomingMessage, name: string): string | undefined =>
     new RegExp(`(?:^|;\\s*)${name}=([\\w-]+)`).exec(String(req.headers.cookie ?? ''))?.[1]
   /** browser session cookie, or a bearer token (the dev proxy / agent CLI path -
-   *  same session store, held server-side by the Vite process, never by a page) */
+   *  same session store, held server-side by the Vite process, never by a page) - the event stream's re-check */
   const sessionToken = (req: IncomingMessage): string | null =>
     /^Bearer ([\w-]+)$/.exec(String(req.headers.authorization ?? ''))?.[1] ?? cookie(req, 'mv_s') ?? null
-  const currentUser = (req: IncomingMessage): User | null => {
-    const tok = sessionToken(req)
-    return tok ? sessionUser(dataDir, tok) : null
+  /** Who an ordinary request is, resolved once (plan specs/43 section 3, r1 #16, r2 #29-30): `bearer` only when the
+   *  Authorization header is a well-formed `Bearer <token>` with no dot (a JWS - request access, the owner API, the
+   *  summary - keeps its own route's verification and is never a session here) AND that token is a live session;
+   *  otherwise the cookie is the session. So a malformed or dead Bearer beside a cookie is a cookie request, and pays
+   *  the cookie's CSRF toll. */
+  const authOf = (req: IncomingMessage): { user: User | null; via: 'bearer' | 'cookie' | null } => {
+    const tok = /^Bearer ([\w-]+)$/.exec(String(req.headers.authorization ?? ''))?.[1]
+    const bu = tok ? sessionUser(dataDir, tok) : null
+    if (bu) return { user: bu, via: 'bearer' }
+    const c = cookie(req, 'mv_s')
+    const cu = c ? sessionUser(dataDir, c) : null
+    return cu ? { user: cu, via: 'cookie' } : { user: null, via: null }
+  }
+  const currentUser = (req: IncomingMessage): User | null => authOf(req).user
+  /** A cookie-authenticated write from another site (D14): the browser's `Sec-Fetch-Site`, present and not
+   *  `same-origin`. Only the two routes that take files ask it (PUT files, POST comments). */
+  const crossSite = (req: IncomingMessage): boolean => {
+    const site = req.headers['sec-fetch-site']
+    return site !== undefined && site !== 'same-origin'
   }
   const json = (res: ServerResponse, code: number, body: unknown) => {
     res.statusCode = code
@@ -459,10 +486,39 @@ export function collabHandler(dataDir: string, distDir: string) {
   // which is what tells the client to open the sign-in dialog.
   /** How a signed-out viewer gets back in - told with every 401, so the shell offers the door this canvas has. */
   const signInMode = process.env.MARVER_ID_ISSUER ? 'marver-id' : 'password'
+  // Only an AUTHENTICATED bearer skips it (plan specs/43 r2 #29): `Bearer x.y` or a dead token beside a cookie used to.
   const csrfOk = (req: IncomingMessage): boolean =>
-    !!/^Bearer /.test(String(req.headers.authorization ?? '')) ||
+    authOf(req).via === 'bearer' ||
     !cookie(req, 'mv_s') ||
     (!!cookie(req, 'mv_c') && req.headers['x-mv-c'] === cookie(req, 'mv_c'))
+
+  // ---- files on the published canvas (plan specs/43 sections 2-5) ----
+  const fstore: Store = publishedStore(dataDir)
+  /** D1: a board's live file set, from its log ON DISK, rebuilt whenever the log file's size or mtime moved (another
+   *  writer, a restore) - a GET never trusts a stale copy and never replays more than its own board. */
+  const liveSets = new Map<string, { size: number; mtimeMs: number; ino: number; ids: Set<string> }>()
+  const liveSet = (board: string): Set<string> => {
+    let st: { size: number; mtimeMs: number; ino: number } = { size: -1, mtimeMs: 0, ino: 0 }
+    try { const x = statSync(join(commentsDir, `${board}.jsonl`)); st = { size: x.size, mtimeMs: x.mtimeMs, ino: x.ino } } catch { /* no log: none */ }
+    const hit = liveSets.get(board)
+    if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs && hit.ino === st.ino) return hit.ids
+    const ids = st.size < 0 ? new Set<string>() : liveFileIds(readLog(commentsDir, board))
+    liveSets.set(board, { ...st, ids })
+    return ids
+  }
+  /** Section 5: at boot and hourly - what an interrupted write left, then the blobs no live message has named for 7 days
+   *  (the references from every board's log on disk, published or not). Never overlapping itself. */
+  let sweeping = false
+  const sweepFiles = async () => {
+    if (sweeping) return
+    sweeping = true
+    try {
+      sweepFileTemps(fstore)
+      await removeOrphans(fstore, (b) => liveFileIds(readLog(commentsDir, b)))
+    } catch { /* the next hour's */ } finally { sweeping = false }
+  }
+  setTimeout(() => { void sweepFiles() }, 0).unref()
+  setInterval(() => { void sweepFiles() }, 3_600_000).unref()
 
   /** Returns true when the request was handled. Mounted behind the gate by serve. */
   return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
@@ -791,6 +847,44 @@ export function collabHandler(dataDir: string, distDir: string) {
         return json(res, 422, { error: 'no such share route' }), true
       }
 
+      // ---- files/<board>/<id> (plan specs/43 section 3): before the method split; a target that does not parse RAW is
+      // a 400 whatever the method. Behind the gate, always (serve.ts answers an ungated call 401 JSON).
+      if (path.startsWith('files/')) {
+        // a refusal before the body is read drains at most a published file's worth of it
+        const fail = (status: number, body: unknown) => refuse(req, res, status, body, { max: fstore.limits.max })
+        const t = parseFilesTarget(String(req.url ?? ''))
+        if (!t) return fail(400, { error: 'bad file address' }), true
+        const nope = () => fail(404, { error: 'no such file' })
+        if (req.method === 'GET' || req.method === 'HEAD') {
+          // whoever may read the board's comments, and only a file a live message there names (D1) - one 404 (D2)
+          if (isLegacy(t.board) || !can(currentUser(req), rights, t.board, 'read') || !liveSet(t.board).has(t.id)) return nope(), true
+          return serveFile(fstore, req, res, t.board, t.id, url), true
+        }
+        if (req.method !== 'PUT') { res.setHeader('allow', 'GET, HEAD, PUT'); return fail(405, { error: 'method not allowed' }), true }
+        // the old all-scenes log takes no files (D12)
+        if (isLegacy(t.board)) return nope(), true
+        const a = authOf(req)
+        if (!a.user) return fail(401, { error: 'signed out', signIn: signInMode }), true
+        const key = opaqueId(dataDir, a.user.email)
+        if (a.via === 'cookie') {
+          if (!csrfOk(req)) return fail(403, { error: 'missing or stale request token - reload the page', code: 'csrf' }), true
+          if (crossSite(req)) return fail(403, { error: 'a write from another site' }), true
+          // the account the page wrote this as (r2 #24): another tab may have signed this browser in as someone else
+          if (req.headers[AS_HEADER] !== key) return fail(409, { error: 'written as another account - signed in as someone else now', code: 'account' }), true
+        }
+        // a commenter on that board; or the operator on any published board (r1 #11: restoring blobs on read-only ones)
+        const operator = rawTransport(req)
+        if (!can(a.user, rights, t.board, 'comment', dataDir) && !(operator && t.board in rights))
+          return fail(403, { error: `this board is read-only - ask ${ownerName(dataDir) ?? 'the canvas owner'} for commenting access` }), true
+        if (req.headers[TOUCH_HEADER] !== undefined) {
+          // D10, D2: a touch answers only for a blob this caller may name - uploaded by them, or named by a live message
+          await touchPut(fstore, req, res, t.board, t.id, () => operator || liveSet(t.board).has(t.id) || uploadedBy(fstore, t.board, t.id, key))
+          return true
+        }
+        await putFile(fstore, req, res, t.board, t.id, { key, exempt: operator || a.user.role === 'owner' })
+        return true
+      }
+
       if (path === 'seen' && req.method === 'POST') {
         // the canvas's own client calling home: ordinary session, no CORS -
         // and a cookie session pays the same double-submit toll as every
@@ -811,7 +905,12 @@ export function collabHandler(dataDir: string, distDir: string) {
       if (req.method === 'GET') {
         // what this server's comment API takes (spec 31 C.6) - a client that finds no `delete` (an older server) holds
         // its deletes back. Resolve-all is the dev server's alone: here a thread is resolved one at a time
-        if (path === 'capabilities') return json(res, 200, { delete: true, ...(rawTransport(req) ? { agentEvents: true, drawAnchors: true } : {}) }), true
+        if (path === 'capabilities') {
+          // files (0.43): the canvas's room, and this caller's own (`mineFull`, never the owner's or the operator's)
+          const u = currentUser(req), operator = rawTransport(req)
+          const who = u ? { key: opaqueId(dataDir, u.email), exempt: operator || u.role === 'owner' } : undefined
+          return json(res, 200, { delete: true, ...(operator ? { agentEvents: true, drawAnchors: true } : {}), ...filesCapability(fstore, who) }), true
+        }
         if (path === 'me') {
           // the session response carries the viewer's OWN opaque id once -
           // "is this mine" is a client-side id comparison from then on - plus
@@ -973,6 +1072,8 @@ export function collabHandler(dataDir: string, distDir: string) {
         const legacy = isLegacy(m[1])
         if (legacy ? !u : !can(u, rights, m[1], 'comment', dataDir))
           return json(res, u ? 403 : 401, u ? { error: `this board is read-only - ask ${ownerName(dataDir) ?? 'the canvas owner'} for commenting access` } : { error: 'signed out', signIn: signInMode }), true
+        // D14: a cookie write from another site never lands (the CSRF check above already ran)
+        if (authOf(req).via === 'cookie' && crossSite(req)) return json(res, 403, { error: 'a write from another site' }), true
         const b = await readBody(req)
         // `as` (spec 36): the account the browser wrote these as. Another tab may have signed this browser in as
         // someone else since; their session must not carry the first person's words, or resolve as them.
@@ -1020,8 +1121,24 @@ export function collabHandler(dataDir: string, distDir: string) {
               return json(res, 403, { error: `this thread is on no board you may comment on - ask ${ownerName(dataDir) ?? 'the canvas owner'} for commenting access` }), true
           }
         }
+        // the old all-scenes log takes no files (D12)
+        if (legacy && incoming.some((e) => !!e && typeof e === 'object' && (e as { files?: unknown }).files !== undefined))
+          return json(res, 400, { error: 'the old All Scenes log takes no files' }), true
         const bad = validateEvents(incoming, log, u!, m[1], { operator })
         if (bad) return json(res, 400, { error: bad }), true
+        // files (plan specs/43 section 4). The attach rule (D10): each id must be one a live message on this board names
+        // already, or one this account uploaded here; the operator may name any blob stored on the board. Anything else
+        // answers exactly as a missing blob - a content hash is not a permission. Then the store's own check.
+        const named = [...new Set(incoming.flatMap((e) => (Array.isArray((e as { files?: unknown }).files) ? (e.files ?? []).map((f) => f.id) : [])))]
+        if (named.length) {
+          if (!operator) {
+            const live = liveFileIds(log), key = opaqueId(dataDir, u!.email)
+            const refused = named.filter((id) => !live.has(id) && !uploadedBy(fstore, m[1], id, key))
+            if (refused.length) return json(res, 409, { error: MISSING, missing: refused }), true
+          }
+          const fileBad = checkMessageFiles(fstore, m[1], incoming, log)
+          if (fileBad) return json(res, fileBad.status, { error: fileBad.error, ...(fileBad.missing ? { missing: fileBad.missing } : {}) }), true
+        }
         // the board binding holds a reviewer (spec 39 B3): the owner's own sync - a drawing or a node made since the last
         // publish - is never refused for it, so it can never hold back the rest of a batch (review r2 #2)
         for (const e of incoming) {
@@ -1056,6 +1173,13 @@ export function collabHandler(dataDir: string, distDir: string) {
             }
             ev.mentions = mapped
           }
+        }
+        // section 5's race: each blob an accepted message names is touched, under its lock, before the append - a sweep
+        // that already took it answers as a missing blob, and one that comes after finds it fresh
+        if (named.length) {
+          const lost: string[] = []
+          for (const id of named) if (!(await touchFile(fstore, m[1], id))) lost.push(id)
+          if (lost.length) return json(res, 409, { error: MISSING, missing: lost }), true
         }
         const fresh = appendEvents(commentsDir, m[1], incoming)
         // the maintained thread counters follow every append (02-home §3) - a published board's only
