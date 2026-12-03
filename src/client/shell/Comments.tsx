@@ -1209,8 +1209,10 @@ export function CommentsController() {
     const onDown = (e: PointerEvent) => {
       const t = e.target instanceof Element ? e.target : null
       // the show notice (spec 31 D3) too: it is up because words wait unsent here - its Go and × never close them
-      // and a sent file's ⋯ menu: drawn in .sh-app (file-chips.tsx), outside its card
-      if (t?.closest('.cm-card, .cm-pin, .cm-stack, .cm-modal, .sh-show-notice, [data-file-menu]')) return
+      // and a sent file's ⋯ menu and the lightbox: both drawn in .sh-app (file-chips.tsx, lightbox.tsx), outside their
+      // card - a press on the lightbox's Download, Copy, arrows or strip closed the thread, and the lightbox with it,
+      // before the click could act (found by the 0.43 published browser test)
+      if (t?.closest('.cm-card, .cm-pin, .cm-stack, .cm-modal, .sh-show-notice, [data-file-menu], [data-lightbox]')) return
       if (useComments.getState().active) cmd('thread-close', { via: 'click', in: 'shell' })   // silent when none is open
       useComments.getState().setActive(null)
     }
