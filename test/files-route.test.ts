@@ -132,7 +132,7 @@ describe('PUT /__mv/api/files/<board>/<id>', () => {
     expect(existsSync(join(store('main'), `${idOf(MD)}.txt`))).toBe(true)
     // a PNG named .md is a PNG; no name at all is file.<ext>; an undecodable one too
     const b = await put('two', PNG, 'pic.md')
-    expect(b.json).toMatchObject({ type: 'image/png', name: 'pic.md' })
+    expect(b.json).toMatchObject({ type: 'image/png', name: 'pic.md.png' })
     expect(existsSync(join(store('two'), `${idOf(PNG)}.png`))).toBe(true)
     const c = await req('PUT', url('three', idOf(PNG)), { ...OWNER() }, PNG)
     expect(c.json.name).toBe('file.png')

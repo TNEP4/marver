@@ -28,7 +28,7 @@ import { createHash, randomBytes, type Hash } from 'node:crypto'
 import { join, sep } from 'node:path'
 import { ROUTE } from '../cli/name.ts'
 import type { CommentEvent } from '../shared/events.ts'
-import { cleanName, extOfType, FILE_ID, FILE_LIMITS, FULL_CANVAS, FULL_MINE, hasContent, imageSize, previewable, sameStored, sniffType, tooLarge, validFileRef, validFileRefs, validName, type FileRef, type FilesCap, type FileType, type Stored } from '../shared/files.ts'
+import { cleanName, extOfType, savedName, FILE_ID, FILE_LIMITS, FULL_CANVAS, FULL_MINE, hasContent, imageSize, previewable, sameStored, sniffType, tooLarge, validFileRef, validFileRefs, validName, type FileRef, type FilesCap, type FileType, type Stored } from '../shared/files.ts'
 
 /** A store's limits (shared/files.ts FILE_LIMITS, or a test's smaller copy). The published-only ones are absent locally. */
 export interface Limits {
@@ -813,7 +813,7 @@ export function serveFile(s: Store, req: any, res: any, board: string, id: strin
   try { bytes = req.method === 'HEAD' ? Buffer.alloc(0) : readN(o.fd, o.stored.size) } finally { closeSync(o.fd) }
   if (req.method !== 'HEAD' && bytes.length !== o.stored.size) return send(res, 404, { error: 'no such file' })
   const asked = url.searchParams.get('name')
-  const name = asked !== null && validName(asked) ? asked : `${id}.${extOfType(o.stored.type)}`
+  const name = asked !== null && validName(asked) ? savedName(asked, o.stored.type) : `${id}.${extOfType(o.stored.type)}`
   res.statusCode = 200
   res.setHeader('content-type', o.stored.type)
   res.setHeader('content-length', String(o.stored.size))

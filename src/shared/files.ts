@@ -189,9 +189,26 @@ export const validName = (name: unknown): name is string =>
 
 /** The server's name for an upload (plan D6): `x-mv-name` decoded once by the caller, every refused character made
  *  `_`, cut to 200 keeping the extension; an empty one becomes `file.<ext>` of the sniffed type. Always `validName`. */
+/** The extensions a saved file of each type may wear (0.43 security review F1). A PDF's magic is 5 bytes and an
+ *  MP4/MOV's 4 at offset 4: a script can start with either, so the name a file is SAVED under must follow its type -
+ *  never `Brief.command` for a "video", never `x.html` for a picture. */
+const EXTS_OF: Record<FileType, readonly string[]> = {
+  'image/png': ['png'], 'image/jpeg': ['jpg', 'jpeg'], 'image/gif': ['gif'], 'image/webp': ['webp'],
+  'application/pdf': ['pdf'], 'application/zip': ZIP_EXTS, 'video/mp4': ['mp4', 'm4v'], 'video/quicktime': ['mov'],
+  'text/plain': TEXT_EXTS,
+}
+/** Does this name's extension belong to its type? */
+export const nameFitsType = (name: string, type: FileType): boolean => EXTS_OF[type].includes(nameExt(name))
+/** The name a file is saved under: its own when its extension fits its type, else that name plus the type's extension
+ *  (`Brief.command` stored as a video saves as `Brief.command.mp4`). Used by the server's names, its `?name=`, and
+ *  every download in the shell - a name a 0.42 log carries included. */
+export const savedName = (name: string, type: FileType): string => (nameFitsType(name, type) ? name : `${name}.${extOfType(type)}`)
+
 export function cleanName(raw: string, type: FileType): string {
   let n = String(raw ?? '').replace(BAD_NAME_G, '_').trim()
   if (!n || n === '.' || n === '..' || /^\.+$/.test(n)) n = `file.${extOfType(type)}`
+  // the extension follows the type before the cut, which keeps the last extension (F1)
+  n = savedName(n, type)
   if (n.length > NAME_MAX) {
     const e = nameExt(n)
     const tail = e ? `.${e}` : ''

@@ -101,7 +101,7 @@ describe('names (plan D6)', () => {
     expect(validName('x'.repeat(200))).toBe(true)
   })
   it('cleanName makes any input a valid name, keeping the extension when it cuts', () => {
-    expect(cleanName('../../etc/passwd', 'text/plain')).toBe('.._.._etc_passwd')
+    expect(cleanName('../../etc/passwd', 'text/plain')).toBe('.._.._etc_passwd.txt')
     expect(cleanName('a\\b\u0000c.png', 'image/png')).toBe('a_b_c.png')
     expect(cleanName('', 'image/jpeg')).toBe('file.jpg')
     expect(cleanName('..', 'application/pdf')).toBe('file.pdf')
@@ -244,5 +244,26 @@ describe('0.43 contract: the files capability and the app download marker (plan 
     expect(downloadMode(app + ' MarverFiles/12')).toBe('hidden')
     expect(downloadMode('Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36')).toBe('fetch')
     expect(downloadMode('Mozilla/5.0 Marver/1.0.0 Safari/537.36')).toBe('fetch')
+  })
+})
+
+describe('0.43 security review F1: a saved name follows its stored type', () => {
+  it('a script that sniffs as a PDF or a video never saves under its own extension', async () => {
+    const { cleanName, savedName, sniffType } = await import('../src/shared/files.ts')
+    const enc = (s: string) => new TextEncoder().encode(s)
+    const mp4 = sniffType(enc(':;  ftyp\necho pwned\n'), 'Open me.command')!
+    expect(mp4).toBe('video/mp4')
+    expect(cleanName('Open me.command', mp4)).toBe('Open me.command.mp4')
+    expect(cleanName('fix.bat', sniffType(enc('%PDF-\r\necho hi'), 'fix.bat')!)).toBe('fix.bat.pdf')
+    expect(cleanName('x.html', 'image/png')).toBe('x.html.png')
+    expect(cleanName('notes.md', 'text/plain')).toBe('notes.md')
+    expect(cleanName('Photo.JPEG', 'image/jpeg')).toBe('Photo.JPEG')
+    expect(cleanName('deck.key', 'application/zip')).toBe('deck.key')
+    expect(cleanName('clip.m4v', 'video/mp4')).toBe('clip.m4v')
+    expect(savedName('shot', 'image/png')).toBe('shot.png')
+    // the cut keeps the extension the type gave
+    const long = cleanName('a'.repeat(250) + '.command', 'video/mp4')
+    expect(long.endsWith('.mp4')).toBe(true)
+    expect(long.length).toBeLessThanOrEqual(200)
   })
 })

@@ -16,7 +16,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { downloadMode, glyphOf, previewable, type FileRef } from '../../shared/files.ts'
+import { downloadMode, glyphOf, previewable, savedName, type FileRef } from '../../shared/files.ts'
 import { cmd, type CmdHandle, type CmdOpts } from './commands.ts'
 import type { ComposerFile } from './composer.tsx'
 import { CopyIcon, EyeIcon, WarningIcon, XIcon } from './icons.tsx'
@@ -162,7 +162,7 @@ export const saveMode = (): 'direct' | 'hidden' | 'fetch' => (onPublished() ? do
 export function downloadFile(board: string, ref: FileRef, h: CmdHandle, onMissing?: () => void): Promise<void> {
   if (saveMode() === 'direct') {
     const a = document.createElement('a')
-    a.href = directUrl(board, ref); a.download = ref.name; a.rel = 'noopener'
+    a.href = directUrl(board, ref); a.download = savedName(ref.name, ref.type); a.rel = 'noopener'
     document.body.appendChild(a); a.click(); a.remove()
     h.done()
     return Promise.resolve()
@@ -176,7 +176,7 @@ async function download(board: string, ref: FileRef, h: CmdHandle, onMissing?: (
     if (!r.ok) { h.done(); useStore.getState().toast('could not download - try again'); return }
     const url = URL.createObjectURL(await r.blob())
     const a = document.createElement('a')
-    a.href = url; a.download = ref.name; a.rel = 'noopener'
+    a.href = url; a.download = savedName(ref.name, ref.type); a.rel = 'noopener'
     document.body.appendChild(a); a.click(); a.remove()
     setTimeout(() => URL.revokeObjectURL(url), 30_000)
     h.done()
