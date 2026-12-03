@@ -2741,6 +2741,7 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 .cm-ro { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 5px 0 14px; border-radius: 19px; box-sizing: border-box;
   background: color-mix(in srgb, var(--glass-ink) 4%, transparent); font: 500 12.5px -apple-system, system-ui, sans-serif; color: var(--glass-ink-3) }
 .cm-ro .sp { flex: 1 }
+.cm-ro .cm-ro-why { padding-right: 9px }
 .cm-ro button { height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--solid); color: var(--glass-ink); cursor: pointer;
   font: 600 12px -apple-system, system-ui, sans-serif; box-shadow: 0 0 0 .5px var(--glass-brd), 0 1px 2px rgba(24,24,27,.08) }
 

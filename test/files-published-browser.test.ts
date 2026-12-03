@@ -95,7 +95,10 @@ describe('files on a published canvas, in a real Chrome (0.43)', () => {
     root = fixtureRoot('mv-files-pubb-', {
       'design/scenes/app/plain.tsx': PLAIN,
       'design/boards/main.json': JSON.stringify({ version: 1, name: 'main', order: 0, auto: false, nodes: [{ key: 'p1', frame: 'app/plain', x: 0, y: 0, w: 640, h: 400 }] }),
-      'design/publish.json': JSON.stringify({ version: 2, boards: { main: 'comment' } }),
+      'design/boards/brief.json': JSON.stringify({ version: 1, name: 'brief', order: 1, auto: false, nodes: [{ key: 'p1', frame: 'app/plain', x: 0, y: 0, w: 640, h: 400 }] }),
+      // a board published view only for everyone, the owner included (the Calepin RC's brief)
+      'design/publish.json': JSON.stringify({ version: 2, boards: { main: 'comment', brief: 'read' } }),
+      'design/comments/brief.jsonl': seedThread('thread-brief', 'A note on the brief', { board: 'brief' }) + '\n',
       'design/comments/main.jsonl': [...THREADS.map((t) => seedThread(t, `Thread ${t}`)), seedThread('thread-lost', 'The shot from yesterday', { files: [LOST] })].join('\n') + '\n',
     })
     execFileSync(process.execPath, [CLI, 'build', '--root', root], { stdio: 'pipe', encoding: 'utf8', timeout: 240_000 })
@@ -184,9 +187,9 @@ describe('files on a published canvas, in a real Chrome (0.43)', () => {
     await b!.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: r.x + r.w / 2, y: r.y + r.h / 2 }, tab)
   }
   /** a thread from a real load (`compose`: its reply box ready); the page's File maker installed */
-  async function openThread(tab: string, id: string, compose = true) {
+  async function openThread(tab: string, id: string, compose = true, board = 'main') {
     await b!.go(tab, 'about:blank')
-    await b!.go(tab, `${ORIGIN}/#/b/main?c=${id}`)
+    await b!.go(tab, `${ORIGIN}/#/b/${board}?c=${id}`)
     await until(tab, compose ? `!!document.querySelector('.cm-card[data-thread="${id}"] .cm-compose textarea')` : `!!document.querySelector('.cm-card[data-thread="${id}"]')`, 45_000)
     await ev(tab, `(window.__mkFile = (name, b64, type = '') => new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], name, { type }), 1)`)
   }
@@ -309,6 +312,27 @@ describe('files on a published canvas, in a real Chrome (0.43)', () => {
     // the guest's own request for the file was answered (a reader of the board may fetch what a live message names)
     const g = requests.find((r) => r.tab === tabs.guest && r.method === 'GET' && r.url.includes(idOf(big)))
     expect(answers.get(g!.id)).toBe(200)
+  }, 120_000)
+
+  it('the owner on a board published view only asks no one: the button and the thread say publish.json decides, a click sends no request and its notice wears no tick; a reader there still has Ask to comment', async (ctx) => {
+    skipNoChrome(ctx)
+    await openThread(tabs.own, 'thread-brief', false, 'brief')
+    await until(tabs.own, `!!document.querySelector('.cm-card [data-view-only] .cm-ro-why')`, 20_000)
+    expect(await ev(tabs.own, `!!document.querySelector('.cm-card [data-view-only] button, .cm-card .cm-compose, .cm-plus')`)).toBe(false)
+    await until(tabs.own, `!!document.querySelector('.sh-pill-btn[data-read-only]')`, 20_000)
+    const before = requests.length
+    await click(tabs.own, '.sh-pill-btn[data-read-only]')
+    await until(tabs.own, `[...document.querySelectorAll('.sh-toast')].some((t) => t.textContent.includes('published view only'))`, 5000)
+    expect(await ev(tabs.own, `[...document.querySelectorAll('.sh-toast')].find((t) => t.textContent.includes('published view only')).querySelector('svg') === null`)).toBe(true)
+    await sleep(500)
+    expect(requests.slice(before).filter((r) => r.tab === tabs.own && r.url.includes('request-access'))).toEqual([])
+    // C says the same, and asks no one either
+    await key(tabs.own, 'c', 'KeyC', 67)
+    expect(requests.slice(before).filter((r) => r.tab === tabs.own && r.url.includes('request-access'))).toEqual([])
+    // the reader on the same board: the ask is theirs to make
+    await openThread(tabs.rdr, 'thread-brief', false, 'brief')
+    await until(tabs.rdr, `[...document.querySelectorAll('.cm-card [data-view-only] button')].some((x) => x.textContent === 'Ask to comment')`, 20_000)
+    expect(await ev(tabs.rdr, `!!document.querySelector('.sh-pill-btn[data-read-only]')`)).toBe(false)
   }, 120_000)
 
   it('a file the canvas does not have reads "Not on this canvas" (a real 404), to the reviewer and to the reader', async (ctx) => {

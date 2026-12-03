@@ -10,11 +10,15 @@ import { cmd, type CmdOpts, type CmdHandle } from './commands.ts'
 
 const comments = () => useComments.getState()
 
-/** May this viewer comment on the current board? (spec 39 B5) - 'locked' is a published view-only role */
-export function commentGate(): 'ok' | 'locked' | 'stopped' | 'unplaced' {
+/** The owner on a board published view only: nobody to ask - the board's publish setting decides (0.43 RC) */
+export const OWNER_READ_ONLY = 'this board is published view only - set it to "comment" in design/publish.json to comment here'
+
+/** May this viewer comment on the current board? (spec 39 B5) - 'locked' is a published view-only role, which a
+ *  reviewer may ask the owner to lift; 'readonly' is the owner on a board published view only, which no one can */
+export function commentGate(): 'ok' | 'locked' | 'readonly' | 'stopped' | 'unplaced' {
   const c = comments(), s = useStore.getState()
   if (s.board === UNPLACED) return 'unplaced'
-  if (c.me && c.myBoards && c.myBoards[s.board] === 'view') return 'locked'
+  if (c.me && c.myBoards && c.myBoards[s.board] === 'view') return c.owner ? 'readonly' : 'locked'
   return 'ok'
 }
 
@@ -25,6 +29,7 @@ export function toggleCommentMode(how: CmdOpts): CmdHandle {
   if (!c.commentMode) {
     const g = commentGate()
     if (g === 'unplaced') { h.noop('unplaced'); s.toast(NO_COMMENTS_HERE); return h }
+    if (g === 'readonly') { h.noop('readonly'); s.toast(OWNER_READ_ONLY); return h }
     if (g === 'locked') { h.noop('locked'); s.toast('commenting is not available for you yet - the comment button asks the owner'); return h }
     if (stoppedFor('Comments need the canvas running')) { h.noop('stopped'); return h }
     s.setLaser(false)

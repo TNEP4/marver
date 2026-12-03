@@ -11,6 +11,7 @@ import { TOP } from './inset.ts'
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { avatarFallback, newDraftKey, replyDraftKey, useComments, type Pending } from './comments-store.ts'
+import { OWNER_READ_ONLY } from './comment-keys.ts'
 import { useDraft, useDraftFiles } from './drafts.ts'
 import { useAccount } from './account.ts'
 import { api } from './api.ts'
@@ -694,6 +695,7 @@ export function ThreadCard({ thread, at, bounds, nodeKey, side = 'r', flank, sta
   const myBoards = useComments((s) => s.myBoards)
   // a published reader without comment rights on this board: the quiet View only row, not a composer (spec 41 frame 38)
   const viewOnly = !local && !!me && !!thread.board && myBoards?.[thread.board] === 'view'
+  const owner = useComments((s) => s.owner)
   const asked = useRef(0)
   // what the server has not stored yet says so (spec 36), under the message it touches: its words, an edit, a delete -
   // and under the first message, a resolve or reopen of the thread
@@ -961,7 +963,8 @@ export function ThreadCard({ thread, at, bounds, nodeKey, side = 'r', flank, sta
       </div>
       {viewOnly ? (
         <div className="cm-ro" data-view-only="">View only<span className="sp" />
-          <button type="button" onClick={() => {
+          {/* the owner asks no one: publish.json decides (0.43 RC) */}
+          {owner ? <span className="cm-ro-why" title={OWNER_READ_ONLY}>set in publish.json</span> : <button type="button" onClick={() => {
             const h = cmd('ask-to-comment', { via: 'click', in: 'shell' })
             if (Date.now() - asked.current < 8000) { h.noop('too-soon'); return }
             asked.current = Date.now()
@@ -969,7 +972,7 @@ export function ThreadCard({ thread, at, bounds, nodeKey, side = 'r', flank, sta
               if (ok) h.done(); else h.fail('api')
               useStore.getState().toast(ok ? 'asked the owner for comment access - they decide' : 'could not send the request - try again')
             }, (e: unknown) => { h.fail('api'); throw e })
-          }}>Ask to comment</button>
+          }}>Ask to comment</button>}
         </div>
       ) : canComment ? (
         <div className="cm-compose">

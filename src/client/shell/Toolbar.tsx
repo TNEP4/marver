@@ -6,7 +6,7 @@
  * selection/board; play mutates play.device/theme). usePopover + Popover live here too so
  * both App and Play share the popover chrome.
  */
-import { toggleCommentMode } from './comment-keys.ts'
+import { toggleCommentMode, OWNER_READ_ONLY } from './comment-keys.ts'
 import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore, CONFIG, SOURCE_REVEALED, stoppedFor } from './store.ts'
@@ -136,12 +136,24 @@ export function CommentButton() {
   const board = useStore((s) => s.board)
   const asked = useRef(0)
   const stopped = useStopped()
+  const owner = useComments((s) => s.owner)
   const lockedOut = !!me && !!myBoards && myBoards[board] === 'view'
   // the canvas stopped (spec 28 A1.11): off, saying why - a comment could not be sent
   if (stopped && !commentMode) {
     return (
       <Tip side="bottom" label={<div className="sh-tip-lines"><b>Comments need the canvas running</b><small>{STOPPED_TIP}</small></div>}>
         <button className="sh-pill-btn off" aria-disabled="true" data-stopped="" onClick={() => { const h = cmd('comments', { via: 'click', in: 'pill' }); stoppedFor('Comments need the canvas running'); h.noop('stopped') }}><CommentIcon size={16} /></button>
+      </Tip>
+    )
+  }
+  if (lockedOut && owner) {
+    // the owner asks no one: the board is published view only, and publish.json says so (0.43 RC)
+    return (
+      <Tip side="bottom" label={<><b>This board is published view only</b><span>publish.json decides</span></>}>
+        <button className="sh-pill-btn" style={{ opacity: .55 }} data-read-only="" onClick={() => {
+          cmd('comments', { via: 'click', in: 'pill' }).noop('readonly')
+          useStore.getState().toast(OWNER_READ_ONLY)
+        }}><CommentIcon size={16} /></button>
       </Tip>
     )
   }

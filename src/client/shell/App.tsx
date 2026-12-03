@@ -28,6 +28,7 @@ import { PdfNotice } from './pdf-export.tsx'
 import { bootHash, linkTargets, parseHash, retargetBoot, routedHash, UNPLACED, writeHash } from './hash.ts'
 import { isLegacyLink, landLegacy } from './legacy-links.ts'
 import { CaretIcon, CheckIcon, CheckSquareOffsetIcon, ColumnsIcon, FrameRectIcon, ImagesSquareIcon, IntentGlyph, MoonIcon, PanelFilledIcon, PanelHollowIcon, MarverMark, PencilSimpleIcon, PlayIcon, PlusIcon, SignpostIcon, SlideFrameIcon, SunIcon, VariantsIcon, XIcon } from './icons.tsx'
+import { saysDone } from './toast-tick.ts'
 import { deviceIcon, deviceLabel } from './devices.tsx'
 import { ALL_SCENES, humanize as slugLabel, readTitle } from '../../shared/board-tree.ts'
 import { cardSelectAll, CommentsController, parkThread, revealThread, SignIn } from './Comments.tsx'
@@ -417,6 +418,7 @@ function tidyFrom(how: CmdOpts) {
   const at = new Map(before.map((n) => [n.key, n]))
   if (after.every((n) => { const b = at.get(n.key); return b && b.x === n.x && b.y === n.y && b.w === n.w && b.h === n.h })) h.noop('nothing-moved')
 }
+
 
 export function App() {
   // B0.1: per-field selectors, NOT `useStore()` (which subscribes to the whole store and
@@ -1341,7 +1343,7 @@ function JamToasts({ toasts }: { toasts: import('./store.ts').Toast[] }) {
       <PdfNotice />
       {/* the last two - and a notice with an action (Undo) stays among them while it lasts */}
       {(() => { const act = plain.filter((t) => t.action).slice(-1); return [...plain.filter((t) => !t.action).slice(act.length ? -1 : -2), ...act].sort((a, b) => a.id - b.id) })().map((t) => (
-        <div key={t.id} className="sh-toast" data-toast={t.action?.id}><CheckIcon size={12} /> {t.text}
+        <div key={t.id} className="sh-toast" data-toast={t.action?.id}>{saysDone(t.text) && <><CheckIcon size={12} /> </>}{t.text}
           {t.action && <button className="sh-toast-act" onClick={() => { const a = t.action!; useStore.getState().dropToast(t.id); a.run() }}>{t.action.label}</button>}
         </div>
       ))}

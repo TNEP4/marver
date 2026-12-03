@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom'
 import { useStore, PUBLISHED } from '../store.ts'
 import { useComments } from '../comments-store.ts'
 import { DraftComposer, DrawWorkLayer, MarkerFace, Pins, ThreadCard, isDrawAnchorish, placePins } from '../Comments.tsx'
-import { commentGate, commentsEscape, toggleCommentMode, toggleLaserComment, togglePins } from '../comment-keys.ts'
+import { commentGate, commentsEscape, toggleCommentMode, toggleLaserComment, togglePins, OWNER_READ_ONLY } from '../comment-keys.ts'
 import { toggleHideUI, useHideUI } from '../Toolbar.tsx'
 import { jamKey } from '../jam-keys.ts'
 import { frameGone, frameLoaded, frameReady, onFrameMessage } from '../jam-capture.ts'
@@ -263,7 +263,17 @@ function DrawCommentButton({ fab = false }: { fab?: boolean }) {
   const show = useComments((s) => s.show)
   const asked = useRef(0)
   useComments((s) => s.myBoards)
-  const locked = commentGate() === 'locked'
+  const gate = commentGate(), locked = gate === 'locked'
+  if (gate === 'readonly') {
+    // the owner on a board published view only asks no one (0.43 RC)
+    return (
+      <HoverTip label="This board is published view only - publish.json decides" side="bottom">
+        <button className={fab ? 'dk-glass dk-fab' : 'dk-b'} aria-label="Published view only" style={{ opacity: .55 }} onClick={() => {
+          cmd('comments', { via: 'click', in: 'stage' }).noop('readonly'); useStore.getState().toast(OWNER_READ_ONLY)
+        }}><CommentIcon size={16} /></button>
+      </HoverTip>
+    )
+  }
   if (locked) {
     return (
       <HoverTip label="Commenting is not available for you yet - click to ask the owner" side="bottom">

@@ -19,7 +19,7 @@ import { onMotion } from '../canvas/camera-broadcast.ts'
 import { framePath } from '../ContextMenu.tsx'
 import { cmd } from '../commands.ts'
 import { useComments } from '../comments-store.ts'
-import { commentGate } from '../comment-keys.ts'
+import { commentGate, OWNER_READ_ONLY } from '../comment-keys.ts'
 import { markSeenFrom, resolveAllFrom } from '../marks-ui.tsx'
 import { isNew } from '../../../shared/marks.ts'
 import { CommentIcon, ImagesSquareIcon, SignpostIcon, CheckIcon } from '../icons.tsx'
@@ -133,6 +133,7 @@ function itemsFor(m: Open): Item[] {
       id: 'comment', label: gate === 'locked' ? 'Ask to comment' : paper ? 'Comment here' : 'Comment', icon: <CommentIcon size={15} />, k: 'C',
       run: () => {
         const c = useComments.getState()
+        if (gate === 'readonly') { cmd('comments', how).noop('readonly'); toast(OWNER_READ_ONLY); return }
         if (gate === 'locked') { const h = cmd('ask-to-comment', how); void c.askToComment().then((ok) => { if (ok) h.done(); else h.fail('api'); toast(ok ? 'asked the owner for comment access - they decide' : 'could not send the request - try again') }); return }
         if (PUBLISHED && !c.me) { cmd('comments', how); c.setMode(true); return }   // signs in first, as the comment button does
         if (!m.anchor) { toast("can't comment there"); return }
