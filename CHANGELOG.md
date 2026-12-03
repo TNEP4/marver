@@ -20,12 +20,15 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 - A file is served only to people who may read its board, and only while a message there shows it; a deleted
   message's file stops at once and leaves the volume 7 days later, as does a file uploaded into a draft never sent.
 - A message can name only files its writer uploaded, or that a message on that board already shows.
-- Sync sends a message's files before the message, sends the files of comments the build already carried (read-only
-  boards too), and brings others' files down after checking each one against its message. It says what it keeps here
+- Sync sends a message's files before the message, sends the files of your own comments the build already carried
+  (read-only boards too; never a file only someone else's message names), and brings others' files down after checking each one against its message. It says what it keeps here
   and why: a file larger than the canvas takes, a file the canvas refused, a file not on this machine.
 - Uploads show their progress. Before a message goes, the page checks each of its files is still on the canvas; one
   that is not reads "Upload again" and the message waits.
 - Mail about a message with files and no words says "sent 2 files".
+- A file always saves under an extension of its real type: a "PDF" or a "video" named `Brief.command` saves as
+  `Brief.command.pdf` or `.mp4`, so a script dressed as a document never lands on disk ready to run (local canvases
+  too).
 
 ### Changed
 
