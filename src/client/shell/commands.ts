@@ -167,13 +167,14 @@ export const COMMANDS = {
 
   // ---- comments
   'comment-pick': se('2raf'),
-  'comment-send': se('answer', { deadlineMs: S30, failed: ['send-failed', 'signed-out', 'queued'] }),
-  'comment-reply': se('answer', { deadlineMs: S30, failed: ['send-failed', 'signed-out', 'queued'] }),
+  // `cancelled` (0.43): the account signed in changed, or the composer went, while its files were touched - not sent
+  'comment-send': se('answer', { deadlineMs: S30, cancelled: true, failed: ['send-failed', 'signed-out', 'queued'] }),
+  'comment-reply': se('answer', { deadlineMs: S30, cancelled: true, failed: ['send-failed', 'signed-out', 'queued'] }),
   'draft-discard': se('2raf'),
   'comment-resolve': se('answer', { deadlineMs: S30, failed: ['send-failed', 'queued'] }),
   // spec 31 C: your own message - open its editor, save the words, delete it (asked first, then for real); ⌘A in a card
   'comment-edit': se('2raf'),
-  'comment-edit-save': se('answer', { deadlineMs: S30, failed: ['send-failed', 'signed-out', 'queued'] }),
+  'comment-edit-save': se('answer', { deadlineMs: S30, cancelled: true, failed: ['send-failed', 'signed-out', 'queued'] }),
   'comment-delete-cancel': se('2raf'),
   'comment-delete-ask': se('2raf'),
   'comment-delete': se('answer', { deadlineMs: S30, failed: ['send-failed', 'signed-out', 'queued'] }),
@@ -273,8 +274,8 @@ export const COMMANDS = {
   // `no-files` (not in R12's table): this server stores no files, or this place takes none
   'file-pick': se('2raf', { noop: ['no-files', 'sending'] }),
   // one per file pasted, dropped or picked: ends when the store answered - stored, refused (its why), or failed
-  'file-attach': se('answer', { deadlineMs: S60, noop: ['no-files', 'sending'], failed: ['refused', 'upload-failed'] }),
-  'file-retry': se('answer', { deadlineMs: S60, failed: ['refused', 'upload-failed'] }),
+  'file-attach': se('answer', { deadlineMs: S60, cancelled: true, noop: ['no-files', 'sending'], failed: ['refused', 'upload-failed'] }),
+  'file-retry': se('answer', { deadlineMs: S60, cancelled: true, failed: ['refused', 'upload-failed'] }),
   'file-remove': se('2raf', { noop: ['sending'] }),
   'file-menu': se('2raf'),
   'file-download': se('2raf'),

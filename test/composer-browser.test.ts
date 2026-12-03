@@ -31,6 +31,11 @@ let fileHits: string[] = []
 let fileWrites: { method: string; url: string; touch?: string; as?: string; len: number; csrf?: string }[] = []
 /** every other request under /__mv/api (a comment POST would show here) */
 let apiHits: string[] = []
+/** touches the stand-in answers 503 (a busy store: no answer to the touch) while their id is here */
+const busyTouch = new Set<string>()
+/** touches of an id ending `c0de` wait here for their answer until the test lets them go */
+let heldTouches: (() => void)[] = []
+const releaseTouches = () => { const h = heldTouches; heldTouches = []; for (const f of h) f() }
 
 /** A stand-in picture per file id: an SVG (the gallery has no store; the real route is test/files-comments-browser). */
 const picture = (id: string) => {
@@ -67,7 +72,10 @@ beforeAll(async () => {
               fileWrites.push({ method: req.method!, url: req.url!, touch: h('x-mv-touch'), as: h('x-mv-as'), csrf: h('x-mv-c'), len })
               res.setHeader('content-type', 'application/json')
               if (m[2].endsWith('dead')) { res.statusCode = 404; res.end('{"error":"no such file"}'); return }
-              res.end(JSON.stringify({ id: m[2], name: decodeURIComponent(h('x-mv-name') ?? 'file'), type: 'application/pdf', size: 1000 }))
+              if (busyTouch.has(m[2])) { res.statusCode = 503; res.end('{"error":"busy - try again"}'); return }
+              const answer = () => res.end(JSON.stringify({ id: m[2], name: decodeURIComponent(h('x-mv-name') ?? 'file'), type: 'application/pdf', size: 1000 }))
+              if (m[2].endsWith('c0de')) { heldTouches.push(answer); return }
+              answer()
             })
             return
           }
@@ -588,8 +596,9 @@ describe('0.43: published canvases take files (plan specs/43 section 8)', () => 
     await asUser('u-b')
     await until(`document.querySelector('${reply} textarea')?.value === 'Words of B'`)
     expect(await ev(`document.querySelectorAll('${reply} .cm-fchip').length`)).toBe(0)
-    // words typed as B are B's: kept under B's key, A's untouched
-    await ev(`document.querySelector('${reply} textarea').focus(), 1`)
+    // words typed as B are B's: kept under B's key, A's untouched (typed at the end: B's composer opens with B's words,
+    // never A's first, so the caret starts where a fresh field's does)
+    await ev(`(() => { const t = document.querySelector('${reply} textarea'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); return 1 })()`)
     await browser!.send('Input.insertText', { text: ' more' }, s)
     await sleep(150)
     expect(await ev(`localStorage.getItem('mv-draft:@u-b:r:t-1')`)).toBe('Words of B more')
@@ -656,6 +665,120 @@ describe('0.43: published canvases take files (plan specs/43 section 8)', () => 
     await until(`document.querySelectorAll('${reply} .cm-fchip').length === 1`)
     await sleep(300)
     expect(fileWrites).toEqual([])
+  })
+
+  skippable('a touch with no answer (a busy store\'s 503) blocks the send: its chip "Retry", the words, the chips and the draft stay, nothing is posted; Retry touches it again', async () => {
+    const PDF_BUSY = { id: FID('b503'), name: 'Busy.pdf', type: 'application/pdf', size: 2000 }
+    busyTouch.add(PDF_BUSY.id)
+    try {
+      await open('scene=files-account&as=u-a')
+      await keepDraft('u-a', 'With the busy one', [PDF_OK, PDF_BUSY], { [PDF_OK.id]: Date.now(), [PDF_BUSY.id]: Date.now() })
+      await open('scene=files-account&as=u-a')
+      await until(`document.querySelectorAll('${reply} .cm-fchip[data-state="stored"]').length === 2`)
+      await ev(`document.querySelector('${reply} textarea').focus(), 1`)
+      await key('Enter', 'Enter', 13)
+      await until(`[...document.querySelectorAll('${reply} .cm-fchip')].some((c) => c.dataset.state === 'failed')`)
+      expect(await chipStates()).toEqual([['Brief.pdf', 'stored', null], ['Busy.pdf', 'failed', 'Retry']])
+      expect(await ev(`document.querySelector('${reply} textarea').value`)).toBe('With the busy one')
+      expect(apiHits.filter((h) => h.startsWith('POST'))).toEqual([])
+      expect(await ev(`window.__mvComments.getState().pending.length`)).toBe(0)
+      // still the draft's, both files (a busy file is not a lost one)
+      expect(await ev(`JSON.parse(localStorage.getItem('mv-draft-files:@u-a:r:t-1')).files.map((f) => f.name)`)).toEqual(['Brief.pdf', 'Busy.pdf'])
+      expect(await ev(`localStorage.getItem('mv-draft:@u-a:r:t-1')`)).toBe('With the busy one')
+      // the store answers again: Retry touches that file (one body-less PUT) and the chip is stored
+      busyTouch.delete(PDF_BUSY.id)
+      fileWrites = []
+      await ev(`document.querySelector('${reply} .cm-fchip[data-retry="touch"]').click(), 1`)
+      await until(`[...document.querySelectorAll('${reply} .cm-fchip')].every((c) => c.dataset.state === 'stored')`)
+      expect(fileWrites.map((w) => [w.url.split('/').pop(), w.touch, w.as, w.len])).toEqual([[PDF_BUSY.id, '1', 'u-a', 0]])
+      expect(await chipStates()).toEqual([['Brief.pdf', 'stored', null], ['Busy.pdf', 'stored', null]])
+    } finally { busyTouch.delete(PDF_BUSY.id) }
+  })
+
+  skippable('an account switch while a send\'s touch is on its way: nothing is posted or queued as either; A\'s words and file stay in A\'s draft, B sees only B\'s', async () => {
+    const PDF_HOLD = { id: FID('c0de'), name: 'Held.pdf', type: 'application/pdf', size: 2000 }
+    try {
+      await open('scene=files-account&as=u-a')
+      await keepDraft('u-a', 'Words of A', [PDF_HOLD], { [PDF_HOLD.id]: Date.now() })
+      await keepDraft('u-b', 'Words of B', [])
+      await open('scene=files-account&as=u-a')
+      await until(`document.querySelector('${reply} textarea')?.value === 'Words of A'`)
+      await ev(`document.querySelector('${reply} textarea').focus(), 1`)
+      await key('Enter', 'Enter', 13)
+      await until(`!!document.querySelector('${reply} .cm-send')?.disabled`)
+      const t0 = Date.now()
+      while (!fileWrites.length && Date.now() - t0 < 5000) await sleep(50)
+      expect(fileWrites.map((w) => [w.url.split('/').pop(), w.as])).toEqual([[PDF_HOLD.id, 'u-a']])
+      // B signs in (another tab) while A's touch waits; then the touch answers
+      await asUser('u-b')
+      await until(`document.querySelector('${reply} textarea')?.value === 'Words of B'`)
+      releaseTouches()
+      await sleep(600)
+      expect(apiHits.filter((h) => h.startsWith('POST'))).toEqual([])
+      expect(await ev(`window.__mvComments.getState().pending.length`)).toBe(0)
+      expect(await ev(`document.querySelector('${reply} textarea').value`)).toBe('Words of B')
+      expect(await ev(`document.querySelectorAll('${reply} .cm-fchip').length`)).toBe(0)
+      expect(await ev(`localStorage.getItem('mv-draft:@u-a:r:t-1')`)).toBe('Words of A')
+      expect(await ev(`JSON.parse(localStorage.getItem('mv-draft-files:@u-a:r:t-1')).files.map((f) => f.name)`)).toEqual(['Held.pdf'])
+      expect(await ev(`localStorage.getItem('mv-draft-files:@u-b:r:t-1')`)).toBe(null)
+      // the outbox itself refuses a write named for an account that is not the one in now
+      expect(await ev(`window.__mvComments.getState().send([{ id: 'e-x', ts: Date.now(), type: 'reply', commentId: 'c-x', parentId: 't-1', body: 'as A' }], 'main', undefined, undefined, { as: 'u-a' })`)).toBe(false)
+      expect(await ev(`window.__mvComments.getState().pending.length`)).toBe(0)
+      expect(apiHits.filter((h) => h.startsWith('POST'))).toEqual([])
+      // A back: their words and file, as they were
+      await asUser('u-a')
+      await until(`document.querySelector('${reply} textarea')?.value === 'Words of A'`)
+      expect(await chipStates()).toEqual([['Held.pdf', 'stored', null]])
+    } finally { releaseTouches() }
+  })
+
+  skippable('an edit open when another account signs in closes: the new account never sees it, and its unsaved words go (an edit keeps no draft)', async () => {
+    await open('scene=files-account&as=u-a')
+    await ev(`document.querySelector('[data-edit="m-mine"]').click(), 1`)
+    await until(`!!document.querySelector('.cm-editing textarea')`)
+    await ev(`(() => { const t = document.querySelector('.cm-editing textarea'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); return 1 })()`)
+    await browser!.send('Input.insertText', { text: ' - unsaved' }, s)
+    await until(`document.querySelector('.cm-editing textarea')?.value === 'My own words - unsaved'`)
+    await asUser('u-b')
+    await sleep(200)
+    expect(await ev(`!!document.querySelector('.cm-editing')`)).toBe(false)
+    expect(await ev(`document.body.textContent.includes('unsaved')`)).toBe(false)
+    expect(await ev(`!!document.querySelector('[data-edit="m-mine"]')`)).toBe(false)   // not B's to edit
+    // the "delete?" question is the account's too
+    await asUser('u-a')
+    await until(`!!document.querySelector('[data-delete="m-mine"]')`)
+    expect(await ev(`!!document.querySelector('.cm-editing')`)).toBe(false)   // the edit went with its words
+    await ev(`document.querySelector('[data-delete="m-mine"]').click(), 1`)
+    await until(`!!document.querySelector('[data-confirm-delete="m-mine"]')`)
+    await asUser('u-b')
+    await sleep(200)
+    expect(await ev(`!!document.querySelector('[data-confirm-delete]')`)).toBe(false)
+  })
+
+  skippable('a kept draft that comes after the composer (the account known after the card opened, or switched to) is touched when its chips arrive', async () => {
+    await open('scene=files-account&as=u-b')
+    await keepDraft('u-a', 'Old files', [PDF_OK])
+    // nobody known when the card opens: no composer files, no touch
+    await open('scene=files-account&as=')
+    await sleep(300)
+    expect(fileWrites).toEqual([])
+    await asUser('u-a')
+    await until(`document.querySelector('${reply} textarea')?.value === 'Old files'`)
+    await until(`${JSON.stringify(PDF_OK.id)} in (JSON.parse(localStorage.getItem('mv-draft-files:@u-a:r:t-1')).at ?? {})`)
+    expect(fileWrites.map((w) => [w.url.split('/').pop(), w.touch, w.as])).toEqual([[PDF_OK.id, '1', 'u-a']])
+    // and switched to from an account with no chips (B, then A's old draft again)
+    await keepDraft('u-a', 'Old files', [PDF_OK])
+    await keepDraft('u-b', '', [])
+    await open('scene=files-account&as=u-b')
+    await sleep(300)
+    expect(fileWrites).toEqual([])
+    await asUser('u-a')
+    await until(`document.querySelectorAll('${reply} .cm-fchip').length === 1`)
+    const t0 = Date.now()
+    while (!fileWrites.length && Date.now() - t0 < 5000) await sleep(50)
+    expect(fileWrites.map((w) => [w.url.split('/').pop(), w.as])).toEqual([[PDF_OK.id, 'u-a']])
+    await sleep(300)
+    expect(fileWrites).toHaveLength(1)   // once
   })
 
   skippable('Download by user agent (D4): a browser fetches the bytes; the Mac app 1.4.0 (MarverFiles/1) clicks a link to the files route with its name; an older app offers no Download (Copy stays)', async () => {

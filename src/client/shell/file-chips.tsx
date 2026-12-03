@@ -106,6 +106,15 @@ export function FileChips({ files, board, onRemove, onRetry, hover }: {
             <span className="gl"><WarningIcon size={13} /></span><FileName name={f.name} /><span className="why">{f.why}</span>{x}
           </span>
         )
+        // a stored file whose touch had no answer (Codex code r1 #2): "Retry" - a click touches it again
+        if (f.state === 'stored' && f.retry) return (
+          <span key={f.key} className={`cm-fchip${onRemove ? ' rm' : ''} failed`} data-chip={f.key} data-state="failed" data-retry="touch"
+            role="button" title={`${f.ref.name} - click to try again`}
+            onClick={onRetry ? () => onRetry(f.key, { via: 'click', in: 'shell' }) : undefined}>
+            <Thumb src={board ? previewUrl(board, f.ref) : undefined} name={f.ref.name}><span className="veil"><RetryIcon size={11} /></span></Thumb>
+            <FileName name={f.ref.name} /><span className="why">Retry</span>{x}
+          </span>
+        )
         if (f.state === 'stored') {
           const src = board ? previewUrl(board, f.ref) : undefined
           return (

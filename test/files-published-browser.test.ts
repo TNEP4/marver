@@ -231,6 +231,8 @@ describe('files on a published canvas, in a real Chrome (0.43)', () => {
     expect(caps.files).toMatchObject({ max: FILE_LIMITS.published.max, uploads: FILE_LIMITS.published.uploads })
     await openThread(tabs.rev, 'thread-send')
     expect(await plusOff(tabs.rev)).toBe(false)
+    // the shell asks with the query that says it names its account on every file write (Codex code r1 #7)
+    expect(await ev(tabs.rev, `performance.getEntriesByType('resource').some((e) => new URL(e.name).pathname === '/__mv/api/capabilities' && new URL(e.name).search.includes(${JSON.stringify(FILES_CAP_QUERY)}))`)).toBe(true)
     await typeInto(tabs.rev, 'Here is the picture')
     await b!.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: 250_000 }, tabs.rev)
     const rings: number[] = []

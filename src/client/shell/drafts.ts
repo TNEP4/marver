@@ -61,13 +61,18 @@ export const draftsVolatile = () => unsaved.size > 0
  *  update, like useState's. Another account signed in: that account's words, or none. */
 export function useDraft(key: string): [string, (next: string | ((cur: string) => string)) => void] {
   const a = useAccount()
-  const [text, setText] = useState(() => readDraft(key, a))
-  useEffect(() => { setText(readDraft(key, a)) }, [key, a])   // the same composer, another thread or account: its own words
+  // the words held are those of one key and account: another's are never shown, not even for the render before the
+  // effect reads them (Codex code r1 #4: a composer mounted for the new account must start with its own draft)
+  const id = memKey(key, a ?? '')
+  const [held, setHeld] = useState(() => ({ id, text: readDraft(key, a) }))
+  const text = held.id === id ? held.text : readDraft(key, a)
+  useEffect(() => { setHeld({ id, text: readDraft(key, a) }) }, [key, a])   // the same composer, another thread or account: its own words
   const set = useCallback((next: string | ((cur: string) => string)) => {
-    setText((cur) => {
-      const v = typeof next === 'function' ? next(cur) : next
+    setHeld((cur) => {
+      const was = cur.id === id ? cur.text : readDraft(key, a)
+      const v = typeof next === 'function' ? next(was) : next
       writeDraft(key, v, a)
-      return v
+      return { id, text: v }
     })
   }, [key, a])
   return [text, set]
@@ -219,13 +224,17 @@ export function dropDraftFiles(prefix: string, keep: (rest: string) => boolean) 
  *  update, like useState's. */
 export function useDraftFiles(key: string, board: string | null | undefined): [ComposerFile[], (next: ComposerFile[] | ((cur: ComposerFile[]) => ComposerFile[])) => void] {
   const a = useAccount()
-  const [files, setFiles] = useState(() => readDraftFiles(key, board, a))
+  // the chips held are those of one key, board and account: another's are never shown (nor touched as this account's),
+  // not even for the render before the effect reads them (Codex code r1 #4)
+  const id = `${memKey(key, a ?? '')}\u0000${board ?? ''}`
+  const [held, setHeld] = useState(() => ({ id, files: readDraftFiles(key, board, a) }))
+  const files = held.id === id ? held.files : readDraftFiles(key, board, a)
   useEffect(() => {
-    setFiles(readDraftFiles(key, board, a))
+    setHeld({ id, files: readDraftFiles(key, board, a) })
     if (!a) return
     const m = memKey(key, a)
     const subs = chipsSubs.get(m) ?? new Set()
-    const re = () => setFiles(readDraftFiles(key, board, a))
+    const re = () => setHeld({ id, files: readDraftFiles(key, board, a) })
     subs.add(re); chipsSubs.set(m, subs)
     return () => { subs.delete(re); if (!subs.size) chipsSubs.delete(m) }
   }, [key, board, a])
