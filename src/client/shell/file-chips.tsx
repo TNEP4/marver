@@ -4,18 +4,26 @@
  * decided by the server's `type` in the FileRef, never the browser's or the name's: until the server answers, a chip
  * shows its extension glyph - except a `blob:` preview of a picture the page sniffed and sized itself (file-upload.ts).
  *
- * On a server without files (a published canvas in 0.42) a message's files are chips "Not on this canvas" and nothing
- * is requested for them.
+ * On a server without files (a published canvas before 0.43, or the legacy all-scenes log - plan specs/43 D12) a
+ * message's files are chips "Not on this canvas" and nothing is requested for them. A file the server answers 404 for
+ * reads "Not on this canvas" on a published canvas and "Not on this machine" on a local one (a clone has the comments,
+ * not their files).
+ *
+ * Download (plan specs/43 D4): a local canvas fetches the bytes and saves a `blob:` (as 0.42). A published canvas asks
+ * the page's user agent (`downloadMode`): a browser does the same; the Mac app 1.4.0 (`MarverFiles/1`) is handed a link
+ * to the files route, clicked inside the person's own click, and saves it itself; an older Mac app cancels every
+ * download on a shared canvas, so Download is not offered there (Copy stays).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { glyphOf, previewable, type FileRef } from '../../shared/files.ts'
+import { downloadMode, glyphOf, previewable, type FileRef } from '../../shared/files.ts'
 import { cmd, type CmdHandle, type CmdOpts } from './commands.ts'
 import type { ComposerFile } from './composer.tsx'
 import { CopyIcon, EyeIcon, WarningIcon, XIcon } from './icons.tsx'
 import { Lightbox } from './lightbox.tsx'
-import { fileUrl, previewUrl } from './file-upload.ts'
-import { mvFetch } from './api.ts'
+import { directUrl, fileUrl, previewUrl, useProgress } from './file-upload.ts'
+import { mvFetch, WS } from './api.ts'
+import { useComments } from './comments-store.ts'
 import { useStore } from './store.ts'
 import { TOP } from './inset.ts'
 
@@ -44,13 +52,20 @@ export function FileName({ name }: { name: string }) {
     : <span className="nm"><span className="s">{name}</span></span>
 }
 
-/** The indeterminate ring on a thumbnail while a file uploads (no progress locally: the PUT is one fetch). */
-const Ring = () => (
-  <svg className="cm-ring" width="18" height="18" viewBox="0 0 18 18" aria-hidden>
-    <circle cx="9" cy="9" r="6.5" fill="none" stroke="color-mix(in srgb, var(--glass-ink) 16%, transparent)" strokeWidth="2" />
-    <circle cx="9" cy="9" r="6.5" fill="none" stroke="var(--glass-ink)" strokeWidth="2" strokeLinecap="round" strokeDasharray="14 41" />
-  </svg>
-)
+const RING = 2 * Math.PI * 6.5
+/** The ring on a thumbnail while a file uploads: it fills as the bytes leave once their total is known (0.43, mvXhr's
+ *  progress), and spins until then. */
+const Ring = ({ k }: { k: string }) => {
+  const p = useProgress(k)
+  const known = p !== undefined
+  return (
+    <svg className={`cm-ring${known ? ' det' : ''}`} width="18" height="18" viewBox="0 0 18 18" aria-hidden data-progress={known ? Math.round(p * 100) : undefined}>
+      <circle cx="9" cy="9" r="6.5" fill="none" stroke="color-mix(in srgb, var(--glass-ink) 16%, transparent)" strokeWidth="2" />
+      <circle cx="9" cy="9" r="6.5" fill="none" stroke="var(--glass-ink)" strokeWidth="2" strokeLinecap="round"
+        strokeDasharray={known ? `${Math.max(0.5, p * RING).toFixed(2)} ${RING.toFixed(2)}` : '14 41'} transform={known ? 'rotate(-90 9 9)' : undefined} />
+    </svg>
+  )
+}
 
 /** A 20 px picture (an image the server typed, or a sniffed local preview) or the extension's glyph. */
 function Thumb({ src, name, children, onBroken }: { src?: string; name: string; children?: ReactNode; onBroken?(): void }) {
@@ -101,7 +116,7 @@ export function FileChips({ files, board, onRemove, onRetry, hover }: {
           )
         }
         const failed = f.state === 'failed'
-        const veil = <span className="veil">{failed ? <RetryIcon size={11} /> : <Ring />}</span>
+        const veil = <span className="veil">{failed ? <RetryIcon size={11} /> : <Ring k={f.key} />}</span>
         return (
           <span key={f.key} className={`cm-fchip${onRemove ? ' rm' : ''}${failed ? ' failed' : ' uploading'}`} data-chip={f.key} data-state={f.state}
             role={failed ? 'button' : undefined} title={failed ? `${f.name} - click to upload again` : `${f.name} - uploading`}
@@ -120,13 +135,35 @@ export function FileChips({ files, board, onRemove, onRetry, hover }: {
 /** The chip's state, and what a toast says, for a file this machine does not have (a clone of the repo has the
  *  comments, not their files - plan D1). */
 export const NOT_HERE = 'Not on this machine'
+/** ...and for a file a published canvas does not have (or never had: a build-seeded message, the legacy log). */
+export const NOT_ON_CANVAS = 'Not on this canvas'
+/** Is this page a published canvas's? A dev page names its workspace from the start (and its `/me` says `local`). */
+const onPublished = () => !WS && !useComments.getState().local
+/** A file the server answered 404 for: where it is not. */
+export const missingWord = () => (onPublished() ? NOT_ON_CANVAS : NOT_HERE)
+const notThere = () => (onPublished() ? 'the file is not on this canvas' : 'the file is not on this machine')
+
+/** How this page saves a file (D4): a local canvas always fetches; a published one by its user agent. */
+export const saveMode = (): 'direct' | 'hidden' | 'fetch' => (onPublished() ? downloadMode(navigator.userAgent) : 'fetch')
 
 /** Download: the bytes fetched by this page and saved under the file's own name (a `blob:` link carries no server
- *  name, so the name is the message's). A file not on this machine says so, and `onMissing` turns its chip. */
+ *  name, so the name is the message's). A file not there says so, and `onMissing` turns its chip. In the Mac app 1.4.0
+ *  on a shared canvas (`direct`), a link to the files route is clicked here, synchronously - still inside the person's
+ *  click, which the app requires - and the app saves it. Never offered where it is `hidden`. */
+export function downloadFile(board: string, ref: FileRef, h: CmdHandle, onMissing?: () => void): Promise<void> {
+  if (saveMode() === 'direct') {
+    const a = document.createElement('a')
+    a.href = directUrl(board, ref); a.download = ref.name; a.rel = 'noopener'
+    document.body.appendChild(a); a.click(); a.remove()
+    h.done()
+    return Promise.resolve()
+  }
+  return download(board, ref, h, onMissing)
+}
 async function download(board: string, ref: FileRef, h: CmdHandle, onMissing?: () => void) {
   try {
     const r = await mvFetch(fileUrl(board, ref))
-    if (r.status === 404) { h.done(); onMissing?.(); useStore.getState().toast('could not download - the file is not on this machine'); return }
+    if (r.status === 404) { h.done(); onMissing?.(); useStore.getState().toast(`could not download - ${notThere()}`); return }
     if (!r.ok) { h.done(); useStore.getState().toast('could not download - try again'); return }
     const url = URL.createObjectURL(await r.blob())
     const a = document.createElement('a')
@@ -170,7 +207,7 @@ export async function copyFile(board: string, ref: FileRef, h: CmdHandle, onMiss
     await png
     h.done(); toast('picture copied')
   } catch {
-    if (status === 404) { h.fail('missing'); onMissing?.(); toast('could not copy - the file is not on this machine') }
+    if (status === 404) { h.fail('missing'); onMissing?.(); toast(`could not copy - ${notThere()}`) }
     else if (status) { h.fail('api'); toast('could not copy - try again') }
     else { h.fail('clipboard-blocked'); toast('copy blocked - try again') }
   }
@@ -316,7 +353,7 @@ function FileMenu({ board, file: f, chip, focusFirst, onOpen, onClose, onMissing
     <span ref={menuRef} className="cm-fmenu" role="menu" data-file-menu="" data-sh-wheel-local=""
       onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
       {previewable(f.type) && onOpen && <button type="button" role="menuitem" onClick={() => { fileCmd('file-open', how); back(); onClose(); onOpen() }}><EyeIcon size={14} />Open</button>}
-      <button type="button" role="menuitem" onClick={() => { const h = fileCmd('file-download', how); back(); onClose(); void download(board, f, h, onMissing) }}><DownloadSimpleIcon size={14} />Download</button>
+      {saveMode() !== 'hidden' && <button type="button" role="menuitem" onClick={() => { const h = fileCmd('file-download', how); back(); onClose(); void downloadFile(board, f, h, onMissing) }}><DownloadSimpleIcon size={14} />Download</button>}
       <button type="button" role="menuitem" onClick={() => { const h = fileCmd('file-copy', how); back(); onClose(); void copyFile(board, f, h, onMissing) }}><CopyIcon size={14} />Copy</button>
     </span>,
     document.querySelector('.sh-app') ?? document.body,
@@ -372,7 +409,7 @@ export function SentFiles({ files, board, width, absent, who, ts, menuOpen, comp
   // a picture this page could not load (a clone of the repo has the comments, not their files - plan D1)
   const [gone, setGone] = useState<Set<string>>(() => new Set())
   if (!files.length) return null
-  const notHere = absent ? 'Not on this canvas' : undefined
+  const notHere = absent ? NOT_ON_CANVAS : undefined
   const imgs = absent ? [] : files.filter((f) => previewable(f.type) && !gone.has(f.id))
   const rest = compact ? files : files.filter((f) => !imgs.includes(f))
   const miss = (id: string) => setGone((g) => (g.has(id) ? g : new Set([...g, id])))
@@ -412,7 +449,7 @@ export function SentFiles({ files, board, width, absent, who, ts, menuOpen, comp
       {rest.length > 0 && (
         <div className="chips">
           {rest.map((f, i) => (
-            <SentChip key={f.id + i} board={board} f={f} absent={notHere ?? (gone.has(f.id) ? NOT_HERE : undefined)}
+            <SentChip key={f.id + i} board={board} f={f} absent={notHere ?? (gone.has(f.id) ? missingWord() : undefined)}
               menu={menu === f.id} setMenu={(o) => setMenu(o ? f.id : null)} onMissing={() => miss(f.id)}
               onOpen={imgs.includes(f) ? () => setOpen(imgs.indexOf(f)) : undefined} />
           ))}

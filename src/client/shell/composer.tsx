@@ -15,10 +15,18 @@
  * catcher lies over the canvas only while a file is dragged, so no frame's document sees it, and gives a drop to the
  * composer whose panel or card is under the pointer - its veil shows there, never over the canvas. While a drawing is
  * open for editing the catcher is not laid (plan D9): the drawing takes its own drop.
+ *
+ * On a published canvas (0.43, plan specs/43 section 8): every composer belongs to the account signed in (account.ts) -
+ * another account, or none, remounts it with that account's own drafts, and while none is known it takes no files. A
+ * file's ring fills as its bytes leave. A send first touches every attached file (D3: a body-less PUT, two at once): a
+ * file the canvas does not have any more turns its chip failed "Upload again" and the send does not start - the words
+ * and the other chips stay. A composer opening a kept draft whose files were last touched 6 days ago or more touches
+ * them first (the canvas removes a file no message names after 7). Storage full - the canvas's, or this person's own
+ * space - turns the + off with its words.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { sameFiles, type FileRef } from '../../shared/files.ts'
+import { FULL_CANVAS, FULL_MINE, sameFiles, type FileRef } from '../../shared/files.ts'
 import { cmd, keysOf, type CmdHandle, type CmdName, type CmdOpts } from './commands.ts'
 import { avatarFallback, useComments } from './comments-store.ts'
 import { mentionPeople, mentionQueryAt, parseBody, type MentionPerson } from './mentions.ts'
@@ -27,14 +35,15 @@ import { Tip } from './Tip.tsx'
 import { APP } from './marver-app.ts'
 import { useStore } from './store.ts'
 import { FileChips, fileCmd } from './file-chips.tsx'
-import { localPreview, forget, jobOf, OVER_COUNT, overSize, retryUpload, startUpload, UPLOAD_AGAIN, type UploadResult } from './file-upload.ts'
+import { localPreview, forget, jobOf, OVER_COUNT, overSize, retryUpload, SPACE_USED, startUpload, STORAGE_FULL, touchFiles, UPLOAD_AGAIN, type UploadResult } from './file-upload.ts'
 import { patchDraftFiles } from './drafts.ts'
+import { currentAccount, publishedAccount, useAccount } from './account.ts'
 
 export type ComposerPlace = 'comment' | 'reply' | 'edit' | 'note' | 'readback' | 'quick' | 'answer'
 
 /** A chip as the composer holds it: a stored file (its `FileRef`), or one on its way, failed or refused. */
 export type ComposerFile =
-  | { key: string; state: 'stored'; ref: FileRef }
+  | { key: string; state: 'stored'; ref: FileRef; at?: number }
   | { key: string; state: 'uploading' | 'failed'; name: string; size: number; preview?: string; why?: string }
   | { key: string; state: 'refused'; name: string; size: number; why: string }
 
@@ -96,10 +105,26 @@ export function settle(files: readonly ComposerFile[], key: string, r: UploadRes
   const name = f.state === 'stored' ? f.ref.name : f.name
   const size = f.state === 'stored' ? f.ref.size : f.size
   if (r.ok && files.some((x) => x.key !== key && x.state === 'stored' && x.ref.id === r.ref.id)) return { next: files.filter((x) => x.key !== key), dup: true }
-  const now: ComposerFile = r.ok ? { key, state: 'stored', ref: r.ref }
+  const now: ComposerFile = r.ok ? { key, state: 'stored', ref: r.ref, at: Date.now() }
     : r.refused ? { key, state: 'refused', name, size, why: r.why }
     : { key, state: 'failed', name, size, why: 'Retry', ...(f.state !== 'stored' && f.state !== 'refused' && f.preview ? { preview: f.preview } : {}) }
   return { next: files.map((x) => (x.key === key ? now : x)), dup: false }
+}
+
+/** A kept draft's file last uploaded or touched this long ago is touched again when its composer opens: a published
+ *  canvas removes a file no message names after 7 days (plan specs/43 D3, r1 #15). */
+export const STALE_MS = 6 * 24 * 3600_000
+/** A touch's answers, onto the chips: each file still there is fresh again (`at`), each the canvas does not have turns
+ *  failed "Upload again" (`markMissing`). Null: nothing changed. */
+export const touched = (files: readonly ComposerFile[], res: ReadonlyMap<string, string>, at: number): ComposerFile[] | null => {
+  const missing = [...res].flatMap(([id, r]) => (r === 'missing' ? [id] : []))
+  let changed = missing.length > 0
+  const next = markMissing(files, missing).map((f) => {
+    if (f.state !== 'stored' || res.get(f.ref.id) !== 'ok') return f
+    changed = true
+    return { ...f, at }
+  })
+  return changed ? next : null
 }
 
 /** After a send: the chips the message took leave the page's keeping (their bytes, their previews' owners). */
@@ -216,7 +241,14 @@ function MiniAvatar({ p }: { p: MentionPerson }) {
   return <span className="cm-avatar" style={{ width: 18, height: 18, fontSize: 18 * 0.42, background: `hsl(${hue} 55% 45%)` }}>{initials}</span>
 }
 
+/** The composer of the account signed in: another account (or none) mounts a fresh one with that account's own drafts -
+ *  nothing of the one before (its chips, their answers, a send on its way) carries over (plan specs/43 section 8). */
 export function Composer(p: ComposerProps) {
+  const account = useAccount()
+  return <AccountComposer key={account ?? ''} {...p} />
+}
+
+function AccountComposer(p: ComposerProps) {
   const { value, onChange, placeholder, autoFocus, sendLabel, owner, sendCmd, frame } = p
   const ref = useRef<HTMLTextAreaElement>(null)
   const hlRef = useRef<HTMLDivElement>(null)
@@ -228,9 +260,14 @@ export function Composer(p: ComposerProps) {
   const busyRef = useRef(false)
   const filesCap = useComments((s) => s.caps.files)
   const inApp = !!APP
-  // files here: the place takes them, it has a board, and the server stores them
-  const takes = !!p.files && !!p.onFiles && !!p.board && !!filesCap && !p.disabled
-  const full = !!filesCap?.full
+  // this composer's account (it is mounted per account): files and drafts are that account's alone; none known, no files
+  const account = currentAccount()
+  const published = publishedAccount(account)
+  // files here: the place takes them, it has a board, the server stores them, and the page knows who it writes as
+  const takes = !!p.files && !!p.onFiles && !!p.board && !!filesCap && !p.disabled && !!account
+  // storage full (plan specs/43 section 8): the canvas's, or this person's own space on it - either turns the + off
+  const fullWhy = filesCap?.full ? 'full' as const : filesCap?.mineFull ? 'mine' as const : null
+  const full = !!fullWhy
   const showPlus = takes && (!inApp || APP_FILE_PICKER)
   const files = p.files ?? []
 
@@ -248,9 +285,9 @@ export function Composer(p: ComposerProps) {
    *  open. `fn` answers null when its chip is gone; the sink answers whether anything changed. */
   type Sink = (fn: (cur: ComposerFile[]) => ComposerFile[] | null) => boolean
   const sink = (): Sink => {
-    const dk = p.draftKey, board = p.board
+    const dk = p.draftKey, board = p.board, acct = account
     if (dk) return (fn) => {
-      const next = patchDraftFiles(dk, board, fn)
+      const next = patchDraftFiles(dk, board, fn, acct)
       if (next && mounted.current && draftNow.current === dk) latest.current = next
       return !!next
     }
@@ -288,6 +325,16 @@ export function Composer(p: ComposerProps) {
     }
   })
 
+  // a kept draft opening with files last touched 6 days ago or more (or never: a 0.42 record): touched first, so the canvas
+  // keeps them; one it does not have any more turns "Upload again" (published only: a dev store removes nothing)
+  useEffect(() => {
+    if (!published || !p.draftKey || !p.board || !account) return
+    const old = latest.current.flatMap((f) => (f.state === 'stored' && Date.now() - (f.at ?? 0) >= STALE_MS ? [f.ref] : []))
+    if (!old.length) return
+    const put = sink()
+    void touchFiles(p.board, old, account).then((res) => { put((cur) => touched(cur, res, Date.now())) })
+  }, [])
+
   /** Files pasted, dropped or picked: a chip each at once, each its own `file-attach`, ended by the store's answer. */
   const attach = (list: File[], how: CmdOpts) => {
     if (!list.length) return
@@ -302,7 +349,7 @@ export function Composer(p: ComposerProps) {
       const key = uuid()
       const name = file.name || 'file'
       const count = next.filter((f) => f.state !== 'refused').length
-      if (full) { next.push({ key, state: 'refused', name, size: file.size, why: 'Storage full' }); h.fail('refused'); continue }
+      if (full) { next.push({ key, state: 'refused', name, size: file.size, why: fullWhy === 'mine' ? SPACE_USED : STORAGE_FULL }); h.fail('refused'); continue }
       if (count >= filesCap.perMessage) { next.push({ key, state: 'refused', name, size: file.size, why: OVER_COUNT(filesCap.perMessage) }); h.fail('refused'); continue }
       if (file.size > filesCap.max) { next.push({ key, state: 'refused', name, size: file.size, why: overSize(filesCap.max) }); h.fail('refused'); continue }
       next.push({ key, state: 'uploading', name, size: file.size })
@@ -423,10 +470,20 @@ export function Composer(p: ComposerProps) {
     if (!canSend) return
     const h = cmd(sendCmd, { ...how, frame })
     setBusy(true); busyRef.current = true
-    try { await p.onSubmit(h) } finally { busyRef.current = false; if (mounted.current) setBusy(false) }
+    try {
+      // a published canvas: every attached file touched first (D3) - one the canvas does not have any more turns
+      // "Upload again" and nothing is sent; the words and the other chips stay here
+      if (published && p.board && stored.length && account) {
+        const res = await touchFiles(p.board, stored, account)
+        const put = sink()
+        put((cur) => touched(cur, res, Date.now()))
+        if ([...res.values()].includes('missing')) { h.fail('send-failed'); return }
+      }
+      await p.onSubmit(h)
+    } finally { busyRef.current = false; if (mounted.current) setBusy(false) }
   }
 
-  const tip = full ? <b>This canvas's storage is full</b> : <b>Add files</b>
+  const tip = fullWhy === 'full' ? <b>{FULL_CANVAS}</b> : fullWhy === 'mine' ? <b>{FULL_MINE}</b> : <b>Add files</b>
   return (
     <div ref={rootRef} className={`cm-comp${files.length ? ' has-chips' : ''}${p.disabled ? ' off' : ''}`} data-composer={p.place}>
       {files.length > 0 && (

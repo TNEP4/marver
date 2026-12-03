@@ -207,6 +207,8 @@ describe('a comment is never lost (spec 36), on a published Marver ID canvas', (
   skippable('a reply typed and not sent survives a reload, and comes back in its thread', async () => {
     await openThread(1)
     await reply('Half a thought', false)
+    // kept under the reviewer's own account (0.43): another account signed in here would not see it
+    expect(await ev(`Object.keys(localStorage).filter((k) => /^mv-draft:@[\\w-]+:r:thread-0001$/.test(k))`)).toHaveLength(1)
     asked.length = 0
     await openThread(1)
     // on disk, so leaving loses nothing and nothing is asked: in the Mac app a page's refusal has no Leave answer
@@ -215,7 +217,8 @@ describe('a comment is never lost (spec 36), on a published Marver ID canvas', (
     // sent, it leaves the drafts
     await reply('', true)
     await until(`${OUTBOX}.length === 0 && [...document.querySelectorAll('.cm-msg')].some((m) => m.textContent.includes('Half a thought'))`)
-    expect(await ev(`localStorage.getItem('mv-draft:r:thread-0001')`)).toBe(null)
+    // (0.43: a published draft is kept under its account's opaque id - `mv-draft:@<id>:<key>`, plan specs/43 section 8)
+    expect(await ev(`Object.keys(localStorage).filter((k) => k.startsWith('mv-draft:') && k.endsWith(':r:thread-0001'))`)).toEqual([])
   })
 
   skippable('a write the server refuses for good keeps its words - under its message, with the reason, Retry and Discard, and said in the bar', async () => {

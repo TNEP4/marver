@@ -31,6 +31,7 @@ import { slideSize, stageFit } from '../const.ts'
 import { cmd, keysOf, type CmdHandle, type CmdOpts } from './commands.ts'
 import type { AgentMeta, Thread } from '../../shared/events.ts'
 import { sameFiles, type FileRef } from '../../shared/files.ts'
+import { ALL_SCENES } from '../../shared/board-tree.ts'
 import { chipsOf, Composer, forgetSent, markMissing, storedRefs, type ComposerFile } from './composer.tsx'
 import { SentFiles } from './file-chips.tsx'
 
@@ -684,8 +685,10 @@ export function ThreadCard({ thread, at, bounds, nodeKey, side = 'r', flank, sta
   const eventOf = (msg: string) => events.find((e) => (e.type === 'create' || e.type === 'reply') && e.commentId === msg && (!e.board || !thread.board || e.board === thread.board))?.id
   const [text, setText] = useDraft(replyDraftKey(thread.id))
   // files (0.42): kept beside the words; sent only to a server that stores them (no `files`: no +, and a message's
-  // files are chips "Not on this canvas", nothing requested)
-  const filesCap = useComments((s) => s.caps.files)
+  // files are chips "Not on this canvas", nothing requested). A thread on the legacy all-scenes log takes none (plan
+  // specs/43 D12): no +, no paste, no drop - its files read "Not on this canvas"
+  const serverFiles = useComments((s) => s.caps.files)
+  const filesCap = thread.board === ALL_SCENES ? undefined : serverFiles
   const [files, setFiles] = useDraftFiles(replyDraftKey(thread.id), thread.board)
   const myBoards = useComments((s) => s.myBoards)
   // a published reader without comment rights on this board: the quiet View only row, not a composer (spec 41 frame 38)
@@ -1206,8 +1209,10 @@ export function CommentsController() {
     const onDown = (e: PointerEvent) => {
       const t = e.target instanceof Element ? e.target : null
       // the show notice (spec 31 D3) too: it is up because words wait unsent here - its Go and × never close them
-      // and a sent file's ⋯ menu: drawn in .sh-app (file-chips.tsx), outside its card
-      if (t?.closest('.cm-card, .cm-pin, .cm-stack, .cm-modal, .sh-show-notice, [data-file-menu]')) return
+      // and a sent file's ⋯ menu and the lightbox: both drawn in .sh-app (file-chips.tsx, lightbox.tsx), outside their
+      // card - a press on the lightbox's Download, Copy, arrows or strip closed the thread, and the lightbox with it,
+      // before the click could act (found by the 0.43 published browser test)
+      if (t?.closest('.cm-card, .cm-pin, .cm-stack, .cm-modal, .sh-show-notice, [data-file-menu], [data-lightbox]')) return
       if (useComments.getState().active) cmd('thread-close', { via: 'click', in: 'shell' })   // silent when none is open
       useComments.getState().setActive(null)
     }

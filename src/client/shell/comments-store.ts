@@ -4,7 +4,7 @@
  * poll) and the published serve (collab.ts, sessions, SSE). The shell never branches
  * on which one it is beyond capability flags the endpoints themselves report.
  */
-import { hasContent, type FileRef, type FilesCap } from '../../shared/files.ts'
+import { hasContent, parseFilesCap, type FileRef, type FilesCap } from '../../shared/files.ts'
 import { create } from 'zustand'
 import { asks, asSentBy, replay, type CommentEvent, type Thread } from '../../shared/events.ts'
 import { COMMENT_FRESH_MS, commentNotice } from '../../shared/comment-notices.ts'
@@ -13,11 +13,13 @@ import { playPing } from './sound.ts'
 import { ROUTE } from '../const.ts'
 import { ALL_SCENES } from '../../shared/board-tree.ts'
 import { UNPLACED } from './hash.ts'
-import { api as request, canvasStopped, scoped, stoppedLink, useLink } from './api.ts'
+import { api as request, canvasStopped, scoped, stoppedLink, useLink, WS } from './api.ts'
 import type { CmdHandle } from './commands.ts'
 import { clearSent, clearSentFiles, draftsVolatile } from './drafts.ts'
 import * as outbox from './outbox.ts'
 import { commentsStored } from './comment-stored.ts'
+import { LOCAL, setAccount } from './account.ts'
+import { onStorageFull, onWrongAccount, setUploadLimit } from './file-upload.ts'
 import type { Pending } from './outbox.ts'
 export type { Pending } from './outbox.ts'
 
@@ -64,8 +66,10 @@ interface CommentsState {
   /** dev (spec 31 C.2): the messages this machine's human wrote, per board - the server's record (own.json), never
    *  the email. null until read (or on a published canvas, where the opaque author id decides) */
   ownership: Record<string, Set<string>> | null
-  /** what the server's comment API takes (spec 31 C.6): an older published server has no `delete` - the shell hides it */
-  /** what this server's comment API takes (spec 31 C.6); `files` (0.42): the server stores files - no `files`, no + */
+  /** what this server's comment API takes (spec 31 C.6): an older published server has no `delete` - the shell hides it;
+   *  `files` (0.42): the server stores files - no `files`, no +. 0.43: `uploads` at once, and storage full - the canvas's
+   *  (`full`) or this person's (`mineFull`) - set at once by a 507 and read again on focus, after a sign-in and every
+   *  10 minutes, so the + comes back when space does */
   caps: { delete: boolean; files?: FilesCap }
   /** Spec 36: every write not yet stored by the server - kept in this browser until it is, shown where it will be. */
   pending: Pending[]
@@ -149,12 +153,14 @@ const api = async (path: string, body?: unknown) => {
 export interface SendRefusal { status: number; error: string; missing?: string[] }
 export interface SendOpts { onRefused?(r: SendRefusal): void }
 
-/** A server's `files` capability (0.42): only an object with positive integer `max` and `perMessage` counts. */
-const filesCapOf = (f: unknown): FilesCap | undefined => {
-  const o = f && typeof f === 'object' ? f as Record<string, unknown> : null
-  const pos = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
-  return o && pos(o.max) && pos(o.perMessage) ? { max: o.max, perMessage: o.perMessage, ...(o.full === true ? { full: true } : {}) } : undefined
-}
+/** What the outbox says under a message the server refused for a file it does not have (409 `{ missing }`, D13) when
+ *  the server gave no words of its own: the send was touched first, so only a lost volume gets here. */
+export const FILE_GONE = 'a file is not on this canvas any more - upload it again'
+
+/** Who this page writes as (account.ts, plan specs/43 section 8): the dev server's one account, a published canvas's
+ *  opaque id from `/me` - or nobody known yet (no one signed in, `/me` not answered). A session that ended (`signedOut`)
+ *  is still that person's: their words wait for them (spec 36). */
+const accountOf = (s: { local: boolean; me: Me | null }): string | null => (s.local || WS ? LOCAL : s.me?.id ?? null)
 
 /** The drafts' keys (spec 36): a reply per thread; a first comment per board, frame, node and the element picked. */
 export const replyDraftKey = (threadId: string) => `r:${threadId}`
@@ -363,7 +369,8 @@ export const useComments = create<CommentsState>((set, get) => {
     try {
       const r = await request('capabilities')
       const b = r.ok && (r.headers.get('content-type') ?? '').includes('application/json') ? await r.json() as { delete?: unknown; files?: unknown } : null
-      const files = filesCapOf(b?.files)
+      const files = parseFilesCap(b?.files)
+      setUploadLimit(files?.uploads)
       set({ caps: { delete: b?.delete === true, ...(files ? { files } : {}) } })
     } catch { /* keep what we have */ }
   }
@@ -401,7 +408,9 @@ export const useComments = create<CommentsState>((set, get) => {
     if (r.status >= 400 && r.status < 500 && r.status !== 401 && r.status !== 408 && r.status !== 429) {
       // a late answer for an entry already stored or let go (here or in another tab) changes nothing
       if (!outbox.list().some((x) => x.key === p.key)) return 'stored'
-      outbox.put({ ...p, refused: String(r.data?.error ?? 'refused') })
+      // a file the canvas does not have (D13): refused as any other write - kept here with its words, Retry and Discard;
+      // nothing moves back into a composer
+      outbox.put({ ...p, refused: String(r.data?.error ?? (Array.isArray(r.data?.missing) ? FILE_GONE : 'refused')) })
       showOutbox()
       return 'refused'
     }
@@ -448,9 +457,12 @@ export const useComments = create<CommentsState>((set, get) => {
     if (!known || get().signedOut || forOther) await identify()
     if (get().pending.some((p) => !p.refused)) await flush()
   }
-  /** /me's answer, taken in: who I am, my boards, the server's clock and how this canvas signs people in. */
+  /** /me's answer, taken in: who I am, my boards, the server's clock and how this canvas signs people in. Another account
+   *  than before (a sign-in in another tab) reads the capabilities again: storage full is per person. */
   const adoptMe = (d: any) => {
     if (typeof d.now === 'number') skew = d.now - Date.now()
+    const was = get().me?.id
+    if (was && typeof d.id === 'string' && d.id !== was) { capsAt = 0; queueMicrotask(() => { void refreshCaps() }) }
     set({
       me: d.user ? { ...d.user, ...(d.id ? { id: d.id } : {}) } : null,
       myBoards: d.boards && typeof d.boards === 'object' ? d.boards : null,
@@ -470,10 +482,23 @@ export const useComments = create<CommentsState>((set, get) => {
     showOutbox()
     return p
   }
+  /** The capabilities asked again (0.43): storage full - the canvas's or this person's - is per person and changes as
+   *  space is used and freed, so the + follows it. On focus (with who is in: another tab may have signed in as someone
+   *  else), after a sign-in and every 10 minutes - a published canvas only (a dev server's are read with each load). */
+  let capsAt = 0
+  const refreshCaps = async (who = false) => {
+    if (get().local || apiOff || !known || Date.now() - capsAt < 3_000) return
+    capsAt = Date.now()
+    if (who) await identify()
+    await readCaps()
+  }
   if (typeof window !== 'undefined') {
     setInterval(() => { void probe() }, 10_000)
+    setInterval(() => { capsAt = 0; void refreshCaps() }, 10 * 60_000)
     window.addEventListener('online', () => { void probe() })
-    window.addEventListener('focus', () => { void probe() })
+    window.addEventListener('focus', () => { void probe(); void refreshCaps(true) })
+    // a file write refused as another account's: who is in now? (the drafts and composers follow the answer)
+    onWrongAccount(() => { void identify() })
     // another tab of this canvas sent, kept or discarded something: this one shows the same outbox
     window.addEventListener('storage', (e) => { if (outbox.isOutboxKey(e.key)) showOutbox() })
     // A published canvas asks before the tab closes only when leaving would LOSE words: what storage would not take
@@ -729,6 +754,7 @@ export const useComments = create<CommentsState>((set, get) => {
       if (!res.ok || !res.data?.user) return res.data?.error ?? 'sign-in failed'
       set({ me: { ...res.data.user, ...(res.data.id ? { id: res.data.id } : {}) }, owner: res.data.role === 'owner', needsIdentity: false, signedOut: false })
       void get().flush()
+      capsAt = 0; void refreshCaps()
       return null
     },
     async claim(token, password, name, avatar, h) {
@@ -736,12 +762,16 @@ export const useComments = create<CommentsState>((set, get) => {
       if (!res.ok || !res.data?.user) return res.data?.error ?? 'claim failed'
       set({ me: { ...res.data.user, ...(res.data.id ? { id: res.data.id } : {}) }, owner: res.data.role === 'owner', needsIdentity: false, inviteToken: null, signedOut: false })
       void get().flush()
+      capsAt = 0; void refreshCaps()
       return null
     },
     async saveProfile(patch, h) {
       const res = await identityWrite('profile', patch, h)
       if (!res.ok) return res.data?.error ?? 'could not save - try again'
-      set({ me: res.data.user })
+      // the answer (`publicUser`) carries no opaque id: the account stays the one it was (r2 #33) - a profile change
+      // never makes this page someone else, nor unknown
+      const id = get().me?.id
+      set({ me: { ...res.data.user, ...(id ? { id } : {}) } })
       return null
     },
     signInAgain() {
@@ -770,6 +800,16 @@ export const useComments = create<CommentsState>((set, get) => {
       return res.ok
     },
   }
+})
+
+// who this page writes as (account.ts): told on every change, so the drafts, the uploads and every composer follow it
+setAccount(accountOf(useComments.getState()))
+useComments.subscribe((s) => setAccount(accountOf(s)))
+// a 507 (plan specs/43 section 8): the + goes off at once - the canvas's storage, or this person's own space
+onStorageFull((code) => {
+  const { caps } = useComments.getState()
+  if (!caps.files || caps.files[code === 'mine' ? 'mineFull' : 'full']) return
+  useComments.setState({ caps: { ...caps, files: { ...caps.files, ...(code === 'mine' ? { mineFull: true } : { full: true }) } } })
 })
 
 // the canvas stopped (spec 28 A1.11): comment mode goes off - a pick could open only a comment that cannot be

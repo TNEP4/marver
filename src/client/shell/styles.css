@@ -2678,6 +2678,9 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
    refused: a red chip naming why - never sent */
 .cm-fchip .veil { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--node-bg) 62%, transparent) }
 .cm-fchip .cm-ring { animation: cm-spin 1s linear infinite }
+/* 0.43: the bytes' progress is known - the ring fills, it does not spin */
+.cm-fchip .cm-ring.det { animation: none }
+.cm-fchip .cm-ring.det circle:last-child { transition: stroke-dasharray .15s linear }
 @keyframes cm-spin { to { transform: rotate(360deg) } }
 .cm-fchip.failed { box-shadow: inset 0 0 0 1.5px #e5484d; cursor: pointer }
 .cm-fchip.failed .veil { background: rgba(229,72,77,.82); color: #fff }

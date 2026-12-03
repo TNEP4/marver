@@ -129,7 +129,7 @@ describe('the workspace guard', () => {
     // a new request site that bypasses src/client/shell/api.ts would send no workspace - and a page left
     // open could write into whatever project took its port. Each exception says why it may.
     const allowed: Record<string, RegExp[]> = {
-      'shell/api.ts': [/\bfetch\(url, /, /\bfetch\(`\$\{ROUTE\}\/api\/hello`/],                  // the helper itself, and its probe
+      'shell/api.ts': [/\bfetch\(url, /, /\bfetch\(`\$\{ROUTE\}\/api\/hello`/, /^XMLHttpRequest\(\)/],   // the helper itself, its probe, and mvXhr (0.43: an upload's progress, the same guards)
       'shell/canvas/sleep.ts': [/\bfetch\(`\$\{ROUTE\}\/bakes\/\$\{BAKES\}\/index\.json`\)/],    // a published canvas's static textures
       'shell/comments-store.ts': [/new EventSource\(`\$\{ROUTE\}\/api\/events`\)/],              // published only: never opened in dev
       'shell/jam-voice.ts': [/new WebSocket\(/],                                                  // bound by its single-use ticket, asked through api()
@@ -155,7 +155,7 @@ describe('the workspace guard', () => {
     expect(found).toEqual([])
   })
 
-  it('every URL of the API, a frame or the stage is built where it names the workspace: inside api(), mvFetch() or withWs()', () => {
+  it('every URL of the API, a frame or the stage is built where it names the workspace: inside api(), mvFetch(), mvXhr() or withWs()', () => {
     // an <img src>, an iframe's src or a socket's URL is no fetch(): the audit above never sees it. Each
     // literal must sit directly inside one of the helpers, or be an exception that says why it may
     const allowed: Record<string, RegExp[]> = {
@@ -186,7 +186,7 @@ describe('the workspace guard', () => {
       const src = blank(raw)
       for (const m of src.matchAll(/\$\{ROUTE\}\/(?:api|frame|stage)\/|\/__mv\/(?:api|frame|stage)\//g)) {
         const call = enclosing(src, m.index)
-        if (call === 'api' || call === 'mvFetch' || call === 'withWs') continue
+        if (call === 'api' || call === 'mvFetch' || call === 'mvXhr' || call === 'withWs') continue
         const line = raw.slice(raw.lastIndexOf('\n', m.index) + 1, raw.indexOf('\n', m.index))
         if (!(allowed[file] ?? []).some((re) => re.test(line))) found.push(`${file}:${raw.slice(0, m.index).split('\n').length}: ${line.trim().slice(0, 120)}`)
       }
