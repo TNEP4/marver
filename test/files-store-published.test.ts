@@ -4,10 +4,11 @@ import { connect, type Socket } from 'node:net'
 import { createHash, randomBytes } from 'node:crypto'
 import { execFile, spawnSync } from 'node:child_process'
 import { deflateSync } from 'node:zlib'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { LocalStoreError, localStore, publishedStore, putFile, serveFile, storedUsage, storeExpected, storeFile, touchPut, verifyRef, type Limits, type Store } from '../src/server/files.ts'
+import { syncBuiltinESMExports } from 'node:module'
+import { LocalStoreError, localStore, publishedStore, putFile, removeOrphans, serveFile, storedUsage, storeExpected, storeFile, touchFile, touchPut, verifyRef, type Limits, type Store } from '../src/server/files.ts'
 import { pullInto } from '../src/server/sync.ts'
 import { FILE_LIMITS, type FileRef } from '../src/shared/files.ts'
 
@@ -156,14 +157,15 @@ describe('slots: per person, per canvas, a queue in order, then 429', () => {
 })
 
 describe('reservations: disk, charge and count; each lives until its own deadline', () => {
-  it('records { pid, at, until, key, disk, charge, count }: until is the body deadline plus a minute; a duplicate reserves disk only', async () => {
+  it('records { pid, at, until, key, disk, charge, count, proc, board, id }: until is the body deadline plus a minute; a duplicate reserves disk only', async () => {
     store = withLimits(store, { bodyMs: 5000 })
     const b = md('res', 100)
     const o = hold('main', b, 'a')
     expect(await until(() => reservations().length === 1)).toBe(true)
     const r = reservations()[0]
-    expect(Object.keys(r).sort()).toEqual(['at', 'charge', 'count', 'disk', 'key', 'pid', 'until'])
-    expect(r).toMatchObject({ pid: process.pid, key: 'a', disk: b.length, charge: 16 * KiB, count: 1 })
+    expect(Object.keys(r).sort()).toEqual(['at', 'board', 'charge', 'count', 'disk', 'id', 'key', 'pid', 'proc', 'until'])
+    expect(r).toMatchObject({ pid: process.pid, key: 'a', disk: b.length, charge: 16 * KiB, count: 1, board: 'main', id: idOf(b) })
+    expect(r.proc).toMatch(/^[0-9a-f]{16}$/)
     expect(r.until - r.at).toBe(5000 + 60_000)
     expect((await o.finish()).status).toBe(201)
     const again = hold('main', b, 'b')
@@ -273,6 +275,38 @@ describe('two processes against one limit', () => {
     const f2 = join(base, 'c2.md'); writeFileSync(f2, md('child two', 25 * KiB))
     expect((await child(f2, 'a', limits)).ok).toMatchObject({ type: 'text/plain' })
   }, 30_000)
+
+  it('a person\'s turns (audit A): two streaming here leave them none in another process; someone else still goes', async () => {
+    const limits = { uploads: 2 }
+    store = withLimits(store, limits)
+    const o = [hold('main', md('one', 100), 'a'), hold('main', md('two', 100), 'a')]
+    expect(await until(() => reservations().length === 2)).toBe(true)
+    const f = join(base, 'c.md'); writeFileSync(f, md('child'))
+    expect(await child(f, 'a', limits)).toEqual({ error: 'too many uploads at once - try again' })
+    expect((await child(f, 'b', limits)).ok).toMatchObject({ type: 'text/plain' })
+    for (const x of o) expect((await x.finish()).status).toBe(201)
+    const f2 = join(base, 'c2.md'); writeFileSync(f2, md('child two'))
+    expect((await child(f2, 'a', limits)).ok).toMatchObject({ type: 'text/plain' })
+  }, 30_000)
+
+  it('another process\'s live reservations count against a person\'s turns and the canvas\'s (audit A)', async () => {
+    store = withLimits(store, { uploads: 2, perCanvas: 3 })
+    mkdirSync(resDir(), { recursive: true })
+    const now = Date.now()
+    const plant = (n: string, key: string) => writeFileSync(join(resDir(), n.repeat(24) + '.json'), JSON.stringify({ pid: process.pid, at: now, until: now + 600_000, key, disk: 1, charge: 0, count: 0, proc: 'f'.repeat(16) }))
+    plant('a', 'a'); plant('b', 'a')
+    const over = await put('main', md('third for a'), 'a')
+    expect(over.status).toBe(429)
+    expect(over.json).toEqual({ error: 'too many uploads at once - try again' })
+    // the canvas: two elsewhere and this one make three
+    expect((await put('main', md('one for c'), 'c')).status).toBe(201)
+    plant('c', 'x')
+    expect((await put('main', md('two for c'), 'c')).status).toBe(429)
+    // the other process done: every turn back
+    rmSync(resDir(), { recursive: true })
+    expect((await put('main', md('third for a'), 'a')).status).toBe(201)
+    expect((await put('main', md('two for c'), 'c')).status).toBe(201)
+  })
 })
 
 // ---- the scan's time ---------------------------------------------------------------------------------------------------
@@ -468,5 +502,141 @@ describe('storeExpected: a pulled blob is committed only if it is exactly its re
     expect(g3.seen.stopped).toBe(true)
     expect(resOf(ok)).toEqual([])
     expect(left()).toEqual([])
+  })
+})
+
+// ---- a duplicate upload and the orphan sweep (audit D) -----------------------------------------------------------------
+
+describe('a duplicate upload whose blob goes while its body streams (audit D)', () => {
+  const DAY = 86_400_000
+  const age = (board: string, b: Buffer) => {
+    const t = (Date.now() - 8 * DAY) / 1000
+    for (const f of [`${idOf(b)}.json`, `${idOf(b)}.by.json`, `${idOf(b)}.txt`]) utimesSync(join(store.dir, board, f), t, t)
+  }
+  const blobsOn = (board: string) => readdirSync(join(store.dir, board)).filter((f) => !f.endsWith('.lock')).sort()
+
+  it('the orphan sweep leaves a blob an upload is streaming a copy of: the upload stays a duplicate, charged nothing', async () => {
+    store = withLimits(store, { perPerson: 16 * KiB })
+    const x = md('old and unnamed')
+    expect((await put('main', x, 'b')).status).toBe(201)
+    age('main', x)
+    // a is at their limit; x is someone else's, so its copy charges a nothing
+    expect((await put('main', md('a1'), 'a')).status).toBe(201)
+    const o = hold('main', x, 'a')
+    expect(await until(() => reservations().length === 1)).toBe(true)
+    expect(reservations()[0]).toMatchObject({ charge: 0, count: 0 })
+    expect(await removeOrphans(store, () => new Set())).toEqual([])
+    expect((await o.finish()).status).toBe(200)
+    expect(storedUsage(store, 'a').mine).toEqual({ charge: 16 * KiB, count: 1 })
+    // released (and its clock, refreshed by that 200, old again), the next sweep takes it
+    age('main', x)
+    expect(await removeOrphans(store, () => new Set([idOf(md('a1'))]))).toEqual([idOf(x)])
+  })
+
+  it('gone anyway (a sweep that does not know the upload, a hand): the commit charges it under the store lock - 507 mine or full, nothing placed', async () => {
+    store = withLimits(store, { perPerson: 16 * KiB, canvas: 48 * KiB })
+    const x = md('old and unnamed'), y = md('another')
+    // the canvas full: 3 x 16 KB of 48
+    expect((await put('main', x, 'b')).status).toBe(201)
+    expect((await put('main', y, 'd')).status).toBe(201)
+    expect((await put('main', md('a1'), 'a')).status).toBe(201)
+    const drop = (b: Buffer) => { for (const f of [`${idOf(b)}.json`, `${idOf(b)}.by.json`, `${idOf(b)}.txt`]) rmSync(join(store.dir, 'main', f)) }
+    // a, at their limit, re-uploads x; x goes mid-body: placing it new would be a's second 16 KB
+    const o = hold('main', x, 'a')
+    expect(await until(() => reservations().length === 1)).toBe(true)
+    drop(x)
+    const r = await o.finish()
+    expect(r.status).toBe(507)
+    expect(r.json).toEqual({ error: 'You have used your space on this canvas', code: 'mine' })
+    expect(storedUsage(store, 'a').mine).toEqual({ charge: 16 * KiB, count: 1 })
+    // e (room of their own) re-uploads y; y goes, and others take the canvas's room it left meanwhile
+    const ow = hold('main', y, 'e')
+    expect(await until(() => reservations().length === 1)).toBe(true)
+    drop(y)
+    expect((await put('main', md('c1'), 'c')).status).toBe(201)
+    expect((await put('main', md('c2'), 'f')).status).toBe(201)
+    const r2 = await ow.finish()
+    expect(r2.status).toBe(507)
+    expect(r2.json).toMatchObject({ code: 'full' })
+    expect(blobsOn('main').some((f) => f.startsWith(idOf(x)) || f.startsWith(idOf(y)))).toBe(false)
+    expect(storedUsage(store)).toMatchObject({ charge: 48 * KiB, count: 3 })
+    expect(reservations()).toEqual([])
+    // with room, gone anyway is simply new: 201
+    store = withLimits(store, { perPerson: 64 * KiB, canvas: 128 * KiB })
+    expect((await put('main', x, 'b')).status).toBe(201)
+    const again = hold('main', x, 'a')
+    expect(await until(() => reservations().length === 1)).toBe(true)
+    drop(x)
+    expect((await again.finish()).status).toBe(201)
+    expect(storedUsage(store, 'a').mine).toEqual({ charge: 32 * KiB, count: 2 })
+  })
+})
+
+// ---- reads through the held chain (audit E) ----------------------------------------------------------------------------
+
+describe.each([
+  ['local', () => { mkdirSync(join(base, 'repo', 'design', '.local'), { recursive: true }); return localStore(join(base, 'repo')) }],
+  ['published', () => publishedStore(join(base, 'data'))],
+] as const)('a read of the %s store never leaves it (audit E)', (_kind, make) => {
+  /** node:fs's `name` wrapped so that, around its first call on a path that `match`es, `before` and `after` run - a swap
+   *  landing between the store's checks and its open (files.ts imports node:fs by name, so the builtin's ESM bindings are
+   *  synced to the wrapper, then back) */
+  async function around<T>(name: 'lstatSync' | 'openSync', match: (p: string) => boolean, before: () => void, after: (() => void) | null, fn: () => T | Promise<T>): Promise<T> {
+    const orig = (fs as any)[name]
+    let fired = false
+    ;(fs as any)[name] = function (this: unknown, p: unknown, ...rest: unknown[]) {
+      if (fired || typeof p !== 'string' || !match(p)) return orig.call(this, p, ...rest)
+      fired = true
+      before()
+      try { return orig.call(this, p, ...rest) } finally { after?.() }
+    }
+    syncBuiltinESMExports()
+    try { return await fn() } finally { (fs as any)[name] = orig; syncBuiltinESMExports() }
+  }
+  const inside = md('inside', 64), outsideBytes = Buffer.from(inside.toString().replace('inside', 'OUTSDE'))
+  /** the anchor's twin outside: the same folders and names, its own bytes of the same size */
+  function twin(id: string, bytes: Buffer): string {
+    const out = join(base, 'outside'), d = join(out, ...store.parts, 'main')
+    mkdirSync(d, { recursive: true })
+    writeFileSync(join(d, `${id}.json`), JSON.stringify({ type: 'text/plain', size: bytes.length }))
+    writeFileSync(join(d, `${id}.txt`), bytes)
+    const t = (Date.now() - 2 * 86_400_000) / 1000
+    utimesSync(join(d, `${id}.txt`), t, t)
+    return out
+  }
+  const swap = (out: string) => { renameSync(store.anchor, join(base, 'moved')); symlinkSync(out, store.anchor) }
+  const back = () => { rmSync(store.anchor); renameSync(join(base, 'moved'), store.anchor) }
+  const get = (id: string) => new Promise<Answer>((r) => { const o = open('GET', url('main', id)); void o.answer.then(r) })
+
+  for (const how of ['swapped', 'swapped and swapped back'] as const) {
+    it(`the anchor ${how} around the blob's open: the serve answers 404, never the outside bytes; the touch touches nothing outside`, async () => {
+      store = make()
+      expect(outsideBytes.length).toBe(inside.length)
+      expect((await put('main', inside)).status).toBe(201)
+      const id = idOf(inside), out = twin(id, outsideBytes)
+      const blob = (p: string) => p.endsWith(`${id}.txt`)
+      const g = await around('openSync', blob, () => swap(out), how === 'swapped' ? null : back, () => get(id))
+      expect(g.body.includes(Buffer.from('OUTSDE'))).toBe(false)
+      expect(g.status).toBe(404)
+      if (how === 'swapped') back()
+      // the store is whole again: served as stored
+      expect((await get(id)).body.equals(inside)).toBe(true)
+      const before = statSync(join(out, ...store.parts, 'main', `${id}.txt`)).mtimeMs
+      await expect(around('openSync', blob, () => swap(out), how === 'swapped' ? null : back, () => touchFile(store, 'main', id))).rejects.toMatchObject({ status: 503 })
+      if (how === 'swapped') back()
+      expect(statSync(join(out, ...store.parts, 'main', `${id}.txt`)).mtimeMs).toBe(before)
+    })
+  }
+
+  it('verifyRef never vouches for a blob that is only outside: the anchor swapped before its sidecar is looked at', async () => {
+    store = make()
+    expect((await put('main', inside)).status).toBe(201)
+    // the bytes outside are whole and hash right, but this store never stored them
+    const only = md('only outside'), id = idOf(only), out = twin(id, only)
+    const ref: FileRef = { id, name: 'o.md', type: 'text/plain', size: only.length }
+    expect(verifyRef(store, 'main', ref, { hash: true })).toBe(false)
+    const ok = await around('lstatSync', (p) => p.endsWith(`${id}.json`) && !lstatSync(store.anchor).isSymbolicLink(), () => swap(out), null, () => verifyRef(store, 'main', ref, { hash: true }))
+    back()
+    expect(ok).toBe(false)
   })
 })

@@ -21,6 +21,8 @@
  * - a write re-verifies the whole directory chain, the anchor included, right before it opens its temp and right before
  *   each rename, and checks after each that the file is its own and the chain unchanged (`HeldDir`, `openInside`,
  *   `renameInside`): an upload waits (for a turn, a reservation, its body) between the first check and the write;
+ * - every read of a blob, sidecar or record (the serve, the touch, `verifyRef`, the checks, the commit, the sweeps) opens
+ *   through the same held chain (`openIn`): rechecked before and after the open, and the file at the path the one opened;
  * - every answer is `no-store`, every file `nosniff` with the sandbox CSP, and only the four image types inline.
  */
 import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, futimesSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, statfsSync, unlinkSync, writeSync, type Stats } from 'node:fs'
@@ -280,6 +282,29 @@ function writeInside(h: HeldDir, id: string, name: string, text: string): void {
   } catch (e) { discard(t.path, t.fd); throw e } finally { closeSync(t.fd) }
 }
 
+/** Open `name` in the held folder for reading (a blob, a sidecar, a record): the chain rechecked right before the open;
+ *  after it, the chain rechecked again and the file at the path the one just opened (`O_NOFOLLOW`, `fstat` a regular
+ *  file) - so a folder or the anchor swapped for a link between the checks and the open never serves, touches or
+ *  vouches for a byte from outside the store. Null when nothing (regular) is there and the chain is intact; a chain
+ *  that moved throws 409, as a write's would. The descriptor is the caller's to close. */
+function openIn(h: HeldDir, name: string): number | null {
+  recheck(h)
+  const p = join(h.path, name)
+  const fd = openRegular(p)
+  try {
+    recheck(h)
+    if (fd !== null && !ownedAt(p, fd)) throw new Refusal(409, CHANGED)
+  } catch (e) { if (fd !== null) closeSync(fd); throw e }
+  return fd
+}
+
+/** A small JSON file of the held folder (sidecar, record), through `openIn`: at most `max` bytes. */
+function readSmallIn(h: HeldDir, name: string, max = 4096): string | null {
+  const fd = openIn(h, name)
+  if (fd === null) return null
+  try { const size = fstatSync(fd).size; return size > max ? null : readN(fd, size).toString('utf8') } finally { closeSync(fd) }
+}
+
 /** A sidecar's contents, by the FileRef grammar (an image carries its size, nothing else does). */
 function parseStored(text: string | null): Stored | null {
   if (text === null) return null
@@ -294,20 +319,21 @@ function parseStored(text: string | null): Stored | null {
 }
 
 type Side = { state: 'none' } | { state: 'bad' } | { state: 'ok'; stored: Stored }
-/** The sidecar of `id` in a board's folder: absent, not a regular file or not a sidecar ('bad'), or what it holds. */
-function readSidecar(dir: string, id: string): Side {
-  const p = join(dir, `${id}.json`)
-  const k = kindAt(p)
-  if (k === 'none') return { state: 'none' }
-  const stored = k === 'file' ? parseStored(readSmall(p)) : null
+/** The sidecar of `id` in a held board folder: absent, not a regular file or not a sidecar ('bad'), or what it holds -
+ *  read through `openIn` (a chain that moved throws 409). */
+function readSidecar(h: HeldDir, id: string): Side {
+  const k = kindAt(join(h.path, `${id}.json`))
+  if (k === 'none') { recheck(h); return { state: 'none' } }
+  const stored = k === 'file' ? parseStored(readSmallIn(h, `${id}.json`)) : null
   return stored ? { state: 'ok', stored } : { state: 'bad' }
 }
 
 /** A blob's uploaders (published only, plan specs/43 D10): `first` carries the charge and never changes; `keys` every
  *  account that uploaded these bytes to this board. Uncapped - bounded by the canvas's accounts (r2 #34). */
 export interface UploadRecord { first: string; keys: string[] }
-function readRecord(dir: string, id: string): UploadRecord | null {
-  const text = readSmall(join(dir, `${id}.by.json`), 1 << 20)
+/** The record of `id` in a held board folder, read through `openIn`. */
+const readRecord = (h: HeldDir, id: string): UploadRecord | null => parseRecord(readSmallIn(h, `${id}.by.json`, 1 << 20))
+function parseRecord(text: string | null): UploadRecord | null {
   if (text === null) return null
   try {
     const o = JSON.parse(text)
@@ -316,16 +342,18 @@ function readRecord(dir: string, id: string): UploadRecord | null {
   } catch { return null }
 }
 
-/** A stored blob on that board: its sidecar, and the bytes at its type's extension a regular file of the sidecar's
- *  size. Null when any part is missing, a link, or does not match. `fd` is left open for the caller. */
-function openStored(dir: string, id: string): { stored: Stored; fd: number; path: string } | null {
-  const side = readSidecar(dir, id)
+/** A stored blob on a held board folder: its sidecar, and the bytes at its type's extension a regular file of the
+ *  sidecar's size, both opened through `openIn` (the serve, the touch and every check read only the store's own
+ *  files). Null when any part is missing, a link, or does not match; a chain that moved throws 409. `fd` is left open
+ *  for the caller. */
+function openStored(h: HeldDir, id: string): { stored: Stored; fd: number; path: string } | null {
+  const side = readSidecar(h, id)
   if (side.state !== 'ok') return null
-  const path = join(dir, `${id}.${extOfType(side.stored.type)}`)
-  const fd = openRegular(path)
+  const name = `${id}.${extOfType(side.stored.type)}`
+  const fd = openIn(h, name)
   if (fd === null) return null
   if (fstatSync(fd).size !== side.stored.size) { closeSync(fd); return null }
-  return { stored: side.stored, fd, path }
+  return { stored: side.stored, fd, path: join(h.path, name) }
 }
 
 /** sha256 of the whole of fd, as a file id. */
@@ -434,7 +462,7 @@ export function storedUsage(s: Store, key?: string): Usage {
       if (!records || !have.has(`${id}.by.json`)) continue
       const rp = join(dir, `${id}.by.json`), rs = lstatOf(rp)
       if (!rs || !rs.isFile()) continue
-      if (!seen.rec || seen.rec.ino !== rs.ino || seen.rec.mtimeMs !== rs.mtimeMs) seen.rec = { ino: rs.ino, mtimeMs: rs.mtimeMs, first: readRecord(dir, id)?.first ?? null }
+      if (!seen.rec || seen.rec.ino !== rs.ino || seen.rec.mtimeMs !== rs.mtimeMs) seen.rec = { ino: rs.ino, mtimeMs: rs.mtimeMs, first: parseRecord(readSmall(rp, 1 << 20))?.first ?? null }
       if (seen.rec.first === key) { u.mine.charge += c; u.mine.count++ }
     }
     memo.set(dir, now)
@@ -444,16 +472,22 @@ export function storedUsage(s: Store, key?: string): Usage {
 }
 
 /** A reservation (plan section 2, r1 #6, r2 #23): `disk` the bytes the body may write, `charge` and `count` what the
- *  blob will add to the canvas's (and `key`'s) totals - 0 for a blob already stored on that board. */
-interface Reservation { pid: number; at: number; until: number; key: string; disk: number; charge: number; count: number }
+ *  blob will add to the canvas's (and `key`'s) totals - 0 for a blob already stored on that board. `board` and `id`
+ *  name the blob, so the orphan sweep never removes one an upload is still streaming a copy of (its reservation charged
+ *  nothing for it); `proc` the process that wrote it (a pid can repeat across containers on one volume), so the turns
+ *  of other processes are counted (`reserve`). Absent in what a 0.42 process wrote. */
+interface Reservation { pid: number; at: number; until: number; key: string; disk: number; charge: number; count: number; proc?: string; board?: string; id?: string }
 const nat = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
+/** this process's mark on the reservations it writes */
+const PROC = randomBytes(8).toString('hex')
+const optStr = (o: Record<string, unknown>, k: string, re: RegExp) => (typeof o[k] === 'string' && re.test(o[k] as string) ? { [k]: o[k] as string } : {})
 
 function parseReservation(text: string | null): Reservation | null {
   let r: Record<string, unknown> | null = null
   try { r = JSON.parse(text ?? 'null') } catch { return null }
   if (!r || typeof r !== 'object' || !nat(r.pid) || typeof r.at !== 'number') return null
   if (nat(r.disk) && nat(r.charge) && nat(r.count) && typeof r.until === 'number' && typeof r.key === 'string')
-    return { pid: r.pid, at: r.at, until: r.until, key: r.key, disk: r.disk, charge: r.charge, count: r.count }
+    return { pid: r.pid, at: r.at, until: r.until, key: r.key, disk: r.disk, charge: r.charge, count: r.count, ...optStr(r, 'proc', /^[0-9a-f]{16}$/), ...optStr(r, 'board', /^[a-z0-9][a-z0-9-]{0,63}$/), ...optStr(r, 'id', FILE_ID) }
   // a 0.42 process's `{ size, pid, at, id }`: its body had 30 s, plus the minute
   if (nat(r.size)) return { pid: r.pid, at: r.at, until: r.at + FILE_LIMITS.local.bodyMs + RESERVE_GRACE_MS, key: 'local', disk: r.size, charge: r.size, count: 1 }
   return null
@@ -497,39 +531,63 @@ function freeOf(s: Store, dir: string): number {
  *  per-person limit binds (D9). */
 export interface Who { key: string; exempt?: boolean }
 
-/** Reserve room for `id` (declared `size`) on this board, under the store's lock (never held while bytes stream). Every
- *  upload reserves its disk; a blob new on that board reserves its charge and count too. Granted only when (plan
- *  section 2): (a) the canvas's charge, (c) its count and (d) the disk's free room (less every outstanding upload, less
- *  64 MB) take it - else 507 `full`; (b) published and not exempt: the person's charge and count take it - else 507
- *  `mine`. Totals are a scan of the disk inside the lock, so two processes on one volume never both pass a limit. */
-/** A reservation file as written: its path and its identity, so its release removes this file and no other. */
-interface Reserved { path: string; dev: number; ino: number }
-async function reserve(s: Store, dir: string, id: string, size: number, who: Who, bodyMs: number, canvasMax: number): Promise<Reserved> {
+/** The canvas's charge (a) and count (c) take `charge` and `count` beside what is stored (`u`) and every live
+ *  reservation (`held`) - else 507 `full`. */
+function canvasRoom(s: Store, u: Usage, held: Reservation[], charge: number, count: number, canvasMax: number): void {
+  if (u.charge + sum(held, (r) => r.charge) + charge > canvasMax) throw new Refusal(507, FULL_CANVAS, 'full')
+  if (s.limits.files !== undefined && u.count + sum(held, (r) => r.count) + count > s.limits.files) throw new Refusal(507, FULL_CANVAS, 'full')
+}
+/** The person's charge and count (b) take them beside what they hold (`u.mine`) and their live reservations - else 507
+ *  `mine`. Published, not exempt only (the caller's to decide). */
+function personRoom(s: Store, u: Usage, held: Reservation[], charge: number, count: number, key: string): void {
+  const L = s.limits, mine = held.filter((r) => r.key === key)
+  if (L.perPerson !== undefined && u.mine.charge + sum(mine, (r) => r.charge) + charge > L.perPerson) throw new Refusal(507, FULL_MINE, 'mine')
+  if (L.perPersonFiles !== undefined && u.mine.count + sum(mine, (r) => r.count) + count > L.perPersonFiles) throw new Refusal(507, FULL_MINE, 'mine')
+}
+
+const TOO_MANY = 'too many uploads at once - try again'
+
+/** Reserve room for `id` (declared `size`) on the held board folder, under the store's lock (never held while bytes
+ *  stream). Every upload reserves its disk; a blob new on that board reserves its charge and count too. Granted only
+ *  when (plan section 2): (a) the canvas's charge, (c) its count and (d) the disk's free room (less every outstanding
+ *  upload, less 64 MB) take it - else 507 `full`; (b) published and not exempt: the person's charge and count take it -
+ *  else 507 `mine`. Totals are a scan of the disk inside the lock, so two processes on one volume never both pass a
+ *  limit.
+ *
+ *  The turns too, on a published store (audit A): `takeSlot` counts this process's uploads in memory; every other
+ *  process's live reservations on the volume (another `proc`) are added to them here, under the same lock, so a person's
+ *  `uploads` and the canvas's `perCanvas` hold across processes - over them, 429 as a full queue. In one process this
+ *  never refuses: its own reservations are never more than its turns. A local store keeps its turns per process (the
+ *  dev server's and a CLI's `reply --file` each their own, 42 plan section 4). */
+/** A reservation file as written: its path and its identity, so its release removes this file and no other; `dup` when
+ *  it charged nothing (the blob was on the board), which the commit must make good if the blob is gone by then. */
+interface Reserved { path: string; dev: number; ino: number; dup: boolean }
+async function reserve(s: Store, h: HeldDir, id: string, size: number, who: Who, bodyMs: number, canvasMax: number): Promise<Reserved> {
   storeDir(s, '.reserve', true)
   return withLockAsync(join(s.dir, '.lock'), () => {
     // checked again inside the lock: the wait for it is a moment for the folder to be swapped
     const rh = holdDir(s, '.reserve', false), res = rh.path
     const now = Date.now()
-    const isNew = readSidecar(dir, id).state !== 'ok'
+    const isNew = readSidecar(h, id).state !== 'ok'
     const charge = isNew ? chargeOf(s, size) : 0, count = isNew ? 1 : 0
     const person = s.kind === 'published' && !who.exempt
     const held = reservations(rh, now)
-    const u = storedUsage(s, person && isNew ? who.key : undefined)
     const L = s.limits
-    // a blob already on the board adds no charge and no count: only its temp copy's disk is asked about
-    if (isNew && u.charge + sum(held, (r) => r.charge) + charge > canvasMax) throw new Refusal(507, FULL_CANVAS, 'full')
-    if (isNew && L.files !== undefined && u.count + sum(held, (r) => r.count) + count > L.files) throw new Refusal(507, FULL_CANVAS, 'full')
-    if (freeOf(s, res) - sum(held, (r) => r.disk) < size + DISK_HEADROOM) throw new Refusal(507, FULL_CANVAS, 'full')
-    if (person && isNew) {
-      const mine = held.filter((r) => r.key === who.key)
-      if (L.perPerson !== undefined && u.mine.charge + sum(mine, (r) => r.charge) + charge > L.perPerson) throw new Refusal(507, FULL_MINE, 'mine')
-      if (L.perPersonFiles !== undefined && u.mine.count + sum(mine, (r) => r.count) + count > L.perPersonFiles) throw new Refusal(507, FULL_MINE, 'mine')
+    if (s.kind === 'published') {
+      const others = held.filter((r) => r.proc !== PROC), here = slotsOf.get(s.dir)
+      if ((here?.active.get(who.key) ?? 0) + others.filter((r) => r.key === who.key).length > L.uploads ||
+        (here?.total ?? 0) + others.length > L.perCanvas) throw new Refusal(429, TOO_MANY)
     }
+    const u = storedUsage(s, person && isNew ? who.key : undefined)
+    // a blob already on the board adds no charge and no count: only its temp copy's disk is asked about
+    if (isNew) canvasRoom(s, u, held, charge, count, canvasMax)
+    if (freeOf(s, res) - sum(held, (r) => r.disk) < size + DISK_HEADROOM) throw new Refusal(507, FULL_CANVAS, 'full')
+    if (person && isNew) personRoom(s, u, held, charge, count, who.key)
     const p = join(res, `${randomBytes(12).toString('hex')}.json`)
-    const r: Reservation = { pid: process.pid, at: now, until: now + bodyMs + RESERVE_GRACE_MS, key: who.key, disk: size, charge, count }
+    const r: Reservation = { pid: process.pid, at: now, until: now + bodyMs + RESERVE_GRACE_MS, key: who.key, disk: size, charge, count, proc: PROC, board: h.parts[h.parts.length - 1], id }
     recheck(rh)
     const fd = openSync(p, constants.O_WRONLY | CREATE, 0o600)
-    try { writeAll(fd, Buffer.from(JSON.stringify(r))); const st = fstatSync(fd); return { path: p, dev: st.dev, ino: st.ino } } finally { closeSync(fd) }
+    try { writeAll(fd, Buffer.from(JSON.stringify(r))); const st = fstatSync(fd); return { path: p, dev: st.dev, ino: st.ino, dup: !isNew } } finally { closeSync(fd) }
   })
 }
 /** The reservation released: its path removed only while it still names the file this request wrote (same device and
@@ -546,7 +604,8 @@ interface Slots { active: Map<string, number>; total: number; queue: { key: stri
 const slotsOf = new Map<string, Slots>()
 /** A turn to stream for `key` on this store (plan section 2): `uploads` at once per key, `perCanvas` across keys, `queue`
  *  waiting in order (the first that may go, goes), then null - 429. `wait` resolves true when granted, false when
- *  cancelled first. In this process: the CLI's own uploads are its own. */
+ *  cancelled first. In this process: the CLI's own uploads are its own. On a published store `reserve` adds every other
+ *  process's live reservations to these counts (audit A). */
 function takeSlot(s: Store, key: string): { wait: Promise<boolean>; done: () => void } | null {
   const st: Slots = slotsOf.get(s.dir) ?? { active: new Map(), total: 0, queue: [] }
   slotsOf.set(s.dir, st)
@@ -581,7 +640,7 @@ function takeSlot(s: Store, key: string): { wait: Promise<boolean>; done: () => 
 
 /** The record of `id` with `key` added (first stays first), written whole under the blob's lock. */
 function addUploader(h: HeldDir, id: string, key: string): void {
-  const rec = readRecord(h.path, id)
+  const rec = readRecord(h, id)
   if (rec?.keys.includes(key)) return
   const next: UploadRecord = rec ? { first: rec.first, keys: [...rec.keys, key] } : { first: key, keys: [key] }
   if (kindAt(join(h.path, `${id}.by.json`)) === 'other') throw new Refusal(422, 'the file store holds a link or folder where a file goes')
@@ -607,20 +666,27 @@ function storedOf(bytes: Buffer, rawName: string): Stored {
  *  sidecar (temp, then rename), the bytes renamed into place with their clock set, 201 (the temp is gone). An upload is
  *  never answered before its record is on disk. A link or folder where a file goes is refused, never written through;
  *  every open and rename re-verifies the folder's chain, and a blob that cannot be placed takes its fresh sidecar
- *  with it. */
-async function commit(h: HeldDir, id: string, tmp: string, fd: number, bytes: Buffer, rawName: string, by: string | null): Promise<{ status: 200 | 201; ref: FileRef }> {
+ *  with it.
+ *
+ *  `room` (audit D): given when the upload's reservation charged nothing - the blob was on the board then. If it is not
+ *  any more (the orphan sweep of a process that does not know this reservation's blob, or a hand), this commit would
+ *  make a blob nobody was charged for: so the store lock is taken first (the one order: store, then blob), and a blob
+ *  new after all is placed only when the canvas's and the person's charge and count take it now - else 507, as the
+ *  reservation would have answered. */
+interface Room { s: Store; who: Who; canvasMax: number }
+async function commit(h: HeldDir, id: string, tmp: string, fd: number, bytes: Buffer, rawName: string, by: string | null, room: Room | null = null): Promise<{ status: 200 | 201; ref: FileRef }> {
   const stored = storedOf(bytes, rawName)
   const name = cleanName(rawName, stored.type)
   const refOf = (s: Stored): FileRef => ({ id, name, type: s.type, size: s.size, ...(s.w !== undefined ? { w: s.w, h: s.h } : {}) })
   const dir = h.path
   recheck(h)
-  return withLockAsync(join(dir, `${id}.lock`), () => {
+  const underBlob = () => withLockAsync(join(dir, `${id}.lock`), () => {
     recheck(h)
     const blob = join(dir, `${id}.${extOfType(stored.type)}`), side = join(dir, `${id}.json`)
-    const bk = kindAt(blob), sc = readSidecar(dir, id)
+    const bk = kindAt(blob), sc = readSidecar(h, id)
     if (bk === 'other' || (sc.state === 'bad' && kindAt(side) === 'other')) throw new Refusal(422, 'the file store holds a link or folder where a file goes')
     if (bk === 'file' && sc.state === 'ok' && sameStored(refOf(sc.stored), stored)) {
-      const fd2 = openRegular(blob)
+      const fd2 = openIn(h, `${id}.${extOfType(stored.type)}`)
       try {
         if (fd2 !== null && fstatSync(fd2).size === stored.size) {
           if (by) addUploader(h, id, by)
@@ -630,6 +696,16 @@ async function commit(h: HeldDir, id: string, tmp: string, fd: number, bytes: Bu
           return { status: 200 as const, ref: refOf(sc.stored) }
         }
       } finally { if (fd2 !== null) closeSync(fd2) }
+    }
+    if (room) {
+      // new after all: charged now, under the store lock this commit holds (every live reservation beside it - its own
+      // charged nothing)
+      const person = room.s.kind === 'published' && !room.who.exempt
+      let held: Reservation[] = []
+      try { held = reservations(holdDir(room.s, '.reserve', false), Date.now(), false) } catch (e) { if (!(e instanceof Refusal && e.status === 404)) throw e }
+      const u = storedUsage(room.s, person ? room.who.key : undefined), charge = chargeOf(room.s, stored.size)
+      canvasRoom(room.s, u, held, charge, 1, room.canvasMax)
+      if (person) personRoom(room.s, u, held, charge, 1, room.who.key)
     }
     if (by) addUploader(h, id, by)
     // the sidecar first, then the bytes: an interruption between leaves a sidecar without bytes, which the sweep removes
@@ -651,6 +727,7 @@ async function commit(h: HeldDir, id: string, tmp: string, fd: number, bytes: Bu
       throw e
     } finally { closeSync(s.fd) }
   })
+  return room ? withLockAsync(join(room.s.dir, '.lock'), underBlob) : underBlob()
 }
 
 // ---- the touch (D3) ---------------------------------------------------------------------------------------------------
@@ -677,7 +754,7 @@ export async function touchFile(s: Store, board: string, id: string): Promise<St
   try {
     return await withLockAsync(join(h.path, `${id}.lock`), () => {
       recheck(h)
-      const o = openStored(h.path, id)
+      const o = openStored(h, id)
       if (!o) return null
       try { const now = Date.now() / 1000; futimesSync(o.fd, now, now); return o.stored } finally { closeSync(o.fd) }
     })
@@ -687,17 +764,14 @@ export async function touchFile(s: Store, board: string, id: string): Promise<St
 /** Did this account upload that blob to that board (its key in the record, D10)? */
 export function uploadedBy(s: Store, board: string, id: string, key: string): boolean {
   if (!validBoard(board) || !FILE_ID.test(id)) return false
-  let dir: string
-  try { dir = storeDir(s, board, false) } catch { return false }
-  return !!readRecord(dir, id)?.keys.includes(key)
+  try { return !!readRecord(holdDir(s, board, false), id)?.keys.includes(key) } catch { return false }
 }
 
 /** Is that blob (sidecar and bytes, whole) stored on that board? */
 export function storedOn(s: Store, board: string, id: string): Stored | null {
   if (!validBoard(board) || !FILE_ID.test(id)) return null
-  let dir: string
-  try { dir = storeDir(s, board, false) } catch { return null }
-  const o = openStored(dir, id)
+  let o: { stored: Stored; fd: number } | null
+  try { o = openStored(holdDir(s, board, false), id) } catch { return null }
   if (!o) return null
   closeSync(o.fd)
   return o.stored
@@ -805,9 +879,10 @@ export async function filesRoute(s: Store, req: any, res: any, path: string, url
  *  type, nosniff, the sandbox CSP, CORP same-origin, inline only for the four image types, never cached. The caller has
  *  decided the reader may see it. */
 export function serveFile(s: Store, req: any, res: any, board: string, id: string, url: URL) {
-  let dir: string
-  try { dir = storeDir(s, board, false) } catch { return send(res, 404, { error: 'no such file' }) }
-  const o = openStored(dir, id)
+  // the folder held and the blob and its sidecar opened through it (openIn): a folder or the anchor swapped for a link
+  // between the checks and the open serves nothing from outside the store - it reads as not there
+  let o: { stored: Stored; fd: number } | null
+  try { o = openStored(holdDir(s, board, false), id) } catch { o = null }
   if (!o) return send(res, 404, { error: 'no such file' })
   let bytes: Buffer
   try { bytes = req.method === 'HEAD' ? Buffer.alloc(0) : readN(o.fd, o.stored.size) } finally { closeSync(o.fd) }
@@ -894,7 +969,7 @@ export async function putFile(s: Store, req: any, res: any, board: string, id: s
   let reservation: Reserved | null = null, tmp: string | null = null, fd: number | null = null
   try {
     if (!(await slot.wait) || gone) return
-    try { reservation = await reserve(s, h.path, id, declared ?? L.max, opts, bodyMs, opts.canvasMax ?? L.canvas) } catch (e) {
+    try { reservation = await reserve(s, h, id, declared ?? L.max, opts, bodyMs, opts.canvasMax ?? L.canvas) } catch (e) {
       return early(s, req, res, e instanceof Refusal ? e.status : 500, e instanceof Refusal ? bodyOf(e) : { error: 'the file store could not reserve space' })
     }
     if (gone) return
@@ -912,7 +987,8 @@ export async function putFile(s: Store, req: any, res: any, board: string, id: s
     if (`f-${hash.digest('hex')}` !== id) return send(res, 400, { error: 'the bytes do not match the file id' })
     // steps 6 and 7
     const bytes = readN(fd, body.size)
-    const r = await commit(h, id, tmp, fd, bytes, rawName(req), s.kind === 'published' ? opts.key : null)
+    const room = reservation.dup ? { s, who: { key: opts.key, exempt: opts.exempt }, canvasMax: opts.canvasMax ?? L.canvas } : null
+    const r = await commit(h, id, tmp, fd, bytes, rawName(req), s.kind === 'published' ? opts.key : null, room)
     if (r.status === 201) tmp = null
     return send(res, r.status, r.ref)
   } catch (e) {
@@ -951,15 +1027,20 @@ export function checkMessageFiles(s: Store, board: string, incoming: CommentEven
   }
   if (!refs.length) return null
   if (!validBoard(board)) return { status: 400, error: 'bad board' }
-  let dir: string | null = null
-  try { dir = storeDir(s, board, false) } catch { dir = null }
+  let h: HeldDir | null = null
+  try { h = holdDir(s, board, false) } catch (e) { if (!(e instanceof Refusal) || (e.status !== 404 && e.status !== 422)) return { status: 503, error: BUSY } }
   const missing = new Set<string>()
-  for (const ref of refs) {
-    const side = dir ? readSidecar(dir, ref.id) : { state: 'none' as const }
-    if (side.state === 'ok' && !sameStored(ref, side.stored)) return { status: 400, error: `${ref.name} does not match the file this canvas stored` }
-    const o = dir && side.state === 'ok' ? openStored(dir, ref.id) : null
-    if (o) closeSync(o.fd)
-    else missing.add(ref.id)
+  try {
+    for (const ref of refs) {
+      const side = h ? readSidecar(h, ref.id) : { state: 'none' as const }
+      if (side.state === 'ok' && !sameStored(ref, side.stored)) return { status: 400, error: `${ref.name} does not match the file this canvas stored` }
+      const o = h && side.state === 'ok' ? openStored(h, ref.id) : null
+      if (o) closeSync(o.fd)
+      else missing.add(ref.id)
+    }
+  } catch {
+    // the folder's chain moved under the reads: busy, retryable - never the 409 that refuses for good
+    return { status: 503, error: BUSY }
   }
   if (missing.size) return { status: 409, error: MISSING, missing: [...missing] }
   return null
@@ -973,9 +1054,8 @@ export const MISSING = 'a file is not on this canvas any more - upload it again'
  *  `hash`: re-hash the bytes too (the packet does - a Codex run can write the store, 42 D1). Never makes anything. */
 export function verifyRef(s: Store, board: string, ref: FileRef, opts: { hash?: boolean } = {}): boolean {
   if (!validBoard(board) || !validFileRef(ref)) return false
-  let dir: string
-  try { dir = storeDir(s, board, false) } catch { return false }
-  const o = openStored(dir, ref.id)
+  let o: { stored: Stored; fd: number } | null
+  try { o = openStored(holdDir(s, board, false), ref.id) } catch { return false }
   if (!o) return false
   try { return sameStored(ref, o.stored) && (!opts.hash || idOf(o.fd, o.stored.size) === ref.id) } catch { return false } finally { closeSync(o.fd) }
 }
@@ -994,10 +1074,10 @@ async function storeBytes(s: Store, board: string, id: string, bytes: Buffer, na
   try {
     await slot.wait
     const h = holdDir(s, board, true)
-    reservation = await reserve(s, h.path, id, bytes.length, who, s.limits.bodyMs, s.limits.canvas)
+    reservation = await reserve(s, h, id, bytes.length, who, s.limits.bodyMs, s.limits.canvas)
     ;({ path: tmp, fd } = openInside(h, `${id}.${randomBytes(6).toString('hex')}.part`))
     writeAll(fd, bytes)
-    const r = await commit(h, id, tmp, fd, bytes, name, s.kind === 'published' ? who.key : null)
+    const r = await commit(h, id, tmp, fd, bytes, name, s.kind === 'published' ? who.key : null, reservation.dup ? { s, who, canvasMax: s.limits.canvas } : null)
     if (r.status === 201) tmp = null
     return r.ref
   } catch (e) {
@@ -1065,7 +1145,7 @@ export async function storeExpected(s: Store, board: string, ref: FileRef, body:
     if (!slot) throw new LocalStoreError('too many uploads at once - try again')
     if (!(await slot.wait)) throw new LocalStoreError('too many uploads at once - try again')
     const h = holdDir(s, board, true)
-    reservation = await reserve(s, h.path, ref.id, ref.size, who, ms, s.limits.canvas)
+    reservation = await reserve(s, h, ref.id, ref.size, who, ms, s.limits.canvas)
     ;({ path: tmp, fd } = openInside(h, `${ref.id}.${randomBytes(6).toString('hex')}.part`))
     const hash = createHash('sha256')
     let size = 0
@@ -1091,7 +1171,7 @@ export async function storeExpected(s: Store, board: string, ref: FileRef, body:
     let stored: Stored
     try { stored = storedOf(bytes, ref.name) } catch { throw new Unfit('the file is not one a canvas takes') }
     if (!sameStored(ref, stored)) throw new Unfit('the file is not what its reference says')
-    const r = await commit(h, ref.id, tmp, fd, bytes, ref.name, s.kind === 'published' ? who.key : null)
+    const r = await commit(h, ref.id, tmp, fd, bytes, ref.name, s.kind === 'published' ? who.key : null, reservation.dup ? { s, who, canvasMax: s.limits.canvas } : null)
     if (r.status === 201) tmp = null
     return r.ref
   } catch (e) {
@@ -1149,7 +1229,7 @@ function sweepBoardTemps(h: HeldDir, now: number): void {
     }
     if (SIDECAR.test(n)) {
       const id = n.slice(0, -5)
-      const sd = st.isFile() ? parseStored(readSmall(p)) : null
+      const sd = st.isFile() ? parseStored(readSmallIn(h, n)) : null
       // a sidecar without its bytes (a commit cut between the two renames), or not a sidecar at all
       if (!sd || kindAt(join(d, `${id}.${extOfType(sd.type)}`)) !== 'file') drop(p)
     }
@@ -1174,17 +1254,23 @@ export async function removeOrphans(s: Store, live: (board: string) => ReadonlyS
       try {
         await withLockAsync(join(s.dir, '.lock'), async () => {
           const h = holdDir(s, board, false)
+          // a blob an upload is streaming a copy of stays (audit D): its reservation charged nothing for it, so removing it
+          // now would let the commit make a blob nobody was charged for. Live by the clock, whatever `now` says.
+          let streaming = new Set<string>()
+          try {
+            streaming = new Set(reservations(holdDir(s, '.reserve', false), Date.now(), false).filter((r) => r.board === board && r.id).map((r) => r.id!))
+          } catch (e) { if (!(e instanceof Refusal && e.status === 404)) throw e }
           let names: string[] = []
           try { names = readdirSync(h.path) } catch { return }
           const ids = [...new Set(names.map((n) => BLOB_NAME.exec(n)?.[1]).filter((x): x is string => !!x))]
           let n = 0
           for (const id of ids) {
-            if (refs.has(id) || decided.has(id)) continue
+            if (refs.has(id) || decided.has(id) || streaming.has(id)) continue
             if (n >= SWEEP_BATCH) { more = true; return }
             decided.add(id)
             const gone = await withLockAsync(join(h.path, `${id}.lock`), () => {
               recheck(h)
-              const side = readSidecar(h.path, id)
+              const side = readSidecar(h, id)
               const bytes = side.state === 'ok' ? join(h.path, `${id}.${extOfType(side.stored.type)}`) : null
               // the touch clock: the bytes' mtime; without bytes, the newest of what is left
               const clock = [bytes, join(h.path, `${id}.json`), join(h.path, `${id}.by.json`)]
