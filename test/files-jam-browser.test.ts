@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { createServer, type ViteDevServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import { Browser } from './browser.ts'
+import { FILES_CAP_QUERY } from '../src/shared/files.ts'
 
 /**
  * 0.42 package J (plan specs/42-files-build-plan.md section 9; spec 41 section 6, frames live-jam-v2/32-36): Jam's
@@ -294,7 +295,7 @@ describe('files-jam real dev: a Jam note with a pasted PNG', () => {
     const t0 = Date.now()
     while (Date.now() - t0 < 60_000 && !/→ http:\/\/localhost:\d+\//.test(log)) await sleep(100)
     while (Date.now() - t0 < 60_000) { if (await fetch(`${devOrigin}/`).then((r) => r.ok, () => false)) break; await sleep(200) }
-    const caps = await fetch(`${devOrigin}/__mv/api/capabilities`).then((r) => r.json(), () => ({})) as { files?: unknown }
+    const caps = await fetch(`${devOrigin}/__mv/api/capabilities?${FILES_CAP_QUERY}`).then((r) => r.json(), () => ({})) as { files?: unknown }
     files = !!caps.files
     if (!files) return
     d = await browser.tab({ width: 1400, height: 900 })

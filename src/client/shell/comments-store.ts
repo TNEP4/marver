@@ -4,7 +4,7 @@
  * poll) and the published serve (collab.ts, sessions, SSE). The shell never branches
  * on which one it is beyond capability flags the endpoints themselves report.
  */
-import { hasContent, parseFilesCap, type FileRef, type FilesCap } from '../../shared/files.ts'
+import { FILES_CAP_QUERY, hasContent, parseFilesCap, type FileRef, type FilesCap } from '../../shared/files.ts'
 import { create } from 'zustand'
 import { asks, asSentBy, replay, type CommentEvent, type Thread } from '../../shared/events.ts'
 import { COMMENT_FRESH_MS, commentNotice } from '../../shared/comment-notices.ts'
@@ -364,10 +364,11 @@ export const useComments = create<CommentsState>((set, get) => {
     } catch { /* the next sweep */ }
   }
   /** The server's capabilities (spec 31 C.6): only a JSON answer that says `delete` counts - an older server's 404 or
-   *  gate page is an older server. */
+   *  gate page is an older server. Asked with `FILES_CAP_QUERY` (0.43, Codex code r1 #7): a server offers files only to
+   *  a shell that says it names its account on every file write - a 0.42 shell, which does not, is never offered them. */
   const readCaps = async () => {
     try {
-      const r = await request('capabilities')
+      const r = await request(`capabilities?${FILES_CAP_QUERY}`)
       const b = r.ok && (r.headers.get('content-type') ?? '').includes('application/json') ? await r.json() as { delete?: unknown; files?: unknown } : null
       const files = parseFilesCap(b?.files)
       setUploadLimit(files?.uploads)

@@ -7,6 +7,7 @@ import { deflateSync } from 'node:zlib'
 import { Browser } from './browser.ts'
 import { CLI, fixtureRoot, startDev, type Dev } from './dev-server.ts'
 import { portInUse } from '../src/server/exclusive.ts'
+import { FILES_CAP_QUERY } from '../src/shared/files.ts'
 
 /**
  * 0.42 files (plan specs/42-files-build-plan.md section 9, real dev and published rows) - package C's file; only package
@@ -87,7 +88,7 @@ describe('files in comments on a real marver dev (0.42)', () => {
     writeFileSync(join(root, 'shot-a.png'), png(64, 40, 1))
     writeFileSync(join(root, 'shot-b.png'), png(48, 48, 2))
     dev = await startDev(root)
-    const caps = await fetch(`${dev.origin}/__mv/api/capabilities`).then((r) => r.json()).catch(() => ({}))
+    const caps = await fetch(`${dev.origin}/__mv/api/capabilities?${FILES_CAP_QUERY}`).then((r) => r.json()).catch(() => ({}))
     filesOn = !!caps?.files
     b = await Browser.launch()
     if (!b) return
