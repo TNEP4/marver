@@ -435,6 +435,21 @@ describe('the comment-write checks (through the dev API\'s comments POST)', () =
     expect((await comments('main', [only])).status).toBe(200)
   })
 
+  it('an edit on the shared content invariant (plan specs/43 D7): judged as the batch leaves the message', async () => {
+    const f: FileRef = (await put('main', Buffer.from('kept file\n'), 'k.md')).json
+    const words = create(undefined, 'words only'), withFile = create([f], 'words and a file')
+    expect((await comments('main', [words, withFile])).status).toBe(200)
+    const edit = (c: { commentId: string }, x: Record<string, unknown>) => ({ id: eid('ed'), ts: Date.now(), type: 'edit', commentId: c.commentId, ...x })
+    const empty = await comments('main', [edit(words, { body: '' })])
+    expect(empty.status).toBe(400)
+    expect(empty.json.error).toBe('an edit needs words or files - delete the comment instead')
+    expect((await comments('main', [edit(withFile, { body: '' })])).status).toBe(200)
+    // emptying the words while another edit of the batch adds a file: the message keeps a file
+    expect((await comments('main', [edit(words, { body: '' }), edit(words, { files: [f] })])).status).toBe(200)
+    // api.ts's stricter payload rule stays: an edit naming neither words nor files is refused
+    expect((await comments('main', [edit(words, { asks: true })])).status).toBe(400)
+  })
+
   it('checkMessageFiles on its own: null without files, and the event already in the log is not judged again', () => {
     expect(checkMessageFiles(localStore(root), 'main', [{ id: eid('e'), ts: Date.now(), type: 'create', commentId: eid('c'), body: 'words only' } as CommentEvent], [])).toBe(null)
     const ev = create([{ id: idOf(Buffer.from('gone')), name: 'g.md', type: 'text/plain', size: 4 }], 'x') as CommentEvent
