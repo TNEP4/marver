@@ -18,11 +18,15 @@
  *
  * On a published canvas (0.43, plan specs/43 section 8): every composer belongs to the account signed in (account.ts) -
  * another account, or none, remounts it with that account's own drafts, and while none is known it takes no files. A
- * file's ring fills as its bytes leave. A send first touches every attached file (D3: a body-less PUT, two at once): a
- * file the canvas does not have any more turns its chip failed "Upload again" and the send does not start - the words
- * and the other chips stay. A composer opening a kept draft whose files were last touched 6 days ago or more touches
- * them first (the canvas removes a file no message names after 7). Storage full - the canvas's, or this person's own
- * space - turns the + off with its words.
+ * file's ring fills as its bytes leave. A send first touches every attached file (D3: a body-less PUT, two at once), and
+ * goes only when every touch answered: a file the canvas does not have any more turns its chip failed "Upload again", a
+ * touch that could not be answered (no network, a timeout, a busy store's 503) turns it "Retry" (its bytes kept) - and
+ * the send does not start, the words and the chips stay. A send is bound to the account and the draft it began with: if
+ * either changed while a touch was on its way (another account signed in, the composer went), nothing is sent and the
+ * words stay in their own account's draft (Codex code r1 #1). A composer showing a kept draft whose files were last
+ * touched 6 days ago or more touches them - when it opens, and when the draft's chips come later (an account known
+ * after the card opened) - the canvas removes a file no message names after 7. Storage full - the canvas's, or this
+ * person's own space - turns the + off with its words.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -41,9 +45,11 @@ import { currentAccount, publishedAccount, useAccount } from './account.ts'
 
 export type ComposerPlace = 'comment' | 'reply' | 'edit' | 'note' | 'readback' | 'quick' | 'answer'
 
-/** A chip as the composer holds it: a stored file (its `FileRef`), or one on its way, failed or refused. */
+/** A chip as the composer holds it: a stored file (its `FileRef`), or one on its way, failed or refused. A stored file
+ *  whose touch could not be answered (`retry`: no network, a timeout, a busy store) shows "Retry": a click touches it
+ *  again; the file is still the canvas's as far as anyone knows, so it stays stored (and kept in the draft). */
 export type ComposerFile =
-  | { key: string; state: 'stored'; ref: FileRef; at?: number }
+  | { key: string; state: 'stored'; ref: FileRef; at?: number; retry?: boolean }
   | { key: string; state: 'uploading' | 'failed'; name: string; size: number; preview?: string; why?: string }
   | { key: string; state: 'refused'; name: string; size: number; why: string }
 
@@ -54,8 +60,10 @@ export interface ComposerProps {
   /** the chips (files already attached, or on their way); absent: this place takes no files */
   files?: ComposerFile[]
   onFiles?(next: ComposerFile[]): void
-  /** ends `h` (spec 30) at ⏎ or Send - called only when every file is stored and there are words or files */
-  onSubmit(h: CmdHandle): void | Promise<unknown>
+  /** ends `h` (spec 30) at ⏎ or Send - called only when every file is stored and there are words or files. `as`: the
+   *  account this composer writes as (account.ts), for the write to name (comments-store `SendOpts.as`): nothing is sent
+   *  if another is signed in by the time it is queued */
+  onSubmit(h: CmdHandle, as: string | null): void | Promise<unknown>
   onCancel(): void
   placeholder: string
   sendLabel: string
@@ -114,18 +122,22 @@ export function settle(files: readonly ComposerFile[], key: string, r: UploadRes
 /** A kept draft's file last uploaded or touched this long ago is touched again when its composer opens: a published
  *  canvas removes a file no message names after 7 days (plan specs/43 D3, r1 #15). */
 export const STALE_MS = 6 * 24 * 3600_000
-/** A touch's answers, onto the chips: each file still there is fresh again (`at`), each the canvas does not have turns
- *  failed "Upload again" (`markMissing`). Null: nothing changed. */
+/** A touch's answers, onto the chips: each file still there is fresh again (`at`, its "Retry" gone), each the canvas does
+ *  not have turns failed "Upload again" (`markMissing`), each whose touch had no answer shows "Retry" (`retry`: stored
+ *  still, its bytes kept - Codex code r1 #2). Null: nothing changed. */
 export const touched = (files: readonly ComposerFile[], res: ReadonlyMap<string, string>, at: number): ComposerFile[] | null => {
   const missing = [...res].flatMap(([id, r]) => (r === 'missing' ? [id] : []))
   let changed = missing.length > 0
-  const next = markMissing(files, missing).map((f) => {
-    if (f.state !== 'stored' || res.get(f.ref.id) !== 'ok') return f
+  const next = markMissing(files, missing).map((f): ComposerFile => {
+    if (f.state !== 'stored' || !res.has(f.ref.id)) return f
     changed = true
-    return { ...f, at }
+    if (res.get(f.ref.id) === 'ok') { const { retry: _, ...rest } = f; return { ...rest, at } }
+    return { ...f, retry: true }
   })
   return changed ? next : null
 }
+/** Did every file of a send answer its touch? (a missing one, or one with no answer, and the send does not go) */
+export const allTouched = (refs: readonly FileRef[], res: ReadonlyMap<string, string>): boolean => refs.every((r) => res.get(r.id) === 'ok')
 
 /** After a send: the chips the message took leave the page's keeping (their bytes, their previews' owners). */
 export const forgetSent = (files: readonly ComposerFile[]) => { for (const f of files) forget(f.key) }
@@ -325,15 +337,30 @@ function AccountComposer(p: ComposerProps) {
     }
   })
 
-  // a kept draft opening with files last touched 6 days ago or more (or never: a 0.42 record): touched first, so the canvas
-  // keeps them; one it does not have any more turns "Upload again" (published only: a dev store removes nothing)
+  // a kept draft showing files last touched 6 days ago or more (or never: a 0.42 record): touched, so the canvas keeps
+  // them; one it does not have any more turns "Upload again", one with no answer "Retry" (published only: a dev store
+  // removes nothing). Whenever the draft's chips change - they come after the composer when the account is known later
+  // (Codex code r1 #4) - each chip once at each clock (`key|at`): a touch with no answer leaves its clock, so it is not
+  // asked again by itself (its "Retry" or a send is)
+  const staleSeen = useRef(new Set<string>())
   useEffect(() => {
     if (!published || !p.draftKey || !p.board || !account) return
-    const old = latest.current.flatMap((f) => (f.state === 'stored' && Date.now() - (f.at ?? 0) >= STALE_MS ? [f.ref] : []))
+    const now = Date.now()
+    const old = files.flatMap((f) => {
+      if (f.state !== 'stored' || now - (f.at ?? 0) < STALE_MS) return []
+      const k = `${f.key}|${f.at ?? 0}`
+      if (staleSeen.current.has(k)) return []
+      staleSeen.current.add(k)
+      return [f.ref]
+    })
     if (!old.length) return
     const put = sink()
-    void touchFiles(p.board, old, account).then((res) => { put((cur) => touched(cur, res, Date.now())) })
-  }, [])
+    void touchFiles(p.board, old, account).then((res) => {
+      // another account in by now: its answers are not that account's chips' (and the old one's left this page)
+      if (currentAccount() !== account) return
+      put((cur) => touched(cur, res, Date.now()))
+    })
+  }, [files, p.draftKey, p.board])
 
   /** Files pasted, dropped or picked: a chip each at once, each its own `file-attach`, ended by the store's answer. */
   const attach = (list: File[], how: CmdOpts) => {
@@ -376,8 +403,23 @@ function AccountComposer(p: ComposerProps) {
     setFiles(latest.current.filter((f) => f.key !== key))
   }
   const retryChip = (key: string, how: CmdOpts) => {
+    // a stored file whose touch had no answer: touched again (its bytes are on the canvas, as far as anyone knows)
+    const chip = latest.current.find((f) => f.key === key)
+    if (chip?.state === 'stored' && !chip.retry) return   // nothing to retry (its chip offers none)
     const h = fileCmd('file-retry', how)
     const put = sink()
+    if (chip?.state === 'stored') {
+      if (busyRef.current || !p.board || !account) { h.fail('upload-failed'); return }
+      const board = p.board, ref = chip.ref, as = account
+      void touchFiles(board, [ref], as).then((res) => {
+        if (currentAccount() !== as) { h.cancel('account'); return }
+        const held = put((cur) => touched(cur, res, Date.now()))
+        if (!held) h.cancel('gone')
+        else if (res.get(ref.id) === 'ok') h.done()
+        else h.fail('upload-failed')
+      })
+      return
+    }
     const job = retryUpload(key, preview(put, key))
     if (!job) {
       // its bytes are not in this page any more (a reload since): choose it again
@@ -460,6 +502,9 @@ function AccountComposer(p: ComposerProps) {
   useEffect(() => { if (autoFocus) ref.current?.focus() }, [autoFocus])
   useLayoutEffect(grow, [value])
 
+  /** A send that stopped because what it began with changed: said, so nobody thinks it went. */
+  const notSent = () => useStore.getState().toast('not sent - the account or the comment changed while it was on its way; the words are kept')
+
   // an edit (save): off until something changes - its words or its files
   const initial = useRef({ value, files: storedRefs(files) })
   const changed = !p.save || value.trim() !== initial.current.value.trim() || !sameFiles(storedRefs(files), initial.current.files)
@@ -469,17 +514,24 @@ function AccountComposer(p: ComposerProps) {
   const submit = async (how: CmdOpts) => {
     if (!canSend) return
     const h = cmd(sendCmd, { ...how, frame })
+    // the send is bound to what it began with (Codex code r1 #1): this composer's account and draft - another account
+    // signed in, or this composer gone or showing another draft, and after any wait nothing is sent: the words stay in
+    // their own account's draft, never posted as whoever is in now
+    const as = account, dk = p.draftKey, onSubmit = p.onSubmit
+    const still = () => mounted.current && currentAccount() === as && draftNow.current === dk
     setBusy(true); busyRef.current = true
     try {
-      // a published canvas: every attached file touched first (D3) - one the canvas does not have any more turns
-      // "Upload again" and nothing is sent; the words and the other chips stay here
-      if (published && p.board && stored.length && account) {
-        const res = await touchFiles(p.board, stored, account)
-        const put = sink()
-        put((cur) => touched(cur, res, Date.now()))
-        if ([...res.values()].includes('missing')) { h.fail('send-failed'); return }
+      // a published canvas: every attached file touched first (D3), and every touch must answer - one the canvas does
+      // not have any more turns "Upload again", one with no answer (no network, a timeout, a busy store's 503) "Retry";
+      // either way nothing is sent, and the words, the chips and their bytes stay here (Codex code r1 #2)
+      if (published && p.board && stored.length && as) {
+        const res = await touchFiles(p.board, stored, as)
+        if (!still()) { h.cancel('account'); notSent(); return }
+        sink()((cur) => touched(cur, res, Date.now()))
+        if (!allTouched(stored, res)) { h.fail('send-failed'); return }
       }
-      await p.onSubmit(h)
+      if (!still()) { h.cancel('account'); notSent(); return }
+      await onSubmit(h, as)
     } finally { busyRef.current = false; if (mounted.current) setBusy(false) }
   }
 

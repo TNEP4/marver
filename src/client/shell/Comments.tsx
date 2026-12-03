@@ -12,6 +12,7 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'reac
 import { createPortal } from 'react-dom'
 import { avatarFallback, newDraftKey, replyDraftKey, useComments, type Pending } from './comments-store.ts'
 import { useDraft, useDraftFiles } from './drafts.ts'
+import { useAccount } from './account.ts'
 import { api } from './api.ts'
 import { CONFIG, PUBLISHED, useStore, type Node } from './store.ts'
 import { threadHostKey } from './keys.ts'
@@ -704,16 +705,26 @@ export function ThreadCard({ thread, at, bounds, nodeKey, side = 'r', flank, sta
   })
   const [copied, setCopied] = useState(false)
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  // your own messages (spec 31 C.3-C.4): the one being edited, with its words; the one asking "delete?"
-  const [editing, setEditing] = useState<{ id: string; text: string; files: ComposerFile[] } | null>(null)
-  const [asking, setAsking] = useState<string | null>(null)
+  // your own messages (spec 31 C.3-C.4): the one being edited, with its words; the one asking "delete?" - each the
+  // account's that opened it (Codex code r1 #3): another account signed in (or none) never sees them, and they close.
+  // An edit keeps no draft, so its unsaved words go with it
+  const account = useAccount()
+  const [editRaw, setEditing] = useState<{ id: string; text: string; files: ComposerFile[]; as: string | null } | null>(null)
+  const [askRaw, setAskRaw] = useState<{ id: string; as: string | null } | null>(null)
+  const editing = editRaw && editRaw.as === account ? editRaw : null
+  const asking = askRaw && askRaw.as === account ? askRaw.id : null
+  const setAsking = (id: string | null) => setAskRaw(id === null ? null : { id, as: account })
+  useEffect(() => {
+    setEditing((cur) => (cur && cur.as !== account ? null : cur))
+    setAskRaw((cur) => (cur && cur.as !== account ? null : cur))
+  }, [account])
   useComments((s) => s.ownership)                         // a read of who owns what redraws the tools
   const canDelete = useComments((s) => s.local || s.caps.delete)   // an older published server takes no delete
   const mine = (m: { id: string; author?: { id?: string }; agent?: boolean }) => canComment && useComments.getState().isMine(thread.board, m)
   const how = (): CmdOpts => ({ via: 'click', in: 'shell', frame: thread.frame })
   const tools = (m: { id: string; author?: { id?: string }; agent?: boolean; body?: string; files?: FileRef[] }) => !mine(m) || editing?.id === m.id ? null : (
     <span className="cm-tools">
-      {!(m.id === thread.id && thread.capture) && <button className="cm-tool" data-edit={m.id} onClick={() => { cmd('comment-edit', how()); setAsking(null); setEditing({ id: m.id, text: m.body ?? '', files: chipsOf(m.files) }) }}>Edit</button>}
+      {!(m.id === thread.id && thread.capture) && <button className="cm-tool" data-edit={m.id} onClick={() => { cmd('comment-edit', how()); setAsking(null); setEditing({ id: m.id, text: m.body ?? '', files: chipsOf(m.files), as: account }) }}>Edit</button>}
       {canDelete && <button className="cm-tool" data-delete={m.id} onClick={() => { cmd('comment-delete-ask', how()); setEditing(null); setAsking(m.id) }}>Delete</button>}
     </span>
   )
@@ -723,13 +734,14 @@ export function ThreadCard({ thread, at, bounds, nodeKey, side = 'r', flank, sta
       <div className="cm-editing">
         <Composer place="edit" value={editing.text} onChange={(v) => setEditing((cur) => (cur?.id === m.id ? { ...cur, text: v } : cur))} placeholder="Edit your comment…" autoFocus sendLabel="Save" save owner={local} sendCmd="comment-edit-save" frame={thread.frame}
           files={filesCap ? editing.files : undefined} onFiles={(next) => setEditing((cur) => (cur?.id === m.id ? { ...cur, files: next } : cur))} board={thread.board ?? null}
-          onSubmit={async (h) => {
+          onSubmit={async (h, as) => {
             const sent = editing.text
             const refs = storedRefs(editing.files)
             const filesChanged = !!filesCap && !sameFiles(refs, m.files ?? [])
             if (sent.trim() === (m.body ?? '').trim() && !filesChanged) { h.done(); setEditing(null); return }
             const ok = await useComments.getState().edit(thread.id, m.id, sent, h, filesChanged ? refs : undefined, {
               onRefused: (r) => setEditing((cur) => (cur?.id === m.id ? { ...cur, files: markMissing(cur.files, r.missing) } : cur)),
+              as,
             })
             if (ok) { forgetSent(editing.files); setEditing((cur) => (cur?.id === m.id ? null : cur)) }
           }}
@@ -872,12 +884,13 @@ export function ThreadCard({ thread, at, bounds, nodeKey, side = 'r', flank, sta
       : { left: at.x, top: Math.min(at.y + 14, bounds.h - 40) }
   // clear only after the server took it - a failed send must not eat the words,
   // and text typed WHILE the request was in flight must survive the clear
-  const submit = async (h: CmdHandle) => {
+  const submit = async (h: CmdHandle, as: string | null) => {
     const words = text
     const took = filesCap ? files : []
     const refs = storedRefs(took)
     const ok = await useComments.getState().replyOk(thread.id, words, h, refs.length ? refs : undefined, {
       onRefused: (r) => { if (r.missing?.length) setFiles((cur) => markMissing(cur, r.missing)) },
+      as,
     })
     if (ok) {
       setText((cur) => (cur === words ? '' : cur))
@@ -987,10 +1000,10 @@ export function DraftComposer({ at, bounds, hue }: { at: { x: number; y: number 
   const filesCap = useComments((s) => s.caps.files)
   const [files, setFiles] = useDraftFiles(draft ? newDraftKey(draft) : 'n:', draft?.board)
   const flip = at.x > bounds.w * 0.55
-  const send = async (h: CmdHandle) => {
+  const send = async (h: CmdHandle, as: string | null) => {
     const took = filesCap ? files : []
     const refs = storedRefs(took)
-    await create(text, h, refs.length ? refs : undefined, { onRefused: (r) => { if (r.missing?.length) setFiles((cur) => markMissing(cur, r.missing)) } })
+    await create(text, h, refs.length ? refs : undefined, { onRefused: (r) => { if (r.missing?.length) setFiles((cur) => markMissing(cur, r.missing)) }, as })
     if (!useComments.getState().draft) forgetSent(took)
   }
   // Escape in an empty field: the composer goes (words or files in it stay kept, spec 41 section 6 Keys)

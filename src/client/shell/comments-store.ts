@@ -151,7 +151,13 @@ const api = async (path: string, body?: unknown) => {
 
 /** What a refused write said (0.42): the composer marks a chip failed "Upload again" for each `missing` id (409). */
 export interface SendRefusal { status: number; error: string; missing?: string[] }
-export interface SendOpts { onRefused?(r: SendRefusal): void }
+export interface SendOpts {
+  onRefused?(r: SendRefusal): void
+  /** The account the words were written as (account.ts; a composer's, taken when its send began): the write is queued
+   *  or posted only while that account is still the one signed in - another (or none) and nothing is sent, the words
+   *  stay in that account's draft (plan specs/43 section 8, Codex code r1 #1). Absent: whoever is in now. */
+  as?: string | null
+}
 
 /** What the outbox says under a message the server refused for a file it does not have (409 `{ missing }`, D13) when
  *  the server gave no words of its own: the send was touched first, so only a lost volume gets here. */
@@ -475,7 +481,9 @@ export const useComments = create<CommentsState>((set, get) => {
   }
   /** Into the outbox, and its composer's words out of the drafts - in one synchronous step, so no reload, redirect or
    *  unmount can leave the same words both waiting and in a composer (sent twice), or in neither. */
-  const keep = (board: string, events: CommentEvent[], draftKey?: string): Pending => {
+  const keep = (board: string, events: CommentEvent[], draftKey?: string, as?: string | null): Pending | null => {
+    // written as another account than the one in now (it changed while the send was on its way): never queued as this one
+    if (as !== undefined && as !== accountOf(get())) return null
     // the writer's opaque id rides along: an answer that comes after another account signed in still marks it theirs
     const p: Pending = { key: uuid(), board, events, account: get().me?.email ?? '', ...(get().me?.id ? { id: get().me!.id } : {}), at: Date.now() }
     outbox.put(p)
@@ -614,12 +622,14 @@ export const useComments = create<CommentsState>((set, get) => {
       // composer and wait under their message ("Sending…", "Not sent yet", or refused with Retry and Discard).
       if (!get().local && !apiOff) {
         if (!get().me) { h?.fail('signed-out'); get().signInAgain(); return false }   // no account to write as: sign in first
-        const p = keep(target, stamped, draftKey)
+        const p = keep(target, stamped, draftKey, opts?.as)
+        if (!p) { h?.cancel('account'); return false }
         await flush()
         const left = outbox.list().find((x) => x.key === p.key)
         if (!left) h?.done(); else h?.fail(left.refused ? 'send-failed' : 'queued')
         return true
       }
+      if (opts?.as !== undefined && opts.as !== accountOf(get())) { h?.cancel('account'); return false }
       const res = await api(`comments/${target}`, { events: stamped }).catch((e: unknown) => { h?.fail('send-failed'); throw e })
       if (res.status === 401) { h?.fail('signed-out'); set({ needsIdentity: true }); return false }
       // any other refusal gets said out loud - a silent dead Enter key reads as a bug

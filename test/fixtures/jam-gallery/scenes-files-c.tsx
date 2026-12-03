@@ -6,8 +6,8 @@
 // full, a server without files, Not on this canvas), `files-drop` (a reply composer in a card, for a synthetic drag),
 // `files-long` (a thread that scrolls, a chip under every message: where the ⋯ menu opens).
 // 0.43 (plan specs/43 section 8): `files-states` gains a ring that fills ("Uploading 40 %"); `files-published&mode=mine`
-// (this person's space used up); `files-account` (a published reviewer, `&as=<id>`: a thread whose reply box keeps its
-// draft per account, a sent PDF with ⋯ for the download modes); `files-legacy` (a thread on the all-scenes log, D12).
+// (this person's space used up); `files-account` (a published reviewer, `&as=<id>`, empty for nobody known yet: a thread
+// whose reply box keeps its draft per account, a sent PDF with ⋯ for the download modes, u-a's own reply); `files-legacy` (a thread on the all-scenes log, D12).
 // Stored files are read from `/__mv/api/files/<board>/<id>` - test/composer-browser.test.ts serves pictures there.
 import { useState, type ReactNode } from 'react'
 import { Composer, type ComposerFile } from '../../../src/client/shell/composer.tsx'
@@ -237,12 +237,17 @@ function DropScene() {
 function AccountScene() {
   useState(() => {
     useComments.setState({
-      local: false, me: { name: 'Sam', email: 'sam@example.com', id: q.get('as') ?? 'u-a' }, myBoards: { [BOARD]: 'comment' }, ownership: null,
+      // `&as=` empty: nobody known yet (the card opens before /me answers)
+      local: false, me: q.get('as') === '' ? null : { name: 'Sam', email: 'sam@example.com', id: q.get('as') ?? 'u-a' }, myBoards: { [BOARD]: 'comment' }, ownership: null,
       caps: { delete: true, files: { max: 10 * MB, perMessage: 10, uploads: 2 } },
     } as never)
     return 1
   })
-  const t = thread({ author: MAYA, replies: [{ id: 'm-maya', author: MAYA, ts: Date.now() - 12 * 60_000, body: 'The guide:', files: [PDF()] }] })
+  // `m-mine`: u-a's own reply (its Edit and Delete for u-a only)
+  const t = thread({ author: MAYA, replies: [
+    { id: 'm-maya', author: MAYA, ts: Date.now() - 12 * 60_000, body: 'The guide:', files: [PDF()] },
+    { id: 'm-mine', author: { name: 'Sam', email: 'sam@example.com', id: 'u-a' }, ts: Date.now() - 6 * 60_000, body: 'My own words' },
+  ] })
   return <><style>{CSS}</style><Card t={t} /></>
 }
 
