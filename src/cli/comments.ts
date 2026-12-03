@@ -92,11 +92,15 @@ export async function commentsCommand(root: string, action: string, value: strin
       const collab = loadCollab(root)
       if (!collab) throw new Error(`not connected - run \`${NAME} comments connect <url>\` first`)
       const out = await syncOnce(root, collab)
-      const { readHeld, heldWords } = await import('../server/sync.ts')
+      const { readHeld, heldWords, notSentWords } = await import('../server/sync.ts')
       const held = readHeld(root)
-      // files (0.43): the blobs that came and went beside the events, and every reason one is kept here (heldWords)
+      // files (0.43): the blobs that came and went beside the events, every reason one is kept here (heldWords), and the
+      // files of comments already on the canvas that could not be sent to it (notSentWords)
       const blobs = (f?: { pulled: number; sent: number }) => (f ? `, files ${f.pulled} in and ${f.sent} out` : '')
-      for (const [b, n] of Object.entries(out)) console.log(`  ${b}: pulled ${n.pulled}, pushed ${n.pushed}${blobs(n.files)}${held[b]?.length ? ` - ${heldWords(held[b]).join('; ')}` : ''}`)
+      for (const [b, n] of Object.entries(out)) {
+        const words = [...heldWords(held[b] ?? []), ...notSentWords(n.files?.notSent ?? [])]
+        console.log(`  ${b}: pulled ${n.pulled}, pushed ${n.pushed}${blobs(n.files)}${words.length ? ` - ${words.join('; ')}` : ''}`)
+      }
       if (!Object.keys(out).length) console.log('  nothing to sync')
       return
     }

@@ -27,7 +27,7 @@ async function canvas(seed: CommentEvent[] = []) {
   const srv: Server = createServer((req, res) => {
     const send = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
     const p = (req.url ?? '').replace(/^\/__mv\/api\//, '')
-    if (p === 'capabilities') return send(200, { delete: true })
+    if (p.split('?')[0] === 'capabilities') return send(200, { delete: true })
     if (p === 'boards') return send(200, { rights: { main: 'comment' }, stored: ['main'] })
     if (p === 'comments/main' && req.method === 'GET') return send(200, { events: store })
     if (p === 'comments/main' && req.method === 'POST') {

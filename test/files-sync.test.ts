@@ -5,7 +5,7 @@ import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { appendEvents, readLog, type CommentEvent } from '../src/server/comments.ts'
-import { chunkEvents, heldWords, liveRefs, POST_BYTES, PULL_FILES, pullInto, readHeld, readSyncFiles, saveCollab, serverCapabilities, syncOnce, unauthorized } from '../src/server/sync.ts'
+import { chunkEvents, heldWords, inDependencyOrder, liveRefs, notSentWords, POST_BYTES, PULL_FILES, pullInto, readHeld, readHeldFiles, readSyncFiles, saveCollab, serverCapabilities, syncOnce, unauthorized } from '../src/server/sync.ts'
 import { commentsCommand } from '../src/cli/comments.ts'
 import { localStore, storeFile, verifyRef } from '../src/server/files.ts'
 import { validateEvents } from '../src/server/collab.ts'
@@ -32,6 +32,10 @@ const edit = (msg: string, o: Partial<CommentEvent> = {}): CommentEvent => ({ id
 const resolve = (thread: string): CommentEvent => ({ id: `rs-${thread}-${Math.random().toString(36).slice(2, 8)}`, ts: tick(), type: 'resolve', commentId: m(thread) })
 const me = { email: owner.email }
 const whys = (held: { id: string; why: string }[]) => Object.fromEntries(held.map((h) => [h.id, h.why]))
+/** A 0.43 canvas's capability answer (Codex code r1 #7): `files` only to a client that asks with `?files=2`
+ *  (FILES_CAP_QUERY) - a 0.42 shell, asking without it, is never offered uploads it cannot make. */
+const capsAnswer = (p: string, caps: Record<string, unknown>) => { if (p === 'capabilities?files=2') return caps; const { files: _f, ...rest } = caps; return rest }
+const isCaps = (p: string) => p === 'capabilities' || p.startsWith('capabilities?')
 
 /** A published canvas behind a fake fetch: a 0.42 one (it refuses any `files`), or - when the answer announces
  *  `files` - the real validator, which takes them (0.43). Every POST body is kept. */
@@ -40,7 +44,7 @@ function canvas(caps: Record<string, unknown>) {
   const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
     const send = (status: number, data: unknown) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } })
     const p = String(url).replace('http://canvas.test/__mv/api/', '')
-    if (p === 'capabilities') return send(200, caps)
+    if (isCaps(p)) return send(200, capsAnswer(p, caps))
     if (p === 'boards') return send(200, { rights: { main: 'comment' } })
     if (p === 'me') return send(200, { id: 'a'.repeat(24), operator: true })
     if (p === 'comments/main' && options?.method !== 'POST') return send(200, { events })
@@ -75,6 +79,13 @@ describe('serverCapabilities: files', () => {
       const m = answer(body, type, status)
       try { expect((await serverCapabilities('http://canvas.test')).files).toBeUndefined() } finally { m.mockRestore() }
     }
+  })
+  it('asks with ?files=2 (FILES_CAP_QUERY): a 0.43 canvas names files only then', async () => {
+    const m = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => Response.json(capsAnswer(String(url).replace('http://canvas.test/__mv/api/', ''), { delete: true, files: { max: 10 * MB, perMessage: 10 } })))
+    try {
+      expect(await serverCapabilities('http://canvas.test/')).toEqual({ delete: true, files: { max: 10 * MB, perMessage: 10 } })
+      expect(String(m.mock.calls[0][0])).toBe('http://canvas.test/__mv/api/capabilities?files=2')
+    } finally { m.mockRestore() }
   })
   it('anything but positive safe integers is no files; full counts only when true', () => {
     for (const bad of [null, true, [], 'yes', {}, { max: 0, perMessage: 10 }, { max: -1, perMessage: 10 }, { max: 1.5, perMessage: 10 }, { max: '10', perMessage: 10 }, { max: 10 }, { max: 10, perMessage: 0 }, { max: 2 ** 60, perMessage: 10 }])
@@ -258,7 +269,7 @@ async function published(o: { rights?: Record<string, 'read' | 'comment'>; opera
     const send = (status: number, body: unknown) => { if (!res.headersSent) { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) } }
     const p = (req.url ?? '').replace(/^\/__mv\/api\//, '')
     const read = () => new Promise<Buffer>((done) => { const parts: Buffer[] = []; req.on('data', (c) => parts.push(c)); req.on('end', () => done(Buffer.concat(parts))) })
-    if (p === 'capabilities') return send(200, { delete: true, agentEvents: true, drawAnchors: true, files: { max: state.max, perMessage: 10, uploads: 2, gen: state.gen } })
+    if (isCaps(p)) return send(200, capsAnswer(p, { delete: true, agentEvents: true, drawAnchors: true, files: { max: state.max, perMessage: 10, uploads: 2, gen: state.gen } }))
     if (p === 'boards') return send(200, { rights: state.rights, ...(o.legacy ? { legacy: o.legacy } : {}) })
     if (p === 'me') return send(200, { id: 'a'.repeat(24), operator: state.operator })
     const file = /^files\/([a-z0-9-]+)\/(f-[0-9a-f]{64})$/.exec(p)
@@ -320,6 +331,13 @@ async function published(o: { rights?: Record<string, 'read' | 'comment'>; opera
           else if (!sameStored(f, blob.stored)) return send(400, { error: 'does not match' })
         }
         if (missing.length) return send(409, { error: 'a file is not on this canvas any more - upload it again', missing })
+        // what an event names exists on the canvas or earlier in this request (the real validator: an edit or a delete
+        // of a message it has not seen yet is refused, and with it the request)
+        const known = new Set(have.filter((e) => e.type === 'create' || e.type === 'reply').map((e) => e.commentId))
+        for (const e of events) {
+          if (e.type === 'create' || e.type === 'reply') known.add(e.commentId)
+          else if (e.type !== 'profile' && !known.has(e.commentId)) return send(400, { error: 'no such comment' })
+        }
         // the content invariant (D7): every message the request touches keeps words or files
         const all = [...have, ...events], threads = replay(all), gone = deletedMessages(all)
         for (const e of events) {
@@ -532,6 +550,50 @@ describe('chunkEvents: requests cut only where the canvas is left valid (0.43)',
     expect(chunks.flat()).toEqual(evs)
     expect(chunks.map((c) => c.length)).toEqual([100, 40])
   })
+  it('a reply appended before its thread, 99 others between: the thread comes up before it, never cut apart (Codex code r1 #9)', () => {
+    const answer = reply('rq', 'rp'), fill = Array.from({ length: 99 }, (_, i) => create(`u${i}`)), parent = create('rp')
+    const { chunks, held } = chunkEvents([answer, ...fill, parent], [])
+    expect(held).toEqual([])
+    expect(chunks.map((c) => c.length)).toEqual([100, 1])
+    expect(chunks.flat()).toEqual([parent, answer, ...fill])
+    // the server judges each request alone: every one is taken in turn
+    const log: CommentEvent[] = []
+    for (const c of chunks) { expect(validateEvents(c, log, owner, 'main', { operator: true })).toBeNull(); log.push(...c) }
+  })
+  it('every kind of dependent follows what it names; the order is kept otherwise; a message already there needs nothing', () => {
+    const t = create('d1'), r = reply('d2', 'd1'), er = edit('d2', { body: 'fixed' }), et = edit('d1', { body: 'clearer' }), rs = resolve('d1')
+    const react = { id: `rx-d1-${Math.random().toString(36).slice(2, 8)}`, ts: tick(), type: 'react', commentId: m('d1'), emoji: '👍', author: { email: owner.email } } as CommentEvent
+    const del = { ...edit('d2'), id: 'dl-d2-0000', type: 'delete' } as CommentEvent
+    const lone = create('d3'), remoteThread = create('d4'), onRemote = reply('d5', 'd4')
+    expect(inDependencyOrder([er, lone, rs, react, del, r, onRemote, et, t], [remoteThread])).toEqual([t, r, er, lone, rs, react, del, onRemote, et])
+    // nothing out of order: as given
+    const fine = [t, r, er, lone]
+    expect(inDependencyOrder(fine, [])).toEqual(fine)
+  })
+  it('a log appended in any order: every request is taken in turn by the real validator, what nothing depends on keeps its order', () => {
+    // 60 threads, each with a reply, an edit of the reply and a resolve - timed as written, appended shuffled
+    const evs: CommentEvent[] = []
+    for (let i = 0; i < 60; i++) evs.push(create(`z${i}`), reply(`y${i}`, `z${i}`), edit(`y${i}`, { body: `edited ${i}` }), resolve(`z${i}`))
+    let seed = 7
+    const rnd = () => ((seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31) / 2 ** 31)
+    const shuffled = [...evs]
+    for (let i = shuffled.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]] }
+    const { chunks, held } = chunkEvents(shuffled, [])
+    expect(held).toEqual([])
+    expect(chunks.flat().length).toBe(evs.length)
+    expect(chunks.map((c) => c.length)).toEqual([100, 100, 40])
+    const log: CommentEvent[] = []
+    for (const c of chunks) { expect(validateEvents(c, log, owner, 'main', { operator: true })).toBeNull(); log.push(...c) }
+    // what nothing depends on is never moved: the edits and resolves keep the order they were given in
+    const leaves = (l: CommentEvent[]) => l.filter((e) => e.type === 'edit' || e.type === 'resolve').map((e) => e.id)
+    expect(leaves(chunks.flat())).toEqual(leaves(shuffled))
+  })
+  it("an event whose message the push makes only after it (a malformed log's cycle) is held alone, and the rest goes", () => {
+    const a = reply('ca', 'cb'), b = reply('cb', 'ca'), fine = create('cc')
+    const { chunks, held } = chunkEvents([fine, a, b], [])
+    expect(chunks).toEqual([[fine]])
+    expect(held).toHaveLength(1)
+  })
   it('no valid cut inside the limits: the smallest run that makes one is held', () => {
     const there = create('m1')
     const clear = edit('m1', { body: '' }), between = Array.from({ length: 100 }, (_, i) => create(`b${i}`)), add = edit('m1', { files: [ref(2)] }), after = create('after')
@@ -563,6 +625,21 @@ describe('syncOnce: chunks against the canvas (0.43)', () => {
       expect(out.main).toMatchObject({ pushed: 103 })
       expect(srv.posts.map((p) => p.length)).toEqual([99, 4])
       expect(replay(srv.state.events.main).find((t) => t.id === m('m1'))).toMatchObject({ body: '', files: [f] })
+    } finally { await srv.close(); done() }
+  })
+  it('a reply, its edit and a resolve appended before their thread with 99 others between: every request taken (Codex code r1 #9)', async () => {
+    const { root, dir, done } = repo()
+    const srv = await published()
+    try {
+      const thread = create('late'), answer = reply('early', 'late'), fix = edit('early', { body: 'fixed words' }), done_ = resolve('late')
+      const between = Array.from({ length: 99 }, (_, i) => create(`x${i}`))
+      appendEvents(dir, 'main', [answer, fix, ...between, done_, thread])
+      const out = await syncOnce(root, opCollab(srv.url))
+      expect(out.main).toMatchObject({ pushed: 103 })
+      expect(out.main.held).toBeUndefined()
+      expect(srv.posts.map((p) => p.length)).toEqual([100, 3])
+      expect(srv.posts[0].slice(0, 3).map((e) => e.id)).toEqual([thread.id, answer.id, fix.id])
+      expect(replay(srv.state.events.main).find((t) => t.id === m('late'))).toMatchObject({ resolved: true, replies: [{ body: 'fixed words' }] })
     } finally { await srv.close(); done() }
   })
   it("a run no request can carry is held 'needs-held-change', and what comes after it goes", async () => {
@@ -606,6 +683,62 @@ describe('syncOnce: backfill and the pull (0.43)', () => {
       await syncOnce(root, { url: reader.url, token: 't', email: owner.email, operator: false })
       expect(reader.log.filter((l) => l.startsWith('PUT'))).toEqual([])
     } finally { await reader.close(); done() }
+  })
+  it('backfill a canvas refuses (507, 415): never a clean silence - each file said, kept in sync-held.json, the run not failed; once taken, gone (Codex code r1 #8)', async () => {
+    const { root, dir, done } = repo()
+    const srv = await published({ rights: { ro: 'read' } })
+    try {
+      const full = await local(root, 'ro', 'full.md', 'the canvas is full'), odd = await local(root, 'ro', 'odd.md', 'a type it will not take')
+      const seeded = [{ ...create('r1', { files: [full.ref] }), board: 'ro' }, { ...create('r2', { files: [odd.ref] }), board: 'ro' }]
+      srv.state.events.ro = seeded
+      appendEvents(dir, 'ro', seeded)
+      srv.state.putFault.set(full.ref.id, 507)
+      srv.state.putFault.set(odd.ref.id, 415)
+      const out = await syncOnce(root, opCollab(srv.url), { now: () => clock })
+      const notSent = [{ id: full.ref.id, name: 'full.md', why: 'file-refused' }, { id: odd.ref.id, name: 'odd.md', why: 'file-refused' }]
+      expect(out.ro).toEqual({ pulled: 0, pushed: 0, files: { pulled: 0, sent: 0, notSent } })
+      expect(readHeldFiles(root)).toEqual({ ro: notSent })
+      expect(readHeld(root)).toEqual({})
+      // within the hour nothing is sent again, and it is still said
+      srv.log.length = 0
+      expect((await syncOnce(root, opCollab(srv.url), { now: () => clock + 60_000 })).ro.files?.notSent).toEqual(notSent)
+      expect(srv.log.filter((l) => l.startsWith('PUT'))).toEqual([])
+      // the canvas takes them an hour later: nothing left to say, and sync-held.json goes
+      srv.state.putFault.clear()
+      expect((await syncOnce(root, opCollab(srv.url), { now: () => clock + 2 * H })).ro).toEqual({ pulled: 0, pushed: 0, files: { pulled: 0, sent: 2 } })
+      expect(readHeldFiles(root)).toEqual({})
+      expect(existsSync(join(root, 'design', '.local', 'sync-held.json'))).toBe(false)
+    } finally { await srv.close(); done() }
+  })
+  it("backfill of a file larger than the canvas takes, or one whose copy here is not the file: said, never sent", async () => {
+    const { root, dir, done } = repo()
+    const srv = await published({ max: 40 })
+    try {
+      const big = await local(root, 'main', 'big.md', 'more bytes than this small canvas takes, by far')
+      const bad = await local(root, 'main', 'bad.md', 'the copy here will change')
+      // the same size, other bytes: the store's size check passes, its hash does not
+      writeFileSync(join(root, 'design', '.local', 'files', 'main', `${bad.ref.id}.txt`), 'THE COPY HERE WILL CHANGE')
+      const seeded = [create('b1', { files: [big.ref] }), create('b2', { files: [bad.ref] })]
+      srv.state.events.main = seeded
+      appendEvents(dir, 'main', seeded)
+      const out = await syncOnce(root, opCollab(srv.url))
+      expect(out.main.files?.notSent).toEqual([{ id: big.ref.id, name: 'big.md', why: 'too-big-for-canvas' }, { id: bad.ref.id, name: 'bad.md', why: 'file-missing-here' }])
+      expect(srv.log.filter((l) => l.startsWith('PUT bytes'))).toEqual([])
+      expect(srv.log).not.toContain(`PUT touch main/${big.ref.id}`)
+    } finally { await srv.close(); done() }
+  })
+  it('backfill cut short (503) still fails the run, and is not said as refused', async () => {
+    const { root, dir, done } = repo()
+    const srv = await published({ rights: { ro: 'read' } })
+    try {
+      const { ref } = await local(root, 'ro', 'later.md', 'the canvas is busy')
+      const seeded = [{ ...create('t1', { files: [ref] }), board: 'ro' }]
+      srv.state.events.ro = seeded
+      appendEvents(dir, 'ro', seeded)
+      srv.state.putFault.set(ref.id, 503)
+      await expect(syncOnce(root, opCollab(srv.url))).rejects.toThrow(/ro: 1 file could not be sent/)
+      expect(readHeldFiles(root)).toEqual({})
+    } finally { await srv.close(); done() }
   })
   it('the pull: a live blob missing here is fetched, verified and stored; a deleted message\'s is not', async () => {
     const { root, dir, done } = repo()
@@ -693,6 +826,24 @@ describe('syncOnce: backfill and the pull (0.43)', () => {
 })
 
 describe('marver comments sync: the new words (0.43)', () => {
+  it('says the files of comments already on the canvas that could not be sent, by reason, beside what is kept', async () => {
+    expect(notSentWords([{ id: 'f-1', name: 'a.png', why: 'file-refused' }])).toEqual(['1 file of a comment already on the canvas could not be sent: refused by this canvas (too large, a type it does not take, or its storage full) - a.png'])
+    expect(notSentWords(['a', 'b', 'c', 'd'].map((n) => ({ id: `f-${n}`, name: `${n}.md`, why: 'too-big-for-canvas' as const })))).toEqual(['4 files of comments already on the canvas could not be sent: larger than this canvas takes - a.md, b.md, c.md and 1 more'])
+    const { root, dir, done } = repo()
+    const srv = await published()
+    const said: string[] = []
+    const spy = vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => { said.push(a.join(' ')) })
+    try {
+      saveCollab(root, opCollab(srv.url))
+      const seed = await local(root, 'main', 'seed.md', 'seeded, then refused')
+      const seeded = create('s1', { files: [seed.ref] })
+      srv.state.events.main = [seeded]
+      appendEvents(dir, 'main', [seeded])
+      srv.state.putFault.set(seed.ref.id, 507)
+      await commentsCommand(root, 'sync', undefined, {})
+      expect(said).toEqual(['  main: pulled 0, pushed 0, files 0 in and 0 out - 1 file of a comment already on the canvas could not be sent: refused by this canvas (too large, a type it does not take, or its storage full) - seed.md'])
+    } finally { spy.mockRestore(); await srv.close(); done() }
+  })
   it('prints the files in and out, and each new reason an event is kept here', async () => {
     const { root, dir, done } = repo()
     const srv = await published()
@@ -868,6 +1019,18 @@ describe('syncOnce against a real published canvas (0.43)', () => {
     const after = await remoteLog('main')
     expect(after.length).toBe(before + 101)
     expect(many.every((e) => after.some((x) => x.id === e.id))).toBe(true)
+  })
+
+  it('a reply, its edit and a resolve appended before their thread, 99 others between: the real canvas takes every request (Codex code r1 #9)', async () => {
+    const thread = create('late-thread', { body: 'the thread, appended last' })
+    const answer = reply('early-reply', 'late-thread'), fix = edit('early-reply', { body: 'fixed words' }), done = resolve('late-thread')
+    const between = Array.from({ length: 99 }, (_, i) => create(`between-${i}`))
+    appendEvents(repoDir, 'main', [answer, fix, ...between, done, thread])
+    const out = await syncOnce(repoRoot, collab)
+    expect(out.main).toMatchObject({ pushed: 103 })
+    expect(out.main.held).toBeUndefined()
+    const there = replay(await remoteLog('main')).find((t) => t.id === thread.commentId)!
+    expect(there).toMatchObject({ resolved: true, replies: [{ id: answer.commentId, body: 'fixed words' }] })
   })
 
   it('a canvas whose storage is full: 507, the comment kept local as file-refused, the run not failed; the rest still goes', async () => {

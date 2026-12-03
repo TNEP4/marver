@@ -76,7 +76,7 @@ describe('drawing comments CLI', () => {
     const output = out(); seed('owner', 'nic@test.dev'); seed('marver', 'nic@test.dev', true); seed('invitee', 'ana@test.dev')
     saveCollab(root, { url: 'https://canvas.test', token: 'operator', operator: true, email: 'nic@test.dev' })
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
-      if (String(url).endsWith('/capabilities')) return Response.json({ agentEvents: capable })
+      if (new URL(String(url)).pathname.endsWith('/capabilities')) return Response.json({ agentEvents: capable })
       // Defer sync; the voice decision precedes publishing and does not depend on a successful exchange.
       return new Response('unavailable', { status: 503 })
     })

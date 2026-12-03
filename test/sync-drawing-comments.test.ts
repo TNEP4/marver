@@ -18,7 +18,7 @@ async function canvas(caps: Record<string, boolean>, operator = true) {
   const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
     const send = (status: number, data: unknown) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } })
     const p = String(url).replace('http://canvas.test/__mv/api/', '')
-    if (p === 'capabilities') return send(200, caps)
+    if (p.split('?')[0] === 'capabilities') return send(200, caps)
     if (p === 'boards') return send(200, { rights: { main: 'comment' } })
     if (p === 'me') return send(200, { id: 'a'.repeat(24), operator })
     if (p === 'comments/main' && options?.method !== 'POST') return send(200, { events })
