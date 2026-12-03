@@ -25,18 +25,67 @@ export interface FileRef {
   h?: number
 }
 
-/** What a server says it takes (`GET /__mv/api/capabilities` → `files`); no `files` means no +. */
-export interface FilesCap { max: number; perMessage: number; full?: boolean }
+/** What a server says it takes (`GET /__mv/api/capabilities` → `files`); no `files` means no +.
+ *  0.43 (plan specs/43 section 2): `uploads` - how many may stream at once for one person (3 when absent); `gen` - the
+ *  store's generation (a new volume is a new one; sync's presence cache keys on it); `mineFull` - this person's own
+ *  allocation is used up (published, never the owner), as `full` is the canvas's. */
+export interface FilesCap { max: number; perMessage: number; full?: boolean; uploads?: number; gen?: string; mineFull?: boolean }
+
+/** The one parser of a server's `files` capability, for the shell and for sync: only an object whose `max` and
+ *  `perMessage` are positive safe integers counts; `uploads` only a positive safe integer, `gen` only a short token,
+ *  `full` and `mineFull` only `true`. Anything else is a server without files. */
+export function parseFilesCap(f: unknown): FilesCap | undefined {
+  if (!f || typeof f !== 'object' || Array.isArray(f)) return undefined
+  const o = f as Record<string, unknown>
+  const n = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
+  if (!n(o.max) || !n(o.perMessage)) return undefined
+  return {
+    max: o.max, perMessage: o.perMessage,
+    ...(o.full === true ? { full: true } : {}),
+    ...(n(o.uploads) ? { uploads: o.uploads } : {}),
+    ...(typeof o.gen === 'string' && /^[\w-]{1,64}$/.test(o.gen) ? { gen: o.gen } : {}),
+    ...(o.mineFull === true ? { mineFull: true } : {}),
+  }
+}
+
+/** The headers of a published file write (plan specs/43): a touch is a body-less PUT that only refreshes a stored blob's
+ *  clock (`TOUCH_HEADER: 1`, `content-length: 0`); every published PUT names the account the page wrote it as
+ *  (`AS_HEADER`, the opaque id), refused 409 `{ code: 'account' }` under another session. */
+export const TOUCH_HEADER = 'x-mv-touch'
+export const AS_HEADER = 'x-mv-as'
+/** The 507 refusals' words and codes (plan specs/43 section 2). */
+export const FULL_CANVAS = "This canvas's storage is full"
+export const FULL_MINE = 'You have used your space on this canvas'
+
+/** The Mac app's marker for a shared canvas that can save its files (app 1.4.0, plan specs/43 D4): appended to the
+ *  remote session's user agent. */
+export const APP_FILES_MARKER = 'MarverFiles/1'
+/** How a page on a published canvas saves a file, from its user agent (D4): `direct` - an app that lets a link to the
+ *  files route download; `hidden` - an older Marver app, which cancels every download on a shared canvas; `fetch` - a
+ *  browser (fetch the bytes, save a `blob:`). */
+export function downloadMode(ua: string): 'direct' | 'hidden' | 'fetch' {
+  if (/(?:^|\s)MarverFiles\/1(?:\s|$)/.test(ua)) return 'direct'
+  if (/\b(?:Marver|MarverDev)\/\d+\.\d+\.\d+\b.*\bElectron\//.test(ua)) return 'hidden'
+  return 'fetch'
+}
 
 /** What a stored blob's sidecar (`<id>.json`) holds: the ref without its name (one blob, many names). */
 export interface Stored { type: FileType; size: number; w?: number; h?: number }
 
 export const FILE_ID = /^f-[0-9a-f]{64}$/
 export const FILE_TYPES: readonly FileType[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'application/zip', 'video/mp4', 'video/quicktime', 'text/plain']
+/** The two stores' limits (spec 41 section 6, plan specs/43 section 2). `uploads` stream at once per person (one key
+ *  locally), `perCanvas` across people, `queue` wait, then 429; `bodyMs` is the whole body's deadline (D8). Published
+ *  only: `perPerson` bytes and `perPersonFiles` per person (never the owner or operator), `files` a canvas, and every
+ *  blob charged at least `minCharge` (D9). */
 export const FILE_LIMITS = {
-  local: { max: 25 * 2 ** 20, perMessage: 10, canvas: 2 * 2 ** 30, uploads: 3, queue: 20 },
-  published: { max: 10 * 2 ** 20, perMessage: 10, canvas: 2 ** 30, uploads: 2, perCanvas: 8, queue: 20 },
+  local: { max: 25 * 2 ** 20, perMessage: 10, canvas: 2 * 2 ** 30, uploads: 3, perCanvas: 3, queue: 20, bodyMs: 30_000 },
+  published: {
+    max: 10 * 2 ** 20, perMessage: 10, canvas: 2 ** 30, uploads: 2, perCanvas: 8, queue: 20, bodyMs: 120_000,
+    perPerson: 250 * 2 ** 20, perPersonFiles: 500, files: 5000, minCharge: 16 * 2 ** 10,
+  },
 } as const
+export type FileLimits = typeof FILE_LIMITS.local | typeof FILE_LIMITS.published
 /** a small file must never decode into a huge picture */
 export const MAX_SIDE = 12_000
 export const MAX_PIXELS = 50_000_000

@@ -220,3 +220,25 @@ describe('a published server in 0.42 takes no files', () => {
     expect(validateEvents([plain], [], u, 'b')).toBeNull()
   })
 })
+
+describe('0.43 contract: the files capability and the app download marker (plan specs/43)', () => {
+  it('parseFilesCap keeps uploads, gen and mineFull only when well-formed', async () => {
+    const { parseFilesCap } = await import('../src/shared/files.ts')
+    expect(parseFilesCap({ max: 10, perMessage: 10, uploads: 2, gen: 'ab-12', full: true, mineFull: true })).toEqual({ max: 10, perMessage: 10, uploads: 2, gen: 'ab-12', full: true, mineFull: true })
+    expect(parseFilesCap({ max: 10, perMessage: 10, uploads: 0, gen: 'a/b', full: 'yes', mineFull: 1 })).toEqual({ max: 10, perMessage: 10 })
+    expect(parseFilesCap({ max: 0, perMessage: 10 })).toBeUndefined()
+    expect(parseFilesCap([1])).toBeUndefined()
+    expect(parseFilesCap(null)).toBeUndefined()
+  })
+  it('downloadMode: the marker means direct, an older app hidden, a browser fetch', async () => {
+    const { downloadMode } = await import('../src/shared/files.ts')
+    const app = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Marver/1.3.1 Chrome/140.0.0.0 Electron/45.0.0 Safari/537.36'
+    expect(downloadMode(app)).toBe('hidden')
+    expect(downloadMode(app.replace('Marver/', 'MarverDev/'))).toBe('hidden')
+    expect(downloadMode(app + ' MarverFiles/1')).toBe('direct')
+    expect(downloadMode(app.replace('Marver/1.3.1', 'Marver/0.92.0') + ' MarverFiles/1')).toBe('direct')
+    expect(downloadMode(app + ' MarverFiles/12')).toBe('hidden')
+    expect(downloadMode('Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36')).toBe('fetch')
+    expect(downloadMode('Mozilla/5.0 Marver/1.0.0 Safari/537.36')).toBe('fetch')
+  })
+})
