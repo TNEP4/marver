@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { Browser } from './browser.ts'
@@ -15,8 +15,9 @@ import { portInUse } from '../src/server/exclusive.ts'
  * send, an edit that changes the files, a reload that keeps the draft's chips, a blob deleted on disk before the send
  * ("Upload again"), Backspace on a chip, the 11th file refused; stray drops on the canvas and on a frame never navigate
  * (a real drag, `Input.dispatchDragEvent`) and a drawing open for editing still takes its own drop (plan D9); the
- * lightbox's keys. Then one built and served (published) canvas whose comments carry files: no +, chips "Not on this
- * canvas", and no request for a file. The upload cases need the store (package S): on a dev server that announces no
+ * lightbox's keys. Then one built and served (published) canvas whose comments name files it does not have: since 0.43
+ * the + is there and those files read "Not on this canvas" once the server answers 404 (the whole published flow is
+ * test/files-published-browser.test.ts). The upload cases need the store (package S): on a dev server that announces no
  * `files` they skip, saying so. Skips without Chrome.
  *
  * 0.43 (plan specs/43-files-published-build-plan.md section 8, part 1 - the dev server's half): uploads go through
@@ -607,7 +608,7 @@ describe('files in comments on a real marver dev (0.42)', () => {
   }, 120_000)
 })
 
-describe('a published canvas whose comments carry files (0.42: no files there)', () => {
+describe('a published canvas whose comments name files it does not have (0.42 had no files there; 0.43 does)', () => {
   let root = '', data = '', server: ChildProcess | null = null, out = '', b: Browser | null = null, tab = '', ORIGIN = ''
   const requests: string[] = []
   const REVIEWER = 'ana@client.test'
@@ -660,18 +661,23 @@ describe('a published canvas whose comments carry files (0.42: no files there)',
   const ev = async (x: string): Promise<any> => { for (let i = 0; i < 8; i++) { try { return await b!.eval(tab, x) } catch { await sleep(300) } } throw new Error(`eval kept failing: ${x}`) }
   const until = async (x: string, ms = 20_000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await ev(x).catch(() => false)) return true; await sleep(150) } throw new Error(`timed out: ${x}`) }
 
-  it('the thread shows its files as chips "Not on this canvas" (no request made), the reply box has no + and a paste does nothing; words still post', async (ctx) => {
+  it('0.43: files are announced (the + is there); the picture the canvas does not have reads "Not on this canvas" after its 404, the PDF is a chip whose Download says so and turns it; words still post', async (ctx) => {
     if (!b) return ctx.skip('no Chrome')
     await b.go(tab, `${ORIGIN}/#/b/main?c=thread-files`)
     await until(`!!document.querySelector('.cm-card[data-thread="thread-files"] .cm-compose textarea')`, 45_000)
-    await sleep(500)
-    expect(await ev(`[...document.querySelectorAll('.cm-card .cm-fchip.absent')].map((c) => [c.querySelector('.nm').textContent, c.querySelector('.on').textContent])`))
-      .toEqual([['Stack reference.png', 'Not on this canvas'], ['Brand guide v3.pdf', 'Not on this canvas']])
-    expect(await ev(`!!document.querySelector('.cm-card .cm-plus') || !!document.querySelector('.cm-card input[type=file]')`)).toBe(false)
-    // a pasted picture does nothing here
-    await ev(`(() => { const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'x.png', { type: 'image/png' })); const t = document.querySelector('.cm-card .cm-compose textarea'); t.focus(); t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return 1 })()`)
-    await sleep(300)
-    expect(await ev(`document.querySelectorAll('.cm-card .cm-compose .cm-fchip').length`)).toBe(0)
+    // the picture is asked for (0.42 asked for nothing): a 404, then a chip
+    await until(`document.querySelector('.cm-card [data-sent-chip="${FILES[0].id}"] .on')?.textContent === 'Not on this canvas'`, 20_000)
+    expect(requests.some((u) => u.includes(`/__mv/api/files/main/${FILES[0].id}`))).toBe(true)
+    // the PDF is never fetched to be shown: a chip with its ⋯ - its Download gets the 404, says so, and the chip turns
+    expect(await ev(`!!document.querySelector('.cm-card [data-sent-chip="${FILES[1].id}"] [data-file-dots]')`)).toBe(true)
+    expect(requests.some((u) => u.includes(FILES[1].id))).toBe(false)
+    await ev(`document.querySelector('.cm-card [data-sent-chip="${FILES[1].id}"] [data-file-dots]').click(), 1`)
+    await until(`!!document.querySelector('[data-file-menu]')`, 5000)
+    await ev(`[...document.querySelectorAll('[data-file-menu] button')].find((x) => x.textContent === 'Download').click(), 1`)
+    await until(`[...document.querySelectorAll('.sh-toast')].some((t) => t.textContent.includes('could not download - the file is not on this canvas'))`, 10_000)
+    await until(`document.querySelector('.cm-card [data-sent-chip="${FILES[1].id}"] .on')?.textContent === 'Not on this canvas'`, 5000)
+    // the published server announces files now: the reply box has its +
+    expect(await ev(`!!document.querySelector('.cm-card .cm-compose .cm-plus') && !!document.querySelector('.cm-card .cm-compose input[type=file]')`)).toBe(true)
     await ev(`document.querySelector('.cm-card .cm-compose textarea').focus(), 1`)
     await b.send('Input.insertText', { text: 'Words only here' }, tab)
     for (const type of ['rawKeyDown', 'keyUp']) await b.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }, tab)
@@ -680,9 +686,5 @@ describe('a published canvas whose comments carry files (0.42: no files there)',
     const reply = stored().find((e) => e.body === 'Words only here')
     expect(reply).toBeTruthy()
     expect('files' in reply).toBe(false)
-    expect(requests.filter((u) => u.includes('/__mv/api/files'))).toEqual([])
-    // the store's folder was never made on the published side
-    expect(existsSync(join(data, 'files'))).toBe(false)
-    expect(readdirSync(data).includes('files')).toBe(false)
   }, 180_000)
 })
