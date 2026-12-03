@@ -94,7 +94,9 @@ export async function commentsCommand(root: string, action: string, value: strin
       const out = await syncOnce(root, collab)
       const { readHeld, heldWords } = await import('../server/sync.ts')
       const held = readHeld(root)
-      for (const [b, n] of Object.entries(out)) console.log(`  ${b}: pulled ${n.pulled}, pushed ${n.pushed}${held[b]?.length ? ` - ${heldWords(held[b]).join('; ')}` : ''}`)
+      // files (0.43): the blobs that came and went beside the events, and every reason one is kept here (heldWords)
+      const blobs = (f?: { pulled: number; sent: number }) => (f ? `, files ${f.pulled} in and ${f.sent} out` : '')
+      for (const [b, n] of Object.entries(out)) console.log(`  ${b}: pulled ${n.pulled}, pushed ${n.pushed}${blobs(n.files)}${held[b]?.length ? ` - ${heldWords(held[b]).join('; ')}` : ''}`)
       if (!Object.keys(out).length) console.log('  nothing to sync')
       return
     }
