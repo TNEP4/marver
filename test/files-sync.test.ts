@@ -1,14 +1,16 @@
-import { describe, expect, it, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { appendEvents, readLog, type CommentEvent } from '../src/server/comments.ts'
-import { chunkEvents, heldWords, liveRefs, POST_BYTES, PULL_FILES, readHeld, readSyncFiles, saveCollab, serverCapabilities, syncOnce, unauthorized } from '../src/server/sync.ts'
+import { chunkEvents, heldWords, liveRefs, POST_BYTES, PULL_FILES, pullInto, readHeld, readSyncFiles, saveCollab, serverCapabilities, syncOnce, unauthorized } from '../src/server/sync.ts'
 import { commentsCommand } from '../src/cli/comments.ts'
-import { storeFile, verifyRef } from '../src/server/files.ts'
+import { localStore, storeFile, verifyRef } from '../src/server/files.ts'
 import { validateEvents } from '../src/server/collab.ts'
+import { serve } from '../src/server/serve.ts'
+import { claimInvite, createInvite, issueDeviceSession, opaqueId } from '../src/server/auth.ts'
 import { deletedMessages, replay } from '../src/shared/events.ts'
 import { hasContent, imageSize, parseFilesCap, sameStored, sniffType, type FileRef, type FileType } from '../src/shared/files.ts'
 
@@ -351,7 +353,7 @@ const repo = () => {
 async function local(root: string, board: string, name: string, text: string): Promise<{ ref: FileRef; bytes: Buffer }> {
   const src = join(root, `src-${name}`)
   writeFileSync(src, text)
-  return { ref: await storeFile(root, board, src, name), bytes: Buffer.from(text) }
+  return { ref: await storeFile(localStore(root), board, src, name), bytes: Buffer.from(text) }
 }
 /** The ref of bytes this repo does not hold. */
 const elsewhere = (text: string, name = 'there.md'): { ref: FileRef; bytes: Buffer } => {
@@ -615,8 +617,8 @@ describe('syncOnce: backfill and the pull (0.43)', () => {
       srv.state.events.main = [t, d, { id: `del-${m('t2')}`, ts: tick(), type: 'delete', commentId: m('t2') }]
       const out = await syncOnce(root, opCollab(srv.url))
       expect(out.main).toMatchObject({ pulled: 2, files: { pulled: 1, sent: 0 } })
-      expect(verifyRef(root, 'main', a.ref, { hash: true })).toBe(true)
-      expect(verifyRef(root, 'main', gone.ref)).toBe(false)
+      expect(verifyRef(localStore(root), 'main', a.ref, { hash: true })).toBe(true)
+      expect(verifyRef(localStore(root), 'main', gone.ref)).toBe(false)
       expect(srv.log.filter((l) => l.startsWith('GET file'))).toEqual([`GET file main/${a.ref.id}`])
       expect(Object.keys(readSyncFiles(root)[srv.url].present.main)).toEqual([a.ref.id])
       // stored: the next run asks nothing
@@ -638,7 +640,7 @@ describe('syncOnce: backfill and the pull (0.43)', () => {
       srv.state.events.main = [create('t1', { files: [wrong.ref, more.ref, pdf] })]
       const now = Date.now()
       expect((await syncOnce(root, opCollab(srv.url), { now: () => now })).main.files).toBeUndefined()
-      for (const r of [wrong.ref, more.ref, pdf]) expect(verifyRef(root, 'main', r)).toBe(false)
+      for (const r of [wrong.ref, more.ref, pdf]) expect(verifyRef(localStore(root), 'main', r)).toBe(false)
       const marks = readSyncFiles(root)[srv.url].pulls.main
       for (const r of [wrong.ref, more.ref, pdf]) expect(marks[r.id]).toEqual({ why: 'mismatch', fails: 1, next: now + 24 * H })
       // not tried again within the day; tried again after it
@@ -647,9 +649,9 @@ describe('syncOnce: backfill and the pull (0.43)', () => {
       expect(srv.log.filter((l) => l.startsWith('GET file'))).toEqual([])
       srv.state.getFault.clear()
       await syncOnce(root, opCollab(srv.url), { now: () => now + 25 * H })
-      expect(verifyRef(root, 'main', wrong.ref, { hash: true })).toBe(true)
-      expect(verifyRef(root, 'main', more.ref, { hash: true })).toBe(true)
-      expect(verifyRef(root, 'main', pdf)).toBe(false)
+      expect(verifyRef(localStore(root), 'main', wrong.ref, { hash: true })).toBe(true)
+      expect(verifyRef(localStore(root), 'main', more.ref, { hash: true })).toBe(true)
+      expect(verifyRef(localStore(root), 'main', pdf)).toBe(false)
     } finally { await srv.close(); done() }
   })
   it('a redirect, a slow body, a cut and a 5xx are transport failures: backoff from 1 min, doubling, to 1 h - and the run does not fail', async () => {
@@ -673,7 +675,7 @@ describe('syncOnce: backfill and the pull (0.43)', () => {
       // back up: stored, the marks gone
       srv.state.getFault.clear()
       await syncOnce(root, opCollab(srv.url), { now: () => t + 2 * H, pullMs: 2000 })
-      for (const x of files) expect(verifyRef(root, 'main', x.ref, { hash: true })).toBe(true)
+      for (const x of files) expect(verifyRef(localStore(root), 'main', x.ref, { hash: true })).toBe(true)
       expect(readSyncFiles(root)[srv.url].pulls.main).toBeUndefined()
     } finally { await srv.close(); done() }
   }, 30_000)
@@ -705,5 +707,193 @@ describe('marver comments sync: the new words (0.43)', () => {
       await commentsCommand(root, 'sync', undefined, {})
       expect(said).toEqual(['  main: pulled 0, pushed 1, files 0 in and 1 out - 1 create kept local: a file of this comment is not on this machine - kept local; 1 create kept local: a file was refused by this canvas - kept local'])
     } finally { spy.mockRestore(); await srv.close(); done() }
+  })
+})
+
+describe('pullInto: the store\'s storeExpected, its failures sorted', () => {
+  const answer = (b: Buffer) => new Response(new Uint8Array(b), { status: 200 })
+  it('stores exactly the ref; bytes that are not the file are a mismatch; this machine unable to keep right bytes is transport', async () => {
+    const { root, done } = repo()
+    try {
+      const store = localStore(root)
+      const a = elsewhere('the file itself', 'a.md')
+      expect(await pullInto(store, 'main', a.ref, answer(a.bytes))).toBe('stored')
+      expect(verifyRef(store, 'main', a.ref, { hash: true })).toBe(true)
+      // other bytes, more bytes, fewer bytes: never the file
+      const b = elsewhere('another file', 'b.md')
+      expect(await pullInto(store, 'main', b.ref, answer(Buffer.from('another fill')))).toBe('mismatch')
+      expect(await pullInto(store, 'main', b.ref, answer(Buffer.from('another file and then some')))).toBe('mismatch')
+      expect(await pullInto(store, 'main', b.ref, answer(Buffer.from('another')))).toBe('mismatch')
+      // the right bytes under a ref that lies about their type: asking again never helps
+      expect(await pullInto(store, 'main', { ...b.ref, type: 'application/pdf' }, answer(b.bytes))).toBe('mismatch')
+      expect(verifyRef(store, 'main', b.ref)).toBe(false)
+      // the right bytes, and this machine's store has no room: tried again sooner, never a 24 h quarantine
+      await expect(pullInto({ ...store, freeBytes: () => 0 }, 'main', b.ref, answer(b.bytes))).rejects.toThrow(/could not be kept here/)
+      expect(await pullInto(store, 'main', b.ref, answer(b.bytes))).toBe('stored')
+    } finally { done() }
+  })
+})
+
+// ---- against a real published canvas (plan specs/43 section 10, part 2 of package Y) ----------------------------------
+
+/**
+ * Sync against a REAL `serve()` with a data dir (as test/files-published.test.ts starts one): the store, the route, the
+ * rights and the validator of package S, not a stub. The repo syncing is another directory, connected as the operator
+ * (MARVER_CLI_TOKEN), as `marver comments connect --token` leaves it.
+ */
+describe('syncOnce against a real published canvas (0.43)', () => {
+  const PORT = 5761
+  const base = `http://localhost:${PORT}`
+  const TOKEN = 'f43y5e7a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e'
+  let canvas = '', data = '', server: Server | null = null
+  let repoRoot = '', repoDir = '', collab = { url: base, token: '', email: owner.email, operator: true }
+  let member = { email: 'member@x.test', session: '', id: '' }
+  // the build seeded a read-only board with a message naming a file that only the repo's store holds (D6)
+  const seed = { text: 'seeded by the build, never its bytes', name: 'seed.md' }
+  let seedRef: FileRef
+
+  const blobOnCanvas = (board: string, r: FileRef) => existsSync(join(data, 'files', board, `${r.id}.txt`))
+  const remoteLog = async (board: string) => ((await (await fetch(`${base}/__mv/api/comments/${board}`, { headers: { authorization: `Bearer ${collab.token}` } })).json()) as { events: CommentEvent[] }).events
+  const roCreate = (id: string, o: Partial<CommentEvent> = {}) => create(id, { board: 'ro', ...o })
+
+  beforeAll(async () => {
+    canvas = realpathSync(mkdtempSync(join(tmpdir(), 'mv-sync-real-')))
+    const dist = join(canvas, 'design', '.dist')
+    mkdirSync(dist, { recursive: true })
+    writeFileSync(join(dist, 'index.html'), '<!doctype html><html><body>BUNDLE</body></html>')
+    writeFileSync(join(dist, 'meta.json'), JSON.stringify({ name: 'Sync', branding: true, notify: false, rights: { main: 'comment', ro: 'read' } }))
+    data = join(canvas, 'data')
+    // the owner first (the operator token acts as the owner), then a member who comments in a browser
+    claimInvite(data, createInvite(data, owner.email).token, { password: 'long-enough-pass', name: owner.name })
+    const s = claimInvite(data, createInvite(data, member.email).token, { password: 'long-enough-pass', name: 'Member' })
+    member = { ...member, session: s.session, id: opaqueId(data, member.email) }
+    // the repo: a file in its store, named by a message the build seeded on the read-only board
+    const r = repo()
+    repoRoot = r.root; repoDir = r.dir
+    seedRef = (await local(repoRoot, 'ro', seed.name, seed.text)).ref
+    const seeded = roCreate('seeded', { files: [seedRef] })
+    appendEvents(repoDir, 'ro', [seeded])
+    appendEvents(join(canvas, 'design', '.dist-seeds'), 'ro', [seeded])
+    process.env.MARVER_DATA_DIR = data
+    process.env.MARVER_PASSWORD = 'canvas-pw'
+    process.env.MARVER_CLI_TOKEN = TOKEN
+    server = await serve(canvas, PORT)
+    collab = { ...collab, token: issueDeviceSession(data, TOKEN)!.token }
+  })
+  afterAll(async () => {
+    if (server) await new Promise((r) => server!.close(r))
+    delete process.env.MARVER_DATA_DIR; delete process.env.MARVER_PASSWORD; delete process.env.MARVER_CLI_TOKEN
+    rmSync(canvas, { recursive: true, force: true })
+    rmSync(repoRoot, { recursive: true, force: true })
+  })
+
+  it('a read-only board the build seeded: the operator backfills its blob; a reader then fetches it', async () => {
+    expect(blobOnCanvas('ro', seedRef)).toBe(false)
+    const out = await syncOnce(repoRoot, collab)
+    expect(out.ro).toMatchObject({ pushed: 0, files: { pulled: 0, sent: 1 } })
+    expect(blobOnCanvas('ro', seedRef)).toBe(true)
+    const got = await fetch(`${base}/__mv/api/files/ro/${seedRef.id}`, { headers: { authorization: `Bearer ${member.session}` } })
+    expect(got.status).toBe(200)
+    expect(Buffer.from(await got.arrayBuffer()).toString()).toBe(seed.text)
+    // the canvas's gen keys the cache: the next run asks nothing
+    const gen = readFileSync(join(data, 'files', '.gen'), 'utf8')
+    expect(readSyncFiles(repoRoot)[base]).toMatchObject({ gen, present: { ro: { [seedRef.id]: expect.any(Number) } } })
+  })
+
+  it('blobs, then events: the canvas holds the file before the comment naming it; a blob it lost (409 missing) is sent again', async () => {
+    const { ref } = await local(repoRoot, 'main', 'notes.md', 'notes for the canvas')
+    const c = create('blobs-first', { files: [ref] })
+    appendEvents(repoDir, 'main', [c])
+    const out = await syncOnce(repoRoot, collab)
+    expect(out.main).toMatchObject({ pushed: 1, files: { sent: 1 } })
+    expect(out.main.held).toBeUndefined()
+    expect(blobOnCanvas('main', ref)).toBe(true)
+    expect((await remoteLog('main')).find((e) => e.id === c.id)?.files).toEqual([ref])
+    // the canvas loses the blob (a restore, a wiped volume) while the cache says it is there: the request answers 409
+    // { missing }, sync forgets it, sends the bytes and asks once more
+    for (const f of [`${ref.id}.txt`, `${ref.id}.json`, `${ref.id}.by.json`]) rmSync(join(data, 'files', 'main', f), { force: true })
+    const again = create('names-it-again', { files: [ref], body: 'the same file, again' })
+    appendEvents(repoDir, 'main', [again])
+    expect((await syncOnce(repoRoot, collab)).main).toMatchObject({ pushed: 1, files: { sent: 1 } })
+    expect(blobOnCanvas('main', ref)).toBe(true)
+    expect((await remoteLog('main')).some((e) => e.id === again.id)).toBe(true)
+    // the cache lost (a fresh clone): a touch finds the blob - its 200 is the ref (sameStored) - and no bytes go
+    rmSync(join(repoRoot, 'design', '.local', 'sync-files.json'))
+    const third = create('touched-only', { files: [ref], body: 'a third time' })
+    appendEvents(repoDir, 'main', [third])
+    const touched = await syncOnce(repoRoot, collab)
+    expect(touched.main).toMatchObject({ pushed: 1 })
+    expect(touched.main.files).toBeUndefined()
+    expect(readSyncFiles(repoRoot)[base].present.main[ref.id]).toEqual(expect.any(Number))
+  })
+
+  it('the pull, verified end to end: a member\'s file on the canvas lands in the repo\'s store, the same bytes', async () => {
+    const bytes = Buffer.from('# from a reviewer\n\nattached in the browser\n'), id = `f-${createHash('sha256').update(bytes).digest('hex')}`
+    const cookie = { cookie: `mv_s=${member.session}; mv_c=tok`, 'x-mv-c': 'tok', 'x-mv-as': member.id, 'sec-fetch-site': 'same-origin' }
+    const put = await fetch(`${base}/__mv/api/files/main/${id}`, { method: 'PUT', headers: { 'x-mv-name': 'review.md', ...cookie }, body: new Uint8Array(bytes) })
+    expect(put.status).toBe(201)
+    const theirs = await put.json() as FileRef
+    const ev = { id: `ev-review-${Date.now().toString(36)}`, ts: Date.now(), type: 'create', commentId: `msg-review-${Date.now().toString(36)}`, frame: 'demo/hero', anchor: {}, author: { email: member.email, name: 'Member' }, files: [theirs] }
+    const post = await fetch(`${base}/__mv/api/comments/main`, { method: 'POST', headers: { 'content-type': 'application/json', ...cookie }, body: JSON.stringify({ events: [ev] }) })
+    expect(post.status).toBe(200)
+    expect(verifyRef(localStore(repoRoot), 'main', theirs)).toBe(false)
+    const out = await syncOnce(repoRoot, collab)
+    expect(out.main).toMatchObject({ pulled: 1, files: { pulled: 1 } })
+    expect(verifyRef(localStore(repoRoot), 'main', theirs, { hash: true })).toBe(true)
+    expect(readFileSync(join(repoRoot, 'design', '.local', 'files', 'main', `${id}.txt`))).toEqual(bytes)
+    expect(readLog(repoDir, 'main').find((e) => e.id === ev.id)?.files).toEqual([theirs])
+    expect(readSyncFiles(repoRoot)[base].pulls.main).toBeUndefined()
+  })
+
+  it('a Jam asks-only edit of a Marver reply is synced and taken (r2 #35): the content invariant keeps its words', async () => {
+    const thread = create('ask-marver', { body: 'a question for Marver' })
+    const marver = { id: `jam-e1-${Date.now().toString(36)}`, ts: tick(), type: 'reply', commentId: `jam-r-${Date.now().toString(36)}`, parentId: thread.commentId, frame: 'demo/hero', board: 'main', author: { email: owner.email, name: owner.name }, body: 'Done - is this right?', agent: true } as CommentEvent
+    appendEvents(repoDir, 'main', [thread, marver])
+    expect((await syncOnce(repoRoot, collab)).main).toMatchObject({ pushed: 2 })
+    const asks = { id: `jam-f-e1-${Date.now().toString(36)}`, ts: tick(), type: 'edit', commentId: marver.commentId, board: 'main', asks: true, author: { email: owner.email, name: owner.name }, agent: true } as CommentEvent
+    appendEvents(repoDir, 'main', [asks])
+    const out = await syncOnce(repoRoot, collab)
+    expect(out.main).toMatchObject({ pushed: 1 })
+    expect(out.main.held).toBeUndefined()
+    const there = replay(await remoteLog('main')).find((t) => t.id === thread.commentId)!
+    expect(there.replies.find((r) => r.id === marver.commentId)).toMatchObject({ body: 'Done - is this right?', asks: true })
+  })
+
+  it('101 small events: two requests (100, then 1), every one taken', async () => {
+    const before = (await remoteLog('main')).length
+    const many = Array.from({ length: 101 }, (_, i) => create(`small-${i}`, { body: `small ${i}` }))
+    appendEvents(repoDir, 'main', many)
+    const out = await syncOnce(repoRoot, collab)
+    expect(out.main).toMatchObject({ pushed: 101 })
+    const after = await remoteLog('main')
+    expect(after.length).toBe(before + 101)
+    expect(many.every((e) => after.some((x) => x.id === e.id))).toBe(true)
+  })
+
+  it('a canvas whose storage is full: 507, the comment kept local as file-refused, the run not failed; the rest still goes', async () => {
+    // fill the canvas past its 1 GB: sidecars count what the canvas holds (41 x 25 MB, no bytes needed for the count)
+    const filler = join(data, 'files', 'filler')
+    mkdirSync(filler, { recursive: true })
+    for (let i = 0; i < 41; i++) writeFileSync(join(filler, `f-${i.toString(16).padStart(64, '0')}.json`), JSON.stringify({ type: 'text/plain', size: 25 * MB }))
+    try {
+      const { ref } = await local(repoRoot, 'main', 'late.md', 'too late for a full canvas')
+      const refused = create('canvas-full', { files: [ref] }), answer = reply('on-full', 'canvas-full')
+      const fine = create('words-only', { body: 'just words still go' })
+      appendEvents(repoDir, 'main', [refused, answer, fine])
+      const out = await syncOnce(repoRoot, collab)
+      expect(out.main).toMatchObject({ pushed: 1, held: 2 })
+      expect(whys(readHeld(repoRoot).main)).toEqual({ [refused.id]: 'file-refused', [answer.id]: 'thread-kept-here' })
+      expect(blobOnCanvas('main', ref)).toBe(false)
+      // the refusal was the canvas's storage: the same bytes, sent by hand, answer 507 `full`
+      const bytes = readFileSync(join(repoRoot, 'design', '.local', 'files', 'main', `${ref.id}.txt`))
+      const full = await fetch(`${base}/__mv/api/files/main/${ref.id}`, { method: 'PUT', headers: { authorization: `Bearer ${collab.token}`, 'x-mv-name': 'late.md' }, body: new Uint8Array(bytes) })
+      expect(full.status).toBe(507)
+      expect(await full.json()).toMatchObject({ code: 'full' })
+      const there = await remoteLog('main')
+      expect(there.some((e) => e.id === fine.id)).toBe(true)
+      expect(there.some((e) => e.id === refused.id)).toBe(false)
+      // remembered for an hour: the next run does not send the bytes again
+      expect(readSyncFiles(repoRoot)[base].refused.main[ref.id]).toEqual(expect.any(Number))
+    } finally { rmSync(filler, { recursive: true, force: true }) }
   })
 })
