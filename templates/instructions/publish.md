@@ -258,8 +258,8 @@ marver comments resolve <thread> --addressed-in <frame>   # close with a receipt
 #    own resolve on the next sync. Threads your agent started stay here, as always.
 #    A message deleted locally reaches a canvas older than 0.31 only once it is upgraded
 #    (until then it is held back)
-#    Messages with files (0.42) stay on this machine: published canvases take files from
-#    marver 0.43, and sync says "files reach published canvases with marver 0.43 - kept local"
+#    Files travel with their messages on a 0.43+ canvas (10 MB each there; a larger one stays
+#    here, and sync says so); an older canvas keeps file messages here
 marver comments revoke <email>    # kills the account + its sessions, mid-flight
 ```
 

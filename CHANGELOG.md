@@ -2,6 +2,45 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
+## Unreleased
+
+### Highlights
+
+- **Files on published canvases.** Reviewers with comment rights attach files to their comments on a published canvas,
+  as you do locally since 0.42: paste, drop or **+**, with a progress ring while each uploads. Everyone who can read the
+  board sees them - pictures in the message and the viewer, other files to Download or Copy. Files live on the
+  canvas's data volume, and `marver comments sync` carries them both ways, so your agent sees a reviewer's screenshot
+  on your machine. See [docs/files.md](docs/files.md#published-canvases).
+
+### Added
+
+- Published limits: 10 MB a file, 10 a message, 250 MB and 500 files per person (the owner: up to the canvas's),
+  1 GB and 5,000 files a canvas, and never past the room left on its disk. The + says when the canvas, or your share
+  of it, is full.
+- A file is served only to people who may read its board, and only while a message there shows it; a deleted
+  message's file stops at once and leaves the volume 7 days later, as does a file uploaded into a draft never sent.
+- A message can name only files its writer uploaded, or that a message on that board already shows.
+- Sync sends a message's files before the message, sends the files of comments the build already carried (read-only
+  boards too), and brings others' files down after checking each one against its message. It says what it keeps here
+  and why: a file larger than the canvas takes, a file the canvas refused, a file not on this machine.
+- Uploads show their progress. Before a message goes, the page checks each of its files is still on the canvas; one
+  that is not reads "Upload again" and the message waits.
+- Mail about a message with files and no words says "sent 2 files".
+
+### Changed
+
+- Drafts on a published canvas are kept per account: someone else signing in on the same browser never sees them.
+  Drafts written by 0.42 on a published canvas are not shown again.
+- A published canvas's comment writes now refuse a cross-site request outright, and a malformed `Authorization` header
+  beside a session cookie no longer skips the request token.
+
+### Fixed
+
+- A click on the picture viewer's Download, Copy, arrows or strip closed the thread instead (0.42).
+
+Upgrading: `npx marver init` (the agent guides changed). A published canvas takes files once it runs 0.43; on a shared
+canvas, the Mac app saves them from version 1.4.0.
+
 ## 0.42.1 - 2026-12-02
 
 ### Highlights

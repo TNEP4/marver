@@ -1,11 +1,11 @@
 # Files in comments
 
-From 0.42, every place you write on a local canvas takes files as well as words: a new comment, a reply, an edit, a
-Jam note while you record, the read-back's **Add a note…**, **Quick fix**, and an answer to your agent. A message can
-be words, files or both.
+Every place you write takes files as well as words: a new comment, a reply, an edit, a Jam note while you record, the
+read-back's **Add a note…**, **Quick fix**, and an answer to your agent. A message can be words, files or both.
 
-Files work on **local canvases** in 0.42: `marver dev` in a browser on localhost, and the Mac app on a local canvas.
-Published canvases take files from 0.43 (see [Published canvases](#published-canvases)).
+Local canvases (`marver dev`, and the Mac app on a local canvas) take files from 0.42. **Published canvases take them
+from 0.43**: everyone with comment rights on a board can attach, and everyone who can read the board sees them (see
+[Published canvases](#published-canvases)).
 
 ## Attach
 
@@ -42,8 +42,17 @@ across a reload.
 The type is read from the file's bytes, not its name. Anything else - an app, an installer, an unknown binary - is
 refused "Can't attach".
 
-**Limits:** 25 MB a file, 10 files a message, 2 GB a canvas. When a canvas holds 2 GB the + turns off with the
-tooltip "This canvas's storage is full"; words still send.
+**Limits:**
+
+| | Local canvas | Published canvas |
+|---|---|---|
+| A file | 25 MB | 10 MB |
+| A message | 10 files | 10 files |
+| Each person | - | 250 MB and 500 files (the owner: up to the canvas's limit) |
+| The canvas | 2 GB | 1 GB and 5,000 files, and the room left on its disk |
+
+When a canvas is full the + turns off with the tooltip "This canvas's storage is full"; when your own share of a
+published canvas is used up it says "You have used your space on this canvas". Words still send.
 
 ## Sent files
 
@@ -67,18 +76,37 @@ until you clean that folder (0.42 removes nothing on its own).
 
 ## Published canvases
 
-Not yet - files reach published canvases with marver 0.43:
+From 0.43 a published canvas (`marver serve` with `MARVER_DATA_DIR`) stores files on its data volume, in
+`$MARVER_DATA_DIR/files/<board>/`.
 
-- `marver comments sync` keeps every message with files on this machine, and says so: "files reach published canvases
-  with marver 0.43 - kept local". An edit after a kept one waits too ("an earlier change to this comment is kept
-  local"), so the published copy never loses half a change. Once the canvas takes files, the next sync sends them.
-- A published canvas built from a repo whose comments carry files shows those files as chips "Not on this canvas", and
-  offers no +.
+- **Who attaches:** anyone signed in with comment rights on the board. A reader with view rights sees the files and
+  gets no +.
+- **Who sees a file:** whoever may read the board's comments, and only while a message on that board names it. Delete
+  the message and the file stops being served at once; it is removed from the volume 7 days later.
+- **Only your own files:** a message can name a file only if you uploaded it, or if a message on that board already
+  shows it. Knowing a file's id is not enough.
+- **Before a message goes,** the page checks that each attached file is still on the canvas. One that is not reads
+  "Upload again" and the message waits, words and other files kept.
+- Uploads show a progress ring. A file uploaded into a draft you never send is removed after 7 days; opening the draft
+  again keeps its files.
+- **Sync carries files both ways.** `marver comments sync` sends a message's files before the message, and brings
+  others' files down to `design/.local/files` (each one checked against what its message says - type, size, picture
+  size and content hash - before it is kept). Files of comments the build already carried (a canvas built from a repo
+  whose comments have files) are sent on the next sync, on read-only boards too. What a canvas cannot take stays on
+  this machine, said by `comments sync`: a file over 10 MB ("a file is larger than this canvas takes"), a file the
+  canvas refused ("a file was refused by this canvas - kept local"), a file this machine does not have ("a file of this
+  comment is not on this machine - kept local").
+- A canvas older than 0.43 takes no files: sync keeps such messages here, and its pages show them as chips "Not on this
+  canvas".
+- The old all-scenes threads (canvases published before 0.25) take no files.
 
 ## In the Mac app
 
 On a local canvas, paste and drop work as in the browser. **Download** saves the file only on a canvas you trust in the
-app; on an untrusted canvas it does nothing in 0.42 (use the browser, or trust the canvas).
+app; on an untrusted canvas it does nothing (use the browser, or trust the canvas).
+
+On a shared canvas, Download needs **Marver for Mac 1.4.0** or later, which saves a file only when you click Download
+on that canvas's own page. In older versions Download is hidden there; Copy works.
 
 ## Your agent
 
