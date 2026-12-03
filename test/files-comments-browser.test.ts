@@ -18,6 +18,11 @@ import { portInUse } from '../src/server/exclusive.ts'
  * lightbox's keys. Then one built and served (published) canvas whose comments carry files: no +, chips "Not on this
  * canvas", and no request for a file. The upload cases need the store (package S): on a dev server that announces no
  * `files` they skip, saying so. Skips without Chrome.
+ *
+ * 0.43 (plan specs/43-files-published-build-plan.md section 8, part 1 - the dev server's half): uploads go through
+ * `mvXhr` (an XHR, never a fetch) and name no account locally; `mvXhr` keeps `mvFetch`'s guards (a stopped canvas
+ * answers itself and sends nothing; another canvas's `x-mv-elsewhere` stops the page) and reports the body's progress;
+ * a real upload's ring fills under a slow uplink; a 507 `mine` turns the chip and the + at once.
  */
 
 // ---- a real PNG, made here: the store sniffs and sizes the bytes ----------------------------------------------------
@@ -31,6 +36,12 @@ function png(w: number, h: number, seed = 0): Buffer {
   for (let x = 0; x < w; x++) { row[1 + x * 3] = (40 + seed * 37) & 255; row[2 + x * 3] = (120 + seed * 53) & 255; row[3 + x * 3] = (200 + seed * 71) & 255 }
   const raw = Buffer.concat(Array.from({ length: h }, () => row))
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))])
+}
+/** a w × h RGB PNG of noise: incompressible, so its size is about w × h × 3 (a slow upload's bytes) */
+function noisePng(w: number, h: number): Buffer {
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2
+  const raw = Buffer.concat(Array.from({ length: h }, () => Buffer.concat([Buffer.from([0]), randomBytes(w * 3)])))
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw, { level: 0 })), chunk('IEND', Buffer.alloc(0))])
 }
 const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex')
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -420,6 +431,105 @@ describe('files in comments on a real marver dev (0.42)', () => {
     await openThread('thread-5')
     await until(`document.querySelector('.cm-card .cm-compose .cm-fchip')?.dataset.state === 'stored'`, 10_000)
     expect((await chips()).map((c: any) => c.name)).toEqual(['late.png'])
+    await ev(`document.querySelector('.cm-card .cm-compose textarea').focus(), 1`)
+    await key('Backspace', 'Backspace', 8)
+  }, 120_000)
+
+  it('0.43: a file goes up as an XHR (its progress known), naming the workspace and no account locally; under a slow uplink its ring fills rather than spins', async (ctx) => {
+    skipUnlessFiles(ctx)
+    await openThread('thread-2')
+    const sent: any[] = []
+    const off = b!.on((m) => { if (m.method === 'Network.requestWillBeSent' && m.sessionId === s && m.params.request.method === 'PUT' && /\/__mv\/api\/files\//.test(m.params.request.url)) sent.push(m.params) })
+    const big = noisePng(640, 640)
+    await b!.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: 250_000 }, s)
+    const rings: (string | null)[] = []
+    try {
+      await paste([['Noise.png', big]])
+      const t0 = Date.now()
+      while (Date.now() - t0 < 30_000) {
+        const st = await ev(`(() => { const c = document.querySelector('.cm-card .cm-compose .cm-fchip'); return c ? [c.dataset.state, c.querySelector('.cm-ring')?.dataset.progress ?? null] : null })()`)
+        if (st?.[0] === 'uploading') rings.push(st[1])
+        if (st?.[0] === 'stored') break
+        await sleep(100)
+      }
+    } finally {
+      await b!.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }, s)
+      off()
+    }
+    await until(`document.querySelector('.cm-card .cm-compose .cm-fchip')?.dataset.state === 'stored'`, 30_000)
+    expect(sent).toHaveLength(1)
+    expect(sent[0].type).toBe('XHR')
+    const h = Object.fromEntries(Object.entries(sent[0].request.headers).map(([k, v]) => [k.toLowerCase(), v]))
+    expect(h['x-mv-ws']).toBeTruthy()
+    expect(h['x-mv-as']).toBeUndefined()
+    expect(h['x-mv-name']).toBe('Noise.png')
+    // a determinate ring was seen on the way (a percent, below 100 at least once)
+    const known = rings.filter((r): r is string => r !== null).map(Number)
+    expect(known.length).toBeGreaterThan(0)
+    expect(Math.min(...known)).toBeLessThan(100)
+    // cleared for the cases after
+    await ev(`document.querySelector('.cm-card .cm-compose textarea').focus(), 1`)
+    await key('Backspace', 'Backspace', 8)
+  }, 120_000)
+
+  it('0.43: mvXhr keeps mvFetch\'s guards - its progress reaches the whole body; a stopped canvas answers itself and sends nothing; another canvas\'s x-mv-elsewhere stops the page', async (ctx) => {
+    skipUnlessFiles(ctx)
+    await openThread('thread-2')
+    const body = png(24, 24, 77)
+    const id = `f-${sha(body)}`
+    // progress: (sent, total) heard, the last one the whole body
+    const r1 = await ev(`(async () => {
+      const bytes = Uint8Array.from(atob(${JSON.stringify(b64(body))}), (c) => c.charCodeAt(0))
+      const seen = []
+      const r = await window.__mvXhr('/__mv/api/files/main/${id}', { method: 'PUT', body: bytes, headers: { 'x-mv-c': (/mv_c=([\\w-]+)/.exec(document.cookie) || [])[1] || '', 'x-mv-name': 'xhr.png' } }, (a, t) => seen.push([a, t]))
+      return { status: r.status, ref: await r.json(), seen }
+    })()`)
+    expect(r1.status).toBeLessThan(300)
+    expect(r1.ref).toMatchObject({ id, name: 'xhr.png', type: 'image/png' })
+    expect(r1.seen.at(-1)).toEqual([body.length, body.length])
+    // a stopped canvas: answered here, 503 x-mv-stopped, and nothing reaches the network
+    const before = requests.filter((u) => u.includes('stopped-probe')).length
+    const r2 = await ev(`(async () => {
+      window.__mvLink.setState({ link: 'down' })
+      try { const r = await window.__mvXhr('/__mv/api/hello?stopped-probe=1'); return { status: r.status, stopped: r.headers.get('x-mv-stopped') } }
+      finally { window.__mvLink.setState({ link: 'live' }) }
+    })()`)
+    expect(r2).toEqual({ status: 503, stopped: '1' })
+    await sleep(200)
+    expect(requests.filter((u) => u.includes('stopped-probe')).length).toBe(before)
+    // another canvas on this port: its 409 x-mv-elsewhere is never a caller's 409 - the page stops (then finds its canvas back)
+    const off = b!.on((m) => {
+      if (m.method !== 'Fetch.requestPaused' || m.sessionId !== s) return
+      void b!.send('Fetch.fulfillRequest', { requestId: m.params.requestId, responseCode: 409, responseHeaders: [{ name: 'x-mv-elsewhere', value: '1' }, { name: 'content-type', value: 'application/json' }], body: Buffer.from('{"error":"another canvas"}').toString('base64') }, s).catch(() => {})
+    })
+    await b!.send('Fetch.enable', { patterns: [{ urlPattern: '*elsewhere-probe*', requestStage: 'Request' }] }, s)
+    try {
+      const r3 = await ev(`(async () => { const r = await window.__mvXhr('/__mv/api/hello?elsewhere-probe=1'); return { status: r.status, stopped: r.headers.get('x-mv-stopped'), link: window.__mvLink.getState().link } })()`)
+      expect(r3).toEqual({ status: 503, stopped: '1', link: 'elsewhere' })
+    } finally { off(); await b!.send('Fetch.disable', {}, s) }
+    // its own canvas answers the probe: live again
+    await until(`window.__mvLink.getState().link === 'live'`, 15_000)
+  }, 120_000)
+
+  it('0.43: a 507 for this person\'s space ("mine") turns the chip "Space used up" and the + off at once, its tooltip saying why', async (ctx) => {
+    skipUnlessFiles(ctx)
+    await openThread('thread-2')
+    const off = b!.on((m) => {
+      if (m.method !== 'Fetch.requestPaused' || m.sessionId !== s) return
+      if (m.params.request.method !== 'PUT') { void b!.send('Fetch.continueRequest', { requestId: m.params.requestId }, s).catch(() => {}); return }
+      void b!.send('Fetch.fulfillRequest', { requestId: m.params.requestId, responseCode: 507, responseHeaders: [{ name: 'content-type', value: 'application/json' }], body: Buffer.from(JSON.stringify({ error: 'You have used your space on this canvas', code: 'mine' })).toString('base64') }, s).catch(() => {})
+    })
+    await b!.send('Fetch.enable', { patterns: [{ urlPattern: '*/__mv/api/files/*', requestStage: 'Request' }] }, s)
+    try {
+      await paste([['Full.png', png(26, 26, 88)]])
+      await until(`document.querySelector('.cm-card .cm-compose .cm-fchip')?.dataset.state === 'refused'`, 15_000)
+    } finally { off(); await b!.send('Fetch.disable', {}, s) }
+    expect((await chips())[0]).toMatchObject({ state: 'refused', why: 'Space used up' })
+    expect(await ev(`window.__mvComments.getState().caps.files.mineFull`)).toBe(true)
+    expect(await ev(`document.querySelector('.cm-card .cm-compose .cm-plus').getAttribute('aria-disabled')`)).toBe('true')
+    const plus = await box('.cm-card .cm-compose .cm-plus')
+    await b!.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: plus.x + plus.w / 2, y: plus.y + plus.h / 2 }, s)
+    await until(`document.querySelector('.sh-tip')?.textContent === 'You have used your space on this canvas'`, 3000)
     await ev(`document.querySelector('.cm-card .cm-compose textarea').focus(), 1`)
     await key('Backspace', 'Backspace', 8)
   }, 120_000)
