@@ -393,26 +393,51 @@ function boardDirs(files: string): { board: string; dir: string }[] {
 const chargeOf = (s: Store, size: number) => Math.max(size, s.limits.minCharge ?? 0)
 
 export interface Usage { charge: number; count: number; mine: { charge: number; count: number } }
+
+/** What a scan learnt of each blob, per board folder (plan section 2, r2 #22: measured at 5000 files - reading 10 000
+ *  small files is ~150-170 ms on this Mac, over the budget). Two facts never change on disk, so they are remembered:
+ *  a sidecar is content-addressed (its id is the hash of the bytes, its type, size and image size follow from them),
+ *  and a record's `first` never changes while the same record file (inode and mtime, `lstat`-ed on every scan) stands.
+ *  Every scan still lists every board and `lstat`s every record, so a blob another process added or removed is counted
+ *  as the disk says - the memo only spares re-reading what cannot have changed. */
+interface Seen { stored: Stored; rec?: { ino: number; mtimeMs: number; first: string | null } }
+const memo = new Map<string, Map<string, Seen>>()
+
 /** What the canvas holds, read from disk (plan section 2, r2 #22): every sidecar's charge and count, and - for `key`, on
  *  a published store - the blobs whose record names it `first`. A sidecar is what a commit makes count; a blob with no
  *  record is the canvas's alone. */
 export function storedUsage(s: Store, key?: string): Usage {
   const u: Usage = { charge: 0, count: 0, mine: { charge: 0, count: 0 } }
   const records = s.kind === 'published' && !!key
+  const live = new Set<string>()
   for (const { dir } of boardDirs(s.dir)) {
     let names: string[] = []
     try { names = readdirSync(dir) } catch { continue }
-    const have = records ? new Set(names) : null
+    live.add(dir)
+    const was = memo.get(dir) ?? new Map<string, Seen>()
+    const now = new Map<string, Seen>()
+    const have = new Set(names)
     for (const n of names) {
       if (!SIDECAR.test(n)) continue
-      const st = parseStored(readSmall(join(dir, n)))
-      if (!st) continue
-      const c = chargeOf(s, st.size)
-      u.charge += c; u.count++
       const id = n.slice(0, -5)
-      if (have?.has(`${id}.by.json`) && readRecord(dir, id)?.first === key) { u.mine.charge += c; u.mine.count++ }
+      let seen = was.get(id)
+      if (!seen) {
+        const st = parseStored(readSmall(join(dir, n)))
+        if (!st) continue
+        seen = { stored: st }
+      }
+      now.set(id, seen)
+      const c = chargeOf(s, seen.stored.size)
+      u.charge += c; u.count++
+      if (!records || !have.has(`${id}.by.json`)) continue
+      const rp = join(dir, `${id}.by.json`), rs = lstatOf(rp)
+      if (!rs || !rs.isFile()) continue
+      if (!seen.rec || seen.rec.ino !== rs.ino || seen.rec.mtimeMs !== rs.mtimeMs) seen.rec = { ino: rs.ino, mtimeMs: rs.mtimeMs, first: readRecord(dir, id)?.first ?? null }
+      if (seen.rec.first === key) { u.mine.charge += c; u.mine.count++ }
     }
+    memo.set(dir, now)
   }
+  for (const d of memo.keys()) if (d.startsWith(s.dir + sep) && !live.has(d)) memo.delete(d)
   return u
 }
 
@@ -479,12 +504,13 @@ async function reserve(s: Store, dir: string, id: string, size: number, who: Who
     const charge = isNew ? chargeOf(s, size) : 0, count = isNew ? 1 : 0
     const person = s.kind === 'published' && !who.exempt
     const held = reservations(res, now)
-    const u = storedUsage(s, person ? who.key : undefined)
+    const u = storedUsage(s, person && isNew ? who.key : undefined)
     const L = s.limits
-    if (u.charge + sum(held, (r) => r.charge) + charge > canvasMax) throw new Refusal(507, FULL_CANVAS, 'full')
-    if (L.files !== undefined && u.count + sum(held, (r) => r.count) + count > L.files) throw new Refusal(507, FULL_CANVAS, 'full')
+    // a blob already on the board adds no charge and no count: only its temp copy's disk is asked about
+    if (isNew && u.charge + sum(held, (r) => r.charge) + charge > canvasMax) throw new Refusal(507, FULL_CANVAS, 'full')
+    if (isNew && L.files !== undefined && u.count + sum(held, (r) => r.count) + count > L.files) throw new Refusal(507, FULL_CANVAS, 'full')
     if (freeOf(s, res) - sum(held, (r) => r.disk) < size + DISK_HEADROOM) throw new Refusal(507, FULL_CANVAS, 'full')
-    if (person) {
+    if (person && isNew) {
       const mine = held.filter((r) => r.key === who.key)
       if (L.perPerson !== undefined && u.mine.charge + sum(mine, (r) => r.charge) + charge > L.perPerson) throw new Refusal(507, FULL_MINE, 'mine')
       if (L.perPersonFiles !== undefined && u.mine.count + sum(mine, (r) => r.count) + count > L.perPersonFiles) throw new Refusal(507, FULL_MINE, 'mine')
