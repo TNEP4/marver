@@ -13,14 +13,13 @@
  * and ended by rotating MARVER_CLI_TOKEN - never the operator's secret itself,
  * which is traded for one and then forgotten.
  */
-import { chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
+import { chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { appendEvents, diffEvents, listBoards, readLog, type CommentEvent } from './comments.ts'
-import { blobPath, storeFile, validBoard, verifyRef } from './files.ts'
+import { blobPath, localStore, storeExpected, validBoard, verifyRef, type Store } from './files.ts'
 import { deletedMessages, replay } from '../shared/events.ts'
-import { AS_HEADER, FILE_ID, FILE_LIMITS, hasContent, imageSize, parseFilesCap, previewable, sameStored, sniffType, TOUCH_HEADER, validFileRef, validFileRefs, type FileRef, type FilesCap } from '../shared/files.ts'
+import { AS_HEADER, FILE_ID, FILE_LIMITS, hasContent, parseFilesCap, sameStored, TOUCH_HEADER, validFileRef, validFileRefs, type FileRef, type FilesCap } from '../shared/files.ts'
 import { isDrawAnchor, validDrawAnchor } from '../shared/anchor.ts'
 import { operatorId, publicCommentEvent, publishableAgentEvent, reservedMarverName } from '../shared/agent-events.ts'
 import { CLI_TOKEN_CHARS, MIN_CLI_TOKEN } from './auth.ts'
@@ -622,8 +621,8 @@ export function readSyncFiles(root: string): Record<string, CanvasFiles> {
 
 /** A stored blob's bytes, re-hashed as read (a Codex run can write the store, 0.42 plan D1): null unless they are the
  *  file the ref names. Opened `O_NOFOLLOW`, a regular file of the ref's size. */
-function readBlob(root: string, board: string, ref: FileRef): Buffer | null {
-  const p = blobPath(root, board, ref)
+function readBlob(store: Store, board: string, ref: FileRef): Buffer | null {
+  const p = blobPath(store, board, ref)
   if (!p) return null
   let fd: number
   try { fd = openSync(p, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)) } catch { return null }
@@ -649,8 +648,11 @@ class FileSync {
   private readonly memo = new Map<string, Promise<BlobState>>()
   private readonly sent = new Map<string, number>()
   private budget = { files: PULL_FILES, bytes: PULL_BYTES }
+  /** this repo's own file store (package S): what is read, verified and written here goes through it alone */
+  private readonly store: Store
 
   constructor(private readonly root: string, private readonly base: string, private readonly auth: Record<string, string>, private readonly cap: FilesCap, private readonly as: string | undefined, private readonly opts: SyncOpts) {
+    this.store = localStore(root)
     this.all = readSyncFiles(root)
     this.origin = originOf(base)
     const had = Object.hasOwn(this.all, this.origin) ? this.all[this.origin] : undefined
@@ -694,8 +696,8 @@ class FileSync {
     const touch = await this.put(board, ref)
     if (touch.status === 200) return this.took(board, ref, touch.body)
     if (touch.status !== 404) return 'transient'
-    if (!verifyRef(this.root, board, ref, { hash: true })) return 'missing-here'
-    const bytes = readBlob(this.root, board, ref)
+    if (!verifyRef(this.store, board, ref, { hash: true })) return 'missing-here'
+    const bytes = readBlob(this.store, board, ref)
     if (!bytes) return 'missing-here'
     const full = await this.put(board, ref, bytes)
     if (full.status === 200 || full.status === 201) {
@@ -734,7 +736,7 @@ class FileSync {
     let failed = 0
     if (!validBoard(board)) return { failed }
     for (const ref of liveRefs(remote)) {
-      if (ref.size > this.cap.max || this.isPresent(board, ref.id) || !verifyRef(this.root, board, ref)) continue
+      if (ref.size > this.cap.max || this.isPresent(board, ref.id) || !verifyRef(this.store, board, ref)) continue
       if ((await this.ensure(board, ref)) === 'transient') failed++
     }
     return { failed }
@@ -752,7 +754,7 @@ class FileSync {
     for (const id of Object.keys(marks)) if (!ids.has(id)) delete marks[id]
     let n = 0
     for (const ref of live) {
-      if (ref.size > FILE_LIMITS.local.max || verifyRef(this.root, board, ref)) continue
+      if (ref.size > FILE_LIMITS.local.max || verifyRef(this.store, board, ref)) continue
       const mark = marks[ref.id]
       if (mark && mark.next > this.now()) continue
       if (this.budget.files <= 0 || ref.size > this.budget.bytes) continue
@@ -772,7 +774,7 @@ class FileSync {
     let res: Response
     try { res = await fetch(`${this.base}/__mv/api/files/${board}/${ref.id}`, { headers: this.auth, redirect: 'error', signal }) } catch { return 'transport' }
     if (res.status !== 200) { await res.body?.cancel().catch(() => undefined); return 'transport' }
-    try { return await pullInto(this.root, board, ref, res, signal) } catch { return 'transport' }
+    try { return await pullInto(this.store, board, ref, res, { signal, ms: this.opts.pullMs ?? PULL_MS }) } catch { return 'transport' }
   }
 
   /** Keep what was learned: presence older than 24 h and refusals older than an hour are dropped. */
@@ -794,66 +796,47 @@ class FileSync {
   }
 }
 
-/** The store's verified write of pulled bytes (package S, `src/server/files.ts`): streamed into an exclusive temp, cut at
- *  `min(ref.size, local max)`, hashed, committed only when the hash is the ref's id and the sniffed type, size and
- *  picture size are the ref's; throws otherwise. */
-type StoreExpected = (store: unknown, board: string, ref: FileRef, body: AsyncIterable<Uint8Array>, opts?: { signal?: AbortSignal }) => Promise<unknown>
+/** What `storeExpected` throws when the bytes themselves are wrong though their hash is the ref's id: the ref lies about
+ *  its own file (its type, or its picture size) - asking again will never help. Every other refusal of bytes whose hash
+ *  is right is this machine's (a full disk, a lock, too many writes at once): asked again later. */
+const REF_LIES = /not one a canvas takes|not what its reference says/
 
 /**
  * A pulled blob into the local store (plan section 7, D11: pulls trust nothing). `res` is the canvas's 200; its body is
- * handed to the store's `storeExpected` as it arrives. `'stored'` only when the store then holds exactly the ref;
- * `'mismatch'` when the bytes were refused; throws when the transfer itself failed (cut, deadline) - a transport
- * failure, tried again sooner.
+ * handed to the store's `storeExpected` (package S) as it arrives, which counts, cuts, hashes and sniffs it and commits
+ * it only when it is exactly the ref. `'stored'` only when the store then holds the ref; `'mismatch'` when the bytes
+ * are not the file named (more of them, fewer, another hash, a ref that lies about its type); throws - a transport
+ * failure, tried again sooner - when the transfer was cut or ran out of time, or when the bytes were right and this
+ * machine could not keep them (its store full, its lock held). Which is which is read from the stream as seen here (its
+ * size and hash), never from the words of the error alone, so a local store failure is never a 24 h quarantine.
  */
-export async function pullInto(root: string, board: string, ref: FileRef, res: Response, signal?: AbortSignal): Promise<'stored' | 'mismatch'> {
+export async function pullInto(store: Store, board: string, ref: FileRef, res: Response, opts: { signal?: AbortSignal; ms?: number } = {}): Promise<'stored' | 'mismatch'> {
   const stream = res.body
   if (!stream) return 'mismatch'
-  let cut = false
+  let cut = false, ended = false, size = 0
+  const hash = createHash('sha256')
   async function* body(): AsyncGenerator<Uint8Array> {
     const reader = stream!.getReader()
     try {
       for (;;) {
         let r: ReadableStreamReadResult<Uint8Array>
         try { r = await reader.read() } catch (e) { cut = true; throw e }
-        if (r.done) return
+        if (r.done) { ended = true; return }
+        size += r.value.length
+        hash.update(r.value)
         yield r.value
       }
     } finally { reader.cancel().catch(() => undefined) }
   }
-  // the store's own entry when this marver has it (0.43's files.ts), else the TODO-S stand-in below
-  const files = await import('./files.ts') as unknown as { storeExpected?: StoreExpected; localStore?: (root: string) => unknown }
-  const write: StoreExpected = files.storeExpected ?? storeExpectedTodoS
-  const store = files.localStore ? files.localStore(root) : root
-  try { await write(store, board, ref, body(), { signal }) } catch (e) {
-    if (cut || signal?.aborted) throw new Error(`the pull was cut: ${(e as Error)?.message ?? e}`)
-    return 'mismatch'
+  try { await storeExpected(store, board, ref, body(), { ms: opts.ms ?? PULL_MS }) } catch (e) {
+    const why = (e as Error)?.message ?? String(e)
+    if (cut || opts.signal?.aborted || /took too long/.test(why)) throw new Error(`the pull was cut: ${why}`)
+    // stopped before the end: more bytes than the ref says - not the file
+    if (!ended) return 'mismatch'
+    if (size !== ref.size || `f-${hash.digest('hex')}` !== ref.id || REF_LIES.test(why)) return 'mismatch'
+    throw new Error(`the file could not be kept here: ${why}`)
   }
-  return verifyRef(root, board, ref) ? 'stored' : 'mismatch'
-}
-
-/**
- * TODO-S: a stand-in for package S's `storeExpected` until f43-store is merged (part 2 removes it). The same checks -
- * bytes counted as they arrive and cut at `min(ref.size, local max)`, the hash, the sniffed type and the picture size
- * against the ref - then committed through `storeFile` from a temp outside the repo. Not streamed to disk.
- */
-async function storeExpectedTodoS(store: unknown, board: string, ref: FileRef, body: AsyncIterable<Uint8Array>): Promise<FileRef> {
-  const root = store as string
-  const cap = Math.min(ref.size, FILE_LIMITS.local.max)
-  const parts: Uint8Array[] = []
-  let n = 0
-  for await (const c of body) { n += c.length; if (n > cap) throw new Error('more bytes than the file named'); parts.push(c) }
-  const bytes = Buffer.concat(parts)
-  if (bytes.length !== ref.size || `f-${createHash('sha256').update(bytes).digest('hex')}` !== ref.id) throw new Error('not the file named')
-  const type = sniffType(bytes, ref.name)
-  const dims = type && previewable(type) ? imageSize(bytes, type) : null
-  if (type !== ref.type || (dims ? dims.w !== ref.w || dims.h !== ref.h : ref.w !== undefined || ref.h !== undefined)) throw new Error('not the file named')
-  const tmp = mkdtempSync(join(tmpdir(), 'mv-pull-'))
-  try {
-    writeFileSync(join(tmp, 'blob'), bytes)
-    const got = await storeFile(root, board, join(tmp, 'blob'), ref.name)
-    if (got.id !== ref.id) throw new Error('not the file named')
-    return got
-  } finally { rmSync(tmp, { recursive: true, force: true }) }
+  return verifyRef(store, board, ref) ? 'stored' : 'mismatch'
 }
 
 /** What of a pull may join the local log (spec 31, Codex r4): the server validated each event against ITS log, which
