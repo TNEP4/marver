@@ -40,6 +40,9 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 ### Fixed
 
 - A click on the picture viewer's Download, Copy, arrows or strip closed the thread instead (0.42).
+- The owner on a board published view only was offered "Ask to comment", which then failed: the comment button and
+  the thread now say the board is published view only, set in `design/publish.json`.
+- A notice saying something failed no longer shows a green tick.
 
 Upgrading: `npx marver init` (the agent guides changed). A published canvas takes files once it runs 0.43; on a shared
 canvas, the Mac app saves them from version 1.4.0.
