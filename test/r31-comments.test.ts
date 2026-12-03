@@ -664,7 +664,7 @@ describe('sync against old and new servers (spec 31 C.6)', () => {
     const srv: Server = createServer((req, res) => {
       const send = (status: number, body: unknown, type = 'application/json') => { res.writeHead(status, { 'content-type': type }); res.end(typeof body === 'string' ? body : JSON.stringify(body)) }
       const p = (req.url ?? '').replace(/^\/__mv\/api\//, '')
-      if (p === 'capabilities') return old ? send(404, '<html>not found</html>', 'text/html') : send(200, { delete: true })
+      if (p.split('?')[0] === 'capabilities') return old ? send(404, '<html>not found</html>', 'text/html') : send(200, { delete: true })
       if (p === 'boards') return send(200, { rights: { main: 'comment' }, stored: ['main'] })
       if (p === 'comments/main' && req.method === 'GET') return send(200, { events: store })
       if (p === 'comments/main' && req.method === 'POST') {
@@ -745,7 +745,7 @@ describe('sync against old and new servers (spec 31 C.6)', () => {
       const send = (b: unknown) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)) }
       const p = (req.url ?? '').replace(/^\/__mv\/api\//, '')
       if (p === 'me') return send({ id: me.id })
-      if (p === 'capabilities') return send({ delete: true })
+      if (p.split('?')[0] === 'capabilities') return send({ delete: true })
       if (p === 'boards') return send({ rights: { main: 'read' }, stored: ['main'] })
       if (p === 'comments/main') return send({ events: store })
       res.writeHead(404); res.end()
@@ -777,7 +777,7 @@ describe('sync against old and new servers (spec 31 C.6)', () => {
       const send = (b: unknown) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)) }
       const p = (req.url ?? '').replace(/^\/__mv\/api\//, '')
       if (p === 'me') return send({ id: A.id })
-      if (p === 'capabilities') return send({ delete: true })
+      if (p.split('?')[0] === 'capabilities') return send({ delete: true })
       if (p === 'boards') return send({ rights: { main: 'read' }, stored: ['main'] })
       if (p === 'comments/main') return send({ events: operator ? canonical : projected() })
       res.writeHead(404); res.end()

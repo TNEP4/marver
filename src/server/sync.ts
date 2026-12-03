@@ -125,8 +125,14 @@ export function saveCollab(root: string, collab: Collab) {
   try { unlinkSync(legacyCollabFile(root)) } catch { /* nothing there */ }
 }
 
-/** What one exchange did on a board: events in and out, events kept here, and (0.43) blobs in and out. */
-export interface BoardSync { pulled: number; pushed: number; held?: number; files?: { pulled: number; sent: number } }
+/** What one exchange did on a board: events in and out, events kept here, and (0.43) blobs in and out - with
+ *  `notSent`, the files of messages already on the canvas that it could not be given (`FileSync.backfill`). */
+export interface BoardSync { pulled: number; pushed: number; held?: number; files?: { pulled: number; sent: number; notSent?: FileNotSent[] } }
+/** A file of a message already on the canvas (a build seeds the event, never the blob - D6) that this machine has and
+ *  could not send it: larger than the canvas takes, refused by it (413, 415, 507, or another file under that id), or
+ *  this machine's copy is not the file named. No event of this push carries it, so nothing is held for it - said here,
+ *  kept in `sync-held.json`, tried again on later runs (a refusal after an hour). */
+export interface FileNotSent { id: string; name: string; why: 'too-big-for-canvas' | 'file-refused' | 'file-missing-here' }
 /** Knobs for tests: the pull's deadline (60 s) and the clock. */
 export interface SyncOpts { pullMs?: number; now?: () => number }
 
@@ -172,6 +178,7 @@ export async function syncOnce(root: string, collab: Collab, opts: SyncOpts = {}
   const out: Record<string, BoardSync> = {}
   const failures: string[] = []
   const held: Record<string, Held[]> = {}
+  const filesNotSent: Record<string, FileNotSent[]> = {}
   try {
     for (const board of boards) {
       const old = legacy?.board === board
@@ -182,12 +189,15 @@ export async function syncOnce(root: string, collab: Collab, opts: SyncOpts = {}
       const pulled = appendEvents(dir, board, admitted(readLog(dir, board), remote, bindings)).length
       let pushed = 0
       const moved = { pulled: 0, sent: 0 }
+      let notSent: FileNotSent[] = []
       // the blobs of what is live there (never on the legacy board, D12): pulled when missing here, sent when missing there
       if (blobs && !old) {
         moved.pulled += await blobs.pull(board, remote)
         if (rights[board] === 'comment' || operator === true) {
           const back = await blobs.backfill(board, remote)
           if (back.failed) failures.push(`${board}: ${back.failed} file${back.failed === 1 ? '' : 's'} could not be sent`)
+          // what can never go as it is (Codex code r1 #8): no event of this push carries it to be held, so it is said
+          notSent = back.notSent
         }
       }
       if (rights[board] === 'comment' || old) {
@@ -261,13 +271,15 @@ export async function syncOnce(root: string, collab: Collab, opts: SyncOpts = {}
         }
       }
       if (blobs) moved.sent += blobs.sentOn(board)
-      out[board] = { pulled, pushed, ...(held[board]?.length ? { held: held[board].length } : {}), ...(moved.pulled || moved.sent ? { files: moved } : {}) }
+      if (notSent.length) filesNotSent[board] = notSent
+      const files = { ...moved, ...(notSent.length ? { notSent } : {}) }
+      out[board] = { pulled, pushed, ...(held[board]?.length ? { held: held[board].length } : {}), ...(moved.pulled || moved.sent || notSent.length ? { files } : {}) }
     }
   } finally {
     // what was learned about the canvas's blobs is kept even when a board failed half way
     blobs?.save()
   }
-  saveHeld(root, held)
+  saveHeld(root, held, filesNotSent)
   // a partial exchange must never read as a clean one - the caller decides retry vs surface
   if (failures.length) throw new Error(`sync incomplete - ${failures.join(' · ')}`)
   return out
@@ -427,12 +439,13 @@ export function bindIdentity(root: string, base: string, email: string, id: stri
 }
 
 const heldFile = (root: string) => join(root, 'design', '.local', 'sync-held.json')
-/** The last exchange's kept events, per board - what `marver comments sync` says, and what stays until you change it. */
-function saveHeld(root: string, held: Record<string, Held[]>): void {
+/** The last exchange's kept events, per board - what `marver comments sync` says, and what stays until you change it -
+ *  and (0.43) the files of messages already on the canvas it could not send (`files`, per board). */
+function saveHeld(root: string, held: Record<string, Held[]>, files: Record<string, FileNotSent[]> = {}): void {
   try {
-    if (!Object.keys(held).length) { if (existsSync(heldFile(root))) unlinkSync(heldFile(root)); return }
+    if (!Object.keys(held).length && !Object.keys(files).length) { if (existsSync(heldFile(root))) unlinkSync(heldFile(root)); return }
     mkdirSync(join(root, 'design', '.local'), { recursive: true })
-    writeFileSync(heldFile(root), JSON.stringify({ at: Date.now(), boards: held }, null, 1) + '\n')
+    writeFileSync(heldFile(root), JSON.stringify({ at: Date.now(), boards: held, ...(Object.keys(files).length ? { files } : {}) }, null, 1) + '\n')
   } catch { /* the status is a convenience; the events stay in the log either way */ }
 }
 /** "1 edit kept local: written under another account" - one line per board and reason. */
@@ -464,12 +477,34 @@ export function heldWords(held: Held[]): string[] {
 export function readHeld(root: string): Record<string, Held[]> {
   try { return JSON.parse(readFileSync(heldFile(root), 'utf8')).boards ?? {} } catch { return {} }
 }
+/** The last exchange's files that could not be sent, per board (`FileNotSent`). */
+export function readHeldFiles(root: string): Record<string, FileNotSent[]> {
+  try { const f = JSON.parse(readFileSync(heldFile(root), 'utf8')).files; return isObj(f) ? f as Record<string, FileNotSent[]> : {} } catch { return {} }
+}
+/** "2 files of comments already on the canvas could not be sent: refused by this canvas (...) - a.png, b.pdf" - one
+ *  line per reason, beside `heldWords`. */
+export function notSentWords(files: FileNotSent[]): string[] {
+  const by = new Map<FileNotSent['why'], FileNotSent[]>()
+  for (const f of files) by.set(f.why, [...(by.get(f.why) ?? []), f])
+  const words: Record<FileNotSent['why'], string> = {
+    'too-big-for-canvas': 'larger than this canvas takes',
+    'file-refused': 'refused by this canvas (too large, a type it does not take, or its storage full)',
+    'file-missing-here': 'the copy on this machine is not the file named',
+  }
+  const names = (fs: FileNotSent[]) => fs.slice(0, 3).map((f) => f.name).join(', ') + (fs.length > 3 ? ` and ${fs.length - 3} more` : '')
+  return [...by].map(([why, fs]) => `${fs.length} file${fs.length === 1 ? ' of a comment' : 's of comments'} already on the canvas could not be sent: ${words[why]} - ${names(fs)}`)
+}
+
+/** The query that asks a canvas for `files` (Codex code r1 #7): a 0.43 server names them only to a client that says it
+ *  writes files bound to its account - never to a 0.42 shell, whose uploads it would refuse. The same string as
+ *  `FILES_CAP_QUERY` in src/shared/files.ts (the server's package) - imported from there once both are merged. */
+const FILES_CAP_QUERY = 'files=2'
 
 /** What a server's comment API takes (`GET /__mv/api/capabilities`, 0.31): anything but a JSON answer that says so
  *  (an older server's 404, its gate page) is an older server - nothing new is sent to it. */
 export async function serverCapabilities(base: string, headers: Record<string, string> = {}): Promise<{ delete: boolean; agentEvents?: true; drawAnchors?: true; files?: FilesCap }> {
   try {
-    const r = await fetch(`${base.replace(/\/+$/, '')}/__mv/api/capabilities`, { headers })
+    const r = await fetch(`${base.replace(/\/+$/, '')}/__mv/api/capabilities?${FILES_CAP_QUERY}`, { headers })
     if (!r.ok || !(r.headers.get('content-type') ?? '').includes('application/json')) return { delete: false }
     const b = await r.json() as { delete?: unknown; agentEvents?: unknown; drawAnchors?: unknown; files?: unknown }
     // the one parser the shell uses too (0.43): `uploads` and `gen` kept, anything malformed is a server without files
@@ -507,51 +542,107 @@ function leftWithContent(events: CommentEvent[]): boolean {
   return hasContent(state)
 }
 
+/** The message an event needs on the canvas before it (Codex code r1 #9): a reply its thread; an edit, a delete, a
+ *  reaction, a re-pin, a resolve or a reopen the message or thread it names. A create (and a profile) needs none. */
+function prerequisite(e: CommentEvent): string | null {
+  const id = e.type === 'reply' ? e.parentId : e.type === 'create' || e.type === 'profile' ? undefined : e.commentId
+  return typeof id === 'string' && id ? id : null
+}
+const makes = (e: CommentEvent): string | null => ((e.type === 'create' || e.type === 'reply') && typeof e.commentId === 'string' && e.commentId ? e.commentId : null)
+
 /**
- * The requests a push makes (plan section 7, r1 #9, r2 #28): the events keep their order (a parent before what hangs on
- * it) and are cut at most every 100 events and 200 KB - and only where the server is left valid: every message touched
- * so far, as the remote log plus everything sent up to the cut leaves it, has words or files (deleted ones excepted). The
- * server judges each request alone (`leavesContent`), so a cut between an edit that clears the words and the one that
- * adds the files would be refused, and with it the request.
+ * A push's events with every prerequisite before what depends on it (Codex code r1 #9), the order kept otherwise - a
+ * stable topological sort: walking the events as given, an event whose message this push makes later brings that event
+ * (and, in turn, its own prerequisite) up just before it. A log merged by sync is in no particular order - a reply can
+ * be appended before the create of its thread - and the server judges each request alone, an edit or a delete against
+ * what comes before it in the same request. `providers`: the event that makes each message the canvas does not hold yet.
+ */
+export function inDependencyOrder(send: CommentEvent[], remote: CommentEvent[]): CommentEvent[] {
+  const providers = providersOf(send, messagesIn(remote))
+  const out: CommentEvent[] = []
+  const placed = new Set<CommentEvent>(), placing = new Set<CommentEvent>()
+  const place = (e: CommentEvent) => {
+    // `placing`: a malformed log's cycle (a reply to a reply that replies to it) is left where it stands
+    if (placed.has(e) || placing.has(e)) return
+    placing.add(e)
+    const need = prerequisite(e), first = need ? providers.get(need) : undefined
+    if (first && first !== e) place(first)
+    placing.delete(e)
+    placed.add(e)
+    out.push(e)
+  }
+  for (const e of send) place(e)
+  return out
+}
+const messagesIn = (events: CommentEvent[]): Set<string> => {
+  const out = new Set<string>()
+  for (const e of events) if (e && typeof e === 'object' && typeof e.id === 'string') { const m = makes(e); if (m) out.add(m) }
+  return out
+}
+const providersOf = (send: CommentEvent[], there: Set<string>): Map<string, CommentEvent> => {
+  const out = new Map<string, CommentEvent>()
+  for (const e of send) { const m = makes(e); if (m && !there.has(m) && !out.has(m)) out.set(m, e) }
+  return out
+}
+
+/**
+ * The requests a push makes (plan section 7, r1 #9, r2 #28): the events in dependency order (`inDependencyOrder`: a
+ * parent before what hangs on it, as given otherwise), cut at most every 100 events and 200 KB - and only where the
+ * server is left valid: every event's prerequisite is on the canvas already or earlier in this request or an earlier
+ * one (Codex code r1 #9), and every message touched so far, as the remote log plus everything sent up to the cut leaves
+ * it, has words or files (deleted ones excepted). The server judges each request alone (`leavesContent`), so a cut
+ * between an edit that clears the words and the one that adds the files would be refused, and with it the request.
  *
  * Where no valid cut lies inside the limits, `held` names the smallest run from there that makes one (or everything
  * left, when nothing does) - the caller holds it `needs-held-change` with its dependents and plans again; `big` an event
- * that alone is over 200 KB (`unauthorized` holds those first; this is the guard).
+ * that alone is over 200 KB (`unauthorized` holds those first; this is the guard). An event whose prerequisite this push
+ * makes only after it (a malformed log's cycle - the sort leaves none otherwise) is held alone the same way. A
+ * prerequisite neither there nor in this push is the server's to judge.
  */
-export function chunkEvents(send: CommentEvent[], remote: CommentEvent[]): { chunks: CommentEvent[][]; held: string[]; big: string[] } {
+export function chunkEvents(input: CommentEvent[], remote: CommentEvent[]): { chunks: CommentEvent[][]; held: string[]; big: string[] } {
   const msgOf = (e: CommentEvent) => ((e.type === 'create' || e.type === 'reply' || e.type === 'edit' || e.type === 'delete') && typeof e.commentId === 'string' && e.commentId ? e.commentId : null)
   const add = (m: Map<string, CommentEvent[]>, e: CommentEvent) => { const id = msgOf(e); if (id) m.set(id, [...(m.get(id) ?? []), e]) }
   const there = new Map<string, CommentEvent[]>()
   for (const e of remote) if (e && typeof e === 'object' && typeof e.id === 'string' && typeof e.ts === 'number') add(there, e)
+  const send = inDependencyOrder(input, remote)
+  // the messages on the canvas (grows with each request), and the event of this push that makes each of the others
+  const onCanvas = messagesIn(remote)
+  const providers = providersOf(send, onCanvas)
   const sizes = send.map(eventBytes)
   const chunks: CommentEvent[][] = []
   for (let i = 0; i < send.length;) {
-    // what this request would add, and the messages it would leave empty
+    // what this request would add, the messages it would leave empty, and the ones it makes so far
     const added = new Map<string, CommentEvent[]>()
     const empty = new Set<string>()
+    const made = new Set<string>()
     const apply = (e: CommentEvent) => {
+      const m = makes(e)
+      if (m) made.add(m)
       const id = msgOf(e)
       if (!id) return
       add(added, e)
       if (leftWithContent([...(there.get(id) ?? []), ...added.get(id)!])) empty.delete(id)
       else empty.add(id)
     }
-    let bytes = BODY_OVERHEAD, k = i, cut = i
+    const unmet = (e: CommentEvent) => { const need = prerequisite(e); return !!need && providers.has(need) && !onCanvas.has(need) && !made.has(need) }
+    let bytes = BODY_OVERHEAD, k = i, cut = i, blocked = false
     for (; k < send.length; k++) {
       const more = sizes[k] + (k > i ? 1 : 0)
       if (k - i >= POST_EVENTS || bytes + more > POST_BYTES) break
+      // its prerequisite is not on the canvas by then: no cut at or after it in this request
+      if (unmet(send[k])) { blocked = true; break }
       bytes += more
       apply(send[k])
       if (!empty.size) cut = k + 1
     }
     if (cut > i) {
       const chunk = send.slice(i, cut)
-      for (const e of chunk) add(there, e)
+      for (const e of chunk) { add(there, e); const m = makes(e); if (m) onCanvas.add(m) }
       chunks.push(chunk)
       i = cut
       continue
     }
-    if (k === i) return { chunks, held: [send[i].id], big: [send[i].id] }
+    if (k === i) return blocked ? { chunks, held: [send[i].id], big: [] } : { chunks, held: [send[i].id], big: [send[i].id] }
     while (k < send.length && empty.size) apply(send[k++])
     return { chunks, held: send.slice(i, k).map((e) => e.id), big: [] }
   }
@@ -739,15 +830,22 @@ class FileSync {
   }
 
   /** Backfill (D6, r1 #11): the blobs of live messages there that this machine has and the canvas does not serve - a
-   *  build seeds events, never blobs. Touched, then sent. Returns how many failed for now (the run fails, as for events). */
-  async backfill(board: string, remote: CommentEvent[]): Promise<{ failed: number }> {
+   *  build seeds events, never blobs. Touched, then sent. Returns how many failed for now (the run fails, as for events),
+   *  and (Codex code r1 #8) every one that cannot go as it is - larger than the canvas takes, refused by it, or this
+   *  machine's copy not the file named: no event of this push names it to be held, so it is said instead of dropped. */
+  async backfill(board: string, remote: CommentEvent[]): Promise<{ failed: number; notSent: FileNotSent[] }> {
     let failed = 0
-    if (!validBoard(board)) return { failed }
+    const notSent: FileNotSent[] = []
+    if (!validBoard(board)) return { failed, notSent }
     for (const ref of liveRefs(remote)) {
-      if (ref.size > this.cap.max || this.isPresent(board, ref.id) || !verifyRef(this.store, board, ref)) continue
-      if ((await this.ensure(board, ref)) === 'transient') failed++
+      if (this.isPresent(board, ref.id) || !verifyRef(this.store, board, ref)) continue
+      // never sent: the canvas's validator refuses it (and a 25 MB body only to hear 413 again)
+      if (ref.size > this.cap.max) { notSent.push({ id: ref.id, name: ref.name, why: 'too-big-for-canvas' }); continue }
+      const got = await this.ensure(board, ref)
+      if (got === 'transient') failed++
+      else if (got !== 'present') notSent.push({ id: ref.id, name: ref.name, why: got === 'refused' ? 'file-refused' : 'file-missing-here' })
     }
-    return { failed }
+    return { failed, notSent }
   }
 
   /** The pull (plan section 7, r1 #4, r2 #31): each live blob there that is not in the local store, at most 40 files and
