@@ -740,6 +740,71 @@ describe('syncOnce: backfill and the pull (0.43)', () => {
       expect(readHeldFiles(root)).toEqual({})
     } finally { await srv.close(); done() }
   })
+  // 0.43 security audit, finding B: backfill sent any local blob a live message there named - so the canvas, or anyone
+  // commenting on it, could name the id of a file attached only to a local note and have the owner's sync upload it
+  it("a message only the canvas holds, naming a file only this repo's store holds, never sends it - not on the run that pulls it, not on later runs, not when the canvas drops it again", async () => {
+    const { root, dir, done } = repo()
+    const srv = await published()
+    try {
+      const secret = await local(root, 'main', 'secret.md', 'only on this machine, on a Marver note')
+      appendEvents(dir, 'main', [create('note', { agent: true, files: [secret.ref] })])
+      // under the owner's own address (a canvas can write any): nothing about the event itself says it is not this repo's
+      const planted = create('planted', { files: [secret.ref] })
+      srv.state.events.main = [planted]
+      await syncOnce(root, opCollab(srv.url), { now: () => clock })
+      // pulled into the log (it is the canvas's message) and noted as pulled - its file is never sent
+      expect(readLog(dir, 'main').map((e) => e.id)).toContain(planted.id)
+      expect(JSON.parse(readFileSync(join(root, 'design', '.local', 'sync-pulled.json'), 'utf8'))).toEqual({ main: [planted.id] })
+      expect(srv.log.filter((l) => l.startsWith('PUT'))).toEqual([])
+      // the next run: the same event is now in the log here and there - still not this repo's own
+      await syncOnce(root, opCollab(srv.url), { now: () => clock + 120_000 })
+      expect(srv.log.filter((l) => l.startsWith('PUT'))).toEqual([])
+      // the canvas drops it: the push would carry it back, but its file is only asked for - and held, never sent
+      srv.state.events.main = []
+      await syncOnce(root, opCollab(srv.url), { now: () => clock + 240_000 })
+      expect(srv.log.filter((l) => l.startsWith('PUT bytes'))).toEqual([])
+      expect(srv.log).toContain(`PUT touch main/${secret.ref.id}`)
+      expect(whys(readHeld(root).main ?? [])).toEqual({ [planted.id]: 'file-missing-here' })
+      expect(srv.state.blobs.main?.has(secret.ref.id) ?? false).toBe(false)
+    } finally { await srv.close(); done() }
+  })
+  it("backfill sends only for the same event, here and there: a build-seeded one goes; one naming another file there, or in a Marver note's thread whose ids reached the canvas, never does", async () => {
+    const { root, dir, done } = repo()
+    const srv = await published({ rights: { ro: 'read' } })
+    try {
+      const seed = await local(root, 'ro', 'seed.md', 'seeded by the build')
+      const note = await local(root, 'ro', 'note.md', 'on a Marver note')
+      const answer = await local(root, 'ro', 'answer.md', 'my reply on that note')
+      const other = await local(root, 'ro', 'other.md', 'never on that message')
+      const seeded = { ...create('seed', { files: [seed.ref] }), board: 'ro' }
+      const marver = { ...create('mnote', { agent: true, files: [note.ref] }), board: 'ro' }
+      const mine = { ...reply('mans', 'mnote', { files: [answer.ref] }), board: 'ro' }
+      const plain = { ...create('plain'), board: 'ro' }
+      appendEvents(dir, 'ro', [seeded, marver, mine, plain])
+      // the canvas holds all four ids - the note's thread somehow published, and the plain message naming another file
+      srv.state.events.ro = [seeded, marver, mine, { ...plain, files: [other.ref] }]
+      const out = await syncOnce(root, opCollab(srv.url))
+      expect(out.ro).toEqual({ pulled: 0, pushed: 0, files: { pulled: 0, sent: 1 } })
+      expect(srv.log.filter((l) => l.startsWith('PUT'))).toEqual([`PUT touch ro/${seed.ref.id}`, `PUT bytes ro/${seed.ref.id}`])
+      expect(existsSync(join(root, 'design', '.local', 'sync-pulled.json'))).toBe(false)
+    } finally { await srv.close(); done() }
+  })
+  it('a sync-pulled.json that cannot be read: no file sent, no comment with files taken, the run failed and said', async () => {
+    const { root, dir, done } = repo()
+    const srv = await published({ rights: { ro: 'read' } })
+    try {
+      const seed = await local(root, 'ro', 'seed.md', 'seeded by the build')
+      const seeded = { ...create('seed', { files: [seed.ref] }), board: 'ro' }
+      appendEvents(dir, 'ro', [seeded])
+      const theirs = elsewhere('a member\'s file')
+      srv.hold('ro', theirs.bytes, theirs.ref)
+      srv.state.events.ro = [seeded, { ...create('theirs', { files: [theirs.ref] }), board: 'ro', author: { email: 'member@x.test', name: 'Member' } }]
+      writeFileSync(join(root, 'design', '.local', 'sync-pulled.json'), '{ torn')
+      await expect(syncOnce(root, opCollab(srv.url))).rejects.toThrow(/sync-pulled\.json cannot be read/)
+      expect(srv.log.filter((l) => l.startsWith('PUT'))).toEqual([])
+      expect(readLog(dir, 'ro').map((e) => e.id)).toEqual([seeded.id])
+    } finally { await srv.close(); done() }
+  })
   it('the pull: a live blob missing here is fetched, verified and stored; a deleted message\'s is not', async () => {
     const { root, dir, done } = repo()
     const srv = await published({ rights: { main: 'read' } })
