@@ -108,7 +108,7 @@ describe.each([
     store = make()
     const a = await put('main', PNG)
     expect(a.status).toBe(201)
-    expect(a.json).toEqual({ id: idOf(PNG), name: 'n.md', type: 'image/png', size: PNG.length, w: 64, h: 48 })
+    expect(a.json).toEqual({ id: idOf(PNG), name: 'n.md.png', type: 'image/png', size: PNG.length, w: 64, h: 48 })
     const b = await put('main', PNG)
     expect(b.status).toBe(200)
     expect(b.json).toEqual(a.json)
