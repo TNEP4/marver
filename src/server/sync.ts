@@ -650,8 +650,16 @@ class FileSync {
   private budget = { files: PULL_FILES, bytes: PULL_BYTES }
   /** this repo's own file store (package S): what is read, verified and written here goes through it alone */
   private readonly store: Store
+  // plain fields, assigned below: Node's strip-only TypeScript (the CLI runs src as is) has no parameter properties
+  private readonly root: string
+  private readonly base: string
+  private readonly auth: Record<string, string>
+  private readonly cap: FilesCap
+  private readonly as: string | undefined
+  private readonly opts: SyncOpts
 
-  constructor(private readonly root: string, private readonly base: string, private readonly auth: Record<string, string>, private readonly cap: FilesCap, private readonly as: string | undefined, private readonly opts: SyncOpts) {
+  constructor(root: string, base: string, auth: Record<string, string>, cap: FilesCap, as: string | undefined, opts: SyncOpts) {
+    this.root = root; this.base = base; this.auth = auth; this.cap = cap; this.as = as; this.opts = opts
     this.store = localStore(root)
     this.all = readSyncFiles(root)
     this.origin = originOf(base)
