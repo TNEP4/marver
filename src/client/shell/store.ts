@@ -1221,7 +1221,8 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
    *  keeps whatever board is currently mounted. */
   /** `tidied`: this load laid the rows out itself (no positions, a cramped note) - every position is the recipe's, made
    *  around the sizes it read */
-  const loadBoardState = async (boardName: string): Promise<{ state: Partial<State>; sizes: SizeRead | null; tidied: boolean; tidiedBy?: { at: string; why: string } } | null> => {
+  /** `arranged`: read the board as arranged whatever its file says (a rebase makes it so: its load moves nothing) */
+  const loadBoardState = async (boardName: string, arrangedNow = false): Promise<{ state: Partial<State>; sizes: SizeRead | null; tidied: boolean; tidiedBy?: { at: string; why: string } } | null> => {
     clearNoteHeights()                     // heights are per column drawn; a key shared by two board files carries none across
     loadErrors.delete(boardName)
     try {
@@ -1347,7 +1348,7 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
         if (board?.baseLayout && typeof board.baseLayout === 'object') baseLayout = board.baseLayout
         laidOut = readLaidOut(board?.laidOut)
         baseLaidOut = readLaidOut(board?.baseLaidOut)
-        arranged = readArranged(board?.arranged)
+        arranged = arrangedNow || readArranged(board?.arranged)
         tidiedBy = readTidied(board?.tidied)
       }
       const on = layoutOn()
@@ -1456,7 +1457,7 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       const request = bootRequest = recorderHooks.request(boardName, firstLoad ? 'boot' : 'disk-reload', firstLoad ? 'first' : trigger, writer)
       firstLoad = false
       const revAtStart = editRev, scenesAtStart = scenesRev
-      const loaded = await loadBoardState(boardName)
+      const loaded = await loadBoardState(boardName, !!rebase && layoutOn())
       if (seq !== loadSeq) { recorderHooks.cut(request, 'superseded'); return false }   // a newer load superseded this one
       if (!loaded) { recorderHooks.cut(request, 'error'); get().toast(`board "${boardName}" failed to load${whyNot(boardName)}`); return false }
       // the user kept editing while we fetched - their newer state wins over the reload
