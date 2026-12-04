@@ -6,42 +6,54 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 
 ### Highlights
 
-- **Live Jam runs your captures in parallel, and keeps a version before each round.** Captures that point at
-  different frames run at the same time, wherever you began them; a session record or a request that must run alone
-  no longer holds up the line. Before a run changes a scene, Marver keeps the scene as it was on the archive board,
-  as a chat round does. And when no Claude Code session of yours is open in the canvas folder, the start sheet says
-  so and gives you the command to open one.
+- **Live Jam runs your captures side by side.** A capture now holds only the frames you pointed at, not the one you
+  happened to have selected when you pressed S, so three captures started on one frame and pointing at three others
+  run at the same time. A session record never holds up the line any more, and a request that must run alone waits
+  its turn instead of jumping the queue. See [docs/jam-session.md](docs/jam-session.md#a-capture-s--e).
+- **Live Jam keeps your versions.** Before a run changes a scene, Marver copies the scene as it was to the archive
+  board, as a chat round does, and the reply links to it: "Kept this scene as it was before, as v2 on Archive". See
+  [docs/live-jam.md](docs/live-jam.md#versions-044).
+- **It tells you when no session of yours is connected.** Live Jam runs in your own Claude Code session only when
+  one is open in the canvas folder. The start sheet now says when none is, and gives you the command to open one.
 
 ### Added
 
-- **Marver keeps the versions in Live Jam.** Before a run changes a scene, Marver copies it to `<scene>-v<N>/` and pins
-  it as its own band on the archive board, its links pointing inside it and its frame titles ending " · v<N>". One
-  version per round: runs on the same scene at once share one, and a round after nothing changed keeps none. The reply
-  says "Kept this scene as it was before, as v<N> on Archive"; click it to open that version. A kept version is read
-  only to Jam: a tag on one is answered, not run. Files outside the scene folder stay live. `jam: { versions: false }`
-  in design/config.ts turns it off.
-- `npx marver version <scene>` keeps the same version before a round you start in chat.
+- Versions in Live Jam: Marver copies the scene to `<scene>-v<N>/` and pins it as its own band on the archive board
+  (the one that already holds that scene's versions, else `archive`). The copy plays on its own: its links stay
+  inside it and its frame titles end in " · v<N>".
+  - Every run that changes an existing frame keeps one, unless another run on that scene is already working (they
+    share its version) or nothing changed since the last one.
+  - Drawings keep their own revisions and get none. Files outside the scene folder stay live.
+  - Live Jam never edits a kept version: a tag on one is answered "That is a kept version - tag the live frame to
+    change it".
+  - If a version cannot be kept, the reply says why and the run goes on.
+  - `jam: { versions: false }` in `design/config.ts` turns it off.
+- `npx marver version <scene>` keeps the same version before a round you start in a chat session; the agent guide now
+  uses it instead of copying the scene by hand.
+- The start sheet's "Who works" row says what will do each run when no session is connected: "No Claude Code session
+  open in this folder", then "A copy of your last one does each run" (only when one can be copied) or "A fresh agent
+  does each run". A **Copy** button gives you `cd '<folder>' && claude`, and the row changes as soon as the session
+  joins. A session in plan mode or muted reads "Your Claude Code session takes no work". A run that went to a
+  background agent for this reason says so on its tile.
 
 ### Changed
 
-- **Live Jam captures begun on one frame no longer hold it.** The frame you had selected or in view when you pressed S
-  is where you began, not what the capture is about: it counts only when you touched nothing else. Three captures
-  started on the same selected frame, each pointing at another frame, now run at the same time, and another capture
-  can work on the frame you began on. With nothing touched at all, the one frame most on screen counts (it was up to
-  three). The agent still sees where you began, and the end pictures it as context. Captures queued before you update
-  keep the frames they had.
-- **A session record never waits to run alone.** It writes only its record file, so with no session taking the work a
-  background agent writes it beside your other runs, and a record your session does not take runs where it is.
-- **A request that runs alone keeps its place in line.** The requests made before it run first, then it runs once
-  nothing else runs, and only the requests made after it wait for it ("Waits · one before it runs alone").
-- Live Jam says when no session of yours is open here: the start sheet names it, says what does each run instead (a copy
-  of your last session only when one can be copied, else a fresh agent) and offers **Copy** of `cd '<folder>' && claude`;
-  a run spawned for that reason says so on its tile. The docs state the precondition (the terminal CLI in this folder).
+- The frame you had selected or in view when you pressed S is where you began, not what the capture is about: it
+  counts only when you touched nothing else. The agent still sees it, and it is pictured at the end as context.
+- A capture where you touched nothing holds the one frame most on screen (it was up to three).
+- A session record runs beside your other runs instead of waiting to run alone.
+- A request that must run alone (a shared file, or no frame at all) keeps its place in line: the requests before it
+  run first, and only the ones after it wait ("Waits · one before it runs alone").
+- The docs state what connects your session: the terminal CLI (or Cursor's agent) opened in the canvas folder.
+  Claude Desktop and sessions in other folders never take the work.
 
 ### Fixed
 
-- A session record's file under `design/sessions/` no longer shows as "Also changed" on a run beside it.
+- A session record's file no longer shows as "Also changed" on a run beside it.
 - A session record that asks for a shared file fails with a reason instead of turning into a run alone.
+
+Upgrading: `npx marver init` (the agent guides changed: Live Jam runs leave versions to Marver, chat rounds use
+`npx marver version`). Captures already queued keep the frames they had.
 
 ## 0.43.0 - 2026-12-04
 
