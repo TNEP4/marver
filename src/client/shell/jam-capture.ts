@@ -1061,7 +1061,7 @@ function registerLate(capture: string, session: string) {
   }
   setTimeout(again, 1000)
 }
-/** `told`: the open was just acknowledged (start's registration) - only the renewal starts here */
+/** `told`: the open was just sent (start's registration) - only the renewal starts here */
 function holdOpen(capture: string, session: string, told = false) {
   if (!told) tellOpen(capture, session, true)
   const timer = setInterval(() => {
@@ -1130,7 +1130,8 @@ function begin(reviewing?: Cap['reviewing'], from?: CaptureRecord, session = ses
   // the sizes it starts with: the stage's device in play, the selected frames on the canvas
   if (s.play) { const z = sizeNow(s.play.at); if (z) cap.sizes[s.play.at] = z } else if (dp0) { const z = sizeNow(dp0); if (z) cap.sizes[dp0] = z } else if (s.selection.length) sample(cap, cap.steps[cap.steps.length - 1] as { event: string; frames?: string[] }, s.selection)
   useJamCapture.setState((st) => ({ current: id, caps: { ...st.caps, [id]: cap }, tick: st.tick + 1, ...(from ? { resuming: [...st.resuming, from.id] } : {}) }))
-  if (cap.session) holdOpen(id, cap.session, !!pre?.told)
+  // a start that registered first has told the server already: one not acknowledged is told again by registerLate
+  if (cap.session) holdOpen(id, cap.session, !!pre)
   if (cap.session && cap.unregistered) registerLate(id, cap.session)
   broadcast({ type: 'sh:capture', id, on: true })
   watchUi()
