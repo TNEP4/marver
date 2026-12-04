@@ -1026,3 +1026,28 @@ describe('boards place|pin --at x,y (spec 40 10.16): a frame at a canvas point -
     expect(at('deck', 'deck/01b-variant')).toMatchObject({ x: 1394, y: 900, placed: true })
   }, 30_000)
 })
+
+describe('0.44 (V): a version\'s band and `boards pin` on the same archive board', () => {
+  it('race: Marver pinning a kept version while another process pins frames - every write lands', async () => {
+    const { keepVersion } = await import('../src/server/versions.ts')
+    const root = mkdtempSync(join(tmpdir(), 'mv-boards-race-'))
+    const put = (rel: string, body: string) => { mkdirSync(join(root, rel, '..'), { recursive: true }); writeFileSync(join(root, rel), body) }
+    for (let i = 0; i < 12; i++) put(`design/scenes/demo/f${i}.tsx`, `export const meta = { title: 'F${i}' }\nexport default () => <main>${'x'.repeat(30_000)}</main>\n`)
+    put('design/boards/archive.json', JSON.stringify({ version: 1, name: 'archive', type: 'archive', layout: { rows: [] }, nodes: [] }))
+    const boards = join(import.meta.dirname, '..', 'src', 'server', 'boards.ts')
+    const pinner = `const b = await import(${JSON.stringify(boards)}); for (let i = 0; i < 25; i++) { b.pinFrames(${JSON.stringify(root)}, 'archive', ['live/p' + i], []); await new Promise((r) => setTimeout(r, 3)) }`
+    const child = new Promise<string>((done) => execFile(process.execPath, ['--input-type=module', '-e', pinner], (err, _out, stderr) => done(err ? String(stderr || err) : '')))
+    // started once the other process is pinning: the two writers meet on the board's lock
+    const pinned = () => readFileSync(join(root, 'design/boards/archive.json'), 'utf8').includes('live/p0')
+    for (let i = 0; i < 400 && !pinned(); i++) await new Promise((r) => setTimeout(r, 5))
+    const kept = await keepVersion(root, 'demo')
+    expect(await child).toBe('')
+    expect(kept).toMatchObject({ n: 1, how: 'took' })
+    const b = JSON.parse(readFileSync(join(root, 'design/boards/archive.json'), 'utf8'))
+    const frames = b.nodes.map((n: { frame: string }) => n.frame)
+    for (let i = 0; i < 25; i++) expect(frames).toContain(`live/p${i}`)
+    for (let i = 0; i < 12; i++) expect(frames).toContain(`demo-v1/f${i}`)
+    expect(b.layout.rows).toEqual([['demo-v1']])
+    rmSync(root, { recursive: true, force: true })
+  }, 30_000)
+})
