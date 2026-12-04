@@ -118,6 +118,9 @@ export async function boardShots(root: string, board: string, origin: string, g:
       await sleep(200)
       await evalue(`window.__mvShow ? window.__mvShow.showTarget(${JSON.stringify({ board, s: scenes })}, 'app') : null`, true)
       await rest(15_000)
+      // the show selects what it frames: Escape clears the selection (and its device bar), the camera stays
+      for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+      await rest(3_000)
       paths.push(await shoot('bands'))
     }
     return { paths }
