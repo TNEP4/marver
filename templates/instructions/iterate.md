@@ -31,41 +31,33 @@ version", or asking for a change that is not a typo or a spacing polish. One
 substantial comment on one frame is NOT a round - that is a letter (above).
 
 A Live Jam run never snapshots: Marver keeps the version before it runs, one
-per round, with the same folder, band and titles as below (instructions/jam.md).
-Rounds you start in chat: `npx marver version <scene>` does steps 1 and 3 the
-same way (it keeps nothing new when the scene has not changed since its newest
-version, and files outside the scene stay live), else the steps below.
+per round (instructions/jam.md). A round you start in chat is versioned the
+same way, by Marver, in one step - before its first edit:
 
-Before the first edit of a round, snapshot the scene. One snapshot per round,
-not per comment: if the newest `design/scenes/<scene>-v<N>/` is younger than
-every file in the live scene (nothing changed since it was taken - the previous
-comment took it minutes ago), the snapshot exists - skip to step 4.
+```bash
+npx marver version <scene>
+```
 
-1. **Copy the scene**: `design/scenes/<scene>/` → `design/scenes/<scene>-v<N>/`
+One version per round, not per comment: it keeps nothing new when the scene
+has not changed since its newest version, and it joins the version a Live Jam
+run on the scene holds now. Never copy the scene, freeze files or write the
+archive board by hand. What it does:
+
+1. **Copies the scene**: `design/scenes/<scene>/` → `design/scenes/<scene>-v<N>/`
    (`v1` the first time; then the next free number), `_layout.tsx`,
-   `_fixtures.ts` and nested variant directories included. Then re-point every
-   id reference inside the copy from `<scene>/` to `<scene>-v<N>/`: `data-goto`
-   attributes (`data-goto="<scene>/cart"` → `data-goto="<scene>-v<N>/cart"`),
-   Markdown `goto:<scene>/…` links, and any scene-qualified `meta.of`. Check:
-   `grep -rn "<scene>/" design/scenes/<scene>-v<N>/` returns nothing but imports.
-   The archived flow then plays on its own and never leaks into the live one.
-2. **Freeze what it imports.** Files INSIDE the scene folder travel with the
-   copy; anything imported from outside it (`design/screens/`, the app's
-   components, a CSS file) stays live - the snapshot tracks it. If the round
-   will change any of those, copy them into `<scene>-v<N>/_snapshot/` and
-   re-point the imports; otherwise leave a one-line note at the top of the
-   version's first frame: `// v<N> tracks the live <Screen>; exact state: git`.
-   Assets (`design/assets/`) stay shared - they are rarely edited in place.
-3. **Pin it on the `archive` board** as its own band: a node per frame of the
-   version (a board lists frames; the recipe arranges scenes), `layout.rows`
-   with one lane per band, oldest version at the top, newest at the bottom,
-   `{ "space": 4 }` between bands, and EVERY scene on the board named in the
-   recipe with its own scene recipe (an unlisted scene falls to a trailing lane
-   in default order). Create the board the first time (`"order"` high, so it
-   sits last among the curated boards; `"auto": false`). Set the copied frames'
-   `meta.title` to `"<title> · v<N>"` so the sidebar reads as history. The
-   archive is the version's one board: it must NOT be added to any feature board
-   or to `publish.json`.
+   `_fixtures.ts` and nested variant directories included (drawings are not:
+   they keep their own revisions), with every id reference inside the copy
+   re-pointed from `<scene>/` to `<scene>-v<N>/` - `data-goto`, Markdown
+   `goto:` links, a scene-qualified `meta.of` - so the archived flow plays on
+   its own and never leaks into the live one. Files outside the scene folder
+   (`design/screens/`, the app's components, a CSS file, `design/assets/`)
+   are NOT copied: they stay live, and the version's brief says so.
+2. **Pins it on the `archive` board** as its own band: a node per frame of the
+   version, `layout.rows` with one lane per band, oldest at the top, newest at
+   the bottom, `{ "space": 4 }` between bands, the live scene's recipe for its
+   own. The copied frames' titles read `"<title> · v<N>"`, so the sidebar
+   reads as history. The archive is the version's one board: never add it to a
+   feature board or to `publish.json`.
 
    ```json
    { "version": 1, "name": "archive", "order": 90, "auto": false,
@@ -78,32 +70,35 @@ comment took it minutes ago), the snapshot exists - skip to step 4.
                 { "frame": "checkout-v1/cart" }, { "frame": "checkout-v1/payment" }, { "frame": "checkout-v1/confirm" },
                 { "frame": "checkout-v2/cart" }, { "frame": "checkout-v2/payment" }, { "frame": "checkout-v2/confirm" } ] }
    ```
-4. **Now do the round on the live scene**, in place - the snapshot is the
-   before. Keep each anchored element's tag, `data-testid` and visible text
-   where you can, so pins self-heal. Reply per thread with one line: what
-   changed, and that `v<N>` is on the archive board. Who closes the thread
-   depends on who started it: a thread the owner started stays OPEN - the owner reviews your change on the
-   canvas, in the thread, and resolves it; a collaborator's thread you resolve with `--addressed-in <scene>/<frame>`.
-   A change that removes an anchored element: a
-   collaborator's thread is replied to and resolved FIRST, then the change
-   (resolve first, restructure second); the owner's stays open - say in the
-   reply what replaced the element (its pin joins the column at the frame's
-   top-right corner, still in view) - or re-pin it with `comments move`.
-   End the round's chat reply with what `npx marver link <scene>` prints (the
-   after) and `npx marver link <scene>-v<N> --board archive` (the before), each
-   on its own line, as printed.
+
+Then **do the round on the live scene**, in place - the version is the
+before. Keep each anchored element's tag, `data-testid` and visible text
+where you can, so pins self-heal. Reply per thread with one line: what
+changed, and that `v<N>` is on the archive board. Who closes the thread
+depends on who started it: a thread the owner started stays OPEN - the owner reviews your change on the
+canvas, in the thread, and resolves it; a collaborator's thread you resolve with `--addressed-in <scene>/<frame>`.
+A change that removes an anchored element: a
+collaborator's thread is replied to and resolved FIRST, then the change
+(resolve first, restructure second); the owner's stays open - say in the
+reply what replaced the element (its pin joins the column at the frame's
+top-right corner, still in view) - or re-pin it with `comments move`.
+End the round's chat reply with what `npx marver link <scene>` prints (the
+after) and the `npx marver link <scene>-v<N> --board <archive>` line
+`marver version` printed (the before), each on its own line, as printed.
 
 Never wait for the human to ask for this. They should be able to say "make the
 cards denser", "drop the sidebar", "try a warmer palette" three times in a row
-and know every state is one board away: rollback is a copy back, the archive
+and know every state is one board away: rollback is a copy back (ids re-pointed
+to `<scene>/`, the ` · v<N>` dropped from titles - after `npx marver version
+<scene>`, so the restore is undoable too), the archive
 bands are the proof of work they show a collaborator, and the before/after of
 every comment is visible on the canvas rather than buried in a diff.
 
-**Git rides along.** At the first snapshot of a session, offer once: "I'll commit
+**Git rides along.** At the first version of a session, offer once: "I'll commit
 each version to git as well - ok?" If yes, two commits per version, staging ONLY
 the paths the round touched (never `git add design` wholesale - the human may
 have work in flight there; never a push):
-`git add design/scenes/<scene>-v<N> design/boards/archive.json && git commit -m "design(<scene>): v<N> snapshot"`
+`git add design/scenes/<scene>-v<N> design/boards/<archive>.json && git commit -m "design(<scene>): v<N>"`
 and, after the round, `git add design/scenes/<scene> design/boards design/comments && git commit -m "design(<scene>): <the round, in a few words>"`.
 Not a git repo, or the human declines: the archive board alone carries it.
 
@@ -142,13 +137,13 @@ editor?" has a visual answer.
 
 ## Drawing rounds
 
-Drawings are polished in place: the scene snapshot rule above does not apply.
+Drawings are polished in place: the scene version rule above does not apply.
 Before a commented change in chat, `npx marver work start <drawing>`; read
 `design/instructions/draw.md`, keep element ids, use set/move on elements with open
 threads, and check with `npx marver shot <drawing>`. Finish with `work done`.
 The drawing's revisions and git are the before; name the revision in each reply.
 If commits are authorized, stage only the paths touched under
-`design/scenes/<scene> design/comments`. Never snapshot an entire scene for a drawing round.
+`design/scenes/<scene> design/comments`. Never version an entire scene for a drawing round.
 Siblings here are elements of the same kind in the same drawing: change them
 only when asked, otherwise ask in the thread.
 
@@ -204,8 +199,8 @@ The discipline:
    in the thread: "the same pattern is in cart and confirm - roll it out there
    too?" and leave the thread open until answered. Fixing one frame and leaving
    its siblings wrong is the failure mode; asking is never the failure mode.
-3. **Keep a before.** A round on a scene: snapshot the scene first (above) and
-   iterate the live frames in place. A single frame going in a new direction:
+3. **Keep a before.** A round on a scene: `npx marver version <scene>` first
+   (above), then iterate the live frames in place. A single frame going in a new direction:
    fork a variant (the letter convention) and iterate there - the commented
    frame stays as the before, your variant is the after.
 4. **Reply where they look, resolve with the receipt.** Reply in the thread -
@@ -233,7 +228,7 @@ The discipline:
    frame and the anchors strand (a dead anchor parks the pin in the column at
    the frame's corner; deleting the whole frame strands the thread off-canvas entirely -
    never lost from the log, but invisible until the frame returns). So: with a
-   version snapshot taken, edit the live frame and close out each thread right
+   version kept, edit the live frame and close out each thread right
    after its change - a collaborator's resolved, the owner's replied to and left
    open for them (step 4 above); without one, fork the variant and iterate
    THERE, leave the commented frame untouched as the before, and only once its

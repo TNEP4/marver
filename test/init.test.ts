@@ -96,6 +96,13 @@ describe('init: Live Jam scaffolding', () => {
       expect(tpl(rel), rel).toContain('npx marver version <scene>')
       expect(tpl(rel), rel).not.toMatch(/jam\s+job\s+(\(a\s+spawned\s+`@marver`\s+job\)\s+)?never\s+snapshots/)
     }
+    // R5 (Codex r1 #7): a chat round is versioned by `marver version` - no `_snapshot/`, no freezing, outside files live
+    const it = tpl('instructions/iterate.md')
+    expect(it).not.toContain('_snapshot')
+    expect(it).not.toMatch(/Freeze what it imports/i)
+    expect(it).not.toMatch(/re-point the imports/i)
+    expect(it).toMatch(/Never copy the scene, freeze files or write the\s+archive board by hand/)
+    expect(it).toMatch(/they stay live, and the version's brief says so/)
     // tag-only: a plain reply starts nothing, and "go through my replies" is marver marks
     for (const rel of ['AGENTS-embedded.md', 'AGENTS-studio.md']) {
       expect(tpl(rel), rel).toContain('A plain reply in a Marver thread starts no job')
