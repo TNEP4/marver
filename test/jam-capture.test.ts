@@ -14,6 +14,7 @@ import { addCapture, dropDeleted, merge, payloadKey, prune, sameComment, touchRu
 import { sessionBrief } from '../src/server/jam/session-brief.ts'
 import { goalText } from '../src/server/jam/packet.ts'
 import { captureFrames } from '../src/server/jam/capture.ts'
+import { startSteps } from '../src/shared/capture-frames.ts'
 import type { CaptureRecord, JamAdapter } from '../src/server/jam/types.ts'
 import type { JamConfig } from '../src/server/config.ts'
 
@@ -1546,5 +1547,20 @@ describe('captures: where it began is not what it is about (0.44 fix D)', () => 
     expect(seq.slice(0, firstOff).map(([f]) => f).sort()).toEqual(['demo/a', 'demo/b', 'demo/c', 'demo/d'])
     expect(packets(root).map((p) => p.frames).sort()).toEqual([['demo/a'], ['demo/b'], ['demo/c'], ['demo/d']])
     done()
+  })
+
+  it('r1 #2: begun in a drawing\'s play with other drawings selected behind it - words only, it holds the drawing playing', () => {
+    const words = { at: 2, event: 'words', text: 'make this box bigger' }
+    const view = { frames: ['sk/a'], mode: 'play', width: 900, height: 600 }
+    // the canvas's hidden selection (B and C) is no start step while a drawing plays
+    const drawn = startSteps(1, view, ['sk/b', 'sk/c'], { play: false, drawPlay: 'sk/a' })
+    expect(drawn).toEqual([{ at: 1, event: 'view', view, start: true }])
+    expect(captureFrames(rec({ timeline: [...drawn, words] as any }))).toEqual(['sk/a'])
+    // nor in play
+    expect(startSteps(1, { frames: ['demo/e'] }, ['demo/d'], { play: true, drawPlay: null }).map((x) => x.event)).toEqual(['view'])
+    // on the canvas the selection is the focus, as before
+    const canvas = startSteps(1, { frames: ['sk/b', 'sk/c'] }, ['sk/b', 'sk/c', 'sk/b'], { play: false, drawPlay: null })
+    expect(canvas.map((x) => x.event)).toEqual(['view', 'select'])
+    expect(captureFrames(rec({ timeline: [...canvas, words] as any }))).toEqual(['sk/b', 'sk/c'])
   })
 })

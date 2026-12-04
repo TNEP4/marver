@@ -21,7 +21,7 @@ import { UNPLACED } from './hash.ts'
 import type { Bundle, CaptureRecord, Step, View } from '../../server/jam/types.ts'
 import type { ComposerFile } from './composer.tsx'
 import { forgetHeard, RATE, setWordsListener, voiceBegin, voiceDrop, voiceEnd } from './jam-voice.ts'
-import { touchedFrames } from '../../shared/capture-frames.ts'
+import { startSteps, touchedFrames } from '../../shared/capture-frames.ts'
 import { onStageSize, stageSize } from './stage-size.ts'
 import { api, holdsReload } from './api.ts'
 import { unsavedWhen, workChanged } from './unsaved.ts'
@@ -1089,11 +1089,11 @@ function begin(reviewing?: Cap['reviewing'], from?: CaptureRecord, session = ses
   // (both marked `start`: where the owner was when they pressed S - context, never a reservation; the frames they
   // touch after are what it is about, and these count only when nothing else was touched - 0.44 fix D)
   const at0 = from ? t + 1 : cap.t0
-  cap.steps.push({ at: at0, event: 'view', view: viewNow(true), start: true })
-  // starting with frames selected makes them its focus (on the canvas - in play the stage is the surface)
-  if (!s.play && s.selection.length) cap.steps.push({ at: at0, event: 'select', frames: [...new Set(s.selection.map((k) => frameIdOf(k)).filter((f): f is string => !!f))], start: true })
-  // the sizes it starts with: the stage's device in play, the selected frames on the canvas
+  // starting with frames selected makes them its focus (on the canvas - in play, and in a drawing's play, the stage is
+  // the surface and the canvas's selection is hidden behind it: Codex r1 #2)
   const dp0 = drawPlayAt()
+  cap.steps.push(...startSteps(at0, viewNow(true), s.selection.map((k) => frameIdOf(k)).filter((f): f is string => !!f), { play: !!s.play, drawPlay: dp0 }))
+  // the sizes it starts with: the stage's device in play, the selected frames on the canvas
   if (s.play) { const z = sizeNow(s.play.at); if (z) cap.sizes[s.play.at] = z } else if (dp0) { const z = sizeNow(dp0); if (z) cap.sizes[dp0] = z } else if (s.selection.length) sample(cap, cap.steps[cap.steps.length - 1] as { event: string; frames?: string[] }, s.selection)
   useJamCapture.setState((st) => ({ current: id, caps: { ...st.caps, [id]: cap }, tick: st.tick + 1, ...(from ? { resuming: [...st.resuming, from.id] } : {}) }))
   if (cap.session) holdOpen(id, cap.session)

@@ -63,3 +63,13 @@ export function touchedFrames(timeline: readonly Step[], view?: { frames?: strin
   const firstView = timeline.flatMap((s) => (s.event === 'view' ? [viewFrames(s) ?? []] : [])).find((f) => f.length)
   return (firstView ?? view?.frames ?? []).slice(0, marked ? 1 : 3)
 }
+
+/** The steps a capture begins with (0.44 fix D), both marked `start`: what is on screen, and - on the canvas only -
+ *  the frames selected. In play, and with a drawing opened in play, the stage covers the canvas: its selection is
+ *  hidden there, so it is not where the owner was (Codex r1 #2 - a words-only capture in a drawing's play held the
+ *  drawings selected behind it, never the one playing). `on`: the shell's play, and the drawing open in play. */
+export function startSteps<V extends { frames?: string[] }>(at: number, view: V, selected: readonly string[], on: { play: boolean; drawPlay: string | null }): ({ at: number; event: 'view'; view: V; start: true } | { at: number; event: 'select'; frames: string[]; start: true })[] {
+  const frames = [...new Set(selected)]
+  const canvas = !on.play && !on.drawPlay
+  return [{ at, event: 'view', view, start: true }, ...(canvas && frames.length ? [{ at, event: 'select' as const, frames, start: true as const }] : [])]
+}
