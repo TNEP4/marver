@@ -1,4 +1,4 @@
-<!-- marver:managed 36707f62127a926358810d2eee20a6191056bfda6d8da1e2dad86dcb4c692969 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
+<!-- marver:managed 0de5a1407491fc62c8785a9f114df38a0dd38f0fb4fb1c4d8b29626bebed54eb - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
 # Publish - put the canvas on a URL, collaboration included
 
 Publishing is three decisions, then one build and one process. A coding agent can
@@ -259,8 +259,8 @@ marver comments resolve <thread> --addressed-in <frame>   # close with a receipt
 #    own resolve on the next sync. Threads your agent started stay here, as always.
 #    A message deleted locally reaches a canvas older than 0.31 only once it is upgraded
 #    (until then it is held back)
-#    Messages with files (0.42) stay on this machine: published canvases take files from
-#    marver 0.43, and sync says "files reach published canvases with marver 0.43 - kept local"
+#    Files travel with their messages on a 0.43+ canvas (10 MB each there; a larger one stays
+#    here, and sync says so); an older canvas keeps file messages here
 marver comments revoke <email>    # kills the account + its sessions, mid-flight
 ```
 
