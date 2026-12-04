@@ -43,8 +43,9 @@ export function statusLines(c: JamCard, agent: string | null, harness: Record<st
   // and before a frame another run holds, which it waits for too: that run ending is not enough (Codex's review)
   const w = c.waitsFor
   const also = w ? `; ${w.by === 'chat' ? 'your agent in chat' : w.by ? `"${w.by}"` : 'another run'} is working on ${w.frame}` : ''
-  if (c.state === 'queued' && c.waiting === 'alone') return { head: `Queued · waits to run alone${tags}`, detail: `It ${c.exclusive ? 'changes a shared file' : 'names no frame'} and runs on its own - it starts once the other work is done${also}` }
-  if (c.state === 'queued' && c.waiting === 'behind') return { head: `Queued · waits - a run goes alone first${tags}`, detail: `A request that runs on its own goes first - this one starts after it${also}` }
+  // (0.44 fix H: one that runs alone keeps its place in line - the requests before it go first, the ones after it wait)
+  if (c.state === 'queued' && c.waiting === 'alone') return { head: `Queued · waits to run alone${tags}`, detail: `It ${c.exclusive ? 'changes a shared file' : 'names no frame'}, so it runs on its own: after the requests before it, once nothing else runs${also}. Requests after it wait for it.` }
+  if (c.state === 'queued' && c.waiting === 'behind') return { head: `Queued · waits - one before it runs alone${tags}`, detail: `A request made before this one runs on its own - this one starts after it${also}` }
   if (c.state === 'queued' && w) {
     return { head: `Queued · waits for ${w.frame}${tags}`, detail: w.by === 'chat' ? 'Your agent in chat is working on it - this one starts when it is done'
       : w.by ? `"${w.by}" is working on it - this one starts when it is done` : 'Another run is working on it - this one starts when it is done' }
@@ -104,7 +105,7 @@ export function laneLine(c: LaneCard, now = Date.now(), name: (agent: string) =>
     // waiting for one that runs alone, or on a frame another run holds: why, never a place in line it does not have (the
     // run alone first - a frame's run ending is not enough while it waits for that too; Codex's review)
     case 'queued': {
-      if (c.waiting) return c.waiting === 'alone' ? 'Waits to run alone' : c.waiting === 'session' ? 'Waits · your session is full' : 'Waits · a run goes alone first'
+      if (c.waiting) return c.waiting === 'alone' ? 'Waits to run alone' : c.waiting === 'session' ? 'Waits · your session is full' : 'Waits · one before it runs alone'
       if (c.waitsFor) return `Waits for ${c.waitsFor.frame.split('/').pop()}`
       // a feedback capture says which run it follows (spec 41); a reason it waits wins over it
       if (c.feedbackOn !== undefined) return `Feedback on "${c.feedbackOn}"`

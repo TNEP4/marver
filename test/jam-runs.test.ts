@@ -1662,3 +1662,100 @@ describe('spec 31 C.5: a message deleted while your session is offered the run',
     s.jam.stop(); await t.catch(() => {}); s.done()
   })
 })
+
+describe('0.44 fix H: the session record runs beside other work, and one that runs alone waits its turn', { timeout: 60_000 }, () => {
+  /** a background agent that reads its packet: a session record writes its file and answers at once; a "restyle" ask not
+   *  yet given its shared file answers `shared`; anything else answers after `ms`. Each run is logged with its times. */
+  const scripted = (ms: number): JamAdapter => ({
+    ...spawned,
+    spawnArgs(goal) {
+      const file = /design\/\.local\/jam\/packets\/[\w-]+\.json/.exec(goal)![0]
+      const script = `const fs=require('fs'),path=require('path');const p=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));const start=Date.now();fs.writeFileSync('spawned.marker','yes');
+const rec=p.members.some((m)=>m.brief.wrapup);for(const m of p.members)if(m.brief.wrapup){const f=m.brief.wrapup.content.file;fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f,'# Session record\\n')}
+const restyle=!p.exclusive&&p.members.some((m)=>(m.brief.asks||[]).some((a)=>/restyle/.test(a.body)));const F='\`\`\`';
+const out=p.members.map((m)=>restyle?F+'marver-reply '+m.id+' shared design/scenes/demo/_kit.tsx\\n'+F:F+'marver-reply '+m.id+'\\nDone.\\n'+F).join('\\n');
+setTimeout(()=>{fs.appendFileSync('runs.jsonl',JSON.stringify({frames:p.frames,exclusive:!!p.exclusive,record:rec,start,end:Date.now()})+'\\n');process.stdout.write(JSON.stringify({result:out}))},rec||restyle?100:${ms})`
+      return { cmd: process.execPath, args: ['-e', script, file] }
+    },
+  })
+  const runsOf = (root: string): { frames: string[]; exclusive: boolean; record: boolean; start: number; end: number }[] => existsSync(join(root, 'runs.jsonl')) ? readFileSync(join(root, 'runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []
+  /** a daemon with no session connected: every run is spawned */
+  const alone = (o: { cfg?: Partial<JamConfig>; adapter: JamAdapter }) => {
+    const w = workspace()
+    for (const f of ['other', 'third']) put(w.root, `design/scenes/demo/${f}.tsx`)
+    put(w.root, 'design/scenes/demo/_kit.tsx', 'export const x = 1\n')
+    return { ...w, jam: createJam(w.root, { ...CFG, ...o.cfg }, o.adapter) }
+  }
+  const recordBatch = (s: { jam: ReturnType<typeof createJam> }) =>
+    s.jam.snapshot().batches.find((b) => b.members.some((m) => s.jam.snapshot().cards.find((c) => c.id === m.card)?.kind === 'wrapup'))
+
+  it('with no session, a session record runs beside a running request - spawned, not alone, never waiting - it does not crowd that run, and its file (under design/sessions/) is not that run\'s "Also changed" (R14)', async () => {
+    const s = alone({ adapter: scripted(3_000) })
+    const id = SESSION()
+    await s.jam.session({ action: 'start', id })
+    tag(s.root, s.dir)
+    const t = s.jam.tick()
+    expect(await until(() => existsSync(join(s.root, 'spawned.marker')), 15_000)).toBe(true)
+    const tagBatch = s.jam.snapshot().batches.find((b) => b.state === 'claimed')!
+    expect((await s.jam.session({ action: 'wrapup', id, instructions: 'x', includeTalk: false, tags: 0, board: 'home' })).ok).toBe(true)
+    const t2 = s.jam.tick()
+    const rec = () => s.jam.view().cards.find((c) => c.kind === 'wrapup')
+    // claimed while the request still runs
+    expect(await until(() => !!recordBatch(s) && runsOf(s.root).some((r) => r.record), 15_000)).toBe(true)
+    expect(s.jam.snapshot().batches.find((b) => b.batchId === tagBatch.batchId)!.state).toBe('claimed')
+    expect([recordBatch(s)!.exclusive, rec()?.waiting]).toEqual([undefined, undefined])
+    await Promise.all([t, t2])
+    expect(s.jam.snapshot().batches.find((b) => b.batchId === tagBatch.batchId)!.crowded).toBeUndefined()
+    const runs = runsOf(s.root)
+    expect(runs.find((r) => r.record)!.end).toBeLessThan(runs.find((r) => !r.record)!.end)
+    expect(existsSync(join(s.root, 'context'))).toBe(false)
+    expect(runs.length).toBe(2)
+    const done = finals(s.dir)
+    expect(done.map((r) => [r.body, r.alsoChanged])).toEqual([['Done.', undefined]])
+    s.jam.stop(); s.done()
+  })
+
+  it('with no session, one that must edit a shared file keeps its place: the request after it waits "behind" it, and it runs alone after the run before it, then the request after it', async () => {
+    const s = alone({ adapter: scripted(2_500) })
+    tag(s.root, s.dir)                                                                   // A on demo/hero, 2.5 s
+    const t = s.jam.tick()
+    expect(await until(() => existsSync(join(s.root, 'spawned.marker')), 15_000)).toBe(true)
+    const y = tag(s.root, s.dir, '@marver restyle every button', undefined, 'demo/other')   // answers `shared`
+    const t2 = s.jam.tick()
+    const card = (ev: CommentEvent) => s.jam.view().cards.find((c) => c.events.includes(ev.id))
+    expect(await until(() => card(y)?.state === 'queued' && !!card(y)?.exclusive, 15_000)).toBe(true)
+    const c = tag(s.root, s.dir, '@marver and the third', undefined, 'demo/third')
+    const t3 = s.jam.tick()
+    expect(await until(() => card(c)?.state === 'queued', 8_000)).toBe(true)
+    expect([card(y)?.waiting, card(c)?.waiting]).toEqual(['alone', 'behind'])
+    await Promise.all([t, t2, t3])
+    await s.jam.tick()
+    expect(await until(() => runsOf(s.root).length === 4, 20_000, () => s.jam.tick())).toBe(true)
+    const runs = runsOf(s.root)
+    const a = runs.find((r) => r.frames[0] === 'demo/hero')!, x = runs.find((r) => r.exclusive)!, z = runs.find((r) => r.frames[0] === 'demo/third')!
+    expect(x.frames).toEqual(['demo/other'])
+    expect(x.start).toBeGreaterThanOrEqual(a.end)
+    expect(z.start).toBeGreaterThanOrEqual(x.end)
+    s.jam.stop(); s.done()
+  })
+
+  it('a session record your session does not take is spawned where it is - never sent back to the queue to run alone', async () => {
+    const s = await setup({ jam: false, adapter: scripted(500) })
+    const id = SESSION()
+    await s.jam.session({ action: 'start', id })
+    expect((await s.jam.session({ action: 'wrapup', id, instructions: 'x', includeTalk: false, tags: 0, board: 'home' })).ok).toBe(true)
+    const t = s.jam.tick()
+    expect(await until(() => (readOffers(s.root, s.conn.id)?.latest?.title ?? '') === 'Session record', 8_000, () => s.jam.runs.tick())).toBe(true)
+    const b0 = recordBatch(s)!.batchId
+    const states: string[] = []
+    const rec = () => s.jam.view().cards.find((c) => c.kind === 'wrapup')
+    await s.jam.runs.tick(Date.now() + OFFER_MS + 1_000)   // not taken in two minutes
+    expect(await until(() => { const r = rec(); if (r) states.push(`${r.state}:${r.waiting ?? ''}`); return runsOf(s.root).some((x) => x.record) }, 15_000, () => s.jam.runs.tick())).toBe(true)
+    await t.catch(() => {})
+    expect(states.some((x) => x.startsWith('queued'))).toBe(false)
+    const b = s.jam.snapshot().batches.find((x) => x.batchId === b0)!
+    expect([b.runner?.kind, b.exclusive, b.note]).toEqual(['fresh', undefined, undefined])
+    expect(s.jam.snapshot().batches.filter((x) => x.members.some((m) => m.card === b.members[0].card)).length).toBe(1)
+    s.jam.stop(); s.done()
+  })
+})
