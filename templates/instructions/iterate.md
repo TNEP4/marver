@@ -30,9 +30,11 @@ one frame of a scene; the human saying "iterate", "push this further", "next
 version", or asking for a change that is not a typo or a spacing polish. One
 substantial comment on one frame is NOT a round - that is a letter (above).
 
-This is for rounds a human starts in a chat session. A jam job (a spawned
-`@marver` job) never snapshots: it touches only the frames its packet reserves,
-and its record is its thread (instructions/jam.md).
+A Live Jam run never snapshots: Marver keeps the version before it runs, one
+per round, with the same folder, band and titles as below (instructions/jam.md).
+Rounds you start in chat: `npx marver version <scene>` does steps 1 and 3 the
+same way (it keeps nothing new when the scene has not changed since its newest
+version, and files outside the scene stay live), else the steps below.
 
 Before the first edit of a round, snapshot the scene. One snapshot per round,
 not per comment: if the newest `design/scenes/<scene>-v<N>/` is younger than

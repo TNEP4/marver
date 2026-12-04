@@ -414,9 +414,9 @@ creating a board, organising boards, or publishing anything, read instructions/b
 A round of feedback on a scene the human has already reviewed starts with a
 **version snapshot** (`design/scenes/<scene>-v<N>/` on the `archive` board) BEFORE
 the first edit - the human iterates fast knowing every version is one board away.
-instructions/iterate.md has the mechanics. This is for rounds a human starts in a chat
-session: a jam job never snapshots (it touches only the frames its packet reserves -
-instructions/jam.md).
+instructions/iterate.md has the mechanics; `npx marver version <scene>` keeps it in one step.
+This is for rounds a human starts in a chat session: a Live Jam run never snapshots -
+Marver keeps the version before it runs (instructions/jam.md).
 
 ## Upstream feedback (when marver itself misbehaves)
 

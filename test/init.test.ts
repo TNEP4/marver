@@ -73,11 +73,14 @@ describe('init: Live Jam scaffolding', () => {
     expect(read('instructions/jam.md')).toContain('marver-reanchor')
     expect(read('AGENTS.md')).toContain('instructions/jam.md')
   })
-  it('Jam V2 (spec 27): the managed jam.md, iterate.md and both AGENTS templates ask no jam job for a scene snapshot', () => {
+  it('Jam V2 (spec 27), 0.44: no jam run snapshots - Marver keeps the version; the managed jam.md, iterate.md and both AGENTS templates say so', () => {
     init(root, OPTS)
     const tpl = (rel: string) => readFileSync(join(__dirname, '..', 'templates', rel), 'utf8')
     const jam = read('instructions/jam.md')
-    expect(jam).toContain('No scene snapshots in a jam job')
+    expect(jam).not.toContain('No scene snapshots in a jam job')
+    expect(jam).toContain("**Versions are Marver's.**")
+    expect(jam).toMatch(/Never snapshot or write the archive\s+yourself/)
+    expect(jam).toMatch(/Marver keeps the current state first/)
     expect(jam).not.toMatch(/snapshot the scene onto/i)
     expect(jam).not.toMatch(/round starts with a snapshot/i)
     // the packet is the whole context: no nearby threads, no reading the comment logs
@@ -88,7 +91,10 @@ describe('init: Live Jam scaffolding', () => {
     expect(jam).toContain('marver-reply m1 shared')
     expect(jam).toMatch(/one per member/)
     for (const rel of ['instructions/iterate.md', 'AGENTS-embedded.md', 'AGENTS-studio.md']) {
-      expect(tpl(rel), rel).toMatch(/jam\s+job\s+(\(a\s+spawned\s+`@marver`\s+job\)\s+)?never\s+snapshots/)
+      expect(tpl(rel), rel).toMatch(/Live\s+Jam\s+run\s+never\s+snapshots/)
+      expect(tpl(rel), rel).toMatch(/Marver\s+keeps\s+the\s+version\s+before\s+it\s+runs/)
+      expect(tpl(rel), rel).toContain('npx marver version <scene>')
+      expect(tpl(rel), rel).not.toMatch(/jam\s+job\s+(\(a\s+spawned\s+`@marver`\s+job\)\s+)?never\s+snapshots/)
     }
     // tag-only: a plain reply starts nothing, and "go through my replies" is marver marks
     for (const rel of ['AGENTS-embedded.md', 'AGENTS-studio.md']) {
