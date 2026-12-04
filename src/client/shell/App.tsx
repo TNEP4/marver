@@ -413,7 +413,7 @@ function tidyFrom(how: CmdOpts) {
   foldsIntoSave(h)
   const before = useStore.getState().nodes
   animateLayout()
-  useStore.getState().runTidy()
+  useStore.getState().tidyByHand()   // the owner's tidy: an arranged board's layout is handed back (spec 45 L8)
   const after = useStore.getState().nodes
   const at = new Map(before.map((n) => [n.key, n]))
   if (after.every((n) => { const b = at.get(n.key); return b && b.x === n.x && b.y === n.y && b.w === n.w && b.h === n.h })) h.noop('nothing-moved')

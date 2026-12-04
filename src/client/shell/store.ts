@@ -1,9 +1,10 @@
 import { create } from 'zustand'
 import { ROUTE } from '../const.ts'
 import { tidy, parseLayout, type BoardLayout, type TidyNode } from './tidy.ts'
-import { clearNoteHeights, noteHeight, noteReserve, notesCramped, scopeNotes, setNoteHeight, tidyNodes } from './notes.ts'
+import { clearNoteHeights, noteHeight, noteReserve, notesCramped, sceneNoteHost, scopeNotes, setNoteHeight, tidyNodes } from './notes.ts'
 import { stableNodeKey } from './keys.ts'
-import { frameSize as geoFrameSize } from '../../shared/board-geometry.ts'
+import { frameSize as geoFrameSize, layoutBoard, noteColumnKey, parkNode, type GeoInput } from '../../shared/board-geometry.ts'
+import { jamLayoutOn, readArranged, readTidied } from '../../shared/layout-fields.ts'
 import { canvasCtl } from './canvas/ctl.ts'
 import { api, beforeResume, canvasStopped, holdsReload, lostInResume, mvFetch, noteUnsaved, onLinkNotice, savedInResume, scoped, STOPPED_WAY, withWs } from './api.ts'
 import { unsavedWhen, workChanged } from './unsaved.ts'
@@ -141,6 +142,10 @@ export const CONFIG: { viewports: Record<string, { width: number; height: number
 
 /** Invariant: `branding: false` strips every Marver mention - new chrome included. */
 export const BRANDING = CONFIG.branding !== false
+
+/** Live Jam's board layout rules on this page (spec 45 L12): on unless Live Jam is off, `jam.layout` is false, or the
+ *  canvas is a published one. Off, every page path is 0.44's. Read at each use, never cached. */
+export const layoutOn = (): boolean => jamLayoutOn(CONFIG.jam, PUBLISHED)
 
 /** The five view modes' landing map (04-solution §2.35): the artifact type picks
  *  the default view; an explicit `open` beats it; a frame deep link beats both. */
@@ -329,6 +334,34 @@ export function tidyInput(nodes: readonly Node[], manifest: Manifest | null): Ti
   // a user-placed node (spec 40 10.16) stays where it was put: the layout runs without it
   return tidyNodes(nodes.filter((n) => !n.placed), manifest)   // notes.ts: the deck PDF's plan lays boards out with the same input
 }
+/** The page's board as the shared geometry reads it (spec 45 L13): every node at the size it has now (so no committed
+ *  heights: `heights` is empty), the note columns as this page measured them, the recipe as the file has it. */
+export function geoInput(s: { nodes: readonly Node[]; manifest: Manifest | null; layout: BoardLayout | null; layoutRaw: unknown; sceneRows: string[][] | null; boardAuto: boolean }): GeoInput {
+  return {
+    nodes: s.nodes.map((n) => ({ key: n.key, frame: n.frame, x: n.x, y: n.y, w: n.w, h: n.h, ...(n.sizeMode ? { sizeMode: n.sizeMode } : {}), ...(n.placed ? { placed: true } : {}) })),
+    frames: s.manifest?.frames ?? [], scenes: s.manifest?.scenes ?? [], viewports: CONFIG.viewports, heights: {},
+    noteH: (k) => noteHeight(k),
+    // the Not on a board view sets its parsed layout alone
+    layout: s.layoutRaw !== undefined ? s.layoutRaw : s.layout, ...(s.sceneRows ? { sceneRows: s.sceneRows } : {}), auto: s.boardAuto,
+  }
+}
+/** Spec 45 Part 1 (load time) and Codex r4-5: each of `added` (nodes in `nodes`, in order) moved, if it has to be, to
+ *  the nearest spot right of where it was put that overlaps no other card - or, `fresh`, from where an unplaced node
+ *  goes (shared/board-geometry.ts parkNode). Edits their x and y in place; returns how many moved. */
+function parkNodes(nodes: Node[], added: ReadonlySet<Node>, manifest: Manifest, fresh: boolean): number {
+  const frameOf = (id: string) => frameById(manifest.frames, id)
+  const groupOf = (id: string) => frameOf(id)?.variantGroup
+  let moved = 0
+  const done = new Set<Node>()
+  for (const n of nodes) {
+    if (!added.has(n)) continue
+    const others = nodes.filter((o) => o !== n && (!added.has(o) || done.has(o)))
+    const p = parkNode(others, frameOf(n.frame) ?? { id: n.frame, scene: '' }, { w: n.w, h: n.h }, groupOf, fresh ? undefined : { x: n.x, y: n.y })
+    if (p.x !== n.x || p.y !== n.y) { n.x = p.x; n.y = p.y; moved++ }
+    done.add(n)
+  }
+  return moved
+}
 let toastSeq = 0
 const nodeKey = () => 'n_' + Math.random().toString(36).slice(2, 8)
 
@@ -490,6 +523,25 @@ async function flushHeights(): Promise<void> {
   workChanged()
   if (pendingHeights.size) heightsTimer ??= setTimeout(flushHeights, HEIGHTS_MS * 2 ** Math.max(0, heightsFailed - 1))
   done()
+}
+/** Spec 45 L14: note column heights owed to design/.local/note-heights.json (by noteColumnKey), and the last each
+ *  key's file entry was sent as. One batch in flight at a time; one that fails is dropped - the cache is a hint. */
+const noteHeightsOwed = new Map<string, number>()
+const noteHeightsSent = new Map<string, number>()
+let noteHeightsTimer: ReturnType<typeof setTimeout> | undefined
+const NOTE_HEIGHTS_MS = 1500
+async function sendNoteHeights(): Promise<void> {
+  noteHeightsTimer = undefined
+  if (!noteHeightsOwed.size || canvasStopped()) return
+  const heights = Object.fromEntries([...noteHeightsOwed].slice(0, 500))
+  for (const k of Object.keys(heights)) noteHeightsOwed.delete(k)
+  try {
+    // a page's first request may go before its request cookie exists: a GET primes it, then once more
+    let r = await postOwner('layout/note-heights', { heights })
+    if (r.status === 403) r = await api('work').then(() => postOwner('layout/note-heights', { heights }))
+    if (r.ok) for (const [k, v] of Object.entries(heights)) noteHeightsSent.set(k, v)
+  } catch { /* best effort */ }
+  if (noteHeightsOwed.size) noteHeightsTimer ??= setTimeout(sendNoteHeights, NOTE_HEIGHTS_MS)
 }
 /** Every height this page measured is in the file: none queued, none in flight. */
 const heightsSaved = () => !pendingHeights.size && !inflightHeights.size
@@ -699,6 +751,10 @@ interface State {
   toasts: Toast[]
   boardHash: string | null            // sha256 of the board file on disk, when materialized
   dirty: boolean
+  /** spec 45 L8: the owner moved a frame by hand, so the page's automatic tidies (and `boards tidy`) leave this
+   *  board's layout alone. Read from and saved to the board file; a drag sets it, only Tidy (U) clears it. Off
+   *  (layoutOn() false), it is kept by saves and ignored. */
+  arranged: boolean
   // Calm updates (spec 26, transient): an edit marks its frames' nodes stale; a stale node reloads
   // through the boot queue once it is on screen and not in use - a frame the user is actively using
   // (interact/play target, mid-gesture, laser/comment engaged) is "leased" and waits for a safe point.
@@ -714,7 +770,7 @@ interface State {
   /** (re)load the open board from disk. `mayCommit`, when given, is asked again at the moment the
    *  reload would land - a caller's own conditions (a status write's: nothing moved since its flush).
    *  `trigger`, `writer`: why it reads the board again, and who may have written it - the recorder's (spec 30 #17, #18) */
-  boot(mayCommit?: () => boolean, trigger?: LoadTrigger, writer?: BoardWriter): Promise<boolean>
+  boot(mayCommit?: () => boolean, trigger?: LoadTrigger, writer?: BoardWriter, rebase?: (nodes: Node[]) => Node[]): Promise<boolean>
   applyManifest(m: Manifest): void
   frameFor(node: Node): FrameEntry | undefined
   moveNode(key: string, x: number, y: number): void
@@ -775,6 +831,8 @@ interface State {
   togglePanel(): void
   setTheme(theme: string): void
   runTidy(): void
+  /** Tidy (U): the owner's tidy, which also hands an arranged board's layout back (spec 45 L8) */
+  tidyByHand(): void
   /** a plain notice, gone after 4 s - or `ms`; one with an `action` (Undo) stays its own while it shows */
   toast(text: string, action?: ToastAction, ms?: number): void
   /** take a plain notice down now (its action ran) */
@@ -837,6 +895,10 @@ export function frameIsLeased(frameId: string, s: State): boolean {
 export const DISK_WON = 'board changed on disk - canvas layout reloaded'
 /** What a board save says when the board was renamed or removed meanwhile: it is not created again. */
 export const BOARD_GONE = 'this board was renamed or removed - not recreating it'
+/** Codex r4-1: a save lost to another writer while the owner's only unsaved edits were moves - put back on top of it. */
+export const MOVE_KEPT = 'the board changed - your last move was kept'
+/** ...and lost to another writer once more: the board as it is on disk. */
+export const MOVE_LOST = 'the board changed - your last move was lost'
 
 export const useStore = create<State>((rawSet, rawGet, storeApi) => {
   // sh:theme-applied acks, batched: one store update for a switch's burst (112 acks were 0.8 s of the shell
@@ -885,7 +947,16 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
   const releaseSaves = () => { if (--saveHolds === 0 && get().dirty) scheduleSave() }
   let structChain: Promise<unknown> = Promise.resolve()
   const structural = <T,>(fn: () => Promise<T>): Promise<T> => { const p = structChain.then(fn, fn); structChain = p.catch(() => {}); return p }
-  const scheduleSave = () => { editRev++; if (saveHolds > 0) return; clearTimeout(saveTimer); saveTimer = setTimeout(() => get().save(), 500) }
+  // Codex r4-1: what the unsaved edits are. `moved`: nodes the owner dragged or resized (their x/y/w/h); `other`: any
+  // other edit. A save that loses to another writer (409) rebases when only the owner's moves are unsaved.
+  const unsaved = { moved: new Set<string>(), other: false }
+  const forgetUnsaved = () => { unsaved.moved.clear(); unsaved.other = false }
+  /** `moved`: the edit is the owner moving or resizing these nodes (none: an edit of another kind) */
+  const scheduleSave = (moved?: Iterable<string>) => {
+    if (moved) for (const k of moved) unsaved.moved.add(k)
+    else unsaved.other = true
+    editRev++; if (saveHolds > 0) return; clearTimeout(saveTimer); saveTimer = setTimeout(() => get().save(), 500)
+  }
 
   // One cancelable, BOARD-SCOPED reflow after content measurements settle.
   // The captured board name is the generation guard - a debounce surviving a board
@@ -930,9 +1001,32 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       const why = `reflow:${[...reflowReasons].sort().join('+') || 'measured'}`
       reflowReasons = new Set()
       // content moved the rows, not the human: hold what they are looking at still (Canvas.tsx)
-      if (composed(s)) withCause(why, () => { canvasCtl.holdView(); s.runTidy() })
+      if (composed(s)) autoTidy(why, true)
       reflowSettled()
     }, delay)
+  }
+  /** Spec 45 Part 4: the one entry for every tidy nobody asked for - a reflow (a measure, a note, stale heights), a
+   *  resize ending, the board switch's flush. Off: runTidy, as 0.44. On: an arranged board moves nothing, and any
+   *  other board moves only if its layout would overlap no held (`placed`) card. `hold`: keep the view still around
+   *  the move (a reflow's). True when it tidied (runTidy scheduled the save). */
+  const autoTidy = (cause: string, hold = false): boolean => {
+    const s = get()
+    if (layoutOn()) {
+      if (s.arranged) return false
+      if (s.nodes.some((n) => n.placed) && layoutBoard(geoInput(s)).heldOverlaps.length) return false
+    }
+    withCause(cause, () => { if (hold) canvasCtl.holdView(); s.runTidy() })
+    return true
+  }
+  /** Spec 45 Part 3: the orchestrator's last `boards tidy` of each board this window has read (its `tidied.at`). A
+   *  reload that brings a newer one says so, once; opening a board only learns it. */
+  const tidiedSeen = new Map<string, string>()
+  const sawTidied = (board: string, t: { at: string; why: string } | undefined, reload: boolean) => {
+    const was = tidiedSeen.get(board)
+    tidiedSeen.set(board, t?.at ?? was ?? '')
+    if (!reload || !t || !layoutOn() || t.at === was) return
+    if (was && Date.parse(t.at) <= Date.parse(was)) return
+    get().toast(t.why ? `Your session tidied ${boardLabel(board)}: ${t.why}` : `Your session tidied ${boardLabel(board)}`, undefined, 6000)
   }
   /** Boards whose layout the shell owns: a recipe, scene rows, or the auto board. Room for a
    *  note is made here; a board the human placed by hand is never moved (spec 18, 0.19.1). */
@@ -1026,6 +1120,32 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
   /** A note may have landed with no room (a frame note via the manifest, a scene note via
    *  sh:scenes, either merged late by boot/switch): a composed board re-applies its layout. */
   const roomForNotes = () => { if (composed(get()) && cramped()) scheduleReflow('cramped', cramped) }
+  /** Spec 45 L8: the owner moved a frame - this board's layout is theirs now, until Tidy (U). Said the first time, on a
+   *  board the page lays out itself (on a hand board nothing changes for them). */
+  const arrangedByHand = () => {
+    const s = get()
+    if (s.arranged || !layoutOn() || s.board === UNPLACED) return
+    set({ arranged: true })
+    if (!composed(s)) return
+    const b = boardLabel(s.board)
+    s.toast(BRANDING ? `You moved a frame, so Marver now leaves ${b}'s layout to you. Press Tidy (U) to hand it back.` : `You moved a frame, so ${b}'s layout is now yours. Press Tidy (U) to hand it back.`, undefined, 8000)
+  }
+  /** Spec 45 L14: the note column heights this page measures go to design/.local/note-heights.json, so placement at
+   *  write time and `boards tidy` leave the room the page sees. Batched, best effort: a lost batch only means a note
+   *  counts as its card's height until a page reports it again. A column that goes (hidden, unmounted) says nothing. */
+  const reportNoteHeight = (key: string, h: number) => {
+    if (!layoutOn() || !(h > 0)) return
+    const s = get(), n = s.nodes.find((x) => x.key === key), m = s.manifest
+    if (!n || !m || s.board === UNPLACED) return
+    const scene = frameById(m.frames, n.frame)?.scene
+    const sceneNote = scene ? m.scenes.find((x) => x.name === scene)?.note : undefined
+    const hosts = !!sceneNote && sceneNoteHost(s.nodes, (id) => frameById(m.frames, id)?.scene, scene!) === key
+    const col = noteColumnKey(n.frame, frameById(m.frames, n.frame)?.note, hosts ? sceneNote : undefined)
+    const H = Math.round(h)
+    if (noteHeightsSent.get(col) === H) { noteHeightsOwed.delete(col); return }
+    noteHeightsOwed.set(col, H)
+    noteHeightsTimer ??= setTimeout(sendNoteHeights, NOTE_HEIGHTS_MS)
+  }
   /** A composed board's saved positions were laid out around the heights of the session that saved
    *  them. A committed height that changed since (the doc grew or shrank while another board was
    *  open) opens at its new size over - or far above - the row below, and no measurement will re-flow
@@ -1101,7 +1221,7 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
    *  keeps whatever board is currently mounted. */
   /** `tidied`: this load laid the rows out itself (no positions, a cramped note) - every position is the recipe's, made
    *  around the sizes it read */
-  const loadBoardState = async (boardName: string): Promise<{ state: Partial<State>; sizes: SizeRead | null; tidied: boolean } | null> => {
+  const loadBoardState = async (boardName: string): Promise<{ state: Partial<State>; sizes: SizeRead | null; tidied: boolean; tidiedBy?: { at: string; why: string } } | null> => {
     clearNoteHeights()                     // heights are per column drawn; a key shared by two board files carries none across
     loadErrors.delete(boardName)
     try {
@@ -1132,6 +1252,8 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       let laidOut: LaidOut | null = null
       let baseLaidOut: LaidOut | null = null
       let needTidy = false
+      let arranged = false
+      let tidiedBy: { at: string; why: string } | undefined
       // published build: boards come from the inlined data; absent = fresh (the 404 path)
       let loaded: { board: any; sha256: string } | 'fresh' | null
       if (DATA) loaded = DATA.boards[boardName] ? { board: DATA.boards[boardName], sha256: 'published' } : 'fresh'
@@ -1225,7 +1347,15 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
         if (board?.baseLayout && typeof board.baseLayout === 'object') baseLayout = board.baseLayout
         laidOut = readLaidOut(board?.laidOut)
         baseLaidOut = readLaidOut(board?.baseLaidOut)
+        arranged = readArranged(board?.arranged)
+        tidiedBy = readTidied(board?.tidied)
       }
+      const on = layoutOn()
+      // the nodes the file gave no position (an agent's frame list, a node appended before its frame existed)
+      // (index for index: `nodes` is the file's nodes that name a frame, in order, until the auto prune below)
+      const positionless = new Set<Node>()
+      const fileNodes: unknown[] = loaded !== 'fresh' && Array.isArray(loaded.board?.nodes) ? loaded.board.nodes.filter((n: any) => n && typeof n.frame === 'string') : []
+      fileNodes.forEach((n: any, i) => { if ((typeof n.x !== 'number' || typeof n.y !== 'number') && nodes[i]) positionless.add(nodes[i]) })
       // auto-managed goes both ways (friction log #15): an auto board gains new frames
       // AND sheds deleted ones. Tombstone cards are a curated-board concept.
       // Pruning at load DIRTIES the board (dev only) so the file on disk sheds the
@@ -1253,8 +1383,11 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
         }
         // the placement rule the deck PDF's plan shares (src/shared/auto-place.ts)
         const vp = deviceView ? CONFIG.viewports[deviceView] : null
+        const before = nodes.length
         placeNewcomers(nodes, manifest.frames, (f) => { const d = defaultSize(f); return { w: vp?.width ?? d.w, h: vp?.height ?? d.h } },
           (f, x, y, w, h): Node => ({ key: mint(f.id), frame: f.id, x, y, w, h, theme: resolveTheme(f), status: 'loading', ...(f.contentWidth ? { sizeMode: (vp ? 'device' : 'auto') as Node['sizeMode'] } : {}) }))
+        // Codex r4-5: a newcomer's spot never lands on a card (one the owner dragged there, say) - repaired before commit
+        if (on && nodes.length > before) parkNodes(nodes, new Set(nodes.slice(before)), manifest, false)
       }
       // published: re-apply this visit's pins and content sizes over the inlined data
       if (DATA && nodes.length) {
@@ -1272,8 +1405,24 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       }
       // a note that landed while this board was closed has no room in the saved positions:
       // a board with a recipe re-applies it (spec 18 - room is the layout's job)
-      const cramped = !!boardHash && !needTidy && !!(layout || sceneRows?.length || boardAuto) && notesCramped(nodes, manifest)
-      const tidied = (!boardHash || needTidy || cramped) && nodes.length > 0
+      const composedNow = !!(layout || sceneRows?.length || boardAuto)
+      const cramped = !!boardHash && !needTidy && composedNow && notesCramped(nodes, manifest)
+      let tidied = (!boardHash || needTidy || cramped) && nodes.length > 0
+      // spec 45 (Part 1 load time, Part 4): with the layout rules on, a board the owner arranged, a board laid out by
+      // hand, or one whose layout would run over a held card, only has its positionless nodes parked - nothing else
+      // moves. A board with no position at all is laid out, as before.
+      let parked = 0
+      // (an auto board's prune above may have dropped some of them)
+      const left = new Set(nodes.filter((n) => positionless.has(n)))
+      if (on && tidied && boardHash && left.size < nodes.length) {
+        const keep = arranged || !composedNow
+          || (nodes.some((n) => n.placed) && layoutBoard(geoInput({ nodes, manifest, layout, layoutRaw, sceneRows, boardAuto })).heldOverlaps.length > 0)
+        if (keep) {
+          tidied = false
+          parkNodes(nodes, left, manifest, true)
+          parked = left.size
+        }
+      }
       if (tidied) {
         const placedAll = tidy(tidyInput(nodes, manifest), effectiveLayout(layout, sceneRows), layoutWarn, knownScenes(manifest))
         for (const pl of placedAll) { const n = nodes.find((x) => x.key === pl.key)!; n.x = pl.x; n.y = pl.y }
@@ -1287,18 +1436,20 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       if (layout && boardHash && !needTidy && !cramped && nodes.length) {
         tidy(tidyInput(nodes, manifest), layout, layoutWarn, knownScenes(manifest))
       }
-      return { state: { manifest, nodes, boardHash, boardAuto, deviceView, sceneRows, layout, layoutRaw, baseLayout, laidOut, baseLaidOut, selection: [], dirty: prunedAtLoad || cramped }, sizes, tidied }
+      // a cramped note re-ran the recipe (tidied), or parked nodes have positions now: both reach the file
+      return { state: { manifest, nodes, boardHash, boardAuto, deviceView, sceneRows, layout, layoutRaw, baseLayout, laidOut, baseLaidOut, arranged, selection: [], dirty: prunedAtLoad || (cramped && tidied) || parked > 0 }, sizes, tidied, ...(tidiedBy ? { tidiedBy } : {}) }
     } catch { return null } finally { preparing = null }
   }
 
   return {
     manifest: null, nodes: [], selection: [], interact: null, viewTheme: initialViewTheme(), play: null, gesture: false, resized: null, laser: false, laserInspect: false,
     board: DATA?.default ?? UNPLACED, boardAuto: false, deviceView: null, sceneRows: null, layout: null, layoutRaw: undefined, baseLayout: null, laidOut: null, baseLaidOut: null,
-    panelOpen: true, scale: 1, toasts: [], working: [], workingSince: {}, workingBoards: [], workingSeq: -1, boardHash: null, dirty: false, boardTitles: DATA?.titles ?? {}, boardMeta: DATA?.meta ?? {},
+    panelOpen: true, scale: 1, toasts: [], working: [], workingSince: {}, workingBoards: [], workingSeq: -1, boardHash: null, dirty: false, arranged: false, boardTitles: DATA?.titles ?? {}, boardMeta: DATA?.meta ?? {},
     externalLeases: {}, playUpdateRevision: null, stageShown: null, playNav: 0, pathPulse: 0, imagePulse: 0, imageBusy: false,
 
-    async boot(mayCommit, trigger, writer) {
+    async boot(mayCommit, trigger, writer, rebase) {
       const seq = ++loadSeq
+      const first = firstLoad
       recorderHooks.cut(bootRequest, 'superseded')
       const boardName = get().board
       // the recorder's request (spec 28 A1.7): the page's first load, else the open board read from disk again
@@ -1315,16 +1466,22 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       installSizes(loaded.sizes)              // the sizes this load read are the page's from its commit
       // after the install: which frames measure is this load's word
       const { nodes, kept, carried } = keepDocuments(get().nodes, loaded.state.nodes as Node[])
-      const next = { ...loaded.state, nodes }
+      // Codex r4-1: the owner's unsaved moves, put back over the board as it is now - which makes it theirs
+      const next = rebase ? { ...loaded.state, nodes: rebase(nodes), arranged: true, dirty: true } : { ...loaded.state, nodes }
       recorderHooks.commit(request, next.nodes, next.manifest as Manifest, kept)   // before the set: mounting is not a move
+      // spec 45 L7: another writer's change (a run, a tidy, another window) moves frames under every window looking at
+      // the board - each keeps its view on the frame it was looking at, unless its camera is moving (holdView)
+      if (layoutOn() && (trigger === 'disk' || trigger === 'save-conflict')) canvasCtl.holdView()
       set(next)
+      forgetUnsaved()
       cancelReflow(); dropHolds(kept)
+      sawTidied(boardName, loaded.tidiedBy, !first)
       // a kept size the file did not hold: rows this load laid out around the file's sizes are laid out again around the
       // kept ones; positions read from the file move only if the layout was not made around it - judged as a known
       // height is (a human's placement at the sizes it recorded stays)
       if (carried.size && composed(get())) scheduleReflow('stale', loaded.tidied ? undefined : () => layoutStale(carried))
       for (const k of [...reloadCause.keys()]) if (!kept.has(k)) reloadCause.delete(k)   // a document still loading keeps its cause
-      if (next.dirty) scheduleSave()          // load-time prune must reach the disk
+      if (next.dirty && !rebase) scheduleSave()   // load-time prune must reach the disk (a rebase's caller saves it itself)
       if (live && manifestKey(live) !== manifestKey(next.manifest as Manifest)) get().applyManifest(live)
       else if (scenesRev !== scenesAtStart && liveScenes) set({ manifest: { ...get().manifest!, scenes: liveScenes } })   // an sh:scenes that landed mid-fetch outranks the file we read
       roomForNotes()                          // whichever way the notes arrived, they get their room
@@ -1345,7 +1502,7 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       // before the flush, so the torn mid-gesture state is never what reaches disk
       if (resizedInGesture) {
         resizedInGesture = false
-        if (get().layout || get().sceneRows?.length) withCause('resize', () => get().runTidy())
+        if (get().layout || get().sceneRows?.length) autoTidy('resize')
       }
       // flush loop: an edit landing mid-save keeps dirty set and gets its own pass
       let ok = true
@@ -1372,7 +1529,9 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       installSizes(loaded.sizes)               // the sizes this load read are the page's from its commit
       recorderHooks.commit(request, next.nodes as Node[], next.manifest as Manifest)   // before the set: mounting is not a move
       set({ board: name, interact: null, ...next })
+      forgetUnsaved()
       cancelReflow(); dropHolds(); reloadCause.clear()
+      sawTidied(name, loaded.tidiedBy, false)
       if (next.dirty) scheduleSave()           // load-time prune must reach the disk
       if (live && manifestKey(live) !== manifestKey(next.manifest as Manifest)) get().applyManifest(live)
       else if (scenesRev !== scenesAtStart && liveScenes) set({ manifest: { ...get().manifest!, scenes: liveScenes } })
@@ -1548,6 +1707,8 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
           ? { key: mintKey, frame: f.id, x: right.x + right.w + Math.max(140, right.w * 0.12), y: right.y, w: vp?.width ?? d.w, h: vp?.height ?? d.h, theme: resolveTheme(f), status: 'loading' as const, ...mode }
           : { key: mintKey, frame: f.id, x: 0, y: maxY + 96, w: vp?.width ?? d.w, h: vp?.height ?? d.h, theme: resolveTheme(f), status: 'loading' as const, ...mode }
         next.push(node)
+        // Codex r4-5: its spot is repaired before it commits - it never lands on a card
+        if (layoutOn()) parkNodes(next, new Set([node]), m, false)
         // in a device view, the snapshot learns the newcomer's DEFAULT size so 0 restores it sanely
         if (vp && nextBase) nextBase = { ...nextBase, [node.key]: { x: node.x, y: node.y, w: d.w, h: d.h } }
         toast(`agent added ${f.id}`)
@@ -1637,7 +1798,8 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
 
     moveNode(key, x, y) {
       withCause('drag', () => set((s) => ({ nodes: s.nodes.map((n) => (n.key === key ? { ...n, x, y } : n)), dirty: true })))
-      scheduleSave()
+      arrangedByHand()
+      scheduleSave([key])
     },
     // group drag: every selected node moves by the same delta from its gesture-start position
     moveSelectedBy(dx, dy, starts) {
@@ -1645,7 +1807,8 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
         nodes: s.nodes.map((n) => (starts[n.key] ? { ...n, x: starts[n.key].x + dx, y: starts[n.key].y + dy } : n)),
         dirty: true,
       })))
-      scheduleSave()
+      arrangedByHand()
+      scheduleSave(Object.keys(starts))
     },
     // scoped theme = an explicit per-frame PIN; it survives board reloads and yields
     // only to the next global set
@@ -1680,9 +1843,10 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
             : s.baseLayout,
         }
       }))
+      unsaved.moved.add(key)   // the owner's resize: a 409 rebases it (Codex r4-1)
       // mid-gesture saves would persist torn state (new sizes, pre-recipe positions);
       // the gesture-end hook saves once, after any retidy
-      if (!inGesture) scheduleSave()
+      if (!inGesture) scheduleSave([key])
     },
 
     /** sh:measure. Admission: content frames only, finite positive numbers,
@@ -1753,7 +1917,7 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
     noteMeasured(key, height) {
       // the column's height is its content's - the layout learns it here, and a composed board
       // whose next row now stands under a long note re-applies its recipe (0.19.2)
-      if (setNoteHeight(key, height)) roomForNotes()
+      if (setNoteHeight(key, height)) { reportNoteHeight(key, height); roomForNotes() }
     },
     setDeviceView(name) { withCause('device', () => {
       const vp = name ? CONFIG.viewports[name] : null
@@ -1903,8 +2067,8 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       // gesture ends - sizes changed, so lanes and gaps must recompute
       if (!gesture && resizedInGesture) {
         resizedInGesture = false
-        if (get().layout || get().sceneRows?.length) withCause('resize', () => get().runTidy())   // schedules the save
-        else scheduleSave()
+        // the resize itself is the owner's (its node is in `unsaved.moved`); a retidy is an edit of another kind
+        if (!((get().layout || get().sceneRows?.length) && autoTidy('resize'))) scheduleSave([])   // autoTidy schedules its own
       }
       if (!gesture) get().flushFrameUpdates()   // A6: gesture end is a safe point for deferred updates
     },
@@ -2054,6 +2218,11 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
         dirty: true,
       }))
       scheduleSave()
+    },
+    tidyByHand() {
+      // U hands an arranged board's layout back (spec 45 L8) - off, the flag is left as the file has it
+      if (layoutOn() && get().arranged) set({ arranged: false })
+      get().runTidy()
     },
     runTidy() {
       const { nodes, manifest, sceneRows, layout } = get()
@@ -2289,48 +2458,62 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
         // may only execute after a resize gesture began - the entry guard above ran
         // too early to see it (torn PUT #2 behind blocked PUT #1)
         if (get().gesture && resizedInGesture) { scheduleSave(); return false }
-        const rev = editRev
-        const { nodes, boardHash, deviceView, baseLayout, board: boardName, boardAuto } = get()
-        // Missing nodes persist too - only the explicit remove button drops them.
-        const board = {
-          version: 1, name: boardName, auto: boardAuto,
-          // deviceView and the free-form snapshot persist independently: a scoped
-          // exception clears the view but 0 must still restore the snapshot after reload
-          ...(deviceView ? { deviceView } : {}),
-          ...(get().sceneRows?.length ? { sceneRows: get().sceneRows } : {}),
-          ...(get().layoutRaw !== undefined ? { layout: get().layoutRaw } : {}),
-          ...(get().laidOut && Object.keys(get().laidOut!).length && composed(get()) ? { laidOut: get().laidOut } : {}),
-          // baseLayout entries for auto content nodes keep POSITIONS only - their
-          // measured dimensions are transient and never reach the file
-          ...(baseLayout ? {
-            baseLayout: Object.fromEntries(Object.entries(baseLayout).map(([k, b]) => {
-              const n = nodes.find((x) => x.key === k)
-              return n?.sizeMode === 'auto' ? [k, { x: b.x, y: b.y }] : [k, b]
+        const boardName = get().board
+        const put = () => {
+          const { nodes, boardHash, deviceView, baseLayout, boardAuto, arranged } = get()
+          // Missing nodes persist too - only the explicit remove button drops them.
+          const board = {
+            version: 1, name: boardName, auto: boardAuto,
+            // deviceView and the free-form snapshot persist independently: a scoped
+            // exception clears the view but 0 must still restore the snapshot after reload
+            ...(deviceView ? { deviceView } : {}),
+            ...(get().sceneRows?.length ? { sceneRows: get().sceneRows } : {}),
+            ...(get().layoutRaw !== undefined ? { layout: get().layoutRaw } : {}),
+            ...(get().laidOut && Object.keys(get().laidOut!).length && composed(get()) ? { laidOut: get().laidOut } : {}),
+            // spec 45 L8: the page's own field - kept whatever the switch says (off, it is only not acted on)
+            ...(arranged ? { arranged: true } : {}),
+            // baseLayout entries for auto content nodes keep POSITIONS only - their
+            // measured dimensions are transient and never reach the file
+            ...(baseLayout ? {
+              baseLayout: Object.fromEntries(Object.entries(baseLayout).map(([k, b]) => {
+                const n = nodes.find((x) => x.key === k)
+                return n?.sizeMode === 'auto' ? [k, { x: b.x, y: b.y }] : [k, b]
+              })),
+              ...(get().baseLaidOut ? { baseLaidOut: get().baseLaidOut } : {}),
+            } : {}),
+            // only PINNED themes persist - inherited values follow viewTheme at load time.
+            // Content frames in AUTO save no dimensions: measured sizes are
+            // transient - a reflow-triggered save can never leak an auto height to disk.
+            // Guessed sizes (sizeFallback: the frame was not in the manifest yet) stay
+            // transient too - persisting the 390x844 guess would make it look authored
+            // and immortalize it across reloads.
+            nodes: nodes.map(({ key, frame, x, y, w, h, themeUser, sizeMode, sizeFallback, placed }) => ({
+              key, frame, x: Math.round(x), y: Math.round(y), ...(placed ? { placed } : {}),
+              ...(sizeMode === 'auto' || sizeFallback ? {} : { w: Math.round(w), h: Math.round(h) }),
+              ...(sizeMode === 'manual' || sizeMode === 'device' ? { sizeMode } : {}),
+              ...(themeUser ? { themeUser } : {}),
             })),
-            ...(get().baseLaidOut ? { baseLaidOut: get().baseLaidOut } : {}),
-          } : {}),
-          // only PINNED themes persist - inherited values follow viewTheme at load time.
-          // Content frames in AUTO save no dimensions: measured sizes are
-          // transient - a reflow-triggered save can never leak an auto height to disk.
-          // Guessed sizes (sizeFallback: the frame was not in the manifest yet) stay
-          // transient too - persisting the 390x844 guess would make it look authored
-          // and immortalize it across reloads.
-          nodes: nodes.map(({ key, frame, x, y, w, h, themeUser, sizeMode, sizeFallback, placed }) => ({
-            key, frame, x: Math.round(x), y: Math.round(y), ...(placed ? { placed } : {}),
-            ...(sizeMode === 'auto' || sizeFallback ? {} : { w: Math.round(w), h: Math.round(h) }),
-            ...(sizeMode === 'manual' || sizeMode === 'device' ? { sizeMode } : {}),
-            ...(themeUser ? { themeUser } : {}),
-          })),
-        }
-        try {
+          }
           // a refusal by another canvas comes back as the helper's 503 and takes the `return false` below,
           // never the 409 branch (disk wins)
-          const res = await api(`boards/${boardName}`, {
+          return api(`boards/${boardName}`, {
             method: 'PUT', headers: { 'content-type': 'application/json' },
             // A9: a board loaded from disk (boardHash set) autosaves with mustExist so a
             // rename/delete out from under us returns 409 instead of resurrecting a ghost.
             body: JSON.stringify({ board, baseHash: boardHash, mustExist: !!boardHash }),
           })
+        }
+        /** the PUT answered: the file is ours, and the edits made before `rev` are on disk */
+        const saved = async (res: Response, rev: number) => {
+          const { sha256 } = await res.json()
+          // an edit that landed after this save started keeps dirty set for the next save
+          set({ boardHash: sha256, ...(editRev === rev ? { dirty: false } : {}) })
+          if (editRev === rev) forgetUnsaved()
+          savedInResume()   // a save while a resume is owed (the resume's, or this autosave): the page after its reload says the edits were saved
+        }
+        try {
+          const rev = editRev
+          const res = await put()
           if (get().board !== boardName) return true   // switched boards mid-flight; stale response must not touch state
           if (res.status === 409) {
             const info = await res.json().catch(() => ({} as { gone?: boolean }))
@@ -2341,17 +2524,35 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
               lostInResume('gone')   // a save while a resume is owed: the page after its reload says this, not "saved"
               return true
             }
+            // Codex r4-1: someone else wrote the board (a run, a tidy, another window) while the owner's only unsaved
+            // edits are frames they moved or resized - those go back on top of the board as it is now, and save again
+            if (layoutOn() && unsaved.moved.size && !unsaved.other) {
+              const mine = new Map(get().nodes.filter((n) => unsaved.moved.has(n.key)).map((n) => [n.key, n]))
+              const rebase = (nodes: Node[]) => nodes.map((n) => {
+                const m = mine.get(n.key)
+                if (!m) return n
+                // a measured (auto) size is the document's, never the owner's
+                return m.sizeMode === 'auto' ? { ...n, x: m.x, y: m.y } : { ...n, x: m.x, y: m.y, w: m.w, h: m.h, ...(m.sizeMode ? { sizeMode: m.sizeMode } : {}) }
+              })
+              if (!await get().boot(undefined, 'save-conflict', undefined, rebase)) return false   // edited meanwhile: dirty, retried
+              if (get().board !== boardName) return true
+              clearTimeout(saveTimer)
+              for (const n of get().nodes) if (mine.has(n.key)) unsaved.moved.add(n.key)
+              const rev2 = editRev
+              const again = await put()
+              if (get().board !== boardName) return true
+              if (again.ok) { await saved(again, rev2); get().toast(MOVE_KEPT); return true }
+              if (again.status !== 409) return false
+              // lost twice: the board as it is on disk, as before
+              const reloaded = await get().boot(undefined, 'save-conflict')
+              if (reloaded) { get().toast(MOVE_LOST); lostInResume('disk') }
+              return reloaded
+            }
             const reloaded = await get().boot(undefined, 'save-conflict')   // hash advances only when the authoritative reload commits
             if (reloaded) { get().toast(DISK_WON); lostInResume('disk') }
             return reloaded   // false keeps dirty set; the next debounce retries once edits settle
           }
-          if (res.ok) {
-            const { sha256 } = await res.json()
-            // an edit that landed after this save started keeps dirty set for the next save
-            set({ boardHash: sha256, ...(editRev === rev ? { dirty: false } : {}) })
-            savedInResume()   // a save while a resume is owed (the resume's, or this autosave): the page after its reload says the edits were saved
-            return true
-          }
+          if (res.ok) { await saved(res, rev); return true }
           return false
         } catch { return false /* dev server gone; edits stay local and dirty */ }
       })
