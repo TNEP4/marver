@@ -6,12 +6,12 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { boardNodeKeys, boardRev, composedBoard, noteColumnKey, sceneNoteHost, type GeoFrame, type GeoInput, type GeoNode, type Viewports } from '../shared/board-geometry.ts'
+import { boardRev, composedBoard, type GeoFrame, type GeoInput, type Viewports } from '../shared/board-geometry.ts'
 import type { LintContext } from '../shared/board-lint.ts'
 import { readArranged, readTidied, type Tidied } from '../shared/layout-fields.ts'
 import { ALL_SCENES, isBoardName } from '../shared/board-tree.ts'
 import { resolveType } from '../shared/board-types.ts'
-import { boardFields, boardsInOrder, checkBoardsDir, isRegularFile, parseBoard, readRegistry } from './boards.ts'
+import { boardFields, boardsInOrder, checkBoardsDir, geoInputOf, isRegularFile, parseBoard, readRegistry } from './boards.ts'
 import { hash } from './hash.ts'
 import { readNoteHeights } from './layout-state.ts'
 import { autoWidthOf, keptSizes, measuringFrames, readSizes } from './sizes.ts'
@@ -87,8 +87,6 @@ export interface GeoBoard {
   lint: LintContext
 }
 
-const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
-
 /** Read `board` for its geometry. `recipe`: lay it out with this `layout` in place of the file's (`boards tidy
  *  --recipe`'s dry run). Throws a sentence a person can act on when the board is not there or not a board. */
 export function readGeoBoard(ctx: GeoCtx, board: string, opts: { recipe?: unknown } = {}): GeoBoard {
@@ -103,35 +101,8 @@ export function readGeoBoard(ctx: GeoCtx, board: string, opts: { recipe?: unknow
   const { json, error } = parseBoard(content)
   if (error || !json || typeof json !== 'object' || Array.isArray(json)) throw new Error(`design/boards/${board}.json is not a board object - fix the file${error ? ` (${error})` : ''}`)
   const b = json as Record<string, unknown>
-  const raw: unknown[] = Array.isArray(b.nodes) ? b.nodes : []
-  const keys = boardNodeKeys(board, raw)
-  const index: number[] = []
-  raw.forEach((n, i) => { if (n && typeof (n as { frame?: unknown }).frame === 'string') index.push(i) })
-  const nodes: GeoNode[] = index.map((i, k) => {
-    const n = raw[i] as Record<string, unknown>
-    return {
-      key: keys[k], frame: n.frame as string,
-      ...(num(n.x) ? { x: n.x } : {}), ...(num(n.y) ? { y: n.y } : {}),
-      ...(num(n.w) ? { w: n.w } : {}), ...(num(n.h) ? { h: n.h } : {}),
-      ...(typeof n.sizeMode === 'string' ? { sizeMode: n.sizeMode } : {}),
-      ...(n.placed === true ? { placed: true } : {}),
-    }
-  })
-  const byId = new Map(ctx.frames.map((f) => [f.id, f]))
-  // the note column a node shows: its own note, and the scene's when it hosts it (where the file has it now)
-  const at = nodes.map((n) => ({ key: n.key, frame: n.frame, x: n.x ?? 0, y: n.y ?? 0, missing: !byId.has(n.frame) }))
-  const hostOf = new Map<string, string>()
-  for (const s of ctx.scenes) {
-    if (!s.note) continue
-    const h = sceneNoteHost(at, (id) => byId.get(id)?.scene, s.name)
-    if (h) hostOf.set(h, s.note)
-  }
-  const noteH = (key: string, frame: string) => ctx.noteHeights[noteColumnKey(frame, byId.get(frame)?.note, hostOf.get(key))] ?? 0
   const layout = 'recipe' in opts ? opts.recipe : b.layout
-  const input: GeoInput = {
-    nodes, frames: ctx.frames, scenes: ctx.scenes, viewports: ctx.viewports, heights: ctx.heights, noteH,
-    layout, ...(b.sceneRows !== undefined ? { sceneRows: b.sceneRows } : {}), ...(b.auto === true ? { auto: true } : {}),
-  }
+  const { input, index } = geoInputOf(ctx, board, b, layout)
   const { files, isArchive } = boardsInOrder(root)
   const archive = isArchive(board)
   const type = archive ? 'archive' : boardTypeOf(root, b)

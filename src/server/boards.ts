@@ -12,8 +12,9 @@ import { hash } from './hash.ts'   // not manifest.ts: manifest imports this mod
 import { ALL_SCENES, archiveLast, buildTree, flatten, folderMap, FOLDERS_FILE, framesOn, isBoardFile, isBoardName, parseFolders, readDescription, readTitle, REGISTRY_VERSION_FLAT, REGISTRY_VERSION_NESTED, type FolderRow } from '../shared/board-tree.ts'
 import { readCapability, readReason, readStatusWord, readType, resolveType } from '../shared/board-types.ts'
 import { dropGone, parseLayout, tidy, type BoardLayout } from '../client/shell/tidy.ts'   // pure: the canvas's own layout
-import { frameSize } from '../shared/board-geometry.ts'
-import { readTidied, type Tidied } from '../shared/layout-fields.ts'
+import { boardNodeKeys, composedBoard, frameSize, insertBand, layoutBoard, NODE_HEADER, nodeSize, noteColumnKey, noteReserve, parkNode, sceneNoteHost, type GeoFrame, type GeoInput, type GeoNode } from '../shared/board-geometry.ts'
+import { readArranged, readTidied, type Tidied } from '../shared/layout-fields.ts'
+import type { GeoCtx } from './board-geometry.ts'   // a type only: the loader imports this module
 
 /** Does realpath(dir) stay inside realpath(root)? A symlinked design/boards can't escape. */
 export function underRoot(root: string, dir: string): boolean {
@@ -269,21 +270,73 @@ export function unplacedHint(m: Membership, frames: readonly string[]): string[]
   })
 }
 
-/** `boards pin`: append frames to a board as nodes - the shell sizes and lays them out, as for any
- *  node an agent appends. A frame the board already shows is skipped (every frame, on an `auto`
- *  board). Never creates a board; a malformed one is the human's to fix. */
-export function pinFrames(root: string, board: string, frames: readonly string[], live: readonly string[]): { added: string[]; already: string[] } {
+/** What write-time placement reads (spec 45 Part 1): the loader's shared context (board-geometry.ts `geoContext`) - the
+ *  frames and scenes as the manifest lists them, the config's viewports, the committed Doc heights and the measured note
+ *  heights. A writer is handed it only while Live Jam's layout is on (layout-state.ts `layoutOn`); without it every
+ *  writer here writes as 0.44 did. */
+export type PlaceGeo = Pick<GeoCtx, 'frames' | 'scenes' | 'viewports' | 'heights' | 'noteHeights'>
+
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+/** A board's JSON as the shared geometry reads it (spec 45 L13): its nodes keyed as the page keys them, each note column's
+ *  measured height (design/.local/note-heights.json, by `noteColumnKey`, the scene's note on the node that hosts it where
+ *  the file has it now), and the recipe - the file's, or `layout` in its place. `nodes[i]` of the input is
+ *  `json.nodes[index[i]]`. The one reading for the loader (board-geometry.ts `readGeoBoard`) and the writers here. */
+export function geoInputOf(geo: PlaceGeo, board: string, b: Record<string, unknown>, layout: unknown = b.layout): { input: GeoInput; index: number[] } {
+  const raw: unknown[] = Array.isArray(b.nodes) ? b.nodes : []
+  const keys = boardNodeKeys(board, raw)
+  const index: number[] = []
+  raw.forEach((n, i) => { if (n && typeof (n as { frame?: unknown }).frame === 'string') index.push(i) })
+  const nodes: GeoNode[] = index.map((i, k) => {
+    const n = raw[i] as Record<string, unknown>
+    return {
+      key: keys[k], frame: n.frame as string,
+      ...(isNum(n.x) ? { x: n.x } : {}), ...(isNum(n.y) ? { y: n.y } : {}),
+      ...(isNum(n.w) ? { w: n.w } : {}), ...(isNum(n.h) ? { h: n.h } : {}),
+      ...(typeof n.sizeMode === 'string' ? { sizeMode: n.sizeMode } : {}),
+      ...(n.placed === true ? { placed: true } : {}),
+    }
+  })
+  const byId = new Map(geo.frames.map((f) => [f.id, f]))
+  const at = nodes.map((n) => ({ key: n.key, frame: n.frame, x: n.x ?? 0, y: n.y ?? 0, missing: !byId.has(n.frame) }))
+  const hostOf = new Map<string, string>()
+  for (const s of geo.scenes) {
+    if (!s.note) continue
+    const h = sceneNoteHost(at, (id) => byId.get(id)?.scene, s.name)
+    if (h) hostOf.set(h, s.note)
+  }
+  const noteH = (key: string, frame: string) => geo.noteHeights[noteColumnKey(frame, byId.get(frame)?.note, hostOf.get(key))] ?? 0
+  const input: GeoInput = {
+    nodes, frames: geo.frames, scenes: geo.scenes, viewports: geo.viewports, heights: geo.heights, noteH,
+    layout, ...(b.sceneRows !== undefined ? { sceneRows: b.sceneRows } : {}), ...(b.auto === true ? { auto: true } : {}),
+  }
+  return { input, index }
+}
+
+/** What `boards pin` did: the frames it added, the ones the board already showed, and what it could not do about the
+ *  board's recipe (spec 45: a recipe with rows and columns together gets no band - said, never guessed). */
+export interface Pinned { added: string[]; already: string[]; findings?: string[] }
+
+/** `boards pin`: append frames to a board as nodes. A frame the board already shows is skipped (every frame, on an `auto`
+ *  board). Never creates a board; a malformed one is the human's to fix. With `geo` (Live Jam's layout on, spec 45 Part
+ *  1) every new node is written with a size and a position, never without: on a board the canvas lays out itself, a
+ *  scene new to the board gets a band of its own on the board's axis, a frame of a scene with its own recipe joins the
+ *  end of it, and each node goes to its slot in the board's layout - or, where that slot holds a card already (a held
+ *  one, a board that drifted), on from it to the first free place (Codex r4-4); on a board arranged by hand, or in a
+ *  device view, nothing but the node changes, and it is parked where it overlaps no card. Without `geo` the node has no
+ *  position and the canvas lays it out, as 0.44 did. */
+export function pinFrames(root: string, board: string, frames: readonly string[], live: readonly string[], geo?: PlaceGeo): Pinned {
   if (!isBoardName(board) || board === ALL_SCENES) throw new Error(`"${board}" is not a board name - lowercase letters, numbers and dashes`)
   const dir = join(root, 'design', 'boards')
   const de = checkBoardsDir(root, dir)
   if (de) throw new Error(de)
   const file = join(dir, `${board}.json`)
   if (!isRegularFile(file)) throw new Error(`no board "${board}" in design/boards/ - make it first (npx marver boards new ${board})`)
-  const out = withFileLock(boardLock(dir, board), 5_000, () => pinLocked(file, board, frames, live))
+  const out = withFileLock(boardLock(dir, board), 5_000, () => pinLocked(file, board, frames, live, geo))
   if (!out) throw new Error(`design/boards/${board}.json is being written by another writer - try again`)
   return out
 }
-function pinLocked(file: string, board: string, frames: readonly string[], live: readonly string[]): { added: string[]; already: string[] } {
+function pinLocked(file: string, board: string, frames: readonly string[], live: readonly string[], geo?: PlaceGeo): Pinned {
   const content = readFileSync(file, 'utf8')
   const { json, error } = parseBoard(content)
   if (error || !json || typeof json !== 'object' || Array.isArray(json)) throw new Error(`design/boards/${board}.json is not a board object - fix the file${error ? ` (${error})` : ''}`)
@@ -291,15 +344,83 @@ function pinLocked(file: string, board: string, frames: readonly string[], live:
   const already = frames.filter((f) => shown.has(f))
   const added = [...new Set(frames.filter((f) => !shown.has(f)))]
   if (!added.length) return { added, already }
-  const obj = json as { nodes?: unknown }
-  obj.nodes = [...(Array.isArray(obj.nodes) ? obj.nodes : []), ...added.map((frame) => ({ frame }))]
+  const obj = json as Record<string, unknown>
+  const had: unknown[] = Array.isArray(obj.nodes) ? obj.nodes : []
+  obj.nodes = [...had, ...added.map((frame) => ({ frame }))]
+  const findings = geo ? arrangePinned(geo, board, obj, had.length) : []
   // a temp file renamed over the board, and only over the file as read: a write that landed
   // meanwhile (the shell's autosave, another agent) is never overwritten
   const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
   writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', { flag: 'wx' })
   if (readFileSync(file, 'utf8') !== content) { rmSync(tmp, { force: true }); throw new Error(`design/boards/${board}.json changed while pinning - try again`) }
   renameSync(tmp, file)
-  return { added, already }
+  return { added, already, ...(findings.length ? { findings } : {}) }
+}
+
+/** Spec 45 Part 1, for `boards pin`: the nodes from `from` on are the new ones (frames only). Edits `b` - its recipe and
+ *  the new nodes' sizes and positions; no other node moves. Returns what it could not do about the recipe. */
+function arrangePinned(geo: PlaceGeo, board: string, b: Record<string, unknown>, from: number): string[] {
+  const byId = new Map(geo.frames.map((f) => [f.id, f]))
+  const sceneOf = (id: string) => byId.get(id)?.scene ?? id.split('/')[0]
+  const all = b.nodes as Record<string, unknown>[]
+  const findings: string[] = []
+  // the canvas lays it out itself, and Marver may: a recipe, scene rows or the auto board, not arranged by the owner,
+  // not in a device view (its positions are that view's)
+  const composed = composedBoard(b) && !readArranged(b.arranged) && typeof b.deviceView !== 'string'
+  if (composed) {
+    const before = new Set(all.slice(0, from).filter((n) => !!n && typeof n.frame === 'string').map((n) => sceneOf(n.frame as string)))
+    for (const scene of new Set(all.slice(from).map((n) => sceneOf(n.frame as string)))) {
+      if (before.has(scene)) continue
+      const r = insertBand(b.layout, b.sceneRows, scene)
+      if (r.layout !== undefined) b.layout = r.layout
+      if (r.sceneRows !== undefined) b.sceneRows = r.sceneRows
+      if (r.finding) findings.push(r.finding)
+    }
+    for (const n of all.slice(from)) {
+      const frame = n.frame as string, scene = sceneOf(frame), group = byId.get(frame)?.variantGroup
+      joinSceneRecipe(b.layout, scene, frame, group, (atom) => !!group && byId.get(`${scene}/${atom}`)?.variantGroup === group && `${scene}/${atom}` !== frame)
+    }
+  }
+  const { input, index } = geoInputOf(geo, board, b)
+  const slots = composed ? layoutBoard(input).positions : null
+  const groupOf = (f: string) => byId.get(f)?.variantGroup
+  // every card already on the board, sized as the canvas sizes it; each new node joins them once it has its place
+  const cards = input.nodes.flatMap((n, i) => (index[i] < from && isNum(n.x) && isNum(n.y)
+    ? [{ frame: n.frame, x: n.x, y: n.y, ...nodeSize(n, byId.get(n.frame), geo.viewports, geo.heights) }] : []))
+  input.nodes.forEach((n, i) => {
+    if (index[i] < from) return
+    const node = all[index[i]]
+    const f: GeoFrame = byId.get(n.frame) ?? { id: n.frame, scene: sceneOf(n.frame) }
+    const size = frameSize(f, geo.viewports, geo.heights)
+    const p = parkNode(cards, f, size, groupOf, slots?.get(n.key))
+    node.x = p.x; node.y = p.y
+    // a content (Doc) node saves no size - the canvas measures it, as it saves one
+    if (!size.auto) { node.w = Math.round(size.w); node.h = Math.round(size.h) }
+    cards.push({ frame: n.frame, x: p.x, y: p.y, w: size.w, h: size.h })
+  })
+  return findings
+}
+
+/** A frame pinned to a scene with its own recipe (`layout.scenes[scene]`, rows or columns) joins it (spec 45 Part 1):
+ *  right after the last variant of its group the recipe names (`sibling`: is this atom one), else at the end of its
+ *  last lane. Nothing when the recipe names the frame or its group already, or has no lane to join. Edits `layout` in
+ *  place. */
+function joinSceneRecipe(layout: unknown, scene: string, frame: string, group: string | undefined, sibling: (atom: unknown) => boolean): void {
+  if (!layout || typeof layout !== 'object' || Array.isArray(layout)) return
+  const scenes = (layout as { scenes?: unknown }).scenes
+  const flow = scenes && typeof scenes === 'object' && !Array.isArray(scenes) ? (scenes as Record<string, unknown>)[scene] as Record<string, unknown> | undefined : undefined
+  if (!flow || typeof flow !== 'object' || Array.isArray(flow)) return
+  const axis = Array.isArray(flow.rows) && !Array.isArray(flow.columns) ? 'rows' : Array.isArray(flow.columns) && !Array.isArray(flow.rows) ? 'columns' : null
+  if (!axis) return
+  const rel = (id: string) => (id.startsWith(`${scene}/`) ? id.slice(scene.length + 1) : id)
+  const name = rel(frame), g = group ? rel(group) : undefined
+  const lanes = (flow[axis] as unknown[]).filter((e): e is unknown[] => Array.isArray(e))
+  if (lanes.some((l) => l.includes(name) || (g !== undefined && l.includes(g)))) return
+  // a sibling of its variant group the recipe names one by one: right after the last of them
+  const home = lanes.filter((l) => l.some(sibling)).at(-1)
+  if (home) { let i = home.length - 1; while (!sibling(home[i])) i--; home.splice(i + 1, 0, name); return }
+  const last = lanes.at(-1)
+  if (last) last.push(name)
 }
 
 // ---- boards place (F1): a frame next to another, through Marver ----------------------------------------
@@ -307,7 +428,9 @@ function pinLocked(file: string, board: string, frames: readonly string[], live:
 /** A frame as `boards place` sizes and lays it out: the manifest's entry (what the canvas does it from). */
 export interface PlaceFrameInfo { id: string; scene?: string; variantGroup?: string; variant?: string; slide?: boolean; viewport?: string; contentWidth?: number
   /** 'draw': a drawing (spec 38), sized by its file's header (`size`), never by a viewport */
-  kind?: string; size?: { w: number; h: number } }
+  kind?: string; size?: { w: number; h: number }
+  /** its sticky note (spec 18) - read only while Live Jam's layout is on (spec 45: the gap leaves room for it) */
+  note?: string }
 export interface Placed { board: string; frame: string; anchor: string; rel: 'after' | 'before'
   /** already where it was asked to be: nothing written */
   already?: boolean
@@ -318,7 +441,28 @@ export interface Placed { board: string; frame: string; anchor: string; rel: 'af
   /** the board has positions (else the node went next to the anchor's in its list, and the canvas lays it out) */
   laidOut: boolean
   /** the anchor is held where `--at` put it: the frame is held beside it too (user-placed), so a tidy keeps both */
-  held?: boolean }
+  held?: boolean
+  /** spec 45: frames below its band moved down to make room for its note */
+  pushed?: number }
+
+/** What `boards place` reads about notes while Live Jam's layout is on (spec 45 Part 1): every scene with its note, and
+ *  the note column heights the page measured (design/.local/note-heights.json, by `noteColumnKey`). */
+export interface PlaceNotes { scenes: readonly { name: string; note?: string }[]; noteHeights: Readonly<Record<string, number>> }
+
+/** The note column in front of a frame's node at `at` (spec 18, as the canvas draws it): `w` the room it takes - its
+ *  own note, and its scene's when it shows it (the scene's first node in reading order: no other node of the scene
+ *  above it or left of it in its row) - and `col` how far down from the node's top the column runs, as the page
+ *  measured it (0: not measured, and it counts as its card). */
+function noteRoom(notes: PlaceNotes, nodes: readonly { frame: string; x?: number; y?: number }[], self: object | null, frame: string,
+  at: { x: number; y: number }, info: (id: string) => PlaceFrameInfo | undefined, sceneOf: (id: string) => string): { w: number; col: number } {
+  const scene = sceneOf(frame)
+  const sceneNote = notes.scenes.find((s) => s.name === scene)?.note
+  const hosts = !!sceneNote && !nodes.some((o) => o !== self && o.frame !== frame && !!info(o.frame) && sceneOf(o.frame) === scene
+    && isNum(o.x) && isNum(o.y) && (o.y < at.y || (o.y === at.y && o.x < at.x)))
+  const own = info(frame)?.note
+  const w = noteReserve(!!own, hosts)
+  return { w, col: w ? notes.noteHeights[noteColumnKey(frame, own, hosts ? sceneNote : undefined)] ?? 0 : 0 }
+}
 
 /** A frame's size on the canvas when its node does not say: the one rule (shared/board-geometry.ts frameSize) the
  *  shell's defaultSize, the deck PDF and `boards pin`/`place` all read. */
@@ -371,7 +515,8 @@ function placeInRecipe(layout: unknown, scene: string, frame: string, anchor: st
  *  laid out yet (the anchor has no position) gets no positions - the canvas lays it out when it opens it. `layout`
  *  (but for the scene recipe), `sceneRows` and `laidOut` are kept as they are. */
 export function placeFrame(root: string, board: string, frame: string, rel: 'after' | 'before', anchor: string,
-  frames: readonly PlaceFrameInfo[], viewports: Record<string, { width: number; height: number }> = {}, heights: Record<string, number> = {}): Placed {
+  frames: readonly PlaceFrameInfo[], viewports: Record<string, { width: number; height: number }> = {}, heights: Record<string, number> = {},
+  notes?: PlaceNotes): Placed {
   if (!isBoardName(board) || board === ALL_SCENES) throw new Error(`"${board}" is not a board name - lowercase letters, numbers and dashes`)
   if (frame === anchor) throw new Error('name two different frames: the one to place, and the one it goes next to')
   const dir = join(root, 'design', 'boards')
@@ -408,11 +553,14 @@ export function placeFrame(root: string, board: string, frame: string, rel: 'aft
     const held = A.placed === true && num(A.x) && num(A.y)
     if (held) node.placed = true
     else delete node.placed
-    let shifted = 0
+    let shifted = 0, pushed = 0
     if (laidOut) {
       const a = size(A)
       const f = M ? size(M) : sizeOf(info(frame), viewports, heights)
       const gap = Math.max(140, Math.max(a.w, f.w) * 0.12)
+      // spec 45 (Live Jam's layout on): the canvas tidy's gap - room for the note in front of the frame on the right, its
+      // own and the scene's when it shows it (shared/board-geometry.ts laneGap, with the nodes' own widths)
+      const room4 = (n: N | null, id: string, at: { x: number; y: number }) => (notes ? noteRoom(notes, nodes, n, id, at, info, sceneOf) : { w: 0, col: 0 })
       // its row: every placed node beside the anchor (overlapping it top to bottom)
       const inRow = (n: N) => num(n.x) && num(n.y) && n.y < A.y! + a.h && n.y + size(n).h > A.y!
       const row = nodes.filter((n) => n !== M && inRow(n))
@@ -422,12 +570,37 @@ export function placeFrame(root: string, board: string, frame: string, rel: 'aft
         return order.indexOf(M) === order.indexOf(A) + (rel === 'after' ? 1 : -1)
       })()
       if (!there) {
-        const X = rel === 'after' ? A.x! + a.w + gap : A.x!
-        const room = f.w + gap
+        let X: number, room: number
+        if (rel === 'after') {
+          const rf = room4(M ?? null, frame, { x: A.x! + a.w + gap, y: A.y! }).w
+          X = A.x! + a.w + gap + rf; room = f.w + gap + rf
+        } else {
+          // before: the frame takes the anchor's slot, its own note where the anchor's was; the anchor follows it, with
+          // the room its note needs once the frame shows the scene's note in its place
+          const ra = room4(A, A.frame, { x: A.x!, y: A.y! }).w
+          const rf = room4(M ?? null, frame, { x: A.x! - ra, y: A.y! }).w
+          X = A.x! - ra + rf
+          const raAfter = notes && sceneOf(frame) === sceneOf(A.frame) ? noteReserve(!!info(A.frame)?.note, false) : ra
+          room = X + f.w + gap + raAfter - A.x!
+        }
         for (const n of row) if (rel === 'after' ? n.x! > A.x! : n.x! >= A.x!) { n.x = Math.round(n.x! + room); shifted++ }
         node.x = Math.round(X); node.y = Math.round(A.y!)
         // a content (Doc) node saves no size - the canvas measures it, as it saves one
         if (!M) { const fi = sizeOf(info(frame), viewports, heights); if (!fi.auto) { node.w = Math.round(f.w); node.h = Math.round(f.h) } }
+        // spec 45: its note column (measured, else its card) taller than its band - every band below moves down by the
+        // difference, so the note never runs into the next band (the page's roomForNotes then has nothing to do)
+        if (notes) {
+          const now = M ? nodes : [...nodes, node]
+          const card = (n: N) => n.y! + size(n).h + NODE_HEADER
+          const ext = (n: N) => Math.max(card(n), n.y! + noteRoom(notes, now, n, n.frame, { x: n.x!, y: n.y! }, info, sceneOf).col)
+          const band = [A, ...row].filter((n, i, l) => n !== node && l.indexOf(n) === i)
+          const bottom = Math.max(...band.map(ext))
+          const mine = Math.max(node.y! + f.h + NODE_HEADER, node.y! + noteRoom(notes, now, node, frame, { x: node.x!, y: node.y! }, info, sceneOf).col)
+          if (mine > bottom) {
+            const by = Math.round(mine - bottom)
+            for (const n of nodes) if (n !== node && !band.includes(n) && num(n.x) && num(n.y) && n.y > A.y! && !inRow(n)) { n.y = n.y + by; pushed++ }
+          }
+        }
       }
     }
     // next to the anchor in the list (the order the canvas lays a scene out in), and in the scene's recipe
@@ -450,7 +623,7 @@ export function placeFrame(root: string, board: string, frame: string, rel: 'aft
         throw new Error(`${how}, and its layout keeps ${sceneOf(anchor)} in an order of its own (a variant group, or the scene's recipe) - ${frame} cannot stay ${rel} ${anchor}: place it by hand on the canvas`)
       }
     }
-    const base = { board, frame, anchor, rel, ...(held ? { held: true } : {}) }
+    const base = { board, frame, anchor, rel, ...(held ? { held: true } : {}), ...(pushed ? { pushed } : {}) }
     if (JSON.stringify(b) === was) return { ...base, already: true, added: false, shifted: 0, laidOut }
     const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
     writeFileSync(tmp, JSON.stringify(b, null, 2) + '\n', { flag: 'wx' })
@@ -486,7 +659,8 @@ export function parseAt(raw: unknown): { x: number; y: number } {
  *  device view's free-form snapshot moves with it). Under the board's write lock, over the file as read; asked again
  *  once it is there, nothing is written. */
 export function placeFramesAt(root: string, board: string, frames: readonly string[], at: { x: number; y: number },
-  infos: readonly PlaceFrameInfo[], viewports: Record<string, { width: number; height: number }> = {}, heights: Record<string, number> = {}): PlacedAt {
+  infos: readonly PlaceFrameInfo[], viewports: Record<string, { width: number; height: number }> = {}, heights: Record<string, number> = {},
+  run?: { many: boolean }): PlacedAt {
   if (!isBoardName(board) || board === ALL_SCENES) throw new Error(`"${board}" is not a board name - lowercase letters, numbers and dashes`)
   if (!frames.length) throw new Error('name the frames to place')
   if (new Set(frames).size !== frames.length) throw new Error('name each frame once')
@@ -500,6 +674,8 @@ export function placeFramesAt(root: string, board: string, frames: readonly stri
     const { json, error } = parseBoard(content)
     if (error || !json || typeof json !== 'object' || Array.isArray(json)) throw new Error(`design/boards/${board}.json is not a board object - fix the file${error ? ` (${error})` : ''}`)
     const b = json as { nodes?: unknown; baseLayout?: unknown }
+    // spec 45 L3: a run never holds a frame on a board that lays itself out (checked again here, on the file as read)
+    if (run) { const why = runAtRefusal(board, b, frames, at, infos, viewports, heights, run.many); if (why) throw new Error(why) }
     type N = { frame: string; key?: string; x?: number; y?: number; w?: number; h?: number; placed?: boolean; [k: string]: unknown }
     const all: unknown[] = Array.isArray(b.nodes) ? [...b.nodes] : []
     const nodes = all.filter((n): n is N => !!n && typeof (n as N).frame === 'string')
@@ -536,6 +712,84 @@ export function placeFramesAt(root: string, board: string, frames: readonly stri
     if (readFileSync(file, 'utf8') !== content) { rmSync(tmp, { force: true }); throw new Error(`design/boards/${board}.json changed while placing - try again`) }
     renameSync(tmp, file)
     return { board, at, frames: done, already: false }
+  })
+  if (!out) throw new Error(`design/boards/${board}.json is being written by another writer - try again`)
+  return out
+}
+
+// ---- spec 45: a run's --at, and boards free --------------------------------------------------------------------------
+
+/** Why a Live Jam run's `--at` is refused on this board (spec 45 L3), or null: a board the canvas lays out itself (a
+ *  recipe, scene rows, the auto board) is never one a run holds frames on - an `--at` there froze rows (audit D1). The
+ *  words name the frame nearest the point, for `--after`. The owner's `--at` is never asked. */
+export function runAtRefusal(board: string, b: unknown, frames: readonly string[], at: { x: number; y: number },
+  infos: readonly PlaceFrameInfo[], viewports: Record<string, { width: number; height: number }> = {}, heights: Record<string, number> = {}, many = false): string | null {
+  if (!b || typeof b !== 'object' || Array.isArray(b) || !composedBoard(b as Record<string, unknown>)) return null
+  const nodes = (Array.isArray((b as { nodes?: unknown }).nodes) ? (b as { nodes: unknown[] }).nodes : [])
+    .filter((n): n is { frame: string; x: number; y: number; w?: unknown; h?: unknown } => !!n && typeof (n as { frame?: unknown }).frame === 'string'
+      && isNum((n as { x?: unknown }).x) && isNum((n as { y?: unknown }).y) && !frames.includes((n as { frame: string }).frame))
+  // the distance from the point to each card (0 inside it); the first of equals
+  let nearest: string | null = null, best = Infinity
+  for (const n of nodes) {
+    const d = sizeOf(infos.find((f) => f.id === n.frame), viewports, heights)
+    const w = isNum(n.w) ? n.w : d.w, h = isNum(n.h) ? n.h : d.h
+    const dx = Math.max(n.x - at.x, 0, at.x - (n.x + w)), dy = Math.max(n.y - at.y, 0, at.y - (n.y + h + NODE_HEADER))
+    const dist = Math.hypot(dx, dy)
+    if (dist < best) { best = dist; nearest = n.frame }
+  }
+  const pin = `npx marver boards pin ${board} ${frames.join(' ')}`
+  if (!nearest) return `${board} lays its frames out itself - use \`${pin}\` without --at, and the board gives each frame its place`
+  return `${board} lays its frames out itself - use \`npx marver boards place ${board} ${frames[0]} --after ${nearest}\``
+    + (many && frames.length > 1 ? ` (then each next frame --after the one before), or \`${pin}\` without --at` : '')
+}
+
+/** What `boards free` did: the frames no longer held, and the scenes that got a band of their own in the board's recipe. */
+export interface Freed { board: string; freed: string[]; bands: string[]; findings?: string[] }
+
+/** `boards free <board> [scene]` (spec 45 Part 1): the frames `--at` held where they were dropped (`placed`) - all of
+ *  them, or a scene's - go back to the board's layout. Each freed scene the board's recipe does not name gets a band of
+ *  its own on the board's axis, in the order the held frames stood top to bottom (shared/board-geometry.ts insertBand).
+ *  Nothing moves now: the next tidy lays them out. Under the board's write lock, over the file as read; nothing held,
+ *  nothing written. Refused in a device view, as place is. */
+export function freeFrames(root: string, board: string, scene?: string): Freed {
+  if (!isBoardName(board) || board === ALL_SCENES) throw new Error(`"${board}" is not a board name - lowercase letters, numbers and dashes`)
+  const dir = join(root, 'design', 'boards')
+  const de = checkBoardsDir(root, dir)
+  if (de) throw new Error(de)
+  const file = join(dir, `${board}.json`)
+  if (!isRegularFile(file)) throw new Error(`no board "${board}" in design/boards/ - make it first (npx marver boards new ${board})`)
+  const out = withFileLock(boardLock(dir, board), 5_000, (): Freed => {
+    const content = readFileSync(file, 'utf8')
+    const { json, error } = parseBoard(content)
+    if (error || !json || typeof json !== 'object' || Array.isArray(json)) throw new Error(`design/boards/${board}.json is not a board object - fix the file${error ? ` (${error})` : ''}`)
+    const b = json as Record<string, unknown>
+    if (typeof b.deviceView === 'string') throw new Error(`${board} is in a device view (${b.deviceView}) - switch it back to Default on the canvas, then free the frames`)
+    const sceneOf = (id: string) => id.split('/')[0]
+    type N = { frame: string; x?: unknown; y?: unknown; placed?: unknown }
+    const held = (Array.isArray(b.nodes) ? b.nodes : []).filter((n): n is N => !!n && typeof (n as N).frame === 'string'
+      && (n as N).placed === true && (scene === undefined || sceneOf((n as N).frame) === scene))
+    if (!held.length) return { board, freed: [], bands: [] }
+    // the freed scenes top to bottom: where each one's highest held frame stood
+    const top = new Map<string, { y: number; x: number }>()
+    for (const n of held) {
+      const y = isNum(n.y) ? n.y : Infinity, x = isNum(n.x) ? n.x : Infinity, s = sceneOf(n.frame), t = top.get(s)
+      if (!t || y < t.y || (y === t.y && x < t.x)) top.set(s, { y, x })
+    }
+    const scenes = [...top.keys()].sort((p, q) => top.get(p)!.y - top.get(q)!.y || top.get(p)!.x - top.get(q)!.x)
+    const bands: string[] = [], findings: string[] = []
+    for (const n of held) delete n.placed
+    for (const s of scenes) {
+      const r = insertBand(b.layout, b.sceneRows, s)
+      if (r.layout !== undefined) b.layout = r.layout
+      if (r.sceneRows !== undefined) b.sceneRows = r.sceneRows
+      if (r.layout !== undefined || r.sceneRows !== undefined) bands.push(s)
+      if (r.finding) findings.push(r.finding)
+    }
+    const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
+    writeFileSync(tmp, JSON.stringify(b, null, 2) + '\n', { flag: 'wx' })
+    if (readFileSync(file, 'utf8') !== content) { rmSync(tmp, { force: true }); throw new Error(`design/boards/${board}.json changed while freeing - try again`) }
+    renameSync(tmp, file)
+    return { board, freed: held.map((n) => n.frame), bands, ...(findings.length ? { findings } : {}) }
   })
   if (!out) throw new Error(`design/boards/${board}.json is being written by another writer - try again`)
   return out
