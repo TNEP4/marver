@@ -12,6 +12,7 @@ import { hash } from './hash.ts'   // not manifest.ts: manifest imports this mod
 import { ALL_SCENES, archiveLast, buildTree, flatten, folderMap, FOLDERS_FILE, framesOn, isBoardFile, isBoardName, parseFolders, readDescription, readTitle, REGISTRY_VERSION_FLAT, REGISTRY_VERSION_NESTED, type FolderRow } from '../shared/board-tree.ts'
 import { readCapability, readReason, readStatusWord, readType, resolveType } from '../shared/board-types.ts'
 import { dropGone, parseLayout, tidy, type BoardLayout } from '../client/shell/tidy.ts'   // pure: the canvas's own layout
+import { frameSize } from '../shared/board-geometry.ts'
 
 /** Does realpath(dir) stay inside realpath(root)? A symlinked design/boards can't escape. */
 export function underRoot(root: string, dir: string): boolean {
@@ -312,26 +313,10 @@ export interface Placed { board: string; frame: string; anchor: string; rel: 'af
   /** the anchor is held where `--at` put it: the frame is held beside it too (user-placed), so a tidy keeps both */
   held?: boolean }
 
-/** A frame's size on the canvas when its node does not say (the shell's defaultSize, store.ts): a slide's stage, a
- *  drawing's header size, else a content frame's width (the declared viewport wins) with its committed height (`_sizes.json`), else its viewport,
- *  else the mobile one. */
-function sizeOf(f: PlaceFrameInfo | undefined, viewports: Record<string, { width: number; height: number }>, heights: Record<string, number>): { w: number; h: number; auto: boolean } {
-  if (!f) return { w: 390, h: 844, auto: false }
-  if (f.slide) { const vp = f.viewport ? viewports[f.viewport] : undefined; return { w: vp?.width ?? 1280, h: vp?.height ?? 720, auto: false } }
-  // a drawing: the size its file's header gives it on the board, else the drawing default (manifest.ts DRAW_SIZE) - the
-  // shell's own rule, never a phone's viewport
-  if (f.kind === 'draw') {
-    const w = Number(f.size?.w), h = Number(f.size?.h)
-    return { w: Number.isFinite(w) && w > 0 ? w : 960, h: Number.isFinite(h) && h > 0 ? h : 640, auto: false }
-  }
-  if (f.contentWidth) {
-    const vp = viewports[f.viewport ?? '']
-    const w = vp?.width ?? f.contentWidth
-    return { w, h: heights[`${f.id}@${w}`] ?? vp?.height ?? Math.round(w * 0.75), auto: true }
-  }
-  const vp = viewports[f.viewport ?? ''] ?? viewports.mobile ?? { width: 390, height: 844 }
-  return { w: vp.width, h: vp.height, auto: false }
-}
+/** A frame's size on the canvas when its node does not say: the one rule (shared/board-geometry.ts frameSize) the
+ *  shell's defaultSize, the deck PDF and `boards pin`/`place` all read. */
+const sizeOf = (f: PlaceFrameInfo | undefined, viewports: Record<string, { width: number; height: number }>, heights: Record<string, number>): { w: number; h: number; auto: boolean } =>
+  frameSize(f, viewports, heights)
 
 /** How the canvas lays a board out (store.ts): `composed` - it lays it out itself, re-running its layout whenever a Doc
  *  measures, a note lands or the window resizes (a layout recipe, scene rows, or the auto board); `flow` - the recipe it

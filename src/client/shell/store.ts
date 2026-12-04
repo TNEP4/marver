@@ -1,8 +1,9 @@
 import { create } from 'zustand'
-import { ROUTE, slideSize } from '../const.ts'
+import { ROUTE } from '../const.ts'
 import { tidy, parseLayout, type BoardLayout, type TidyNode } from './tidy.ts'
 import { clearNoteHeights, noteHeight, noteReserve, notesCramped, scopeNotes, setNoteHeight, tidyNodes } from './notes.ts'
 import { stableNodeKey } from './keys.ts'
+import { frameSize as geoFrameSize } from '../../shared/board-geometry.ts'
 import { canvasCtl } from './canvas/ctl.ts'
 import { api, beforeResume, canvasStopped, holdsReload, lostInResume, mvFetch, noteUnsaved, onLinkNotice, savedInResume, scoped, STOPPED_WAY, withWs } from './api.ts'
 import { unsavedWhen, workChanged } from './unsaved.ts'
@@ -525,25 +526,11 @@ const readLaidOut = (v: unknown): LaidOut | null => {
 export const frameSize = (frame: FrameEntry) => defaultSize(frame)
 
 function defaultSize(frame: FrameEntry) {
-  // the precedence chain (spec 09 slice 1): slide stage → authored
-  // viewport → content sizing → default (one helper, shared with shot) -
-  // a slide's stage is its declared viewport, else 1280×720
-  const sl = slideSize(frame, CONFIG.viewports)
-  if (sl) return { w: sl.width, h: sl.height }
-  // a drawing (spec 38): the size its file's header gives it on the board
-  if (frame.kind === 'draw') return { w: frame.size?.w ?? 960, h: frame.size?.h ?? 640 }
-  // content frames: own width from Doc layout (meta.viewport, when declared, wins - the existing
-  // precedence); height from this session's measurement at that width, else the committed one,
-  // else a placeholder until sh:measure lands
-  if (frame.contentWidth) {
-    const vp = CONFIG.viewports[frame.viewport ?? '']
-    const w = vp?.width ?? frame.contentWidth
-    const key = `${frame.id}@${w}`
-    const known = measures(frame.id) ? measuredHeights.get(key) ?? savedNow().get(key) : undefined
-    return { w, h: known ?? vp?.height ?? Math.round(w * 0.75) }
-  }
-  const vp = CONFIG.viewports[frame.viewport ?? ''] ?? CONFIG.viewports.mobile ?? { width: 390, height: 844 }
-  return { w: vp.width, h: vp.height }
+  // the one sizing rule (shared/board-geometry.ts frameSize, which boards.ts and pdf.ts read too): a slide's stage, a
+  // drawing's header size, a content frame's width with this session's measured height at that width, else the
+  // committed one, else a placeholder until sh:measure lands; else the frame's viewport, else mobile
+  const { w, h } = geoFrameSize(frame, CONFIG.viewports, (id, w) => (measures(id) ? measuredHeights.get(`${id}@${w}`) ?? savedNow().get(`${id}@${w}`) : undefined))
+  return { w, h }
 }
 
 let resizedInGesture = false

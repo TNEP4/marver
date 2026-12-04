@@ -5,44 +5,18 @@
  * No React, no store import: unit tests read this straight.
  */
 import { create } from 'zustand'
+import {
+  NODE_HEADER, NOTE_GAP, NOTE_W, SCENE_NOTE_W, noteReserve, sceneNoteHost,
+  notesCramped as notesCrampedPure, tidyNodes as tidyNodesPure, type NoteManifest,
+} from '../../shared/board-geometry.ts'
 
-/** World px. A frame note is a column beside one frame; a scene note is wider, an intro. */
-export const NOTE_W = 260
-export const SCENE_NOTE_W = 380
-/** The gutter between a note and its frame (the variant badge lives in the same gutter). */
-export const NOTE_GAP = 24
+// The pure note geometry lives in src/shared/board-geometry.ts (spec 45 L13), so the server reads it without zustand.
+export { NODE_HEADER, NOTE_GAP, NOTE_W, SCENE_NOTE_W, noteReserve, sceneNoteHost }
 /** Pin and card tint for anchors on a note - the paper's own hue. */
 export const NOTE_HUE = 48
 
 export type NoteKind = 'frame' | 'scene'
 export const noteId = (kind: NoteKind, name: string): string => `${kind}:${name}`
-
-/** The width tidy reserves in front of a node: its own note, and the scene note when this node
- *  hosts it - one column, so the wider of the two, never the sum. */
-export function noteReserve(frameNote: boolean, sceneNote: boolean): number {
-  const w = Math.max(frameNote ? NOTE_W : 0, sceneNote ? SCENE_NOTE_W : 0)
-  return w ? w + NOTE_GAP : 0
-}
-
-/** The node that shows a scene's note: the scene's first node on the board in reading order -
- *  smallest y, then x, then original index (the deck rule), missing nodes skipped. Null when the
- *  scene has no node here. */
-export function sceneNoteHost(
-  nodes: readonly { key: string; frame: string; x: number; y: number; missing?: boolean }[],
-  sceneOf: (frame: string) => string | undefined,
-  scene: string,
-): string | null {
-  let best: { key: string; x: number; y: number; i: number } | null = null
-  nodes.forEach((n, i) => {
-    if (n.missing || sceneOf(n.frame) !== scene) return
-    if (!best || n.y < best.y || (n.y === best.y && (n.x < best.x || (n.x === best.x && i < best.i)))) best = { key: n.key, x: n.x, y: n.y, i }
-  })
-  return best ? (best as { key: string }).key : null
-}
-
-/** The node header the canvas draws above a frame body (FrameNode's HEADER) - a node's card is
- *  `h + NODE_HEADER` tall, and that is the height a note beside it has to clear. */
-export const NODE_HEADER = 28
 
 /** The measured extent of a node's note column: world px from the node's top to the bottom of
  *  its last sticky (0 = no column, or not rendered yet). A note's height is its content's, known
@@ -62,75 +36,20 @@ export function setNoteHeight(key: string, h: number): boolean {
  *  also uses must not bring its column's height along (the old board unmounts after the load). */
 export const clearNoteHeights = (): void => { noteHeights.clear() }
 
-/** True when a note has no room: another node stands inside the space in front of a noted node
- *  (its own note, or the scene's note it hosts) - beside its card, or below it where a note taller
- *  than its frame runs on. Room is the layout's job, never the author's - a board the shell
- *  composes re-applies its layout when this is true, so a note file can land on a saved board and
- *  the frames make way. An obstacle is another node's card, or its own note column (two columns
- *  running into each other cramp too) - the two rectangles, never their bounding box: the empty
- *  canvas under a card beside a long column is free. Missing nodes (a deleted frame's card, still
- *  drawn full size) block room but never host a note. `noteH` is the measured column extent - a pure lookup: it is
- *  asked once per node, when its room is first needed. */
-export function notesCramped(
-  nodes: readonly { key: string; frame: string; x: number; y: number; w: number; h: number; missing?: boolean }[],
-  manifest: { frames: { id: string; scene: string; note?: string }[]; scenes: { name: string; note?: string }[] } | null,
+/** board-geometry.ts notesCramped, reading this page's measured column heights unless told otherwise. Room is the
+ *  layout's job, never the author's - a board the shell composes re-applies its layout when this is true. */
+export const notesCramped = (
+  nodes: Parameters<typeof notesCrampedPure>[0],
+  manifest: Parameters<typeof notesCrampedPure>[1],
   noteH: (key: string) => number = noteHeight,
-): boolean {
-  if (!manifest) return false
-  // asked at each note a board measures: an index of the manifest (the first entry of an id, as a find gives), not a scan per node
-  const byId = new Map<string, (typeof manifest.frames)[number]>()
-  for (const f of manifest.frames) if (!byId.has(f.id)) byId.set(f.id, f)
-  const entry = (id: string) => byId.get(id)
-  const live = nodes.filter((n) => !n.missing)
-  const hosts = new Set<string>()
-  for (const s of manifest.scenes) {
-    if (!s.note) continue
-    const h = sceneNoteHost(live, (id) => entry(id)?.scene, s.name)
-    if (h) hosts.add(h)
-  }
-  type N = (typeof nodes)[number]
-  type R = { x0: number; x1: number; y0: number; y1: number }
-  const hit = (a: R, b: R) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0
-  const card = (n: N): R => ({ x0: n.x, x1: n.x + n.w, y0: n.y, y1: n.y + n.h + NODE_HEADER })
-  // the room a note takes: the reserve beside the card, as tall as the card or the column, whichever runs further
-  const room = (n: N): R | null => {
-    const r = n.missing ? 0 : noteReserve(!!entry(n.frame)?.note, hosts.has(n.key))
-    return r ? { x0: n.x - r, x1: n.x, y0: n.y, y1: n.y + Math.max(n.h + NODE_HEADER, noteH(n.key)) } : null
-  }
-  // each node's room once, when first asked (not once per pair) - so noteH is asked once per node, at most
-  const rooms = new Map<N, R | null>()
-  const roomOf = (n: N): R | null => { let r = rooms.get(n); if (r === undefined) rooms.set(n, r = room(n)); return r }
-  return live.some((n) => {
-    const mine = roomOf(n)
-    if (!mine) return false
-    return nodes.some((o) => {
-      if (o === n) return false
-      const theirs = roomOf(o)
-      return hit(mine, card(o)) || (!!theirs && hit(mine, theirs))
-    })
-  })
-}
+): boolean => notesCrampedPure(nodes, manifest, noteH)
 
-/** What tidy sees of a board's nodes (spec 18): each with its scene, variant run, header-inclusive height, the note
- *  width to reserve in front (the frame's note, and the scene's on every member - tidy keeps the scene reserve on the
- *  first node it places) and its column's measured height. One rule for the canvas (store.ts tidyInput) and the deck
- *  PDF's plan (pdf.ts), which lays a board out as the canvas does when it opens it. */
-export function tidyNodes(
+/** board-geometry.ts tidyNodes, reading this page's measured column heights unless told otherwise. */
+export const tidyNodes = (
   nodes: readonly { key: string; frame: string; w: number; h: number }[],
-  manifest: { frames: { id: string; scene: string; note?: string; variantGroup?: string; variant?: string }[]; scenes: { name: string; note?: string }[] } | null,
+  manifest: NoteManifest | null,
   noteH: (key: string) => number = noteHeight,
-): { key: string; frame: string; scene: string; group?: string; variant?: string; w: number; h: number; noteW: number; sceneNoteW: number; noteH: number }[] {
-  const entryOf = (id: string) => manifest?.frames.find((f) => f.id === id)
-  const sceneNote = (scene: string) => !!manifest?.scenes.find((s) => s.name === scene)?.note
-  return nodes.map((n) => {
-    const f = entryOf(n.frame)
-    const scene = f?.scene ?? ''
-    return {
-      key: n.key, frame: n.frame, scene, group: f?.variantGroup, variant: f?.variant, w: n.w, h: n.h + NODE_HEADER,
-      noteW: noteReserve(!!f?.note, false), sceneNoteW: noteReserve(false, sceneNote(scene)), noteH: noteH(n.key),
-    }
-  })
-}
+): ReturnType<typeof tidyNodesPure> => tidyNodesPure(nodes, manifest, noteH)
 
 // ---- per-viewer visibility -------------------------------------------------------------
 

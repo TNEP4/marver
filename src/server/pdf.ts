@@ -38,7 +38,7 @@ import { COMPARE, CROP, PDF_EARLY, PDF_INSTALL, SETTLED, SVG_IMAGES, TO_JPEG, TW
 import { onPdfReset } from './pdf-reset.ts'
 import { checkRealDirs } from './boards.ts'
 import { placeNewcomers } from '../shared/auto-place.ts'
-import { slideSize } from '../client/const.ts'
+import { frameSize, nodeSize, type GeoFrame } from '../shared/board-geometry.ts'
 
 // ---- the contract ------------------------------------------------------------------------------------------------
 
@@ -153,30 +153,11 @@ export async function boardNodes(root: string, board: string, frames: (PlanFrame
   // the committed heights a board load is handed (api.ts GET sizes): a measuring content frame's, at its own width
   const { autoWidthOf, keptSizes, measuringFrames, readSizes } = await import('./sizes.ts')
   const heights = keptSizes(readSizes(root), autoWidthOf(frames, viewports), measuringFrames(root, frames))
-  // the size the canvas gives a frame (store.ts defaultSize): a slide its stage, a Doc its width (its viewport's, else
-  // its content width) and its committed height, anything else its viewport, else mobile; a frame gone, a phone
-  const def = (f: (typeof frames)[number] | undefined): { w: number; h: number } => {
-    if (!f) return { w: 390, h: 844 }
-    const sl = slideSize(f, viewports)
-    if (sl) return { w: sl.width, h: sl.height }
-    if (f.contentWidth) {
-      const vp = viewports[f.viewport ?? '']
-      const w = vp?.width ?? f.contentWidth
-      const known = heights[`${f.id}@${w}`]
-      return { w, h: known ?? vp?.height ?? Math.round(w * 0.75) }
-    }
-    const vp = viewports[f.viewport ?? ''] ?? viewports.mobile ?? { width: 390, height: 844 }
-    return { w: vp.width, h: vp.height }
-  }
-  // a node's size as the canvas hydrates it (store.ts): its saved one - except an auto-sized Doc with a committed height at
-  // its default width (store.ts hasKnownHeight, whichever size defaultSize gave it - a slide's stage too), which opens at
-  // its default size (a saved w/h there is a guess the first measurement overrides)
-  const size = (n: Raw) => {
-    const f = byId.get(n.frame)
-    const d = def(f)
-    const own = !!f?.contentWidth && n.sizeMode !== 'manual' && n.sizeMode !== 'device' && heights[`${f.id}@${d.w}`] !== undefined
-    return { w: !own && num(n.w) ? n.w : d.w, h: !own && num(n.h) ? n.h : d.h }
-  }
+  // the size the canvas gives a frame and a node (shared/board-geometry.ts frameSize and nodeSize - the one rule the
+  // page, boards pin/place and boards tidy read): a frame gone is a phone; an auto-sized Doc with a committed height at
+  // its default width opens at its default size (a saved w/h there is a guess the first measurement overrides)
+  const def = (f: (typeof frames)[number] | undefined): { w: number; h: number } => { const d = frameSize(f, viewports, heights); return { w: d.w, h: d.h } }
+  const size = (n: Raw) => nodeSize(n, byId.get(n.frame) as GeoFrame | undefined, viewports, heights)
   const nodes: PlanNode[] = raw.map((n) => ({ frame: n.frame, x: num(n.x) ? n.x : 0, y: num(n.y) ? n.y : 0, w: size(n).w, ...(themeOf(n) ? { theme: themeOf(n) } : {}), ...(byId.has(n.frame) ? {} : { missing: true }) }))
   if (auto) {
     // frames not on the board yet, placed by the canvas's own rule (src/shared/auto-place.ts), at its device view's size
@@ -187,7 +168,7 @@ export async function boardNodes(root: string, board: string, frames: (PlanFrame
   // and when a note has no room (store.ts cramped): a board the canvas composes - a recipe, or auto - makes way for a note
   // that landed beside saved positions; a load starts with no column measured yet (store.ts clearNoteHeights)
   const { boardLayoutOf } = await import('./boards.ts')
-  const { notesCramped, tidyNodes } = await import('../client/shell/notes.ts')
+  const { notesCramped, tidyNodes } = await import('../shared/board-geometry.ts')
   const { composed, flow } = boardLayoutOf(b)
   const manifest = { frames: frames.map((f) => ({ ...f, scene: f.scene ?? f.id.split('/')[0] })), scenes: [...scenes] }
   const keyed = nodes.map((n, i) => ({ key: String(i), frame: n.frame, x: n.x, y: n.y, ...size(raw[i]), ...(n.missing ? { missing: true } : {}) }))
