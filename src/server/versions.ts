@@ -387,7 +387,9 @@ async function take(root: string, scene: string, first: number, o: KeepOpts): Pr
       }
     } catch (e) { await rm(tmp, { recursive: true, force: true }).catch(() => {}); return { scene, error: `the copy failed: ${(e as Error).message}` } }
     const frames = versionFrames(root, name)
-    const unpinned = await pinVersion(root, board, scene, name, frames)
+    // (an older one still off its board goes first - it is pinned with this one at the next call, in order)
+    const behind = versionsOf(root, scene).some((k) => k < n && readMarker(root, `${scene}-v${k}`)?.pinned === false)
+    const unpinned = behind ? 'an older version of the scene is not on its board yet' : await pinVersion(root, board, scene, name, frames)
     if (!unpinned) { const mk = readMarker(root, name); if (mk) await writeMarker(join(scenesDir(root), name), { ...mk, pinned: true }).catch(() => {}) }
     return { scene, n, board, how: 'took', frames, ...(unpinned ? { unpinned } : {}) }
   }
@@ -494,18 +496,26 @@ export async function pinPending(root: string): Promise<number> {
   let names: string[]
   try { names = readdirSync(scenesDir(root)) } catch { return 0 }
   let pinned = 0
-  for (const name of names) {
+  // oldest first, by number - never the folder listing's order (r1 #6: v10 would land before v2, for good)
+  const pending = names.flatMap((name) => {
     const mk = readMarker(root, name)
-    if (!mk || mk.pinned !== false || !SCENE_NAME.test(mk.base) || name !== `${mk.base}-v${mk.n}`) continue
+    return mk && mk.pinned === false && SCENE_NAME.test(mk.base) && name === `${mk.base}-v${mk.n}` ? [{ name, base: mk.base, n: mk.n }] : []
+  }).sort((a, b) => (a.base < b.base ? -1 : a.base > b.base ? 1 : a.n - b.n))
+  // (one that could not be pinned keeps its scene's newer ones off the board too, so they never pass it)
+  const stuck = new Set<string>()
+  for (const { name, base } of pending) {
+    if (stuck.has(base)) continue
+    let ok = false
     try {
-      await withVersionLock(root, mk.base, 2_000, async () => {
+      await withVersionLock(root, base, 2_000, async () => {
         const now = readMarker(root, name)
-        if (!now || now.pinned !== false) return
+        if (!now || now.pinned !== false) { ok = true; return }
         if (await pinVersion(root, now.board, now.base, name, versionFrames(root, name))) return
         await writeMarker(join(scenesDir(root), name), { ...now, pinned: true })
-        pinned++
+        pinned++; ok = true
       })
     } catch { /* busy or failing: the next call tries again */ }
+    if (!ok) stuck.add(base)
   }
   return pinned
 }

@@ -393,6 +393,24 @@ describe('versions: a target made by hand, empty (Codex r1 #5)', () => {
   })
 })
 
+describe('versions: pending bands in order (Codex r1 #6)', () => {
+  it('v1..v10 all left off a broken board - pinned once it is fixed, oldest first: v2 before v10', async () => {
+    const s = setup(); demo(s)
+    s.put('design/boards/archive.json', '{ not json')
+    for (let n = 1; n <= 10; n++) {
+      // (the first fails on the board; each after it waits behind it, never passing it)
+      expect(await keepVersion(s.root, 'demo')).toMatchObject({ n, how: 'took', unpinned: n === 1 ? 'design/boards/archive.json is not a board' : 'an older version of the scene is not on its board yet' })
+      s.put('design/scenes/demo/a.tsx', frame('Cart', ` round ${n}`))
+    }
+    s.put('design/boards/archive.json', { version: 1, name: 'archive', layout: { rows: [] }, nodes: [] })
+    expect(await pinPending(s.root)).toBe(10)
+    const want = Array.from({ length: 10 }, (_, i) => `demo-v${i + 1}`)
+    expect(s.board('archive').layout.rows.filter((r: unknown) => Array.isArray(r)).map((r: string[]) => r[0])).toEqual(want)
+    expect([...new Set(s.board('archive').nodes.map((x: { frame: string }) => x.frame.split('/')[0]))]).toEqual(want)
+    s.done()
+  })
+})
+
 describe('versions: sidebar marks', () => {
   it('a version\'s frames are seen at birth; a new live frame is new', async () => {
     const s = setup(); demo(s)
