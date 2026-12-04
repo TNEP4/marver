@@ -13,6 +13,7 @@ import { ALL_SCENES, archiveLast, buildTree, flatten, folderMap, FOLDERS_FILE, f
 import { readCapability, readReason, readStatusWord, readType, resolveType } from '../shared/board-types.ts'
 import { dropGone, parseLayout, tidy, type BoardLayout } from '../client/shell/tidy.ts'   // pure: the canvas's own layout
 import { frameSize } from '../shared/board-geometry.ts'
+import { readTidied, type Tidied } from '../shared/layout-fields.ts'
 
 /** Does realpath(dir) stay inside realpath(root)? A symlinked design/boards can't escape. */
 export function underRoot(root: string, dir: string): boolean {
@@ -77,12 +78,15 @@ export function listBoardFiles(boardsDir: string): { boards: BoardFile[]; skippe
 /** The author-owned sidebar fields off a board's JSON, leniently: rank, folder, the title
  *  humans see, the sentence agents read, and what spec 20 adds - the board's type, the
  *  capability it shows, and a decision on its status (with its reason). */
-export interface BoardFields { order?: number; folder?: string; title?: string; description?: string; type?: string; capability?: string; status?: string; reason?: string }
+export interface BoardFields { order?: number; folder?: string; title?: string; description?: string; type?: string; capability?: string; status?: string; reason?: string
+  /** spec 45: the orchestrator's last `boards tidy` */
+  tidied?: Tidied }
 export function boardFields(json: unknown, validName: (n: unknown) => n is string): BoardFields {
-  const o = json as { order?: unknown; folder?: unknown; title?: unknown; description?: unknown; type?: unknown; capability?: unknown; status?: unknown; reason?: unknown } | null
+  const o = json as { order?: unknown; folder?: unknown; title?: unknown; description?: unknown; type?: unknown; capability?: unknown; status?: unknown; reason?: unknown; tidied?: unknown } | null
   const title = readTitle(o?.title)
   const description = readDescription(o?.description)
   const type = readType(o?.type), capability = readCapability(o?.capability), status = readStatusWord(o?.status), reason = readReason(o?.reason)
+  const tidied = readTidied(o?.tidied)
   return {
     ...(typeof o?.order === 'number' && Number.isFinite(o.order) ? { order: o.order } : {}),
     ...(validName(o?.folder) ? { folder: o.folder } : {}),
@@ -92,12 +96,15 @@ export function boardFields(json: unknown, validName: (n: unknown) => n is strin
     ...(capability ? { capability } : {}),
     ...(status ? { status } : {}),
     ...(reason ? { reason } : {}),
+    ...(tidied ? { tidied } : {}),
   }
 }
 
 /** The fields a board's file owns that the shell's save shape never carries: an autosave keeps
- *  each one from disk when the incoming board omits it (spec 20 - the fields survive every write). */
-export const AUTHOR_FIELDS = ['order', 'folder', 'title', 'description', 'type', 'capability', 'status', 'reason'] as const
+ *  each one from disk when the incoming board omits it (spec 20 - the fields survive every write). `tidied` (spec 45) is
+ *  the orchestrator's last `boards tidy`; `arranged` is the page's own and deliberately not here, so a page save without
+ *  it clears it. */
+export const AUTHOR_FIELDS = ['order', 'folder', 'title', 'description', 'type', 'capability', 'status', 'reason', 'tidied'] as const
 
 export type Registry =
   | { state: 'absent'; folders: []; sha256: null }

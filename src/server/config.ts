@@ -29,6 +29,7 @@ export interface JamConfig {
   others: boolean              // other people's words reach the agent (default false: the owner's only)
   sessionMax?: number          // runs one session holds at once (unset: 8 for Claude Code, which dispatches each to a background subagent; 3 for Codex and Cursor)
   versions?: boolean           // 0.44: Marver keeps <scene>-v<N> on the archive board before a run changes a scene (unset: on)
+  layout?: boolean             // 0.45 (spec 45 L12): Live Jam's board layout rules - placement at write time, boards check/tidy, kept views, arranged boards (unset: on; false = as 0.44)
 }
 export interface ShConfig {
   mode: 'studio' | 'embedded'
@@ -228,6 +229,7 @@ function resolveJam(v: unknown): JamConfig | ShConfig['jamOff'] {
     ...((sm) => (sm === undefined ? {} : { sessionMax: sm }))(pick<number | undefined>('sessionMax', j.sessionMax, (v) => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 8, undefined, 'a whole number from 1 to 8')),
     // on unless turned off: only `false` is said
     ...(pick('versions', j.versions, bool, true, 'true or false') ? {} : { versions: false }),
+    ...(pick('layout', j.layout, bool, true, 'true or false') ? {} : { layout: false }),
   }
 }
 

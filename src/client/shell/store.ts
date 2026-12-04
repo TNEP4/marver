@@ -137,7 +137,7 @@ export interface JamNote {
 export interface ToastAction { label: string; id: string; run: () => void }
 export interface Toast { id: number; text: string; jam?: JamNote; action?: ToastAction }
 
-export const CONFIG: { viewports: Record<string, { width: number; height: number }>; devices?: Record<string, DeviceLook>; themes: string[]; zoomSpeed?: number; noTheme: boolean; setup?: boolean; projectName?: string; branding?: boolean; jam?: { chime: boolean; capture: 'confirm' | 'at-once'; names?: boolean } | null; workspace?: string; version?: string } = shConfig
+export const CONFIG: { viewports: Record<string, { width: number; height: number }>; devices?: Record<string, DeviceLook>; themes: string[]; zoomSpeed?: number; noTheme: boolean; setup?: boolean; projectName?: string; branding?: boolean; jam?: { chime: boolean; capture: 'confirm' | 'at-once'; names?: boolean; /** spec 45 L12: Live Jam's board layout rules (absent = on) */ layout?: boolean } | null; workspace?: string; version?: string } = shConfig
 
 /** Invariant: `branding: false` strips every Marver mention - new chrome included. */
 export const BRANDING = CONFIG.branding !== false

@@ -406,6 +406,16 @@ describe('Live Jam: config.jam (on by default)', async () => {
     expect(said.some((m) => m.includes('jam.loc'))).toBe(true)
     expect(said.some((m) => m.includes('jam.names'))).toBe(true)
   })
+  it('0.45 jam.layout (spec 45 L12): on unless false; only false is said; a bad value warns and stays on', async () => {
+    expect((await load(`export default { jam: { layout: true } }\n`)).jam).toEqual(ON)
+    expect((await load(`export default { jam: { layout: false } }\n`)).jam).toEqual({ ...ON, layout: false })
+    expect((await load(`export default { jam: { layout: 'off' } }\n`)).jam).toEqual(ON)
+    expect(vi.mocked(console.warn).mock.calls.map((a) => String(a[0])).some((m) => m.includes('jam.layout'))).toBe(true)
+    const { layoutOn } = await import('../src/server/layout-state.ts')
+    expect(layoutOn(await load(`export default { jam: { layout: false } }\n`))).toBe(false)
+    expect(layoutOn(await load(`export default {}\n`))).toBe(true)
+    expect(layoutOn(await load(`export default { jam: false }\n`))).toBe(false)
+  })
   it('a config.ts that fails to load → off, because it may have said jam: false', async () => {
     expect((await load(`export default { jam: {`)).jam).toBeUndefined()
   })

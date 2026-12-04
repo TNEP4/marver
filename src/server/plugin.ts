@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join, sep } from 'node:path'
 import { hash } from './manifest.ts'
 import { NAME, PKG, ROUTE } from '../cli/name.ts'
 import { loadConfig, type ShConfig } from './config.ts'
+import { layoutOn } from './layout-state.ts'
 import { scanFrames, writeManifest, affectedFrameIds, isNoteFile, noteFileFor, type FrameEntry, type Manifest } from './manifest.ts'
 import { checkBoardsDir, isRegularFile, listBoardFiles, nodeExists, parseBoard, readMembership } from './boards.ts'
 import { ALL_SCENES } from '../shared/board-tree.ts'
@@ -307,7 +308,7 @@ export function marverPlugin(ctx: PluginCtx): Plugin[] {
         })()
         // wordmark: a declared name (config `name`, else share.name) wins over the repo dir - deploy hosts build
         // from anonymous paths (/app), and the gate already wears the declared name (identity.ts)
-        return `export default ${JSON.stringify({ viewports: config.viewports, themes: config.themes, zoomSpeed: config.zoomSpeed, noTheme: themeFile() == null, setup: setupPending, devices: config.devices, projectName: canvasIdentity(root, config).local, branding: config.share.branding, jam: config.jam ? { chime: config.jam.chime, capture: config.jam.capture, names: config.jam.names && config.jam.agent === 'claude' } : null, workspace: ws, version: installedVersion() ?? '0.0.0' })}`
+        return `export default ${JSON.stringify({ viewports: config.viewports, themes: config.themes, zoomSpeed: config.zoomSpeed, noTheme: themeFile() == null, setup: setupPending, devices: config.devices, projectName: canvasIdentity(root, config).local, branding: config.share.branding, jam: config.jam ? { chime: config.jam.chime, capture: config.jam.capture, names: config.jam.names && config.jam.agent === 'claude', layout: layoutOn(config) } : null, workspace: ws, version: installedVersion() ?? '0.0.0' })}`
       }
       // null in dev - the shell fetches live. Builds provide the real module (build.ts).
       if (id === '\0' + VIRTUAL_DATA) return 'export default null'
