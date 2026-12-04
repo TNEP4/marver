@@ -2,6 +2,18 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
+## Unreleased (0.44)
+
+### Added
+
+- **Marver keeps the versions in Live Jam.** Before a run changes a scene, Marver copies it to `<scene>-v<N>/` and pins
+  it as its own band on the archive board, its links pointing inside it and its frame titles ending " · v<N>". One
+  version per round: runs on the same scene at once share one, and a round after nothing changed keeps none. The reply
+  says "Kept this scene as it was before, as v<N> on Archive"; click it to open that version. A kept version is read
+  only to Jam: a tag on one is answered, not run. Files outside the scene folder stay live. `jam: { versions: false }`
+  in design/config.ts turns it off.
+- `npx marver version <scene>` keeps the same version before a round you start in chat.
+
 ## Unreleased
 
 ### Highlights
