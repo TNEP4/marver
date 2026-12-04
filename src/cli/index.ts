@@ -285,7 +285,7 @@ cli
   })
 
 cli
-  .command('boards [action] [...args]', 'The sidebar as files: every folder and board in reading order, with types and statuses, and the frames on no board · new <name>: a board in its type\'s starting layout · pin <board> <scene/frame ...>: put frames on a board · place <board> <scene/frame> --after|--before <scene/frame>: put a frame next to another, making room · place|pin ... --at x,y: at a canvas point (a Target copy)')
+  .command('boards [action] [...args]', 'The sidebar as files: every folder and board in reading order, with types and statuses, and the frames on no board · new <name>: a board in its type\'s starting layout · pin <board> <scene/frame ...>: put frames on a board · place <board> <scene/frame> --after|--before <scene/frame>: put a frame next to another, making room · place|pin ... --at x,y: at a canvas point (a Target copy) · check <board> [--shot] [--run <handle>]: the board\'s layout as your session sees it - its state, rev and findings · tidy <board> --base <rev> --why "...": tidy it once, guarded (tidy --undo <board> puts it back)')
   .option('--root <dir>', 'Host repo root', { default: '.' })
   .option('--json', 'The tree as JSON ({ tree, boards, landing, unplaced, registry })')
   .option('--type <type>', 'new: start | feature | surface | project | feedback | context | deck | archive (default: the folder\'s)')
@@ -297,11 +297,27 @@ cli
   .option('--before <frame>', 'place: right before this frame, in its row')
   .option('--at <x,y>', 'place, pin: the node\'s top-left at this canvas point (world px, as a Target click on the empty canvas copies it); several frames go left to right from it')
   .option('--run <handle>', 'place, pin: a Live Jam run\'s new frame - given to that run first (r-xxxxxxxx.N)')
-  .option('--as <conn>', 'place --run, pin --run: the session connection to speak for (as `jam` does)')
+  .option('--as <conn>', 'place --run, pin --run, check, tidy: the session connection to speak for (as `jam` does)')
+  .option('--shot', 'check: two pictures of the board - at fit, and its first three bands at about 25%')
+  .option('--base <rev>', 'tidy: the rev `boards check` printed - refused if the board changed since')
+  .option('--recipe <file>', 'tidy: a JSON file with the board\'s new layout (rows or columns, and scenes), written in the same step')
+  .option('--why <line>', 'tidy: one line, kept on the board and shown to the owner')
+  .option('--undo', 'tidy --undo <board>: the board as it was before the tidy, while it is still exactly what the tidy wrote')
   .action(async (action: string | undefined, args: string[] | undefined, opts) => {
     const { boardsCommand, boardsNew, boardsPin, boardsPinRun, boardsPlace, boardsPlaceAt } = await import('./boards.ts')
     const [name, ...frames] = args ?? []
     try {
+      if (action === 'check' || action === 'tidy') {
+        // spec 45: the orchestrating session's look at a board, and its one guarded tidy
+        const lay = await import('./boards-layout.ts')
+        if (!name) throw new Error(action === 'check' ? 'name the board: `boards check <board> [--shot]`' : 'name the board: `boards tidy <board> --base <rev> --why "..."` (or `boards tidy --undo <board>`)')
+        if (action === 'check') { console.log(lay.formatCheck(await lay.boardsCheck(resolve(opts.root), name, opts))); return }
+        // the rev as typed: the option parser turns an all-digit rev into a number (its leading zeros lost)
+        const r = opts.undo ? lay.boardsTidyUndo(resolve(opts.root), name) : await lay.boardsTidy(resolve(opts.root), name, { ...opts, base: lay.rawOption(process.argv, 'base') ?? opts.base })
+        if (r.exit) { console.error(`[${NAME}] ${r.line}`); process.exit(1) }
+        console.log(r.line)
+        return
+      }
       if (action === undefined) boardsCommand(resolve(opts.root), opts)
       else if ((action === 'pin' || action === 'place') && opts.at !== undefined) {
         // --at (spec 40 10.16): at a canvas point - a Target click on the empty canvas copies one
