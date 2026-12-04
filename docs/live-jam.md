@@ -45,13 +45,24 @@ at every dev boot.
 ## Your own session takes the work (0.28)
 
 Start a Jam session on the canvas (`J`, or the Jam button) - that is the one switch. While it runs, your tags and
-captures go to the coding-agent session you already have open in the repo, with its conversation, its tools, your MCP
+captures go to the coding-agent session you have open in the canvas folder, with its conversation, its tools, your MCP
 servers and skills. When it cannot take a run, a copy of it does; with nothing to copy, a fresh agent with the same
 power. Outside a Jam session, tags go to a background run (a copy of your last session, by default).
 
-Nothing to set up. `marver init`, `marver dev` and starting a Jam session write each tool's hooks once, locally -
+`marver init`, `marver dev` and starting a Jam session write each tool's hooks once, locally -
 `.claude/settings.local.json`, `.codex/hooks.json`, `.cursor/hooks.json` - and keep them out of git (a committed file is
 never changed; one you removed by hand is not written back until you turn that tool on again in the start sheet).
+
+The one precondition: a session connects only when it is the terminal CLI (`claude`, `codex`) or Cursor's agent,
+opened in the canvas folder after those hooks were written. Its hooks write its connection file in
+`design/.local/jam/conn/` (Claude Code's through `marver jam listen`, Codex's and Cursor's through their own hook
+commands). Claude Desktop, a session in another folder, and one opened before the hooks were written never connect:
+start a new `claude` in the folder. With none connected, the start sheet says "No Claude Code session open in this
+folder", what does each run instead (a copy of your last session when there is one to copy, else a fresh agent), and
+offers the command with **Copy**. Spawned runs work side by side, but runs on the same frame go one after another. A
+session in plan mode or muted is open and takes no work; the sheet says so. During a Jam session, a run spawned
+because no session could take it says why on its tile: "no session open here", "your session is in plan mode" or
+"your session is muted".
 
 | Tool | An idle session | A session at work | A copy of it |
 |---|---|---|---|

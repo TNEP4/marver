@@ -256,11 +256,21 @@ first capture at once.
 
 **Who works** (0.28): while the session runs, your tags and captures go to the coding-agent
 session you already have open in the repo - "Your Claude Code session", with everything it
-has. With several open, the newest takes the work; click the row for the next one. With none
-open, a copy of your last session does the run. Claude Code hands each run to a background
-subagent and is free again in seconds, so your captures run side by side; Marver gives Codex
-and Cursor their runs one at a time. Starting the session connects every Claude
-Code, Codex and Cursor session in the repo - nothing else to set up ([Live Jam](live-jam.md#your-own-session-takes-the-work-028)).
+has. With several open, the newest takes the work; click the row for the next one. Claude Code
+hands each run to a background subagent and is free again in seconds, so your captures run side
+by side; Marver gives Codex and Cursor their runs one at a time.
+
+A session takes the work only when it is connected: the terminal CLI (`claude` or `codex`), or
+Cursor's agent, opened in this canvas folder. Its hooks connect it as it starts; Claude Desktop
+and sessions in other folders never do, and a session opened before Marver wrote the hooks
+needs a new `claude` (or `codex`). With none open, the row says "No Claude Code session open in
+this folder" and what does each run instead: a copy of your last session when there is one to
+copy, else a fresh agent. Those runs work beside each other, but runs on the same frame go one
+after another. A note under the row gives the command that opens a session here, with
+**Copy**; open it and the row changes while the sheet is still up. A session in plan mode or
+muted is open but takes no work, and the row says that instead. A run that went to a copy or a
+fresh agent during a Jam session says why on its tile ("no session open here")
+([Live Jam](live-jam.md#your-own-session-takes-the-work-028)).
 The three switches cover the runs Marver spawns: **MCP servers and skills** (on), **your
 session's context** (on - off means no session and no copy take work, only fresh agents), and
 **collaborators' comments** (off - only your own words reach the agent). They are kept for this
