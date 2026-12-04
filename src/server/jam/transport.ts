@@ -20,8 +20,10 @@ export const REQ_MAX_AGE_MS = 60_000
 const KEEP_MS = 10 * 60_000
 const REQ_ID = /^[0-9a-f-]{36}$/
 
-export type Op = 'next' | 'say' | 'progress' | 'done' | 'release' | 'status' | 'mute' | 'own'
-export const OPS: Op[] = ['next', 'say', 'progress', 'done', 'release', 'status', 'mute', 'own']
+/** `layout` (spec 45): `boards check` and `boards tidy` - its arguments and answer are layout-state.ts LayoutArgs and
+ *  LayoutAnswer. Only the daemon answers it (one per repo). */
+export type Op = 'next' | 'say' | 'progress' | 'done' | 'release' | 'status' | 'mute' | 'own' | 'layout'
+export const OPS: Op[] = ['next', 'say', 'progress', 'done', 'release', 'status', 'mute', 'own', 'layout']
 
 export interface Req { v: 1; id: string; conn: string; op: Op; args: Record<string, unknown>; ts: number; mac: string }
 

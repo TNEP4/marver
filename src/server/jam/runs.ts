@@ -461,6 +461,9 @@ export function createRuns(d: RunsDeps): Runs {
    *  holds up the requests after it). */
   const ops = async (req: Req, conn: Conn): Promise<Out | { later: Promise<Out> }> => {
     const now = Date.now()
+    // spec 45: `boards check` / `boards tidy` (layout-state.ts LayoutArgs). The contract names the op; the daemon's
+    // answer comes with slice C. Until then it is refused here, never read as a `done`
+    if (req.op === 'layout') return { ok: false, error: 'boards check and boards tidy are not in this build yet' }
     if (req.op === 'release') {
       let out: Out = { ok: false, error: 'that run is over' }
       let id = ''
