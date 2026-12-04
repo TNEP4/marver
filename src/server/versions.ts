@@ -46,6 +46,8 @@ export interface VersionMarker {
   /** false until that board's write succeeded */
   pinned: boolean
   holders?: Holder[]
+  /** a version made in chat, given a marker as a run started from it (r1 #3) */
+  adopted?: boolean
 }
 export interface KeepOpts {
   /** what the round is (the brief names it); none - a round started in chat */
@@ -285,7 +287,7 @@ async function holderLives(p: string, me: number, alive: (pid: number) => boolea
 
 /**
  * The version a run of `scene` starts from (R6): joined when a card's earlier run kept one (`join`) or a batch still
- * running on the scene holds its newest; the newest when the scene is unchanged since it; else a new one, copied,
+ * running on the scene holds one (any of its versions); the newest when the scene is unchanged since it; else a new one, copied,
  * rewritten and pinned on the archive board. Never throws: a failure is a reason, and the run goes on without one.
  */
 export async function keepVersion(root: string, scene: string, o: KeepOpts = {}): Promise<KeepResult> {
@@ -305,26 +307,35 @@ async function keepLocked(root: string, scene: string, o: KeepOpts): Promise<Kee
   const running = o.running ?? ((h: Holder) => h.pid !== process.pid && pidAlive(h.pid))
   const have = versionsOf(root, scene)
   if (o.join !== undefined && have.includes(o.join)) return hold(root, scene, o.join, 'joined', o, running)
+  // a version a batch still running on the scene holds - any of them, not only the newest (r1 #4: a retry holds the
+  // older one its card kept): this run is part of that round. The newest such, if two are held.
+  for (const n of [...have].reverse()) {
+    if (readMarker(root, `${scene}-v${n}`)?.holders?.some((h) => (!o.holder || h.batch !== o.holder.batch) && running(h))) return hold(root, scene, n, 'joined', o, running)
+  }
   const newest = have.at(-1)
   if (newest !== undefined) {
     const name = `${scene}-v${newest}`
     const mk = readMarker(root, name)
-    if (mk?.holders?.some((h) => (!o.holder || h.batch !== o.holder.batch) && running(h))) return hold(root, scene, newest, 'joined', o, running)
     if (mk ? mk.fingerprint === await sceneFingerprint(root, scene) : await unchangedByTime(root, scene, name)) return hold(root, scene, newest, 'unchanged', o, running)
   }
   return take(root, scene, (newest ?? 0) + 1, o)
 }
 
-/** A version this run starts from without copying: its holder written to its marker (a Marver one) before the lock
- *  is let go, holders no longer running dropped. */
+/** A version this run starts from without copying: its holder written to its marker before the lock is let go,
+ *  holders no longer running dropped. A version made in chat has no marker: it is given one as it is adopted (r1 #3),
+ *  or a run beside this one would never see it held. Adopted unchanged, its fingerprint is the live scene's now (equal
+ *  to it, by the mtime rule); joined, none - the scene has changed since. Pinned: a chat version is never Marver's to
+ *  pin. */
 async function hold(root: string, scene: string, n: number, how: 'joined' | 'unchanged', o: KeepOpts, running: (h: Holder) => boolean): Promise<Kept> {
   const name = `${scene}-v${n}`
   const mk = readMarker(root, name)
-  if (mk && o.holder) {
-    const holders = [...(mk.holders ?? []).filter((h) => h.batch !== o.holder!.batch && running(h)), o.holder]
-    await writeMarker(join(scenesDir(root), name), { ...mk, holders }).catch(() => {})
+  const board = mk?.board ?? archiveBoardFor(root, scene)
+  if (o.holder) {
+    const was = mk ?? { base: scene, n, at: o.now ?? Date.now(), fingerprint: how === 'unchanged' ? await sceneFingerprint(root, scene) : '', board, pinned: true, adopted: true }
+    const holders = [...(was.holders ?? []).filter((h) => h.batch !== o.holder!.batch && running(h)), o.holder]
+    await writeMarker(join(scenesDir(root), name), { ...was, holders }).catch(() => {})
   }
-  return { scene, n, board: mk?.board ?? archiveBoardFor(root, scene), how, frames: versionFrames(root, name) }
+  return { scene, n, board, how, frames: versionFrames(root, name) }
 }
 
 async function take(root: string, scene: string, first: number, o: KeepOpts): Promise<KeepResult> {

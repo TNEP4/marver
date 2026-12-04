@@ -163,6 +163,49 @@ describe('versions: one per round (R6) - take, skip, join', () => {
   })
 })
 
+describe('versions: who holds a version (Codex r1 #3, #4)', () => {
+  it('r1 #3: a run that starts from a chat version (no marker) holds it too - a batch beside it joins it, never keeps its half-done edits', async () => {
+    const s = setup(); demo(s)
+    // v1 made in chat before 0.44: no marker, its files newer than the live scene's (the mtime rule: unchanged)
+    for (const f of ['a.tsx', 'b.tsx', '_layout.tsx']) s.put(`design/scenes/demo-v1/${f}`, s.read(`design/scenes/demo/${f}`))
+    const later = new Date(Date.now() + 60_000)
+    for (const f of ['a.tsx', 'b.tsx', '_layout.tsx']) utimesSync(join(s.root, 'design/scenes/demo-v1', f), later, later)
+    const running = new Set(['A', 'B'])
+    const is = (h: { batch: string }) => running.has(h.batch)
+    expect(await keepVersion(s.root, 'demo', { holder: { batch: 'A', pid: process.pid }, running: is })).toMatchObject({ n: 1, how: 'unchanged' })
+    // A edits one frame; B starts on another frame of the scene
+    s.put('design/scenes/demo/a.tsx', frame('Cart', ' half-done by A'))
+    utimesSync(join(s.root, 'design/scenes/demo/a.tsx'), new Date(Date.now() + 120_000), new Date(Date.now() + 120_000))
+    expect(await keepVersion(s.root, 'demo', { holder: { batch: 'B', pid: process.pid }, running: is })).toMatchObject({ n: 1, how: 'joined' })
+    expect(versionsOf(s.root, 'demo')).toEqual([1])
+    expect(readMarker(s.root, 'demo-v1')!.holders!.map((h) => h.batch)).toEqual(['A', 'B'])
+    s.done()
+  })
+
+  it('r1 #4: a retry holding an older version - a batch starting beside it joins THAT version, not the newest', async () => {
+    const s = setup(); demo(s)
+    const running = new Set<string>()
+    const is = (h: { batch: string }) => running.has(h.batch)
+    expect(await keepVersion(s.root, 'demo', { holder: { batch: 'R0', pid: process.pid }, running: is })).toMatchObject({ n: 1, how: 'took' })
+    s.put('design/scenes/demo/a.tsx', frame('Cart', ' after the first run'))
+    expect(await keepVersion(s.root, 'demo', { holder: { batch: 'X', pid: process.pid }, running: is })).toMatchObject({ n: 2, how: 'took' })
+    s.put('design/scenes/demo/b.tsx', frame('Pay', ' after X'))
+    // the failed card retried: it joins the v1 its first run kept, and runs
+    running.add('R')
+    expect(await keepVersion(s.root, 'demo', { holder: { batch: 'R', pid: process.pid }, running: is, join: 1 })).toMatchObject({ n: 1, how: 'joined' })
+    s.put('design/scenes/demo/a.tsx', frame('Cart', ' half-done by the retry'))
+    // a batch starting while the retry edits joins v1 - the version a running batch holds
+    running.add('C')
+    expect(await keepVersion(s.root, 'demo', { holder: { batch: 'C', pid: process.pid }, running: is })).toMatchObject({ n: 1, how: 'joined' })
+    expect(versionsOf(s.root, 'demo')).toEqual([1, 2])
+    expect(readMarker(s.root, 'demo-v1')!.holders!.map((h) => h.batch)).toEqual(['R', 'C'])
+    // once none runs, the next round keeps a version of its own
+    running.clear()
+    expect(await keepVersion(s.root, 'demo', { holder: { batch: 'D', pid: process.pid }, running: is })).toMatchObject({ n: 3, how: 'took' })
+    s.done()
+  })
+})
+
 describe('versions: the archive board', () => {
   it('archive.json made the first time - in the archive folder when there is one - with a band per version, oldest first', async () => {
     const s = setup(); demo(s)
