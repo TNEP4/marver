@@ -2,6 +2,14 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
+## Unreleased (0.44)
+
+### Changed
+
+- Live Jam says when no session of yours is open here: the start sheet names it, says what does each run instead (a copy
+  of your last session only when one can be copied, else a fresh agent) and offers **Copy** of `cd '<folder>' && claude`;
+  a run spawned for that reason says so on its tile. The docs state the precondition (the terminal CLI in this folder).
+
 ## Unreleased
 
 ### Highlights
