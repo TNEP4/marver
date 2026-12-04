@@ -679,11 +679,14 @@ describe('captures in the browser: the first trial', () => {
   const clickyKey = () => browser!.eval(s, `window.__mvStore.getState().nodes.find((x) => x.frame === 'spec/clicky').key`)
 
   skippable('a click on a field during a capture puts the caret in it: E, S and N typed there are letters, never capture keys; no numbered badge is drawn; Esc leaves the field, then E ends', async () => {
-    await browser!.eval(s, `window.__mvStore.getState().setInteract(null), 1`)
+    // the clicky frame on screen, at rest (the tests before may leave the camera anywhere - 0.44's fix D test fits two
+    // other frames), and nothing selected
+    const k = await clickyKey()
+    await browser!.eval(s, `(window.__mvStore.getState().setInteract(null), window.__mvStore.getState().select(null), window.__mvJamCanvas.fitNodes([${JSON.stringify(k)}]), 1)`)
+    await until(`!window.__mvJamCanvas.cameraBusy()`, 5000)
     await key('s'); await until(`!!window.__mvJamCapture.getState().current`)
     const id = await browser!.eval(s, `window.__mvJamCapture.getState().current`)
     await sleep(300)
-    const k = await clickyKey()
     const at = await browser!.eval(s, `(() => { const f = document.querySelector('.sh-node[data-node="${k}"] iframe'); const b = f.contentDocument.querySelector('#email').getBoundingClientRect(); const r = f.getBoundingClientRect(); const sx = r.width / f.clientWidth; return { x: r.left + (b.left + b.width / 2) * sx, y: r.top + (b.top + b.height / 2) * sx } })()`)
     await browser!.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y }, s)
     await browser!.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', clickCount: 1 }, s)
