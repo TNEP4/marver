@@ -214,6 +214,8 @@ export const COMMANDS = {
   'jam-start': se('answer', { deadlineMs: S30, failed: REFUSED }),
   'jam-sheet-close': se('2raf'),
   'jam-pref': se('answer', { failed: ['api'] }),
+  // the start sheet's Copy of the command that opens a session here (no session open)
+  'jam-copy-command': se('clipboard', { failed: CLIP }),
   'jam-talk': se('2raf'),
   'jam-end-bare': se('answer', { deadlineMs: S30, failed: REFUSED }),
   'jam-capture': se('jam', { failed: REFUSED }),

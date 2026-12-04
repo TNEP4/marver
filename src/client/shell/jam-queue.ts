@@ -40,6 +40,8 @@ export interface JamCard {
 export interface JamRunner { kind: 'session' | 'fork' | 'fresh'; agent: string; state?: 'offered' | 'claimed' | 'stalled' | 'stopping' | 'waiting'; why?: string; batch: string; gen?: number; stalls?: number }
 /** A coding-agent session connected to this repo (spec 29b): the selected one takes the work while a Jam session runs. */
 export interface JamSession { id: string; agent: 'claude' | 'codex' | 'cursor'; busy: boolean; selected: boolean; since: number; mode?: string }
+/** A session open here that takes no work: in plan mode, or muted until it ends. */
+export interface JamAway { agent: 'claude' | 'codex' | 'cursor'; why: 'plan' | 'muted' }
 /** What Jam does on this machine: the config with the start sheet's switches over it. */
 export interface JamSettings { runner: 'auto' | 'session' | 'background'; session: boolean; context: 'fork' | 'fresh'; mcp: boolean; skills: boolean; others: boolean; sessionMax: number }
 /** The review's frames: the ones the run changed (all of them when none did - there is still a before
@@ -56,6 +58,8 @@ interface QueueState {
   session: { id: string; since: number } | null
   /** the coding-agent sessions connected to this repo, and Jam's settings here (spec 29b) */
   sessions: JamSession[]
+  /** no session takes the work, and the newest one open is in plan mode or muted: the start sheet says so */
+  away: JamAway | null
   settings: JamSettings | null
   /** resolves true once the canvas answered with a view (applied, or overtaken by a newer one) - one built after the call */
   /** the view now; `signal` lets a caller that stopped waiting cancel the request */
@@ -99,6 +103,7 @@ export const useJamQueue = create<QueueState>((set, get) => {
     run: null,
     session: null,
     sessions: [],
+    away: null,
     settings: null,
     async load(opts) {
       if (PUBLISHED) return false
@@ -129,9 +134,11 @@ export const useJamQueue = create<QueueState>((set, get) => {
       const ses = (v as { session?: { id?: unknown; since?: unknown } }).session
       const sessions = (v as { sessions?: unknown }).sessions
       const settings = (v as { settings?: unknown }).settings
+      const away = (v as { away?: { agent?: unknown; why?: unknown } }).away
       set({ cards: next, agent: typeof v.agent === 'string' ? v.agent : null, run: run && typeof run.since === 'number' ? { since: run.since } : null,
         session: ses && typeof ses.id === 'string' && typeof ses.since === 'number' && !over.has(ses.id) ? { id: ses.id, since: ses.since } : null,
         sessions: Array.isArray(sessions) ? sessions.filter((x): x is JamSession => !!x && typeof x === 'object' && typeof (x as JamSession).id === 'string') : [],
+        away: away && typeof away === 'object' && (away.agent === 'claude' || away.agent === 'codex' || away.agent === 'cursor') && (away.why === 'plan' || away.why === 'muted') ? { agent: away.agent, why: away.why } : null,
         settings: settings && typeof settings === 'object' ? settings as JamSettings : null })
       if (first) return
       // something to review: a soft chime, once per batch that leaves a capture to review, if the page
