@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { spawn } from 'node:child_process'
-import { archiveBoardFor, isVersionScene, keepVersion, pinPending, readMarker, releaseVersion, retitle, rewriteRefs, sceneFingerprint, versionBrief, versionScenes, versionsOf, withVersionLock } from '../src/server/versions.ts'
+import { archiveBoardFor, isVersionScene, keepVersion, pinPending, readMarker, releaseVersion, retitle, rewriteRefs, sceneFingerprint, versionBrief, versionScenes, versionsOf, takeVersionLock, withVersionLock } from '../src/server/versions.ts'
 import { extractMeta, sceneBrief } from '../src/server/manifest.ts'
 import { freshFrames, initMarks, observe, resetMarksMemory } from '../src/server/marks.ts'
 
@@ -248,6 +248,35 @@ describe('versions: the lock, a crash, a target made by hand', () => {
     expect(await keepVersion(s.root, 'demo')).toMatchObject({ n: 1, how: 'unchanged' })
     s.done()
   }, 30_000)
+
+  it('r1 #1: two takers find one dead holder at once - only one gets in; the other waits for it, never takes its fresh lock', async () => {
+    const s = setup(); demo(s)
+    mkdirSync(join(s.root, 'design/.local/jam/versions'), { recursive: true })
+    writeFileSync(join(s.root, 'design/.local/jam/versions/demo.lock'), '999999 deadbeef')
+    // two processes (pids 101 and 102, both alive) - the dead holder is 999999
+    const alive = (pid: number) => pid === 101 || pid === 102
+    let inside = 0, most = 0, aIn: () => void = () => {}
+    const aEntered = new Promise<void>((r) => { aIn = r })
+    const enter = async (release: () => Promise<void>, onIn?: () => void) => {
+      inside++; most = Math.max(most, inside); onIn?.()
+      await new Promise((r) => setTimeout(r, 200))
+      inside--; await release()
+    }
+    // B read the dead lock and is about to remove it - it is held there until A got in (or a while passed)
+    let paused = false
+    const b = takeVersionLock(s.root, 'demo', 5_000, { pid: 102, alive, beforeRob: async () => {
+      if (paused) return
+      paused = true
+      await Promise.race([aEntered, new Promise((r) => setTimeout(r, 400))])
+    } }).then((rel) => enter(rel))
+    await new Promise((r) => setTimeout(r, 20))
+    const a = takeVersionLock(s.root, 'demo', 5_000, { pid: 101, alive }).then((rel) => enter(rel, aIn))
+    await Promise.all([a, b])
+    expect(most).toBe(1)
+    expect(existsSync(join(s.root, 'design/.local/jam/versions/demo.lock'))).toBe(false)
+    expect(readdirSync(join(s.root, 'design/.local/jam/versions'))).toEqual([])
+    s.done()
+  })
 
   it('in one process the calls take turns', async () => {
     const s = setup(); demo(s)

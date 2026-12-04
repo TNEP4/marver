@@ -19,7 +19,7 @@
  * boot. Files outside the scene folder stay live (R5); the version's brief says so.
  */
 import { constants, lstatSync, readdirSync, readFileSync } from 'node:fs'
-import { copyFile, lstat, mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, link, lstat, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { createHash, randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { boardLock, boardsInOrder, checkBoardsDir, checkRealDirs, isRegularFile, nodeExists, parseBoard, readRegistry, takeFileLock } from './boards.ts'
@@ -222,39 +222,63 @@ export function withVersionLock<T>(root: string, scene: string, wait: number, fn
   return run
 }
 async function fileLocked<T>(root: string, scene: string, wait: number, fn: () => Promise<T>): Promise<T> {
+  const release = await takeVersionLock(root, scene, wait)
+  try { return await fn() } finally { await release() }
+}
+/** Tests: two takers in one process stand for two processes - each its own pid and its own view of who lives - and
+ *  a pause right before a dead holder's lock is removed. */
+export interface LockOpts { pid?: number; alive?: (pid: number) => boolean; beforeRob?: (lock: string) => void | Promise<void> }
+/** Put a file at `p` with its whole content, only if nothing is there: written aside, then linked into place (a link
+ *  never replaces), so a lock is never seen half-written. False when one is there. */
+async function placeFile(p: string, body: string): Promise<boolean> {
+  const tmp = `${p}.${randomBytes(6).toString('hex')}.tmp`
+  await writeFile(tmp, body, { flag: 'wx', mode: 0o600 })
+  try { await link(tmp, p); return true }
+  catch (e) { if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false; throw e }
+  finally { await rm(tmp, { force: true }).catch(() => {}) }
+}
+/** Take the scene's lock across processes; resolves to its release. */
+export async function takeVersionLock(root: string, scene: string, wait: number, lo: LockOpts = {}): Promise<() => Promise<void>> {
   const de = checkRealDirs(root, [[join(root, 'design'), 'design'], [join(root, 'design', '.local'), 'design/.local']])
   if (de) throw new Error(de)
   await mkdir(workDir(root), { recursive: true })
   const p = join(workDir(root), `${scene}.lock`)
-  const mine = `${process.pid} ${randomBytes(8).toString('hex')}`
+  const me = lo.pid ?? process.pid, alive = lo.alive ?? pidAlive
+  const mine = `${me} ${randomBytes(8).toString('hex')}`
   const t0 = Date.now()
-  for (;;) {
-    try {
-      const fh = await open(p, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600)
-      try { await fh.write(mine) } finally { await fh.close() }
-      break
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
-      let held = ''
-      try { held = await readFile(p, 'utf8') } catch { continue }   // let go meanwhile: try again
-      const pid = Number(held.split(' ')[0])
-      // a holder whose words are not written yet is one taking it now - unless it has said nothing for a while
-      let young = false
-      if (!held) { try { young = Date.now() - (await lstat(p)).mtimeMs < 5_000 } catch { continue } }
-      // only this process's chain holds it here, so one naming this pid is left from an earlier process with that pid
-      const live = young || (Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid && pidAlive(pid))
-      if (!live) {
-        // taken back from the dead, once: only if it still says what was read
-        try { if (await readFile(p, 'utf8') === held) await unlink(p) } catch { /* someone else took it back first */ }
-        continue
-      }
-      if (Date.now() - t0 >= wait) throw new Error(`another version of ${scene} is being kept - try again`)
-      await sleep(40)
-    }
+  while (!(await placeFile(p, mine))) {
+    if (!(await holderLives(p, me, alive, lo))) continue   // it was let go, or taken back from the dead: try again
+    if (Date.now() - t0 >= wait) throw new Error(`another version of ${scene} is being kept - try again`)
+    await sleep(40)
   }
-  try { return await fn() } finally {
-    try { if (await readFile(p, 'utf8') === mine) await unlink(p) } catch { /* already gone */ }
+  return async () => { try { if (await readFile(p, 'utf8') === mine) await unlink(p) } catch { /* already gone */ } }
+}
+/** Does the holder of the lock file `p` live? A dead one's lock is taken back here, and false said. Taking it back is
+ *  one taker's alone (r1 #1): reading, finding it dead and removing it are three steps, and a second taker between them
+ *  would remove the fresh lock the first one took. So the taker first places a guard named for what it read - only one
+ *  can - reads the lock again under it, removes it only if unchanged, then lets the guard go. No one else removes that
+ *  lock meanwhile (its holder is dead), and no one makes a new one while it is there; a taker that comes later reads a
+ *  lock that changed, and leaves it. A guard whose own holder died is taken back the same way. */
+async function holderLives(p: string, me: number, alive: (pid: number) => boolean, lo: LockOpts, depth = 0): Promise<boolean> {
+  let held: string
+  try { held = await readFile(p, 'utf8') } catch { return false }   // let go meanwhile
+  // (an empty one is from an older build, still writing - unless it said nothing for a while)
+  if (!held) { try { if (Date.now() - (await lstat(p)).mtimeMs < 5_000) return true } catch { return false } }
+  const pid = Number(held.split(' ')[0])
+  // only this process's chain holds it here, so one naming this pid is left from an earlier process with that pid
+  if (Number.isSafeInteger(pid) && pid > 0 && pid !== me && alive(pid)) return true
+  if (depth > 3) return true   // guards of guards of guards: wait, never guess
+  const guard = `${p}.r-${sha(held).slice(0, 16)}`
+  const gm = `${me} ${randomBytes(8).toString('hex')}`
+  if (!(await placeFile(guard, gm))) return holderLives(guard, me, alive, lo, depth + 1)
+  try {
+    let now: string | null = null
+    try { now = await readFile(p, 'utf8') } catch { /* gone */ }
+    if (now === held) { await lo.beforeRob?.(p); await unlink(p) }
+  } finally {
+    try { if (await readFile(guard, 'utf8') === gm) await unlink(guard) } catch { /* gone */ }
   }
+  return false
 }
 
 // ---- keeping a version ------------------------------------------------------------------------------------
