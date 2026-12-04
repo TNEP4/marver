@@ -62,6 +62,18 @@ export function settingsOf(root: string, cfg: JamConfig, agent?: ConnAgent): Set
   }
 }
 
+/** What a spawned run would be now, for the start sheet (`fallback`): a copy of a session, or a fresh agent - `tooLong`
+ *  when the session to copy is too long to copy. */
+export type Fallback = { kind: 'fork'; agent: string } | { kind: 'fresh'; agent: string; tooLong?: true }
+/** Why a spawned run took the work in a Jam session when no session of yours could (B): none is open, or the one open
+ *  takes no work. A reason the run had already (too long to copy, a handoff) wins over these. */
+export const NO_SESSION = 'no session open in this folder'
+export const AWAY_WHY = { plan: 'your session is in plan mode', muted: 'your session is muted' } as const
+const TOO_LONG = 'your session is too long to copy - a fresh agent took it'
+/** How long the start sheet's answer to "what would a spawned run be" is kept: it may read a dozen transcript heads and
+ *  up to 40 Codex rollouts, so the prefs GET asks it, never the queue view pushed on every change. */
+const FALLBACK_MS = 10_000
+
 /** Who runs a batch. `wait`: `jam.runner: 'session'` with no session to take it yet. */
 export type Choice =
   | { kind: 'session'; conn: Conn }
@@ -117,6 +129,10 @@ export interface Runs {
   selected(now?: number): Conn | undefined
   /** `spawnOnly`: a session cannot take it (released, withdrawn, the owner's choice) - a copy or a fresh agent */
   choose(b: Batch, now?: number, spawnOnly?: boolean): Choice
+  /** What a run Marver spawns would be now, with the settings and the selected session as they are (the start sheet
+   *  says it): the same `spawnChoice` a run uses, so the two never disagree. It reads transcripts, so only the owner's
+   *  prefs GET calls it, and its answer is kept 10 s for the same settings and sessions. */
+  fallback(now?: number): Fallback
   /** Offer a batch to a session (none: wait for one) and wait: its `done` (a parsed run), or null - released,
    *  withdrawn or stopped: the batch says what next (`handoff`, `dropped`). A run already claimed (a restart) just
    *  waits; one already completed (a restart after `done`) answers at once. */
@@ -127,7 +143,9 @@ export interface Runs {
   tick(now?: number): Promise<void>
   /** a stalled or running session run's choices, from the lane or a thread: by batch and its claim's generation */
   act(batchId: string, gen: number, action: 'again' | 'background' | 'drop'): Promise<{ ok: boolean; error?: string }>
-  view(now?: number): { sessions: { id: string; agent: ConnAgent; busy: boolean; selected: boolean; since: number; mode?: string }[] }
+  /** `away`: no session takes the work, and the newest one open is in plan mode or muted - the start sheet says so,
+   *  rather than "none open" */
+  view(now?: number): { sessions: { id: string; agent: ConnAgent; busy: boolean; selected: boolean; since: number; mode?: string }[]; away?: { agent: ConnAgent; why: 'plan' | 'muted' } }
   /** what a run is called (its first card's name, else the owner's words, clipped) - a ping, a tile waiting on it */
   title(b: Batch): string
   /** a batch's runner, as the lane shows it */
@@ -190,6 +208,21 @@ export function createRuns(d: RunsDeps): Runs {
     return !!c && c.inc === claim.inc && !!c.ended
   }
 
+  /** The newest session open here that takes no work, and why: in plan mode, or muted. Undefined while one takes work,
+   *  and for one left out for another reason (its tool's connector turned off, Cursor not in agent mode). */
+  const awayOf = (now = Date.now()): { agent: ConnAgent; why: 'plan' | 'muted' } | undefined => {
+    if (live(now).length) return undefined
+    const c = listConns(root).filter((x) => alive(x, now)).sort((x, y) => y.since - x.since)[0]
+    return !c ? undefined : c.muted ? { agent: c.agent, why: 'muted' } : c.mode === 'plan' ? { agent: c.agent, why: 'plan' } : undefined
+  }
+  /** Why no session of yours took a run when one could have (a Jam session on): none is open here, or the one open is in
+   *  plan mode or muted. */
+  const noSessionWhy = (now: number): string | undefined => {
+    const a = awayOf(now)
+    if (a) return AWAY_WHY[a.why]
+    return listConns(root).some((c) => alive(c, now)) ? undefined : NO_SESSION
+  }
+
   const choose = (b: Batch, now = Date.now(), spawnOnly = false): Choice => {
     const s = settings()
     // your session would have taken it and did not: the copy says why (A8)
@@ -205,14 +238,22 @@ export function createRuns(d: RunsDeps): Runs {
       if (pick && pick.id === b.share.conn && pick.inc === b.share.inc && offerable(pick)) return { kind: 'session', conn: pick }
     }
     if (!spawnOnly && !b.handoff) {
-      const pick = sessionsOn(s, b) ? selected(now) : undefined
+      const on = sessionsOn(s, b)
+      const pick = on ? selected(now) : undefined
       if (pick && offerable(pick) && load(pick.id) < maxOf(pick)) return { kind: 'session', conn: pick }
       // session-only waits for one, as long as sessions can take work at all
       if (s.runner === 'session' && s.session && s.context === 'fork') return { kind: 'wait' }
       if (pick) skipped = offerable(pick) ? `your session didn't take it - it already holds ${load(pick.id)} run${load(pick.id) === 1 ? '' : 's'}` : `your session was idle - ${pick.agent === 'codex' ? 'Codex' : 'Cursor'} takes a run only while it works`
+      // a Jam session on and no session of yours to take it: the tile says so, or it reads as an ordinary background run
+      else if (on) skipped = noSessionWhy(now)
     }
     // the agent of the session that would have taken it, else the one Jam is set to
-    const pick = s.session ? selected(now) : undefined
+    return spawnChoice(s, s.session ? selected(now) : undefined, now, skipped)
+  }
+
+  /** What a spawned run is - a copy of a session, else a fresh agent - for `pick` (the session that would have taken it)
+   *  with these settings. `choose` and the start sheet's `fallback` both ask it, so the sheet says what a run does. */
+  const spawnChoice = (s: Settings, pick: Conn | undefined, now: number, skipped?: string): Extract<Choice, { kind: 'fork' | 'fresh' }> => {
     const agent = pick?.agent ?? d.cfg.agent
     if (s.context === 'fork') {
       const can = (a: ForkAgent) => d.canSpawn(a)
@@ -222,9 +263,23 @@ export function createRuns(d: RunsDeps): Runs {
         ?? conns.map((c) => transcriptOf(root, c.agent as ForkAgent, c.session)).find((t) => !!t)
         ?? newestAny(root, can)
       if (src && forkable(src)) return { kind: 'fork', agent: src.agent, session: src.session, ...(skipped ? { why: skipped } : {}) }
-      if (src) return { kind: 'fresh', agent: src.agent, why: 'your session is too long to copy - a fresh agent took it' }
+      if (src) return { kind: 'fresh', agent: src.agent, why: TOO_LONG }
     }
     return { kind: 'fresh', agent: d.canSpawn(agent) ? agent : d.cfg.agent, ...(skipped ? { why: skipped } : {}) }
+  }
+
+  /** the start sheet's last answer, by the settings and sessions it was for */
+  let fallbackKept: { key: string; at: number; v: Fallback } | undefined
+  const fallback = (now = Date.now()): Fallback => {
+    const s = settings()
+    const pick = s.session ? selected(now) : undefined
+    const ids = listConns(root).filter((c) => alive(c, now)).map((c) => c.id).sort()
+    const key = JSON.stringify([s.runner, s.session, s.context, pick?.id ?? null, ids, d.cfg.agent])
+    if (fallbackKept && fallbackKept.key === key && now - fallbackKept.at < FALLBACK_MS && now >= fallbackKept.at) return fallbackKept.v
+    const c = spawnChoice(s, pick, now)
+    const v: Fallback = c.kind === 'fork' ? { kind: 'fork', agent: c.agent } : { kind: 'fresh', agent: c.agent, ...(c.why === TOO_LONG ? { tooLong: true as const } : {}) }
+    fallbackKept = { key, at: now, v }
+    return v
   }
 
   /** What a run is called in a ping: its card's name, else the owner's words (a capture's first words - its name comes later), clipped. */
@@ -662,7 +717,7 @@ export function createRuns(d: RunsDeps): Runs {
     room: (now) => roomOf(now)?.room ?? 0,
     taker: (now) => { const r = roomOf(now); return r && r.room > 0 ? r.conn : undefined },
     takes: roomOf,
-    selected, choose, run, tick, title: titleOf,
+    selected, choose, fallback, run, tick, title: titleOf,
     delivered(batchId, ok, note) {
       outcome.set(batchId, { ok, ...(note ? { note } : {}) })
       if (outcome.size > 200) outcome.delete(outcome.keys().next().value!)
@@ -695,7 +750,8 @@ export function createRuns(d: RunsDeps): Runs {
     },
     view(now = Date.now()) {
       const sel = selected(now)
-      return { sessions: live(now).map((c) => ({ id: c.id, agent: c.agent, busy: c.busy, selected: c.id === sel?.id, since: c.since, ...(c.mode ? { mode: c.mode } : {}) })) }
+      const away = awayOf(now)
+      return { sessions: live(now).map((c) => ({ id: c.id, agent: c.agent, busy: c.busy, selected: c.id === sel?.id, since: c.since, ...(c.mode ? { mode: c.mode } : {}) })), ...(away ? { away } : {}) }
     },
     runnerOf(b) {
       if (!b?.runner) return undefined

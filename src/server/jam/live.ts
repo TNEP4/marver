@@ -46,6 +46,8 @@ export interface QueueView {
   })[]
   /** the sessions connected to this repo now, and the one that takes the work */
   sessions?: { id: string; agent: 'claude' | 'codex' | 'cursor'; busy: boolean; selected: boolean; since: number; mode?: string }[]
+  /** no session takes the work, and the newest one open is in plan mode or muted (the start sheet says so) */
+  away?: { agent: 'claude' | 'codex' | 'cursor'; why: 'plan' | 'muted' }
   /** what Jam does now on this machine: the config with the start sheet's switches over it */
   settings?: { runner: 'auto' | 'session' | 'background'; session: boolean; context: 'fork' | 'fresh'; mcp: boolean; skills: boolean; others: boolean; sessionMax: number }
   /** the lane's run, while one lasts (captures made since then) */
@@ -78,6 +80,9 @@ export const jamLive: {
   runAct?: (batch: string, gen: number, action: 'again' | 'background' | 'drop') => Promise<{ ok: boolean; error?: string }>
   /** push the queue to pages now (a switch changed what it shows) */
   refresh?: () => void
+  /** what a run Marver spawns would be now (runs.ts `fallback`): the start sheet's Who works row - read by the owner's
+   *  prefs GET only, as it reads transcripts */
+  fallback?: () => import('./runs.ts').Fallback
   /** what the connectors did last (spec 29b): at boot, at a session's start, at a switch in the sheet */
   connectors?: import('./connectors.ts').ConnectorResult[]
 } = {}

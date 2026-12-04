@@ -1500,7 +1500,9 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
         const { ensureConnectors, present } = await import('./jam/connectors.ts')
         const { jamLive } = await import('./jam/live.ts')
         const tools = (['claude', 'codex', 'cursor'] as const).filter((a) => present(a))
-        if (req.method === 'GET') return json(res, 200, { prefs: readPrefs(root), tools, connectors: jamLive.connectors ?? [] })
+        // what a run Marver spawns would be (a copy of your last session, or a fresh agent: null with no daemon here) and
+        // this folder, for the sheet's connect command - an absolute path, so on this owner-only route and nowhere else
+        if (req.method === 'GET') return json(res, 200, { prefs: readPrefs(root), tools, connectors: jamLive.connectors ?? [], fallback: (() => { try { return jamLive.fallback?.() ?? null } catch { return null } })(), folder: root })
         const raw = await readBody(req)
         if (raw == null) return json(res, 400, { error: 'body too large' })
         let b: any; try { b = JSON.parse(raw) } catch { return json(res, 400, { error: 'malformed JSON' }) }
