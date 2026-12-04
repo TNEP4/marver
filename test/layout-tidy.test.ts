@@ -369,6 +369,21 @@ describe('C3 the words agents are told', () => {
   })
 })
 
+describe('C3 jam.md, the template and the tour copy', () => {
+  for (const rel of ['templates/instructions/jam.md', 'tour/design/instructions/jam.md']) {
+    it(rel, () => {
+      const md = readFileSync(fileURLToPath(new URL(`../${rel}`, import.meta.url)), 'utf8')
+      expect(md).not.toContain('Stay camera-safe')
+      expect(md).toContain("**The board's layout is not the run's job.**")
+      expect(md).toContain('### When a subagent reports back - you own the board\'s look')
+      expect(md.replace(/\s+/g, ' ')).toContain("You own the board's look, and your subagents leave it to you.")
+      expect(md).toContain("`meta.of: '<frame name>'`")
+      expect(md).toContain('`jam: { layout: false }`')
+      expect(md).not.toMatch(/[\u2013\u2014]/)
+    })
+  }
+})
+
 describe('S5 only the daemon answers', () => {
   it('with no daemon, the request is never answered (the CLI says Marver is not running)', async () => {
     const root = workspace()
