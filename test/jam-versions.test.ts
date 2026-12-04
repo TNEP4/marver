@@ -377,6 +377,22 @@ describe('versions: the lock, a crash, a target made by hand', () => {
   })
 })
 
+describe('versions: a target made by hand, empty (Codex r1 #5)', () => {
+  it('an empty S-v1 made after the number was chosen is never replaced - the copy is made again as v2, the empty folder left as it was', async () => {
+    const s = setup(); demo(s)
+    let first = true
+    const r = await keepVersion(s.root, 'demo', {
+      beforeRename: (target) => { if (first) { first = false; mkdirSync(target) } },
+    })
+    expect(r).toMatchObject({ n: 2, how: 'took', frames: ['demo-v2/a', 'demo-v2/b'] })
+    expect(readdirSync(join(s.root, 'design/scenes/demo-v1'))).toEqual([])
+    expect(readMarker(s.root, 'demo-v2')!.n).toBe(2)
+    expect(s.read('design/scenes/demo-v2/a.tsx')).toContain('data-goto="demo-v2/b"')
+    expect(readdirSync(join(s.root, 'design/.local/jam/versions')).filter((f: string) => f.startsWith('tmp-'))).toEqual([])
+    s.done()
+  })
+})
+
 describe('versions: sidebar marks', () => {
   it('a version\'s frames are seen at birth; a new live frame is new', async () => {
     const s = setup(); demo(s)

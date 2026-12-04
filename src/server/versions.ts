@@ -13,13 +13,13 @@
  * `keepVersion`, which takes it; which batch holds a version is written to its marker before the lock is let go.
  *
  * The copy is built in a temp folder the watcher ignores: its number is chosen first, every link and title rewritten
- * for it, then it is renamed into place whole (R2) - a target someone made meanwhile drops the copy, which is made
- * again for the next number. Its marker names the board it belongs on and says whether it is pinned there yet (R4):
+ * for it, then it is renamed into place whole (R2) - over an empty folder it claimed first, never over one someone
+ * made (r1 #5): a target made meanwhile drops the copy, which is made again for the next number. Its marker names the board it belongs on and says whether it is pinned there yet (R4):
  * a version kept and never pinned (the board write failed, a crash) is pinned by the next call or the next daemon
  * boot. Files outside the scene folder stay live (R5); the version's brief says so.
  */
 import { constants, lstatSync, readdirSync, readFileSync } from 'node:fs'
-import { copyFile, link, lstat, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, link, lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { createHash, randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { boardLock, boardsInOrder, checkBoardsDir, checkRealDirs, isRegularFile, nodeExists, parseBoard, readRegistry, takeFileLock } from './boards.ts'
@@ -61,7 +61,7 @@ export interface KeepOpts {
   now?: number
   /** how long to wait for the scene's lock */
   wait?: number
-  /** tests: the size cap, and a call just before the rename (to make a target appear) */
+  /** tests: the size cap, and a call just before the number is claimed (to make a target appear) */
   cap?: number
   beforeRename?: (target: string) => void | Promise<void>
 }
@@ -372,11 +372,17 @@ async function take(root: string, scene: string, first: number, o: KeepOpts): Pr
       await writeFile(join(tmp, '_brief.md'), versionBrief(brief, title, n, at, o.before))
       const holders = o.holder ? [o.holder] : []
       await writeMarker(tmp, { base: scene, n, at, ...(o.before ? { before: o.before.slice(0, 200) } : {}), fingerprint: fingerprintOf(rows), board, pinned: false, holders })
-      await o.beforeRename?.(join(scenesDir(root), name))
-      try { await rename(tmp, join(scenesDir(root), name)) } catch (e) {
-        // made meanwhile (by hand): this copy names the wrong version - it is made again for the next number
-        const code = (e as NodeJS.ErrnoException).code
-        if (code === 'ENOTEMPTY' || code === 'EEXIST' || code === 'ENOTDIR' || code === 'EISDIR') { await rm(tmp, { recursive: true, force: true }); continue }
+      const target = join(scenesDir(root), name)
+      await o.beforeRename?.(target)
+      // made meanwhile (by hand): this copy names the wrong version - it is made again for the next number. A rename
+      // replaces an EMPTY folder (r1 #5), so the number is claimed first with a folder of its own - made only if
+      // nothing is there - and the copy then renamed over that empty claim, whole: the watcher sees it at once. A file
+      // put in the claim meanwhile fails the rename; that folder is left to whoever wrote in it.
+      const taken = (e: unknown) => ['ENOTEMPTY', 'EEXIST', 'ENOTDIR', 'EISDIR'].includes((e as NodeJS.ErrnoException).code ?? '')
+      try { await mkdir(target) } catch (e) { if (taken(e)) { await rm(tmp, { recursive: true, force: true }); continue } throw e }
+      try { await rename(tmp, target) } catch (e) {
+        if (taken(e)) { await rm(tmp, { recursive: true, force: true }); continue }
+        await rmdir(target).catch(() => {})   // the claim, if still empty
         throw e
       }
     } catch (e) { await rm(tmp, { recursive: true, force: true }).catch(() => {}); return { scene, error: `the copy failed: ${(e as Error).message}` } }
