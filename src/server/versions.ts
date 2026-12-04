@@ -445,8 +445,9 @@ function recipeFor(root: string, scene: string, version: string, frames: string[
 /** Pin a version on its archive board as its own band: a node per frame, and - on a board laid out in rows - a lane
  *  of its own after a spacer, with the scene's recipe. Under the board's write lock, over the file as read (a write
  *  that lands meanwhile starts it over, three times). Idempotent: what is there already is not added again. Never a
- *  live board, never publish.json. The `archive` board is made the first time. Returns why it could not, or null. */
-export async function pinVersion(root: string, board: string, scene: string, version: string, frames: string[]): Promise<string | null> {
+ *  live board, never publish.json. The `archive` board is made the first time. Returns why it could not, or null.
+ *  (`t.beforeSwap`: tests, a writer between the read and the swap.) */
+export async function pinVersion(root: string, board: string, scene: string, version: string, frames: string[], t: { beforeSwap?: (file: string) => void | Promise<void> } = {}): Promise<string | null> {
   const dir = join(root, 'design', 'boards')
   if (checkBoardsDir(root, dir)) return 'the boards folder is a link'
   await mkdir(dir, { recursive: true })
@@ -481,6 +482,7 @@ export async function pinVersion(root: string, board: string, scene: string, ver
       if (!changed) return null
       const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
       await writeFile(tmp, JSON.stringify(b, null, 2) + '\n', { flag: 'wx' })
+      await t.beforeSwap?.(file)   // tests: another writer, between the read and the swap
       // a writer that does not take the lock (git, an editor) wrote it meanwhile: never overwritten - read again
       if (await readFile(file, 'utf8') !== content) { await rm(tmp, { force: true }); continue }
       await rename(tmp, file)

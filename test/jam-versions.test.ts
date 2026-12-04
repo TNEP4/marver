@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { spawn } from 'node:child_process'
-import { archiveBoardFor, isVersionScene, keepVersion, pinPending, readMarker, releaseVersion, retitle, rewriteRefs, sceneFingerprint, versionBrief, versionScenes, versionsOf, takeVersionLock, withVersionLock } from '../src/server/versions.ts'
+import { archiveBoardFor, isVersionScene, keepVersion, pinPending, pinVersion, readMarker, releaseVersion, retitle, rewriteRefs, sceneFingerprint, versionBrief, versionScenes, versionsOf, takeVersionLock, withVersionLock } from '../src/server/versions.ts'
 import { extractMeta, sceneBrief } from '../src/server/manifest.ts'
 import { freshFrames, initMarks, observe, resetMarksMemory } from '../src/server/marks.ts'
 
@@ -407,6 +407,41 @@ describe('versions: pending bands in order (Codex r1 #6)', () => {
     const want = Array.from({ length: 10 }, (_, i) => `demo-v${i + 1}`)
     expect(s.board('archive').layout.rows.filter((r: unknown) => Array.isArray(r)).map((r: string[]) => r[0])).toEqual(want)
     expect([...new Set(s.board('archive').nodes.map((x: { frame: string }) => x.frame.split('/')[0]))]).toEqual(want)
+    s.done()
+  })
+})
+
+describe('versions: the band\'s compare-and-swap (R11)', () => {
+  it('a writer that takes no lock writes the board between the read and the swap: the band is made again over what it wrote, which is kept', async () => {
+    const s = setup(); demo(s)
+    s.put('design/scenes/demo-v1/a.tsx', frame('Cart · v1'))
+    s.put('design/boards/archive.json', { version: 1, name: 'archive', layout: { rows: [] }, nodes: [] })
+    const file = join(s.root, 'design/boards/archive.json')
+    let swaps = 0
+    const out = await pinVersion(s.root, 'archive', 'demo', 'demo-v1', ['demo-v1/a'], { beforeSwap: () => {
+      if (swaps++ === 0) writeFileSync(file, JSON.stringify({ version: 1, name: 'archive', layout: { rows: [['old']] }, nodes: [{ frame: 'old/x' }] }, null, 2) + '\n')
+    } })
+    expect(out).toBeNull()
+    expect(swaps).toBe(2)
+    expect(s.board('archive').nodes).toEqual([{ frame: 'old/x' }, { frame: 'demo-v1/a' }])
+    expect(s.board('archive').layout.rows).toEqual([['old'], { space: 4 }, ['demo-v1']])
+    expect(readdirSync(join(s.root, 'design/boards')).filter((f: string) => f.endsWith('.tmp'))).toEqual([])
+    s.done()
+  })
+
+  it('one that writes it every time: after three tries it says so - the other writer\'s board stands, never overwritten', async () => {
+    const s = setup(); demo(s)
+    s.put('design/scenes/demo-v1/a.tsx', frame('Cart · v1'))
+    s.put('design/boards/archive.json', { version: 1, name: 'archive', layout: { rows: [] }, nodes: [] })
+    const file = join(s.root, 'design/boards/archive.json')
+    let k = 0
+    const out = await pinVersion(s.root, 'archive', 'demo', 'demo-v1', ['demo-v1/a'], { beforeSwap: () => {
+      writeFileSync(file, JSON.stringify({ version: 1, name: 'archive', layout: { rows: [] }, nodes: [{ frame: `other/${k++}` }] }, null, 2) + '\n')
+    } })
+    expect(out).toBe('design/boards/archive.json kept changing, try again')
+    expect(k).toBe(3)
+    expect(s.board('archive').nodes).toEqual([{ frame: 'other/2' }])
+    expect(readdirSync(join(s.root, 'design/boards')).filter((f: string) => f.endsWith('.tmp'))).toEqual([])
     s.done()
   })
 })
