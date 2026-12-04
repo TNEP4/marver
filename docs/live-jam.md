@@ -159,6 +159,7 @@ jam: { agent: "claude", concurrency: 6 },
 | `others` | `false` | Other people's words reach the agent, labelled; off: only yours |
 | `sessionMax` | unset | Runs one session holds at once - unset: 8 for Claude Code (it dispatches each to a background subagent), 3 for Codex and Cursor; set, it caps every session |
 | `versions` | `true` | Before a run changes a scene, Marver keeps it as `<scene>-v<N>` on the archive board ([versions](#versions-044)) |
+| `layout` | `true` | Board layout in Live Jam: new frames placed well at write time, `boards check` and `boards tidy` for your session, views kept on reload, boards you arranged left alone ([board layout](#board-layout-045)). `false`: Live Jam leaves board layout as 0.44 did |
 
 Shorthands: `jam: "codex"` names the agent and takes the rest of the defaults, `jam: true`
 is the default block, and **`jam: false` is the off switch**.
@@ -265,6 +266,43 @@ it makes the first time. Links inside the copy lead inside it, so it plays on it
 - **In chat.** `npx marver version <scene>` keeps the same version before a round you start yourself.
 
 Jam never commits: the version folders show in your own `git status`. `versions: false` turns this off.
+
+## Board layout (0.45)
+
+Runs make frames; they do not lay out the board. Marver places each new frame well as it is written, and your
+session checks and tidies a board once its runs on it are done.
+
+- **At write time.** `boards place --after` leaves the gap the canvas's own tidy leaves, with room for a note. A
+  frame of a new scene pinned with `boards pin` gets a band of its own, on the board's own axis (rows or columns). A
+  run's `--at` on a board with a recipe is refused, and names the frame to place it `--after`.
+- **Your session checks and tidies.** When a subagent reports back and it was the last run on a board, Claude Code
+  runs `npx marver boards check <board> --shot`. Codex and Cursor do it for each board their runs finished on, once
+  `jam next` says nothing waits (it names those boards). The check prints:
+  - the board's state: "A run is still working on <board>", "Waiting: the owner is recording a capture",
+    "Arranged by the owner", "Tidied by your session at 12:04 (<why>)" or "Ready to tidy";
+  - its `rev`;
+  - what the session can fix: scenes or frames missing from the recipe, frames off from where the recipe puts them, a
+    band break that reads as "next", a variant run with no space round it, "a tidy would move N frames";
+  - what to tell you: held frames, alternatives played in the sequence, slide numbers off their place, a frame that
+    is not a slide on a deck, a board too big, archive problems, notes much taller than their frame or missing;
+  - with `--shot`, two pictures: the board at fit, and its first three bands at about 25%.
+- **One tidy, guarded.** `npx marver boards tidy <board> --base <rev> --why "<one line>" [--recipe <file>]` is one
+  write by the canvas: the positions, the recipe when given, and the sizes it laid them out around. It is refused
+  while a run works on the board (or holds a frame on it), while you record a capture, when the board changed since
+  the check, when you arranged it by hand, on an archive board, in a device view, or when held frames would be in
+  the way. `npx marver boards tidy --undo <board>` puts the board back, only while nobody has changed it since.
+- **Your view stays.** Every open window keeps the frame you were looking at where it was when the board reloads,
+  unless its camera is moving at that moment. After a tidy, each window says "Your session tidied <Board>: <why>".
+- **Boards you arranged.** Drag a frame on a board with a recipe and Marver leaves that board's layout to you; Tidy
+  (`U`) hands it back. `boards tidy` refuses an arranged board.
+- **The Layout check note.** One note per board, from Marver, lists at most five things only you can decide. It is
+  edited in place as they change, resolved with "Layout looks right." when there are none, and opened again if they
+  come back. Without a session (runs Marver spawns), it is written after each run, and nothing on the board moves.
+- **Your session's own frames.** `jam done` checks a run's own frames once - an alternative made as a new number
+  instead of a variant, a frame with no note in a scene whose frames have one, a slide numbered off its place - and
+  lists them. Running `done` again posts as it is.
+
+`jam: { layout: false }` in `design/config.ts` turns all of this off: Live Jam leaves board layout as 0.44 did.
 
 ## The trust boundary
 

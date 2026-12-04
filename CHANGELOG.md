@@ -2,6 +2,41 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
+## Unreleased (0.45)
+
+### Highlights
+
+- **Your session keeps the board tidy after its runs.** Runs put new frames beside the frames they belong with and
+  leave the layout alone. When the last run on a board reports back, your session checks the board, looks at two
+  pictures of it and tidies it once, in one guarded step that waits while you record a capture. Every open window
+  keeps what you were looking at in place. See [docs/live-jam.md](docs/live-jam.md#board-layout-045).
+- **One Layout check note per board** tells you what only you can decide: held frames, alternatives played in the
+  sequence, slide numbers off their place. It updates itself and resolves when the board looks right.
+
+### Added
+
+- `npx marver boards check <board> [--shot] [--run <handle>]`: the board's state, its rev, what your session can fix
+  and what to tell you; `--shot` adds two pictures (the board at fit, its first three bands at about 25%), and
+  `--run` checks only that run's own frames.
+- `npx marver boards tidy <board> --base <rev> --why "<one line>" [--recipe <file>]`: one tidy by the canvas, refused
+  while a run works on the board, while you record a capture, when the board changed since the check, when you
+  arranged it by hand, on an archive board, in a device view, or when held frames are in the way.
+  `boards tidy --undo <board>` puts it back while nobody has changed it since.
+- The Layout check note: one Marver note per board, at most five lines, edited in place, resolved with "Layout looks
+  right." when the board is clean and opened again when something comes back. Runs Marver spawns write it after each
+  run, from the board files, and move nothing.
+- `jam next`, when nothing waits, names the boards your runs finished on and the command that checks each.
+- `jam done` checks the run's own frames once (an alternative made as a new number, a missing note in a noted scene,
+  a slide numbered off its place) and exits 2 with the list; running it again posts.
+- `jam: { layout: false }` in `design/config.ts` turns all of this off: Live Jam leaves board layout as 0.44 did.
+
+### Changed
+
+- What runs are told about the board (`design/instructions/jam.md`, the session brief and the spawned run's prompt):
+  place a new frame `--after` the frame it belongs with, or pin it (a new scene gets its own band); never `--at`,
+  never tidy, never edit a board file. An alternative is a variant (`meta.of`, or `a-`/`b-` files in a folder named
+  for the frame), never a new number. Run `npx marver init` to refresh the instructions.
+
 ## Unreleased
 
 ### Highlights
