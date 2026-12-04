@@ -338,6 +338,19 @@ cli
   })
 
 cli
+  .command('version <scene>', 'Keep a scene as it is now before a round you start in chat: <scene>-v<N>/ on its archive board, links inside it re-pointed and its frame titles " · v<N>" - the same version a Live Jam run keeps. Nothing new when the scene has not changed since its newest version')
+  .option('--root <dir>', 'Host repo root', { default: '.' })
+  .option('--before <words>', 'What the round is for, in the version\'s brief')
+  .action(async (scene: string, opts) => {
+    const { versionCommand } = await import('./version.ts')
+    try { await versionCommand(resolve(opts.root), String(scene), opts) }
+    catch (err) {
+      console.error(`[${NAME}] ${(err as Error).message}`)
+      process.exit(1)
+    }
+  })
+
+cli
   .command('folders <action> [...modules]', 'The shared sidebar\'s typed folders · add <start|features|surfaces|projects|feedback|context|decks|archive ...>')
   .option('--root <dir>', 'Host repo root', { default: '.' })
   .action(async (action: string, modules: string[], opts) => {
