@@ -227,21 +227,26 @@ function appendFolders(dir: string, file: string, folders: { name: string; title
 /** Which board shows which frame (spec 26, Part 7): every board in sidebar order with archive boards
  *  last, the live frames each shows (shared/board-tree `framesOn`), and the frames on none. */
 export interface Membership { boards: { name: string; frames: string[] }[]; unplaced: string[] }
-export function readMembership(root: string, live: readonly string[]): Membership {
+/** The boards in sidebar order, each with its file, and which of them are archive boards: `archive` itself, or a board
+ *  whose type is `archive` - its own, else its folder's, else that folder's parent's (spec 20). */
+export function boardsInOrder(root: string): { order: string[]; files: BoardFile[]; isArchive: (n: string) => boolean } {
   const dir = join(root, 'design', 'boards')
   const files = checkBoardsDir(root, dir) ? [] : listBoardFiles(dir).boards
   const reg = readRegistry(dir)
   const folders = reg.state === 'ok' ? reg.folders : []
   const rows = files.map((b) => ({ name: b.name, ...boardFields(b.json, isBoardName) }))
   const tree = buildTree(rows, folders)
-  // a board's type is its own, else its folder's, else that folder's parent's (spec 20)
   const fm = folderMap(tree)
   const byName = new Map(folders.map((f) => [f.name, f]))
   const isArchive = (n: string) => {
     const folder = byName.get(fm.get(n) ?? '')
     return n === 'archive' || resolveType(rows.find((r) => r.name === n)?.type, folder?.type, folder?.parent ? byName.get(folder.parent)?.type : undefined) === 'archive'
   }
-  const boards = archiveLast(flatten(tree), isArchive).map((name) => ({ name, frames: framesOn(files.find((b) => b.name === name)?.json, live) }))
+  return { order: flatten(tree), files, isArchive }
+}
+export function readMembership(root: string, live: readonly string[]): Membership {
+  const { order, files, isArchive } = boardsInOrder(root)
+  const boards = archiveLast(order, isArchive).map((name) => ({ name, frames: framesOn(files.find((b) => b.name === name)?.json, live) }))
   const on = new Set(boards.flatMap((b) => b.frames))
   return { boards, unplaced: live.filter((f) => !on.has(f)) }
 }
