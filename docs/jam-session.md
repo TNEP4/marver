@@ -108,9 +108,11 @@ keep it.)
 A capture the page could not send waits in this browser, for this address, and sends itself the next time the canvas
 opens there - see [A capture left on an old address](#a-capture-left-on-an-old-address).
 
-A capture is about the frames you **touched** - selected, clicked, typed in, scrolled,
-resized, pictured, or zoomed to alone - not every frame that happened to be on screen. Those
-are the frames its run may edit, and the frames pictured before and after it.
+A capture is about the frames you **touched** while it recorded: clicked, picked, typed in, scrolled,
+resized, pictured, drawn over with the laser, selected, or zoomed to alone. The frame you had selected or in
+view when you pressed S is where you began. It counts only when you touched nothing else, and with nothing
+touched at all, the one frame most on screen counts. Those are the frames its run may edit, and the frames
+pictured before and after it. Another capture can work on the frame you began on at the same time.
 
 ## The read-back
 

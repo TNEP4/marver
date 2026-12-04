@@ -131,8 +131,10 @@ export type Step = { at: number; frame?: string } & (
   | { event: 'place'; where: { world: { x: number; y: number } }; near?: string }
   | { event: 'field'; bundle: Bundle; value: string }
   | { event: 'screen'; to: string } | { event: 'scroll'; y: number }
-  | { event: 'view'; view: View }
-  | { event: 'select'; frames: string[] }
+  /** `start` (0.44, fix D): the view and selection as the capture began (or resumed) - where the owner was when they
+   *  pressed S, context and never a pointer; a record sealed by an older page has none */
+  | { event: 'view'; view: View; start?: true }
+  | { event: 'select'; frames: string[]; start?: true }
   | { event: 'device'; frame: string; viewport: string; width: number; height: number }
   | { event: 'theme'; theme: 'light' | 'dark' }
   | { event: 'copied'; what: 'path' | 'image'; frame: string }

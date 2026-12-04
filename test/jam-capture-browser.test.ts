@@ -500,6 +500,9 @@ describe('captures in the browser', () => {
     await key('s'); await until(`!!window.__mvJamCapture.getState().current`)
     const id = await browser!.eval(s, `window.__mvJamCapture.getState().current`)
     expect(await browser!.eval(s, `window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps[0].view.frames`)).toEqual(['spec/clicky'])
+    // both are marked where it began (0.44 fix D): context, never a reservation
+    expect(await browser!.eval(s, `window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps[0].start`)).toBe(true)
+    expect(await browser!.eval(s, `window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps.find((x) => x.event === 'select')?.start`)).toBe(true)
     // the canvas moves to alpha (clicky stays selected), and settles
     await browser!.eval(s, `window.__mvJamCanvas.fitNodes([${JSON.stringify(alpha)}]), 1`)
     await until(`window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps.some((x) => x.event === 'view' && x !== window.__mvJamCapture.getState().caps[${JSON.stringify(id)}].steps[0] && x.view.frames.includes('spec/alpha'))`, 8000)
@@ -735,6 +738,8 @@ describe('captures in the browser: the first trial', () => {
     // the resumed capture carries the first part already, then what is on screen as it resumes
     expect(await browser!.eval(s, `window.__mvJamCapture.getState().caps[${JSON.stringify(b1)}].steps.filter((x) => x.event === 'note').map((x) => x.text)`)).toEqual(['first part'])
     expect(await browser!.eval(s, `(() => { const c = window.__mvJamCapture.getState().caps[${JSON.stringify(b1)}]; const v = c.steps.filter((x) => x.event === 'view'); return v.length >= 2 && v[v.length - 1].at > c.resumes.at })()`)).toBe(true)
+    // the resume's start view is marked as where it began (0.44 fix D)
+    expect(await browser!.eval(s, `(() => { const c = window.__mvJamCapture.getState().caps[${JSON.stringify(b1)}]; return c.steps.find((x) => x.event === 'view' && x.at > c.resumes.at)?.start ?? null })()`)).toBe(true)
     // Esc: the resumed capture goes, the draft is back as it was
     await esc()
     await until(`!window.__mvJamCapture.getState().current && !!document.querySelector('.jm-lane [data-tile="${a}"]')`, 5000)
@@ -942,6 +947,37 @@ describe('captures in the browser: the first trial', () => {
     expect(rec2.record.timeline.filter((x: any) => x.event === 'picture')).toHaveLength(1)
     await decide(id2, 'drop')
   })
+
+  skippable('begun with one frame selected and pointing at another: the card holds the frame pointed at, the end pictures it and then the selected one as context (0.44 fix D)', async () => {
+    const getRec = (id: string) => browser!.eval(s, `fetch('/__mv/api/jam/capture?id=${id}', { headers: { 'x-mv-c': (/(?:^|;\\s*)mv_c=([\\w-]+)/.exec(document.cookie) || [])[1] || '' } }).then((r) => r.json())`)
+    const bravo = await browser!.eval(s, `window.__mvStore.getState().nodes.find((x) => x.frame === 'spec/bravo').key`)
+    const charlie = await browser!.eval(s, `window.__mvStore.getState().nodes.find((x) => x.frame === 'spec/charlie').key`)
+    // both on screen
+    await browser!.eval(s, `window.__mvJamCanvas.fitNodes([${JSON.stringify(bravo)}, ${JSON.stringify(charlie)}]), 1`)
+    await until(`!window.__mvJamCanvas.cameraBusy()`, 8000)
+    await browser!.eval(s, `(window.__mvStore.getState().select(${JSON.stringify(bravo)}), 1)`)
+    await key('s'); await until(`!!window.__mvJamCapture.getState().current`)
+    const id = await browser!.eval(s, `window.__mvJamCapture.getState().current`)
+    // a pick on charlie's heading, through the overlay
+    const at = await browser!.eval(s, `(() => { const f = document.querySelector('.sh-node[data-node="${charlie}"] iframe'); const b = f.contentDocument.querySelector('h1').getBoundingClientRect(); const r = f.getBoundingClientRect(); const sx = r.width / f.clientWidth; return { x: r.left + (b.left + b.width / 2) * sx, y: r.top + (b.top + b.height / 2) * sx } })()`)
+    await browser!.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y }, s)
+    await browser!.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', clickCount: 1 }, s)
+    await browser!.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', clickCount: 1 }, s)
+    await until(`(window.__mvJamCapture.getState().caps[${JSON.stringify(id)}]?.steps ?? []).some((x) => (x.event === 'pick' || x.event === 'click') && x.frame === 'spec/charlie')`, 8000)
+    await browser!.eval(s, `window.__mvJamCapture.getState().note('make this one match'), 1`)
+    await key('e', true)
+    await until(`(window.__mvJamQueue.getState().cards ?? []).some((c) => c.id === ${JSON.stringify(id)} && c.state === 'draft')`, 30_000)
+    expect((await cardsNow()).find((c: any) => c.id === id).frames).toEqual(['spec/charlie'])
+    const rec = await getRec(id)
+    expect(rec.record.view.frames[0]).toBe('spec/bravo')
+    expect(rec.record.timeline[0]).toMatchObject({ event: 'view', start: true })
+    // pictured: charlie (as picked, or at the end), then bravo at the end - where it began, as context
+    const pics = rec.record.timeline.filter((x: any) => x.event === 'picture')
+    expect([...new Set(pics.map((x: any) => x.frame))]).toEqual(['spec/charlie', 'spec/bravo'])
+    expect(pics.find((x: any) => x.frame === 'spec/bravo').why).toBe('end')
+    await decide(id, 'drop')
+    await browser!.eval(s, `(window.__mvStore.getState().select(null), 1)`)
+  }, 90_000)
 
   skippable('a capture at its picture limit still seals: E waits only for pictures actually under way - I stops at 9, the end keeps its 3 (spec 40 10.18)', async () => {
     await key('s'); await until(`!!window.__mvJamCapture.getState().current`)

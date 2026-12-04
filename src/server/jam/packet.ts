@@ -181,6 +181,9 @@ export function goalText(packet: JobPacket, subagents = true, runner?: Runner): 
       'That run\'s changed frames, before and after it, are in the member\'s `pictures` (`reviewed: true`, `kind` before or after): open them to see what they were reacting to.',
       'A frame they pointed at can be WHERE they want something new ("a new frame to the right of this one"), not',
       'what to change: then leave that frame as it is and make the new one - Marver moves the capture\'s thread onto it.',
+      // (0.44 fix D: the frame they began on is no longer reserved when they touched another one)
+      'A `view` or `select` step with `start: true` is where the owner was when they pressed S: context, not a pointer. You may',
+      'edit that frame only if it is in `frames`. If the ask needs it changed and it is not, leave it and name it in your reply as a frame link.',
       '`added` are notes they wrote after the capture ended, in its read-back: read them after the timeline.',
       'A `laser` step is a stroke of their red pointer - THE STRONGEST POINTER IN A CAPTURE: `over[0]` (its `bundle.source`',
       '= file:line:col, or on a drawing its `draw` element id) is what they meant - on a drawing a shape\'s words are its bound',
@@ -211,6 +214,8 @@ export function goalText(packet: JobPacket, subagents = true, runner?: Runner): 
       'their `edited` words, its `state` and your `reply`, their `verdict`, and `more` - what they asked after it, with what came of each (the last may still be open). `kept` captures were never sent as work -',
       'they are for the record. `content.talk`, when present, is what they said between captures. `content.more` is',
       'their note on an earlier record (brief.follows holds it): improve that record by it.',
+      // (0.44 fix H: a record runs beside the session's captures, never after them - its content was sealed when queued)
+      'A capture in state queued or working was still running when the record was sealed: list it as in progress.',
       `Write the record to \`content.file\` (create its folder if needed): a page in clean words - what was asked, what was`,
       'done, what is left, decisions heard, ideas worth keeping - markdown is fine IN THAT FILE. Do no design work and',
       'edit nothing else. Your reply is ONE or TWO plain sentences on what the record says.',

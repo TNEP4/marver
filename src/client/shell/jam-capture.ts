@@ -294,8 +294,9 @@ function drawPlaySize(): { w: number; h: number } | undefined {
   const f = instances.get(DRAW_PLAY)?.iframe
   return f && f.clientWidth > 0 && f.clientHeight > 0 ? { w: Math.round(f.clientWidth), h: Math.round(f.clientHeight) } : undefined
 }
-/** The view: in play the stage; on the canvas the frames on screen - or, at the start only, the frames
- *  selected (a selection is the capture's focus, not what it keeps seeing). */
+/** The view: in play the stage; on the canvas the frames on screen, the one most on screen first (a capture that
+ *  touched nothing is about that one, shared/capture-frames.ts) - or, at the start only, the frames selected (a
+ *  selection is the capture's focus, not what it keeps seeing). */
 const viewNow = (focus = false): View => {
   const s = useStore.getState()
   // in play or slides the surface is the stage: its screen, its device, its theme
@@ -307,13 +308,23 @@ const viewNow = (focus = false): View => {
   const dp = drawPlayAt()
   if (dp) { const z = drawPlaySize(); return { board: s.board, frames: [dp], theme: s.viewTheme, ...(z ? { width: z.w, height: z.h } : {}), mode: 'play' } }
   const sel = s.selection.map((k) => s.nodes.find((n) => n.key === k)).filter((n): n is Node => !!n)
-  const shown = focus && sel.length ? sel : visibleNodes()
+  const shown = focus && sel.length ? sel : byArea(visibleNodes())
   const first = shown[0]
   return {
     board: s.board, frames: [...new Set(shown.map((n) => n.frame))], theme: first?.theme ?? s.viewTheme,
     ...(first ? { width: Math.round(first.w), height: Math.round(first.h) } : {}),
     zoom: Math.round((s.scale ?? 1) * 100) / 100, mode: s.interact ? 'interact' : 'canvas',
   }
+}
+
+/** These nodes ordered by how much of each is on screen, largest first (a stable sort: equal ones keep their order). */
+function byArea(nodes: Node[]): Node[] {
+  const area = (n: Node) => {
+    const r = document.querySelector(`.sh-node[data-node="${CSS.escape(n.key)}"]`)?.getBoundingClientRect()
+    const v = r ? onScreen(r) : null
+    return v ? v.width * v.height : 0
+  }
+  return nodes.map((n) => [n, area(n)] as const).sort((a, b) => b[1] - a[1]).map(([n]) => n)
 }
 
 /** The nodes actually on screen now - the canvas's instances whose box meets the viewport, left of
@@ -338,7 +349,8 @@ function watchUi() {
   unwatch?.()
   // the frames in view, once the camera has settled (two looks a beat apart agree): a pan to another
   // frame, described without a click, still names it
-  const sig = () => { const v = viewNow(); return `${(v.frames ?? []).join()}@${Math.round((v.zoom ?? 1) * 20) / 20}` }   // frames and zoom
+  // (the set of frames, in any order: the same frames ranked differently by a small pan are not a new view)
+  const sig = () => { const v = viewNow(); return `${[...(v.frames ?? [])].sort().join()}@${Math.round((v.zoom ?? 1) * 20) / 20}` }   // frames and zoom
   let lastView = sig()
   let sample = lastView
   const settle = setInterval(() => {
@@ -1074,10 +1086,12 @@ function begin(reviewing?: Cap['reviewing'], from?: CaptureRecord, session = ses
   }
   // what is on screen and selected as it starts - a resumed one too, just after the resume (you may have
   // moved to another frame in the pause: the record names it)
+  // (both marked `start`: where the owner was when they pressed S - context, never a reservation; the frames they
+  // touch after are what it is about, and these count only when nothing else was touched - 0.44 fix D)
   const at0 = from ? t + 1 : cap.t0
-  cap.steps.push({ at: at0, event: 'view', view: viewNow(true) })
+  cap.steps.push({ at: at0, event: 'view', view: viewNow(true), start: true })
   // starting with frames selected makes them its focus (on the canvas - in play the stage is the surface)
-  if (!s.play && s.selection.length) cap.steps.push({ at: at0, event: 'select', frames: [...new Set(s.selection.map((k) => frameIdOf(k)).filter((f): f is string => !!f))] })
+  if (!s.play && s.selection.length) cap.steps.push({ at: at0, event: 'select', frames: [...new Set(s.selection.map((k) => frameIdOf(k)).filter((f): f is string => !!f))], start: true })
   // the sizes it starts with: the stage's device in play, the selected frames on the canvas
   const dp0 = drawPlayAt()
   if (s.play) { const z = sizeNow(s.play.at); if (z) cap.sizes[s.play.at] = z } else if (dp0) { const z = sizeNow(dp0); if (z) cap.sizes[dp0] = z } else if (s.selection.length) sample(cap, cap.steps[cap.steps.length - 1] as { event: string; frames?: string[] }, s.selection)
@@ -1150,7 +1164,9 @@ function drain(id: string) {
 /** The end pictures, once the timeline is whole: the frames it is about not pictured in it yet, three at most -
  *  each as the instance on screen shows it (a narrow, dark second copy as itself); never every frame that
  *  happens to be in view. None touched: the one frame it began on. Returns whether any was asked for.
- *  Spec 40 10.14: the frames with laser strokes first, each pictured again with every stroke on it and numbered. */
+ *  Spec 40 10.14: the frames with laser strokes first, each pictured again with every stroke on it and numbered.
+ *  0.44 fix D: then, with room left, the frames selected as it began - context for the agent, never reserved (an
+ *  end picture holds nothing). */
 function endPictures(id: string): boolean {
   const c = capOf(id)
   if (!c || c.endShot) return false
@@ -1164,7 +1180,11 @@ function endPictures(id: string): boolean {
   const touched = touchedFrames(since === undefined ? c.steps : c.steps.filter((x) => x.at >= since), undefined, false)
   const stroked = [...new Set(c.strokes.map((x) => x.frame))]
   const plain = (touched.length || since !== undefined || stroked.length ? touched : touchedFrames(c.steps).slice(0, 1)).filter((f) => !c.shotFrames.includes(f) && !stroked.includes(f))
-  const frames = [...stroked, ...plain].slice(0, PICTURES.endFrames)
+  // (the start selection of this part - a resumed one's own)
+  const part = since === undefined ? c.steps : c.steps.filter((x) => x.at >= since)
+  const startSel = part.find((x): x is Extract<Step, { event: 'select' }> => x.event === 'select' && x.start === true)?.frames ?? []
+  const focus = startSel.filter((f) => !c.shotFrames.includes(f) && !stroked.includes(f) && !plain.includes(f))
+  const frames = [...stroked, ...plain, ...focus].slice(0, PICTURES.endFrames)
   // each as the instance it was touched on (a stroke's, else the one in view)
   for (const f of frames) void shoot(id, f, 'end', c.keys[f] ?? [...c.strokes].reverse().find((x) => x.frame === f)?.key ?? onScreen.find((n) => n.frame === f)?.key, endStroke(c, f))
   return frames.length > 0

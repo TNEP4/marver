@@ -615,16 +615,20 @@ export interface FormOpts {
  *  the others, each frame it makes claimed with `--run` - never one back from a run that left its session, as a run Marver
  *  spawns finds the frames it made only when nothing ran beside it. A card that holds a frame - yours, or one an earlier
  *  run of it made - is a request on that frame like any other: what it holds now decides, never what it held once. The
- *  one rule: the queue, the lane and the holds read it. */
+ *  one rule: the queue, the lane and the holds read it.
+ *  A session record never runs alone (0.44 fix H): it edits no frame, only its own record file, its content was sealed
+ *  when it was queued, and it never finds new frames - with no session it runs beside the others in a spawned slot. */
 export const runsAlone = (c: Card, session: (record: boolean) => boolean): boolean =>
-  !!c.exclusive || (!c.frames.length && (!!c.alone || !session(c.kind === 'wrapup')))
+  !!c.exclusive || (!c.frames.length && c.kind !== 'wrapup' && (!!c.alone || !session(false)))
 
 /** Claim what can run now: the queued cards of one board on one single frame join one batch, in
  *  run order, up to 8; a card naming several frames runs alone and waits for all of them; a card
- *  with no frame runs beside them while a session takes the work, each its own run; one that runs
- *  alone (`runsAlone`) runs exclusive - once nothing runs and no hold is left, and while it waits
- *  nothing new starts. Briefs are frozen, cards turn working, and each packet is written to its
- *  file. Returns the new batches (already in the journal). */
+ *  with no frame runs beside them while a session takes the work, each its own run (a session record
+ *  with no session: in a spawned slot); one that runs alone (`runsAlone`) runs exclusive - in its turn
+ *  (0.44 fix H): the cards before it form as usual, it starts once nothing runs and no hold is left,
+ *  and nothing after it starts while it waits - first in, first out, never a jump over the requests
+ *  made before it. Briefs are frozen, cards turn working, and each packet is written to its file.
+ *  Returns the new batches (already in the journal). */
 export function form(j: Journal, ctx: Ctx, o: FormOpts, now = Date.now()): { batches: Batch[]; exclusiveWaiting: boolean } {
   const logs = new Map<string, CommentEvent[]>()
   const log = (board: string) => { let l = logs.get(board); if (!l) logs.set(board, (l = readLog(ctx.dir, board))); return l }
@@ -632,14 +636,9 @@ export function form(j: Journal, ctx: Ctx, o: FormOpts, now = Date.now()): { bat
   // an exclusive card that is no longer the owner's is dropped first - it must not hold the queue back
   for (const c of j.cards) if (c.state === 'queued' && alone(c)) validate(ctx, c, log(c.board), now, j)
   const queued = j.cards.filter((c) => c.state === 'queued').sort((a, b) => a.order - b.order || a.made - b.made)
-  const exclusive = queued.filter(alone)
   type Forming = { board: string; frames: string[]; cards: Card[]; exclusive?: boolean; single: boolean; overlaps?: string[]; for?: { conn: string; inc: string } }
   const forming: Forming[] = []
-  if (exclusive.length) {
-    if (o.exclusiveRunning || o.running.size || o.active || o.anyHold() || o.free < 1) return { batches: [], exclusiveWaiting: !o.exclusiveRunning }
-    const c = exclusive[0]
-    forming.push({ board: c.board, frames: [...c.frames], cards: [c], exclusive: true, single: false })
-  } else if (!o.exclusiveRunning) {
+  if (!o.exclusiveRunning) {
     const reserved = new Set(o.running)
     // frames a batch of this pass took: never shared within it (a second request on one joins it, or waits)
     const formedNow = new Set<string>()
@@ -656,11 +655,28 @@ export function form(j: Journal, ctx: Ctx, o: FormOpts, now = Date.now()): { bat
     // F4: a frame a run of the session taking the work holds may be shared - offered to that session, which decides
     const sharable = (c: Card, f: string) => !c.alone && !formedNow.has(f) && !!o.share?.(f)
     for (const c of queued) {
+      // one that runs alone is a barrier in the line: it starts when it is first and nothing else runs or is held; either
+      // way nothing after it starts in this pass. It cannot wait for ever: what is before it starts or is dropped, nothing
+      // after it starts, so the runs come to an end (More work and Do next may put work before it again - the owner's say)
+      if (alone(c)) {
+        if (!forming.length && !o.running.size && !o.active && !o.anyHold() && o.free >= 1) forming.push({ board: c.board, frames: [...c.frames], cards: [c], exclusive: true, single: false })
+        break
+      }
       if (!c.frames.length) {
+        // a session record with no session to take it (or back from a run that left its session, bound to spawn): a
+        // spawned run of its own beside the others, in a slot of `free` - it reserves no frame (only a record reaches
+        // here without a session: runsAlone took every other card with no frame)
+        const s0 = c.kind === 'wrapup' && c.alone?.spawn ? undefined : o.session?.(c.kind === 'wrapup')
+        if (!s0) {
+          if (taken(false) >= o.free) continue
+          if (!validate(ctx, c, log(c.board), now, j)) continue
+          forming.push({ board: c.board, frames: [], cards: [c], single: false })
+          continue
+        }
         // F5: no frame - beside the others, for the session taking the work: it reserves none and waits for none, a run of
         // its own (what it makes is claimed with --run as it is placed). Its slot is that session's - never `free`, which
         // holds no room for a record once its Jam session ended
-        const s = o.session!(c.kind === 'wrapup')!
+        const s = s0
         if (taken(true) >= s.room) continue
         if (!validate(ctx, c, log(c.board), now, j)) continue
         forming.push({ board: c.board, frames: [], cards: [c], single: false, for: { conn: s.conn, inc: s.inc } })
@@ -729,7 +745,7 @@ export function form(j: Journal, ctx: Ctx, o: FormOpts, now = Date.now()): { bat
     writePacket(ctx.root, buildPacket(batchId, packetMembers, f.frames, f.exclusive ? files : undefined), new Set(j.batches.filter((x) => x.state === 'claimed').map((x) => x.batchId)))
     batches.push(b)
   }
-  return { batches, exclusiveWaiting: exclusive.length > 0 && batches.length === 0 }
+  return { batches, exclusiveWaiting: !o.exclusiveRunning && queued.some(alone) && !forming.some((f) => f.exclusive) }
 }
 
 /** What a card waiting again carries from the runs that left it (F4) - joined, never replaced: a second run let go into the
@@ -802,6 +818,9 @@ function settleOne(j: Journal, b: Batch, m: Member, p: { reply?: string; answere
     out.push({ card: c })
   } else if ('missing' in r) {
     failCard(j, c, 'the agent did not answer this one', now); out.push({ card: c, notice: 'failed' })
+  } else if (c.kind === 'wrapup') {
+    // a record writes its one file and nothing else: it never turns into a run alone (0.44 fix H)
+    failCard(j, c, 'a session record writes only its record file', now); out.push({ card: c, notice: 'failed' })
   } else if (c.exclusive || (c.shared ?? 0) >= 1) {
     failCard(j, c, 'needed more shared files than it was given', now); out.push({ card: c, notice: 'failed' })
   } else {

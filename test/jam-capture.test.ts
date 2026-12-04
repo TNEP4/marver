@@ -1448,3 +1448,103 @@ describe('captures: files not stored (0.42)', () => {
     done()
   })
 })
+
+describe('captures: where it began is not what it is about (0.44 fix D)', () => {
+  // the asteria shape: a capture begun with demo/d selected (the page marks its first view and selection `start`)
+  const begun = (at = 1, frames = ['demo/d']) => [
+    { at, event: 'view', view: { frames }, start: true },
+    { at, event: 'select', frames, start: true },
+  ]
+  const pick = (at: number, frame: string) => ({ at, frame, event: 'pick', point: 1, bundle: { tag: 'h1' }, mode: 'canvas' })
+
+  it('the selection and view as a capture starts are where it began, not what it is about', () => {
+    expect(captureFrames(rec({ timeline: [...begun(), pick(2, 'demo/c')] as any }))).toEqual(['demo/c'])
+    // nothing else touched: the selection it began with is its focus
+    expect(captureFrames(rec({ timeline: [...begun(), { at: 2, event: 'words', text: 'tighten this' }] as any }))).toEqual(['demo/d'])
+    // no selection: a start view of one frame (zoomed to it, play, a drawing in play) is the focus
+    expect(captureFrames(rec({ timeline: [{ at: 1, event: 'view', view: { frames: ['demo/b'] }, start: true }, { at: 2, event: 'words', text: 'x' }] as any }))).toEqual(['demo/b'])
+    // a hover elsewhere does not outrank the selection - deliberate beats resting
+    expect(captureFrames(rec({ timeline: [...begun(), { at: 2, frame: 'demo/c', event: 'hover', bundle: { tag: 'p' }, mode: 'canvas' }] as any }))).toEqual(['demo/d'])
+    // a selection made while it recorded still counts
+    expect(captureFrames(rec({ timeline: [...begun(), pick(2, 'demo/c'), { at: 3, event: 'select', frames: ['demo/d'] }] as any }))).toEqual(['demo/c', 'demo/d'])
+    // a pick inside the frame it began on reserves it
+    expect(captureFrames(rec({ timeline: [...begun(), pick(2, 'demo/d')] as any }))).toEqual(['demo/d'])
+    // a record sealed by an older page (no marks) is read as it always was
+    expect(captureFrames(rec({ timeline: [
+      { at: 1, event: 'view', view: { frames: ['demo/d'] } }, { at: 1, event: 'select', frames: ['demo/d'] }, pick(2, 'demo/c'),
+    ] as any }))).toEqual(['demo/d', 'demo/c'])
+  })
+
+  it('touching nothing, a marked record keeps the one frame most on screen (the first of its view), an older one three', () => {
+    const marked = rec({ timeline: [{ at: 1, event: 'view', view: { frames: ['demo/c', 'demo/a', 'demo/b', 'demo/d'] }, start: true }, { at: 2, event: 'note', text: 'hm' }] as any })
+    expect(captureFrames(marked)).toEqual(['demo/c'])
+    // begun over empty canvas: the first view that showed frames, its first
+    const blank = rec({ timeline: [{ at: 1, event: 'view', view: { frames: [] }, start: true }, { at: 2, event: 'view', view: { frames: ['demo/b', 'demo/a'] } }, { at: 3, event: 'words', text: 'these' }] as any, view: { frames: [] } as any })
+    expect(captureFrames(blank)).toEqual(['demo/b'])
+    // a place step alone touches nothing: the selection it began with is reserved, so it never runs frameless
+    expect(captureFrames(rec({ timeline: [...begun(), { at: 2, event: 'place', where: { world: { x: 1, y: 2 } } }] as any }))).toEqual(['demo/d'])
+  })
+
+  it('a resumed capture: each part applies the rule; the new part\'s start selection counts only when it touched nothing else', () => {
+    const before = [...begun(1, ['demo/b']), pick(2, 'demo/a')]
+    const r = rec({ timeline: [...before, ...begun(11), pick(12, 'demo/c')] as any })
+    ;(r.context as any).resumes = { id: 'cap-1792399514739-first1', at: 10 }
+    expect(captureFrames(r)).toEqual(['demo/a', 'demo/c'])
+    const quiet = rec({ timeline: [...before, ...begun(11), { at: 12, event: 'words', text: 'and this' }] as any })
+    ;(quiet.context as any).resumes = { id: 'cap-1792399514739-first1', at: 10 }
+    expect(captureFrames(quiet)).toEqual(['demo/a', 'demo/d'])
+    // a resumed part begun in play (a start view of one frame, no selection): the stage frame
+    const play = rec({ timeline: [...before, { at: 11, event: 'view', view: { frames: ['demo/e'], mode: 'play' }, start: true }, { at: 12, event: 'words', text: 'this screen' }] as any })
+    ;(play.context as any).resumes = { id: 'cap-1792399514739-first1', at: 10 }
+    expect(captureFrames(play)).toEqual(['demo/a', 'demo/e'])
+    // a resumed part begun on a drawing opened in play, words only: the drawing
+    const drawn = rec({ timeline: [...before, { at: 11, event: 'view', view: { frames: ['sk/flow'], mode: 'play', width: 900, height: 600 }, start: true }, { at: 12, event: 'words', text: 'this box' }] as any })
+    ;(drawn.context as any).resumes = { id: 'cap-1792399514739-first1', at: 10 }
+    expect(captureFrames(drawn)).toEqual(['demo/a', 'sk/flow'])
+    // a resumed part begun on a canvas zoomed to one frame, words only: that frame
+    const zoomed = rec({ timeline: [...before, { at: 11, event: 'view', view: { frames: ['demo/f'], mode: 'canvas', zoom: 2 }, start: true }, { at: 12, event: 'words', text: 'here' }] as any })
+    ;(zoomed.context as any).resumes = { id: 'cap-1792399514739-first1', at: 10 }
+    expect(captureFrames(zoomed)).toEqual(['demo/a', 'demo/f'])
+    // a resumed part on a canvas showing several frames, touching nothing: nothing new
+    const many = rec({ timeline: [...before, { at: 11, event: 'view', view: { frames: ['demo/e', 'demo/f'] }, start: true }, { at: 12, event: 'words', text: 'hm' }] as any })
+    ;(many.context as any).resumes = { id: 'cap-1792399514739-first1', at: 10 }
+    expect(captureFrames(many)).toEqual(['demo/a'])
+  })
+
+  it('the record keeps `start` on a view and a selection, and on no other step', () => {
+    const r = checkRecord({ ...rec(), timeline: [
+      { at: 1, event: 'view', view: { frames: ['demo/d'] }, start: true },
+      { at: 1, event: 'select', frames: ['demo/d'], start: true },
+      { at: 2, event: 'select', frames: ['demo/c'], start: 'yes' },
+      { ...pick(3, 'demo/c'), start: true },
+      { at: 4, event: 'note', text: 'x', start: true },
+    ] }) as CaptureRecord
+    expect(r.timeline.map((s) => (s as { start?: unknown }).start)).toEqual([true, true, undefined, undefined, undefined])
+    expect('start' in r.timeline[3]).toBe(false)
+  })
+
+  it('the capture brief tells the agent a `start` step is context, never a pointer', () => {
+    const text = goalText({ batchId: 'b1', frames: ['demo/c'], members: [{ id: 'm1', card: 'c1', kind: 'capture', board: 'home', brief: { asks: [], history: [], capture: { record: rec() } } }] } as any)
+    expect(text).toContain('`start: true`')
+    expect(text).toContain('You may')
+  })
+
+  it('three captures begun on one selected frame, each pointing at another, run at the same time - and a fourth about that frame runs beside them', async () => {
+    const { root, done } = setup()
+    const seq: [string, boolean][] = []
+    const jam = createJam(root, { ...CFG, concurrency: 4 }, agent('ok', { delay: 150 }), undefined, { work: (f, on) => { if (f) seq.push([f, on]) } })
+    const caps = [
+      rec({ timeline: [...begun(1_000_000), pick(1_000_100, 'demo/a'), { at: 1_000_200, event: 'words', text: 'bigger' }] as any }),
+      rec({ timeline: [...begun(1_000_000), pick(1_000_100, 'demo/b'), { at: 1_000_200, event: 'words', text: 'bolder' }] as any }),
+      rec({ timeline: [...begun(1_000_000), pick(1_000_100, 'demo/c'), { at: 1_000_200, event: 'words', text: 'calmer' }] as any }),
+      rec({ timeline: [...begun(1_000_000), { at: 1_000_200, event: 'words', text: 'this one too' }] as any }),
+    ]
+    for (const r of caps) { const a = await jam.capture(r); expect((await jam.act(r.id, a.card!.rev, 'confirm')).ok).toBe(true) }
+    expect(caps.map((r) => card(jam, r.id).frames)).toEqual([['demo/a'], ['demo/b'], ['demo/c'], ['demo/d']])
+    await jam.tick(); jam.stop()
+    const firstOff = seq.findIndex(([, on]) => !on)
+    expect(seq.slice(0, firstOff).map(([f]) => f).sort()).toEqual(['demo/a', 'demo/b', 'demo/c', 'demo/d'])
+    expect(packets(root).map((p) => p.frames).sort()).toEqual([['demo/a'], ['demo/b'], ['demo/c'], ['demo/d']])
+    done()
+  })
+})

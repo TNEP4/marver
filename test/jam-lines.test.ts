@@ -24,18 +24,18 @@ describe('the lane: a tile\'s status line', () => {
 
   it('a queued card that waits for more than its place says why, the tooltip too - never "Queued · next" (Nic, 28 Oct: a capture on an empty board sat "Queued · next" while it waited to run alone)', () => {
     expect(laneLine(card({ state: 'queued', position: 1, waiting: 'alone' }))).toBe('Waits to run alone')
-    expect(laneLine(card({ state: 'queued', position: 1, waiting: 'behind', frames: ['deck/02-slide'] }))).toBe('Waits · a run goes alone first')
-    expect(statusLines(card({ state: 'queued', position: 1, waiting: 'alone' }), 'claude', {})).toEqual({ head: 'Queued · waits to run alone', detail: 'It names no frame and runs on its own - it starts once the other work is done' })
-    expect(statusLines(card({ state: 'queued', position: 1, waiting: 'alone', exclusive: true, frames: ['deck/01-slide'] }), 'claude', {}).detail).toBe('It changes a shared file and runs on its own - it starts once the other work is done')
-    expect(statusLines(card({ state: 'queued', position: 1, waiting: 'behind' }), 'claude', {})).toEqual({ head: 'Queued · waits - a run goes alone first', detail: 'A request that runs on its own goes first - this one starts after it' })
+    expect(laneLine(card({ state: 'queued', position: 1, waiting: 'behind', frames: ['deck/02-slide'] }))).toBe('Waits · one before it runs alone')
+    expect(statusLines(card({ state: 'queued', position: 1, waiting: 'alone' }), 'claude', {})).toEqual({ head: 'Queued · waits to run alone', detail: 'It names no frame, so it runs on its own: after the requests before it, once nothing else runs. Requests after it wait for it.' })
+    expect(statusLines(card({ state: 'queued', position: 1, waiting: 'alone', exclusive: true, frames: ['deck/01-slide'] }), 'claude', {}).detail).toBe('It changes a shared file, so it runs on its own: after the requests before it, once nothing else runs. Requests after it wait for it.')
+    expect(statusLines(card({ state: 'queued', position: 1, waiting: 'behind' }), 'claude', {})).toEqual({ head: 'Queued · waits - one before it runs alone', detail: 'A request made before this one runs on its own - this one starts after it' })
   })
 
   it('one that runs alone and holds a frame another run works on (a shared-file job) says it waits to run alone - that run ending is not enough - and names the frame\'s run after (Codex\'s review: it read "Waits for first", and the tooltip said it starts when that run is done)', () => {
     const w = { frames: ['menu/first'], waitsFor: { frame: 'menu/first', by: 'Icon labels' } }
     expect(laneLine(card({ state: 'queued', waiting: 'alone', exclusive: true, ...w }))).toBe('Waits to run alone')
-    expect(statusLines(card({ state: 'queued', waiting: 'alone', exclusive: true, ...w }), 'claude', {})).toEqual({ head: 'Queued · waits to run alone', detail: 'It changes a shared file and runs on its own - it starts once the other work is done; "Icon labels" is working on menu/first' })
-    expect(laneLine(card({ state: 'queued', waiting: 'behind', ...w, waitsFor: { frame: 'menu/first', by: 'chat' } }))).toBe('Waits · a run goes alone first')
-    expect(statusLines(card({ state: 'queued', waiting: 'behind', ...w, waitsFor: { frame: 'menu/first', by: 'chat' } }), 'claude', {}).detail).toBe('A request that runs on its own goes first - this one starts after it; your agent in chat is working on menu/first')
+    expect(statusLines(card({ state: 'queued', waiting: 'alone', exclusive: true, ...w }), 'claude', {})).toEqual({ head: 'Queued · waits to run alone', detail: 'It changes a shared file, so it runs on its own: after the requests before it, once nothing else runs; "Icon labels" is working on menu/first. Requests after it wait for it.' })
+    expect(laneLine(card({ state: 'queued', waiting: 'behind', ...w, waitsFor: { frame: 'menu/first', by: 'chat' } }))).toBe('Waits · one before it runs alone')
+    expect(statusLines(card({ state: 'queued', waiting: 'behind', ...w, waitsFor: { frame: 'menu/first', by: 'chat' } }), 'claude', {}).detail).toBe('A request made before this one runs on its own - this one starts after it; your agent in chat is working on menu/first')
   })
 
   it('one with no frame while your session holds all the runs it can says so - a request after it may start first (Codex\'s review: it read "Queued · next")', () => {

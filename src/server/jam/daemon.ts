@@ -693,6 +693,11 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
 
   const realShared = (f: string) => canonicalShared(root, f)
   const cards0 = (b: Batch) => b.members.map((m) => q.j.cards.find((c) => c.id === m.card)).filter((c): c is Card => !!c)
+  /** A batch of session records only (0.44 fix H): it edits no frame and makes none - it writes one record file each */
+  const recordOnly = (b: Batch) => b.members.length > 0 && b.members.every((m) => q.j.cards.find((c) => c.id === m.card)?.kind === 'wrapup')
+  /** The record files session records were given to write in this process (R14): a record runs beside other runs now, and
+   *  its file (under design/sessions/ when there is no context/) is never another run's "Also changed" */
+  const recordFiles = new Set<string>()
 
   const changedBoards = (b: Batch) => { for (const board of new Set(b.members.map((m) => m.board))) hooks.changed?.(board) }
   /** The session that takes the work now and its room - `record`: the one a session's record goes to (F5) - looked at once */
@@ -805,15 +810,18 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     try {
     // a frame that appears during a run is this run's only if nothing else ran beside it (no other job could
     // have made it)
-    const myStart = ++batchStarts
-    const aloneAtStart = [...runningBatches.keys()].every((k) => k === b.batchId)
+    // A session record's run is no company (0.44 fix H): it edits no frame and makes none, so a record starting beside a
+    // run does not stop that run finding the frames it makes, and a run starting beside a record still runs alone
+    const record = recordOnly(b)
+    const myStart = record ? batchStarts : ++batchStarts
+    const aloneAtStart = [...runningBatches.values()].every((x) => x === b || recordOnly(x))
     // and nothing working in a terminal (a `marver work` hold) at any point while it ran - however briefly
     let crowded = !!hooks.anyHold?.()
     // (kept at once: a crash right after must not forget it)
     const markCrowded = (x: Batch) => { if (x.crowded) return; void q.lock(() => { x.crowded = true; q.persist() }) }
     const unwatch = hooks.watchHolds?.(() => { crowded = true; markCrowded(b) }) ?? (() => {})
-    // a run starting beside others: each of them has company too, from now
-    for (const o of runningBatches.values()) if (o !== b) markCrowded(o)
+    // a run starting beside others: each of them has company too, from now (a record is none)
+    if (!record) for (const o of runningBatches.values()) if (o !== b) markCrowded(o)
     await drawingWork(root).flush()
     // The packet the agent reads is made again from the journal right before every run - its members,
     // their kinds, their frozen briefs - never trusted from the file on disk; a session record's content
@@ -834,6 +842,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       if (c.kind === 'wrapup') {
         const w = readWrapup(root, wrapupOf(c))
         if (!w || !wrapupIntact(q.ctx(), c) || recordPathProblem(root, w.wrapup.file)) { bad.push(m.card); continue }
+        recordFiles.add(w.wrapup.file)
         brief = { ...brief, wrapup: { content: wrapupWithoutDeleted(w.wrapup, goneOf, goneWords, capsNow), hash: w.hash } }
       } else if (brief.wrapup) { const { wrapup: _w, ...rest } = brief; brief = rest }   // only a record carries one
       // owner-only (spec 29b v2, 7): a brief frozen with other people's words - before 0.28, when it carries no policy
@@ -1013,7 +1022,8 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
         // as a request on it, like any other - what it holds now decides, never what it held once
         let none = false
         const back = await q.lock((j) => {
-          none = !b.exclusive && !b.frames.length
+          // (a session record is spawned where it is: it never finds new frames, so it needs no canvas to itself - 0.44 fix H)
+          none = !b.exclusive && !b.frames.length && !recordOnly(b)
           // (`queue` - under session-only, crowded out of its session: back whatever holds its frames now, never spawned)
           if (b.handoff !== 'queue' && !none && ![...runningBatches.values()].some((o) => o.batchId !== b.batchId && o.frames.some((f) => b.frames.includes(f)))) return false
           const spawn = b.handoff === 'spawn' || !!spawnedBefore
@@ -1147,7 +1157,8 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       const split = parseMembers(run.said ?? run.reply, b.members.map((m) => m.id))
       // (a scene this run made is its own whole: its `_` files, a helper or a note, are not shared files it changed - one
       // another run made is not, though it was not there when this one began; F5, Codex's review)
-      const changedShared = sharedBefore ? [...sharedMtimes(root)].filter(([f, mt]) => { const sc = sceneOf(f); return sharedBefore.get(f) !== mt && !(sc && b.madeScenes?.includes(sc)) }).map(([f]) => f) : []
+      // (a session record's file, written beside this run, is that record's - never this run's "Also changed", R14)
+      const changedShared = sharedBefore ? [...sharedMtimes(root)].filter(([f, mt]) => { const sc = sceneOf(f); return sharedBefore.get(f) !== mt && !(sc && b.madeScenes?.includes(sc)) && !recordFiles.has(f) }).map(([f]) => f) : []
       for (const f of changedDrawings) if (!b.frames.includes(f)) { const file = drawingFile(root, f); if (file) changedShared.push(file) }
       const results: Record<string, Result> = {}
       for (const [id, r0] of Object.entries(split)) {
@@ -1772,10 +1783,14 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     const alone = aloneNow(taking)
     // one with no frame that goes to your session while it holds all the runs it can: it waits for the session, not its
     // place - a request after it may start first (Codex's review: it read "Queued · next")
-    const full = (c: Card) => !c.frames.length && !alone(c) && (taking(c.kind === 'wrapup')?.room ?? 0) < 1
+    // (only while a session takes it: a record with no session runs spawned, never waiting for one)
+    const full = (c: Card) => { const t = taking(c.kind === 'wrapup'); return !c.frames.length && !alone(c) && !!t && t.room < 1 }
     const queued = j.cards.filter((c) => c.state === 'queued' && !busyFrame(c) && !full(c)).sort((a, b) => a.order - b.order || a.made - b.made)
     const shown = j.cards.filter((c) => pending(c) || c.at > Date.now() - 60_000 || (!!j.run && c.kind !== 'comment' && c.made >= j.run.since))
     const exclusiveAhead = jamReservations.exclusive
+    // (0.44 fix H: one that runs alone keeps its place - only the requests after it wait for it; while one runs alone, all do)
+    const firstAlone = j.cards.filter((c) => c.state === 'queued' && alone(c)).sort((a, b) => a.order - b.order || a.made - b.made)[0]
+    const behindAlone = (c: Card) => !!firstAlone && c !== firstAlone && (c.order > firstAlone.order || (c.order === firstAlone.order && c.made > firstAlone.made))
     // spec 41: who ran a card's last run and for how long - its batch's runner, from its start (`runAt`, else an older
     // journal's claim time) to its results (`doneAt`); none for an older journal's batch with no runner
     const ranOf = (c: Card): { ran?: { agent: string; ms?: number } } => {
@@ -1795,8 +1810,8 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
         const waitsFor = busy ? { frame: busy, ...(holder ? { by: runs.title(holder) } : hooks.held?.(busy) ? { by: 'chat' } : {}) } : undefined
         const position = c.state === 'queued' && !busy && !full(c) ? queued.indexOf(c) + 1 : undefined
         // more than its place: it runs alone once the other work is done, one that runs alone goes first, or your session is full
-        const waiting = c.state === 'queued' && exclusiveAhead === 'waiting' && alone(c) ? 'alone' as const
-          : c.state === 'queued' && exclusiveAhead ? 'behind' as const
+        const waiting = c.state === 'queued' && alone(c) ? 'alone' as const
+          : c.state === 'queued' && (exclusiveAhead === 'running' || behindAlone(c)) ? 'behind' as const
           : c.state === 'queued' && full(c) ? 'session' as const : undefined
         // the counters an occurrence is named by (A4.6 #9): absent reads 0
         const fails = c.batch ? j.batches.find((b) => b.batchId === c.batch)?.failures : undefined

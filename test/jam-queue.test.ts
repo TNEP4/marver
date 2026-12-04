@@ -744,7 +744,7 @@ describe('Jam V2: what the status icon says', () => {
     expect(statusLines({ ...base, state: 'queued', position: 1 }, 'claude', H).head).toBe('Queued · next')
     expect(statusLines({ ...base, state: 'queued', position: 4 }, 'claude', H).head).toBe('Queued · 4th - runs after 3 others')
     expect(statusLines({ ...base, state: 'queued', position: 2, events: ['e1', 'e2'] }, 'claude', H).head).toBe('Queued · 2nd · 2 tags - runs after 1 other')
-    expect(statusLines({ ...base, frames: [], state: 'queued', position: 1, waiting: 'alone' }, 'claude', H)).toEqual({ head: 'Queued · waits to run alone', detail: 'It names no frame and runs on its own - it starts once the other work is done' })
+    expect(statusLines({ ...base, frames: [], state: 'queued', position: 1, waiting: 'alone' }, 'claude', H)).toEqual({ head: 'Queued · waits to run alone', detail: 'It names no frame, so it runs on its own: after the requests before it, once nothing else runs. Requests after it wait for it.' })
     // waiting on a frame another run holds (F2): which frame, and whose - never "next"
     expect(statusLines({ ...base, state: 'queued', waitsFor: { frame: 'deck/01-slide', by: 'Icon labels' } }, 'claude', H)).toEqual({ head: 'Queued · waits for deck/01-slide', detail: '"Icon labels" is working on it - this one starts when it is done' })
     expect(statusLines({ ...base, state: 'queued', waitsFor: { frame: 'deck/01-slide', by: 'chat' } }, 'claude', H).detail).toBe('Your agent in chat is working on it - this one starts when it is done')
@@ -1883,5 +1883,155 @@ describe('files in the queue (0.42)', () => {
     expect(j.cards[0].rev).toBe(1)
     expect(act(j, 'cap-1', 1, 'note', 2, JSON.stringify({ id: 'n-abcdef1', text: 'words' })).ok).toBe(true)
     expect(j.cards[0].payload!.added).toEqual([{ at: 2, text: 'words', id: 'n-abcdef1' }])
+  })
+})
+
+describe('0.44 fix H: one that runs alone waits its turn, and a session record never runs alone', () => {
+  const ses = { conn: 'claude-aaaaaaaaaaaa', inc: 'i1' }
+  const base = { free: 4, exclusiveRunning: false, held: () => false, anyHold: () => false }
+  const ready = (root: string) => { const j = readJournal(root); j.baselined = true; return j }
+  const blank = (j: Journal, id: string, at: number) => { const c: Card = { id, kind: 'capture', board: 'volume-ui', frames: [], events: [], state: 'queued', made: at, order: at, rev: 1, at }; j.cards.push(c); return c }
+  const tag = (root: string, dir: string, j: Journal, frame: string, order: number, body = '@marver small fix') => {
+    const t = say(root, dir, body, { frame })
+    ingest(j, ctxFor(root))
+    const c = cardOf({ snapshot: () => j }, t)!
+    c.order = order
+    return c
+  }
+  const wrapup = (root: string, j: Journal, at: number) => {
+    const w = buildWrapup(j, root, { session: 'ses-1700000000000-abcdef', since: Date.now() - 60_000, instructions: 'lead with decisions', includeTalk: false, tags: 0 }) as Wrapup
+    const hash = storeWrapup(root, w)
+    record(root, 'home', `wrapup:${w.id}:${hash}`)
+    return addWrapup(j, w, hash, 'home', at)
+  }
+  const formed = (r: { batches: Batch[] }) => r.batches.map((b) => b.members.map((m) => m.card))
+
+  it('keeps its place: the request before it runs, it waits, the request after it waits for it; then it runs alone, then the one after it', () => {
+    const { root, dir, done } = setup()
+    const j = ready(root)
+    const b = tag(root, dir, j, 'demo/b', 1000)
+    const x = tag(root, dir, j, 'demo/c', 2000, '@marver restyle every button')
+    x.exclusive = ['design/scenes/demo/_kit.tsx']
+    const d = tag(root, dir, j, 'demo/d', 3000)
+    const ctx = ctxFor(root)
+    const r1 = form(j, ctx, { ...base, running: new Set(['demo/a']) })
+    expect(formed(r1)).toEqual([[b.id]])
+    expect([x.state, d.state, r1.exclusiveWaiting]).toEqual(['queued', 'queued', true])
+    // nothing runs any more: it runs, alone - the one after it still waits
+    const r2 = form(j, ctx, { ...base, running: new Set() })
+    expect(r2.batches.map((y) => [y.members[0].card, y.exclusive])).toEqual([[x.id, true]])
+    expect([d.state, r2.exclusiveWaiting]).toEqual(['queued', false])
+    expect(form(j, ctx, { ...base, running: new Set(['demo/c']), exclusiveRunning: true }).batches).toEqual([])
+    // it is done: the one after it runs
+    expect(formed(form(j, ctx, { ...base, running: new Set() }))).toEqual([[d.id]])
+    done()
+  })
+
+  it('a request before it that waits for a busy frame is waited for, never jumped: it runs first, then the one alone', () => {
+    const { root, dir, done } = setup()
+    const j = ready(root)
+    const a = tag(root, dir, j, 'demo/a', 1000)
+    const x = blank(j, 'cap-1700000000001-aaaaaa', 2000)   // no frame, no session: alone
+    const ctx = ctxFor(root)
+    expect(form(j, ctx, { ...base, running: new Set(['demo/a']), active: 1 })).toEqual({ batches: [], exclusiveWaiting: true })
+    // the frame frees: the request before it runs first; it still waits
+    const r = form(j, ctx, { ...base, running: new Set() })
+    expect(formed(r)).toEqual([[a.id]])
+    expect([x.state, r.exclusiveWaiting]).toEqual(['queued', true])
+    expect(form(j, ctx, { ...base, running: new Set(['demo/a']), active: 1 }).batches).toEqual([])
+    expect(form(j, ctx, { ...base, running: new Set() }).batches.map((y) => [y.members[0].card, y.exclusive])).toEqual([[x.id, true]])
+    done()
+  })
+
+  it('More work put before it again and again: each goes first (the owner\'s say), and it runs once nothing is before it (R15)', () => {
+    const { root, dir, done } = setup()
+    const j = ready(root)
+    const m = tag(root, dir, j, 'demo/m', 1000)
+    const x = blank(j, 'cap-1700000000001-aaaaaa', 2000)
+    const ctx = ctxFor(root)
+    for (let i = 0; i < 3; i++) {
+      const r = form(j, ctx, { ...base, running: new Set() })
+      expect(formed(r)).toEqual([[m.id]])
+      expect(x.state).toBe('queued')
+      // its run ends and More work sends it first again
+      requeue(j, m, Date.now() + i, true)
+      expect(m.order).toBeLessThan(x.order)
+    }
+    m.state = 'done'
+    expect(form(j, ctx, { ...base, running: new Set() }).batches.map((y) => [y.members[0].card, y.exclusive])).toEqual([[x.id, true]])
+    done()
+  })
+
+  it('a session record with no session runs beside a running batch, in a spawned slot - not alone, no share - and the request after it forms too', () => {
+    const { root, dir, done } = setup()
+    const j = ready(root)
+    const rec = wrapup(root, j, 1000)
+    const t = tag(root, dir, j, 'demo/free', 2000)
+    expect(runsAlone(rec, () => false)).toBe(false)
+    const r = form(j, ctxFor(root), { ...base, running: new Set(['demo/a']), active: 1, session: () => undefined })
+    expect(r.batches.map((x) => [x.members[0].card, x.exclusive, x.share, x.frames])).toEqual([[rec.id, undefined, undefined, []], [t.id, undefined, undefined, ['demo/free']]])
+    expect(r.exclusiveWaiting).toBe(false)
+    done()
+  })
+
+  it('a session record with no session takes a slot: none free, it waits - not alone, holding nothing back', () => {
+    const { root, done } = setup()
+    const j = ready(root)
+    const rec = wrapup(root, j, 1000)
+    expect(form(j, ctxFor(root), { ...base, free: 0, running: new Set(['demo/a']), session: () => undefined })).toEqual({ batches: [], exclusiveWaiting: false })
+    expect(rec.state).toBe('queued')
+    done()
+  })
+
+  it('a session record back from a run that left its session forms spawned, never for the session', () => {
+    const { root, done } = setup()
+    const j = ready(root)
+    const rec = wrapup(root, j, 1000)
+    rec.alone = { spawn: true, why: 'not taken in 2 minutes' }
+    expect(runsAlone(rec, () => true)).toBe(false)
+    const r = form(j, ctxFor(root), { ...base, running: new Set(), session: () => ({ ...ses, room: 8 }) })
+    expect(r.batches.map((x) => [x.members[0].card, x.exclusive, x.handoff, x.share])).toEqual([[rec.id, undefined, 'spawn', undefined]])
+    done()
+  })
+
+  it('runsAlone: a shared-file rerun, one with no frame and no session, one back from a run that left its session - never a session record', () => {
+    const c = (o: Partial<Card>): Card => ({ id: 'x', kind: 'capture', board: 'home', frames: [], events: [], state: 'queued', made: 1, order: 1, rev: 1, at: 1, ...o })
+    const none = () => false, some = () => true
+    // A1 a shared-file rerun
+    expect([runsAlone(c({ frames: ['demo/a'], exclusive: ['design/scenes/demo/_kit.tsx'] }), none), runsAlone(c({ frames: ['demo/a'], exclusive: ['design/scenes/demo/_kit.tsx'] }), some)]).toEqual([true, true])
+    // A2 a capture or comment with no frame: alone only with no session
+    expect([runsAlone(c({}), none), runsAlone(c({}), some), runsAlone(c({ kind: 'comment' }), none)]).toEqual([true, false, true])
+    // A3 back from a run that left its session: alone, a session or none
+    expect([runsAlone(c({ alone: { spawn: true } }), some), runsAlone(c({ kind: 'wrapup', alone: { spawn: true } }), some)]).toEqual([true, false])
+    // A4 a session record, a session or none
+    expect([runsAlone(c({ kind: 'wrapup' }), none), runsAlone(c({ kind: 'wrapup' }), some)]).toEqual([false, false])
+  })
+
+  it('a session record that answers `shared` fails - it never turns into a run alone', () => {
+    const { root, done } = setup()
+    const j = ready(root)
+    const rec = wrapup(root, j, 1000)
+    const r = form(j, ctxFor(root), { ...base, running: new Set(), session: () => undefined })
+    const b = r.batches[0]
+    b.results = { m1: { shared: ['design/scenes/demo/_kit.tsx'] } }
+    settle(j, b, {})
+    expect([rec.state, rec.note, rec.exclusive]).toEqual(['failed', 'a session record writes only its record file', undefined])
+    done()
+  })
+
+  it('one that runs alone waits for a running session record, and starts after it (H4, R15)', () => {
+    const { root, dir, done } = setup()
+    const j = ready(root)
+    wrapup(root, j, 1000)
+    const x = tag(root, dir, j, 'demo/c', 2000, '@marver restyle every button')
+    x.exclusive = ['design/scenes/demo/_kit.tsx']
+    const ctx = ctxFor(root)
+    const r = form(j, ctx, { ...base, running: new Set(), session: () => undefined })
+    expect(r.batches.map((y) => [y.frames, y.exclusive])).toEqual([[[], undefined]])
+    expect([x.state, r.exclusiveWaiting]).toEqual(['queued', true])
+    // the record still runs (it holds no frame, but it is a run)
+    expect(form(j, ctx, { ...base, running: new Set(), active: 1, session: () => undefined })).toEqual({ batches: [], exclusiveWaiting: true })
+    expect(form(j, ctx, { ...base, running: new Set(), active: 0, session: () => undefined }).batches.map((y) => [y.members[0].card, y.exclusive])).toEqual([[x.id, true]])
+    done()
   })
 })
