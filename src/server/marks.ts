@@ -26,6 +26,7 @@ import { checkBoardsDir, checkRealDirs, listBoardFiles } from './boards.ts'
 import { compare, frameDeps, observed, stat, type Observed } from './deps.ts'
 import { isNew, type Marks } from '../shared/marks.ts'
 import { framesOn } from '../shared/board-tree.ts'
+import { versionScenes } from './versions.ts'
 
 type Frames = readonly Pick<FrameEntry, 'id' | 'file' | 'kind'>[]
 interface State { epoch: string; rev: number; changed: Record<string, number>; doc: Record<string, number>; seen: Record<string, number>; obs: Observed | null }
@@ -179,6 +180,9 @@ export function observe(root: string, frames: Frames, opts: { boot?: boolean; fi
     st.rev++
     for (const id of out.doc) st.changed[id] = st.doc[id] = st.rev
     for (const id of out.note) st.changed[id] = st.rev
+    // a version Marver kept (0.44) is seen at birth: history is not news, and the reply that kept it says so
+    const born = out.doc.filter((id) => !was?.frames[id])
+    if (born.length) { const vs = versionScenes(root); for (const id of born) if (vs.has(id.split('/')[0])) st.seen[id] = st.rev }
   }
   if (out.doc.length || out.note.length || pruned || opts.file) persist(root, st, true)
   return out

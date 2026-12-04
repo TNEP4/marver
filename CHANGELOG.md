@@ -2,15 +2,25 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
-## Unreleased (0.44)
-
-### Changed
-
-- Live Jam says when no session of yours is open here: the start sheet names it, says what does each run instead (a copy
-  of your last session only when one can be copied, else a fresh agent) and offers **Copy** of `cd '<folder>' && claude`;
-  a run spawned for that reason says so on its tile. The docs state the precondition (the terminal CLI in this folder).
-
 ## Unreleased
+
+### Highlights
+
+- **Live Jam runs your captures in parallel, and keeps a version before each round.** Captures that point at
+  different frames run at the same time, wherever you began them; a session record or a request that must run alone
+  no longer holds up the line. Before a run changes a scene, Marver keeps the scene as it was on the archive board,
+  as a chat round does. And when no Claude Code session of yours is open in the canvas folder, the start sheet says
+  so and gives you the command to open one.
+
+### Added
+
+- **Marver keeps the versions in Live Jam.** Before a run changes a scene, Marver copies it to `<scene>-v<N>/` and pins
+  it as its own band on the archive board, its links pointing inside it and its frame titles ending " · v<N>". One
+  version per round: runs on the same scene at once share one, and a round after nothing changed keeps none. The reply
+  says "Kept this scene as it was before, as v<N> on Archive"; click it to open that version. A kept version is read
+  only to Jam: a tag on one is answered, not run. Files outside the scene folder stay live. `jam: { versions: false }`
+  in design/config.ts turns it off.
+- `npx marver version <scene>` keeps the same version before a round you start in chat.
 
 ### Changed
 
@@ -24,6 +34,9 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
   background agent writes it beside your other runs, and a record your session does not take runs where it is.
 - **A request that runs alone keeps its place in line.** The requests made before it run first, then it runs once
   nothing else runs, and only the requests made after it wait for it ("Waits · one before it runs alone").
+- Live Jam says when no session of yours is open here: the start sheet names it, says what does each run instead (a copy
+  of your last session only when one can be copied, else a fresh agent) and offers **Copy** of `cd '<folder>' && claude`;
+  a run spawned for that reason says so on its tile. The docs state the precondition (the terminal CLI in this folder).
 
 ### Fixed
 

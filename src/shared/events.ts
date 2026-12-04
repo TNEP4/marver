@@ -19,6 +19,8 @@ export interface AgentMeta { devUser?: string; harness?: string; model?: string;
  *  highlights `@label` runs by matching it). */
 export interface Mention { email?: string; id?: string; label: string }
 
+/** A version Marver kept before a jam run (0.44): its frame where the run's frame was, the archive board it is on, its number. */
+export interface KeptVersion { frame: string; board: string; n: number }
 export interface CommentEvent {
   id: string                      // client-generated UUID - the idempotency key
   ts: number                      // ms epoch at creation
@@ -46,6 +48,10 @@ export interface CommentEvent {
   /** A jam reply (0.26): shared files the job changed though it was not given them - drawn as one
    *  line under the reply ("Also changed _kit.tsx"). */
   alsoChanged?: string[]
+  /** A jam reply (0.44): the version of each scene the run started from - one line under the reply, opening that
+   *  version on its archive board - and why none could be kept. Never published (agent-events.ts). */
+  kept?: KeptVersion[]
+  keptFailed?: string
   /** A capture's comment (0.26): the capture it stands for, and a short line of facts ("0:19 · 2 points
    *  · 1 picture"). A thread draws it as a capture block; ingest never makes a card of it. */
   capture?: string
@@ -79,7 +85,7 @@ export interface Thread {
   edited?: number
   /** its files (0.42) - absent when none */
   files?: FileRef[]
-  replies: { id: string; author?: CommentEvent['author']; body?: string; ts: number; agent?: boolean; agentMeta?: AgentMeta; mentions?: Mention[]; asks?: boolean; alsoChanged?: string[]; edited?: number; files?: FileRef[] }[]
+  replies: { id: string; author?: CommentEvent['author']; body?: string; ts: number; agent?: boolean; agentMeta?: AgentMeta; mentions?: Mention[]; asks?: boolean; alsoChanged?: string[]; kept?: KeptVersion[]; keptFailed?: string; edited?: number; files?: FileRef[] }[]
   reactions: Record<string, string[]>   // emoji -> author emails (toggle semantics)
 }
 
@@ -143,13 +149,13 @@ export function replay(events: CommentEvent[]): Thread[] {
       case 'reply': {
         const t = ev.parentId ? threads.get(ev.parentId) : undefined
         if (!t || !ev.commentId || t.replies.some((r) => r.id === ev.commentId)) break
-        t.replies.push({ id: ev.commentId, author: ev.author, body: ev.body, ts: ev.ts, agent: ev.agent, agentMeta: ev.agentMeta, mentions: ev.mentions, asks: ev.asks, ...(ev.alsoChanged?.length ? { alsoChanged: ev.alsoChanged } : {}), ...(filesOf(ev)?.length ? { files: filesOf(ev) } : {}) })
+        t.replies.push({ id: ev.commentId, author: ev.author, body: ev.body, ts: ev.ts, agent: ev.agent, agentMeta: ev.agentMeta, mentions: ev.mentions, asks: ev.asks, ...(ev.alsoChanged?.length ? { alsoChanged: ev.alsoChanged } : {}), ...(ev.kept?.length ? { kept: ev.kept } : {}), ...(ev.keptFailed ? { keptFailed: ev.keptFailed } : {}), ...(filesOf(ev)?.length ? { files: filesOf(ev) } : {}) })
         break
       }
       case 'edit': {
         // an edit changes the words, the `asks` flag, the files (0.42), or several - and keeps whichever it leaves out
         const files = filesOf(ev)
-        if (!ev.commentId || (ev.body === undefined && ev.asks === undefined && ev.alsoChanged === undefined && files === undefined)) break
+        if (!ev.commentId || (ev.body === undefined && ev.asks === undefined && ev.alsoChanged === undefined && ev.kept === undefined && ev.keptFailed === undefined && files === undefined)) break
         const m = threads.get(ev.commentId) ?? [...threads.values()].flatMap((th) => th.replies).find((r) => r.id === ev.commentId)
         if (!m) break
         if (ev.body !== undefined) { if (ev.body !== m.body) m.edited = ev.ts; m.body = ev.body }
@@ -157,6 +163,8 @@ export function replay(events: CommentEvent[]): Thread[] {
         // a change of files marks the message edited, as a change of words does
         if (files !== undefined) { if (!sameFiles(files, m.files)) m.edited = ev.ts; if (files.length) m.files = files; else delete m.files }
         if (ev.alsoChanged !== undefined && !('replies' in m)) (m as { alsoChanged?: string[] }).alsoChanged = ev.alsoChanged   // a reply's
+        if (ev.kept !== undefined && !('replies' in m)) (m as { kept?: KeptVersion[] }).kept = ev.kept
+        if (ev.keptFailed !== undefined && !('replies' in m)) (m as { keptFailed?: string }).keptFailed = ev.keptFailed
         break
       }
       case 'resolve': {

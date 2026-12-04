@@ -279,9 +279,12 @@ agent touches them while you work - and you touch nothing else:
   `archive/` or a `<scene>-v<N>` version. Same defect there -> do NOT edit them (they are not
   your frames): name them in your reply by frame id (`checkout/cart`), so the owner can tag
   them if they want the fix there too. Never fix one and leave its siblings wrong without a word.
-- **No scene snapshots in a jam job.** A job touches only its reserved frames, and its record is
-  its thread (for a capture, its before and after pictures too). The versioning rule in
-  instructions/iterate.md is for rounds a human starts in a chat session, never for a jam job.
+- **Versions are Marver's.** Before a run changes a scene, Marver copies it to `<scene>-v<N>/` and
+  pins it on the archive board; the packet names it (`versions`). Edit the live frames in place.
+  Never snapshot or write the archive yourself. To restore a version, copy its frame back into the
+  live frame you hold, ids re-pointed from `<scene>-v<N>/` to `<scene>/` and the ` · v<N>` dropped
+  from its title; Marver keeps the current state first. A frame of a `<scene>-v<N>/` folder is a
+  kept version (`readOnly` in the packet): read it, never edit it.
 - Prefer edits that KEEP the element's tag / `data-testid` / visible text, so the comment pin
   self-heals. Keep each edit atomic.
 

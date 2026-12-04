@@ -54,6 +54,8 @@ import { reqDir } from './transport.ts'
 import { hookBin } from './connectors.ts'
 import { onPath, AGENT_BIN, type JamAgent } from './agent.ts'
 import type { SpawnOpts } from './types.ts'
+import { frameFileOf, keepVersion, pinPending, releaseVersion, versionScenes } from '../versions.ts'
+import type { KeptVersion } from '../../shared/events.ts'
 
 const LEASE_MS = 12 * 60_000
 const JOB_TIMEOUT_MS = 10 * 60_000   // high-fi rebuilds legitimately run 5-8 min; 5 min was fencing good work
@@ -161,6 +163,8 @@ export function agentEnv(from: NodeJS.ProcessEnv = process.env): NodeJS.ProcessE
 }
 
 const FRAME_FILE = /\.(tsx|jsx|html|excalidraw)$/
+/** What a run whose every frame is a kept version is told (R10): it does not run. */
+export const KEPT_ONLY = 'That is a kept version - tag the live frame to change it.'
 
 /** Every frame FILE under design/scenes, as `frame id -> mtimeMs`. Used to see which frames the
  *  agent creates or edits mid-job (so the working glow can follow the work, not sit on the frame
@@ -170,9 +174,12 @@ const sceneFrameMtimes = (root: string, drawings?: Set<string>): Map<string, num
   const out = new Map<string, number>()
   let entries: string[]
   try { entries = readdirSync(scenesDir, { recursive: true }) as string[] } catch { return out }
+  // a kept version (0.44) is no run's work: it never lights, is never a frame a run made, never anyone's
+  const versions = versionScenes(root)
   for (const rel of entries) {
     const parts = rel.split(/[\\/]/)
     const base = parts[parts.length - 1]
+    if (versions.has(parts[0])) continue
     if (!FRAME_FILE.test(base) || base.startsWith('_') || parts.slice(1, -1).some((s) => s.startsWith('_'))) continue   // as scanFrames: #8
     try { const id = toFrameId(`scenes/${rel}`); out.set(id, statSync(join(scenesDir, rel)).mtimeMs); if (base.endsWith('.excalidraw')) drawings?.add(id) } catch { /* vanished mid-walk */ }
   }
@@ -195,9 +202,12 @@ const sharedMtimes = (root: string): Map<string, number> => {
   const out = new Map<string, number>()
   let entries: string[]
   try { entries = readdirSync(design, { recursive: true }) as string[] } catch { return out }
+  // a kept version's files (0.44) are no shared file anyone changed: Marver made them, beside the run
+  const versions = versionScenes(root)
   for (const rel of entries) {
     const parts = rel.split(/[\\/]/)
     if (parts[0] === 'comments' || parts[0] === 'boards' || parts[0].startsWith('.') || rel === 'manifest.json') continue
+    if (parts[0] === 'scenes' && versions.has(parts[1])) continue
     const base = parts[parts.length - 1]
     const frame = parts[0] === 'scenes' && FRAME_FILE.test(base) && !base.startsWith('_') && !parts.slice(1, -1).some((x) => x.startsWith('_'))
     if (frame) continue
@@ -347,14 +357,15 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
   const harnessOf = (b: Batch) => b.runner?.agent || adapter.name
   /** Post one reply in a card's thread. Deterministic ids - `jam-<batch>-<member>` for the reply,
    *  `jam-e<attempt>-<batch>` for a one-member job's early ack - so posting twice is a no-op. */
-  const postReply = (b: Batch, c: Card, member: string, body: string, asks: boolean, model?: string, kind: 'reply' | 'early' = 'reply', alsoChanged?: string[]): { commentId: string; ts: number } => {
+  const postReply = (b: Batch, c: Card, member: string, body: string, asks: boolean, model?: string, kind: 'reply' | 'early' = 'reply', extra: { alsoChanged?: string[]; kept?: KeptVersion[]; keptFailed?: string } = {}): { commentId: string; ts: number } => {
+    const { alsoChanged, kept, keptFailed } = extra
     const suffix = kind === 'early' ? `e${b.attempts}-${b.batchId}` : `${b.batchId}-${member}`
     const who = me()
     const reply: CommentEvent = {
       id: `jam-${suffix}`, ts: Date.now(), type: 'reply',
       commentId: `jam-c-${suffix}`, parentId: c.thread,
       board: c.board, author: who, body: plainDashes(body), asks,
-      ...(alsoChanged?.length ? { alsoChanged } : {}),
+      ...(alsoChanged?.length ? { alsoChanged } : {}), ...(kept?.length ? { kept } : {}), ...(keptFailed ? { keptFailed } : {}),
       agent: true, agentMeta: { devUser: who.name, harness: harnessOf(b), model, ...(b.runner ? { runner: b.runner.kind } : {}) },
     }
     appendEvents(commentsDir, c.board, [reply])
@@ -404,6 +415,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     own: (b, frame) => {
       if (!/^[\w.@+-]+(\/[\w.@+-]+)+$/.test(frame)) return 'name a frame: <scene>/<name>'
       if (b.frames.includes(frame)) return null
+      if (versionScenes(root).has(frame.split('/')[0])) return 'that is a kept version, read it, never edit it'
       const other = [...runningBatches.values()].find((x) => x.batchId !== b.batchId && x.frames.includes(frame))
       if (other) return `another run is working on ${frame} - make the variant a frame of its own`
       if (hooks.held?.(frame)) return `your agent in chat is working on ${frame}`
@@ -753,17 +765,18 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
             author: who, agent: true, agentMeta: { devUser: who.name, harness: harnessOf(b) },
           }])
         }
-        // the early ack is the reply: a shared file the job changed anyway is said on it
-        if (r.alsoChanged?.length) {
+        // the early ack is the reply: a shared file the job changed anyway is said on it, and the version it kept
+        if (r.alsoChanged?.length || r.kept?.length || r.keptFailed) {
           const who = me()
           appendEvents(commentsDir, c.board, [{
-            id: `jam-ac-${b.batchId}`, ts: Date.now(), type: 'edit', commentId: early!.commentId, alsoChanged: r.alsoChanged, board: c.board,
+            id: `jam-ac-${b.batchId}`, ts: Date.now(), type: 'edit', commentId: early!.commentId, board: c.board,
+            ...(r.alsoChanged?.length ? { alsoChanged: r.alsoChanged } : {}), ...(r.kept?.length ? { kept: r.kept } : {}), ...(r.keptFailed ? { keptFailed: r.keptFailed } : {}),
             author: who, agent: true, agentMeta: { devUser: who.name, harness: harnessOf(b) },
           }])
         }
         posted[m.id] = { reply: early!.commentId, answered, asked: early!.ts }
       } else {
-        const p = postReply(b, c, m.id, r.body, r.asks && !answered, r.model, 'reply', r.alsoChanged)
+        const p = postReply(b, c, m.id, r.body, r.asks && !answered, r.model, 'reply', { alsoChanged: r.alsoChanged, kept: r.kept, keptFailed: r.keptFailed })
         // the question's own time, as logged - a resumed post is a no-op and keeps the first one's
         posted[m.id] = { reply: p.commentId, answered, asked: loggedTs(c.board, `jam-${b.batchId}-${m.id}`) ?? p.ts }
       }
@@ -789,6 +802,61 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     const replies = Object.keys(posted).length
     log(`  jam: replied ${replies} of ${b.members.length}${b.model ? ` (${b.model})` : ''}${repinned ? ` · re-pinned ${repinned}` : ''}`)
   }
+
+  // ---- versions kept by Marver (0.44, spec 44 V) ------------------------------------------------------------
+
+  /** What a round is called in its version's brief: a capture's name, else the first words of a tag. */
+  const roundName = (cs: Card[]): string | undefined => {
+    const c = cs.find((x) => x.kind === 'capture') ?? cs[0]
+    if (!c) return undefined
+    if (c.kind === 'capture') return c.name ?? c.autoName ?? (captureView(c) as { title?: string }).title
+    const ask = c.brief?.asks[0]?.body
+    return ask ? ask.replace(/@marver\b/gi, '').replace(/\s+/g, ' ').trim().slice(0, 80) || undefined : undefined
+  }
+  /** Is a batch that holds a version still running or delivering here? Only this daemon's own (one per repo): a holder
+   *  from another process is a daemon gone, or a `marver version` call, which holds nothing. */
+  const holding = (h: { batch: string; pid: number }) => h.pid === process.pid && runningBatches.has(h.batch)
+  /** R6: before a run edits an existing frame of a scene (not a drawing, not an archive, not a version), Marver keeps
+   *  that scene as it was - one version per round: joined while a batch beside it holds one, none when nothing changed
+   *  since the newest. Its own lock per scene, never the queue's: it is never a reason to run alone (H6). A failure is
+   *  a reason under the reply - the run goes on. Kept with the batch and its cards before the run starts. */
+  const keepVersions = async (b: Batch): Promise<void> => {
+    const cs = cards0(b)
+    if (cfg.versions === false || !cs.length || cs.every((c) => c.kind === 'wrapup')) return
+    const vs = versionScenes(root)
+    const scenes = [...new Set(b.frames.filter((f) => !!frameFileOf(root, f)).map((f) => f.split('/')[0]))].filter((sc) => sc !== 'archive' && !vs.has(sc)).sort()
+    if (!scenes.length) return
+    const before = roundName(cs)
+    const out: NonNullable<Batch['versions']> = []
+    let failed: string | undefined
+    for (const scene of scenes) {
+      // (a rerun of this batch, or of a card an earlier run of which kept one: that version - R7)
+      const earlier = [b.versions?.find((v) => v.scene === scene)?.n, ...cs.map((c) => c.versionOf?.[scene])].filter((n): n is number => typeof n === 'number')
+      const r = await keepVersion(root, scene, { ...(before ? { before } : {}), holder: { batch: b.batchId, pid: process.pid }, running: holding, ...(earlier.length ? { join: Math.min(...earlier) } : {}) })
+      if (stopped) return
+      if ('error' in r) { failed ??= r.error; log(`  jam: could not keep a version of ${scene} first - ${r.error}`); continue }
+      const at = b.frames.find((f) => f.startsWith(`${scene}/`))
+      const mine = at && `${scene}-v${r.n}/${at.slice(scene.length + 1)}`
+      const frame = mine && r.frames.includes(mine) ? mine : r.frames[0]
+      out.push({ scene, n: r.n, board: r.board, ...(frame ? { frame } : {}), ...(r.how === 'took' ? { took: true as const } : {}) })
+      if (r.how === 'took') log(`  jam: kept ${scene}-v${r.n} (${r.frames.length} frame${r.frames.length === 1 ? '' : 's'}) on ${r.board}, before run ${b.batchId.slice(0, 4)}`)
+      if (r.unpinned) log(`  jam: ${scene}-v${r.n} is not on ${r.board} yet - ${r.unpinned}; it is pinned at the next round or restart`)
+    }
+    await q.lock((j) => {
+      if (out.length) b.versions = out; else delete b.versions
+      if (failed) b.keptFailed = failed; else delete b.keptFailed
+      for (const c of cs) {
+        const x = j.cards.find((y) => y.id === c.id)
+        if (x && out.length) x.versionOf = { ...x.versionOf, ...Object.fromEntries(out.map((v) => [v.scene, v.n])) }
+      }
+      q.persist()
+    })
+  }
+  /** A batch done with the versions it held: a run started after it keeps its own (best effort - only `marver version`
+   *  reads a holder this daemon does not run). */
+  const letGo = (b: Batch) => { for (const v of b.versions ?? []) void releaseVersion(root, v.scene, v.n, b.batchId).catch(() => {}) }
+  /** The line under a reply: the version each scene started from, with the frame it opens. */
+  const keptOf = (b: Batch): KeptVersion[] => (b.versions ?? []).flatMap((v) => (v.frame ? [{ frame: v.frame, board: v.board, n: v.n }] : []))
 
   const runBatch = async (b: Batch) => {
     let unwatchDraw = () => {}
@@ -861,7 +929,29 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       b.members = b.members.filter((m) => !bad.includes(m.card))
       if (!b.members.length) { await q.lock((j) => { const x = j.batches.find((y) => y.batchId === b.batchId); if (x) x.state = 'failed'; q.persist() }); queueChanged(); timeRun('changed'); return }
     }
+    // R10: a kept version is read-only to Jam. A run whose every frame is one does not run - it is answered; one that
+    // names some among others runs on the others, those named in its packet as read-only
+    const kv = versionScenes(root)
+    const readOnly = b.frames.filter((f) => kv.has(f.split('/')[0]))
+    if (readOnly.length && readOnly.length === b.frames.length && !b.results) {
+      await q.lock(() => { b.results = Object.fromEntries(b.members.map((m) => [m.id, { body: KEPT_ONLY, asks: false, reanchors: [] }])); b.doneAt = Date.now(); q.persist() })
+      log(`  jam: a request on a kept version (${readOnly.join(', ')}) - answered, not run`)
+      await deliver(b)
+      runs.delivered(b.batchId, true)
+      timeRun()
+      return
+    }
+    if (readOnly.length) {
+      await q.lock(() => { b.frames = b.frames.filter((f) => !readOnly.includes(f)); b.readOnly = [...new Set([...(b.readOnly ?? []), ...readOnly])]; q.persist() })
+      reserve()
+    }
+    // V: the version each scene this run edits starts from, kept before anything else looks at the scene - its
+    // pictures, the session's offer, the frames there were
+    await keepVersions(b)
+    if (stopped) return
     const packet = buildPacket(b.batchId, members, b.frames, b.exclusive ? [...new Set(cards0(b).flatMap((c) => c.exclusive ?? []))] : undefined)
+    if (b.versions?.length) packet.versions = b.versions.map(({ scene, n, board }) => ({ scene, n, board }))
+    if (b.readOnly?.length) packet.readOnly = [...b.readOnly]
     // written again before every spawned attempt, with the frames the run holds then: one given to it as your session worked
     // (`boards pin --run`) is its own, so the run spawned once your session let it go is told to finish it, never that the
     // job reserves no frame (Codex's review: the packet stayed as it first ran; a session's brief reads them in goal())
@@ -1165,7 +1255,8 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
         let r = r0
         // what passed the words but not the disk (a case alias, a link elsewhere): none left, the owner is asked, told why
         if ('shared' in r) { const files = r.shared.map(realShared).filter((f): f is string => !!f); r = files.length ? { shared: files } : { body: refusedAsk(r.shared.map((f) => ({ file: f, why: canonicalSharedWhy(root, f) ?? 'it could not be read' }))), asks: true } }
-        results[id] = 'body' in r ? { body: r.body, asks: r.asks, ...(run.model ? { model: run.model } : {}), reanchors: [], ...(changedShared.length ? { alsoChanged: changedShared } : {}) } : r
+        results[id] = 'body' in r ? { body: r.body, asks: r.asks, ...(run.model ? { model: run.model } : {}), reanchors: [], ...(changedShared.length ? { alsoChanged: changedShared } : {}),
+          ...(keptOf(b).length ? { kept: keptOf(b) } : {}), ...(b.keptFailed ? { keptFailed: b.keptFailed } : {}) } : r
       }
       await q.lock(() => {
         b.results = results
@@ -1446,7 +1537,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
    *  keeps its frames, nothing new is dispatched and no new hold is taken: what it moves (a `shared`
    *  answer turns exclusive) must exist before anything else starts. */
   const delivering = new Set<string>()
-  const settleDelivery = (b: Batch) => { delivering.delete(b.batchId); runningBatches.delete(b.batchId); reserve(); queueChanged(); void pump() }
+  const settleDelivery = (b: Batch) => { delivering.delete(b.batchId); runningBatches.delete(b.batchId); letGo(b); reserve(); queueChanged(); void pump() }
   /** Post a batch's results again after a failed delivery - a few times, further apart. If it never
    *  posts, its cards fail with the results kept: Retry posts them (and a boot tries again) - the agent
    *  never runs twice for one result. */
@@ -1491,7 +1582,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
           queueChanged()
         }
       } finally {
-        if (!delivering.has(b.batchId)) runningBatches.delete(b.batchId)   // a delivery being retried keeps its frames
+        if (!delivering.has(b.batchId)) { runningBatches.delete(b.batchId); letGo(b) }   // a delivery being retried keeps its frames
         preparing.delete(b.batchId)
         running.delete(b.batchId)
         reserve()
@@ -1507,6 +1598,9 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
   let ready = false
   let recovering: Promise<void> | null = null
   const recover = () => recovering ??= (async () => {
+    // a version kept and never pinned on its board (the write failed, a crash came between) is pinned now (R4) - beside
+    // the barrier, never holding it
+    void pinPending(root).then((n) => { if (n && !stopped) log(`  jam: pinned ${n} kept version${n === 1 ? '' : 's'} on the archive board`) }, () => {})
     // a confirm or a More work a crash interrupted resumes first: its comment is in the journal
     for (const c of q.j.cards.filter((x) => x.pending)) await finishStep(c.id).catch((err) => log(`  jam: could not resume a step - ${(err as Error).message}`))
     const leftover = await q.lock((j) => {

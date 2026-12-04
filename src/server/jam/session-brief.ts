@@ -6,7 +6,7 @@
  */
 import { drawingSubject } from './drawing.ts'
 import { captureWords, madeOf, wordsSince, wordsUntil } from './capture.ts'
-import { openFirst, packetFilesLines, packetPath, reviewedPictures, sanitize } from './packet.ts'
+import { openFirst, packetFilesLines, packetPath, reviewedPictures, sanitize, versionLines } from './packet.ts'
 import type { JobPacket, PacketMember } from './types.ts'
 
 const clip = (s: string, n: number) => { const t = sanitize(s, 4096).replace(/^\s*@marver\b\s*/i, '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t }
@@ -88,6 +88,8 @@ export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: 
     ...packet.members.filter((m) => m.draw).map((m) => `${m.id}: ${drawingSubject(m.draw!)}. Use npx marver draw with --run ${handle}${as ? ` --as ${as}` : ''} when reachable; else edit ${m.draw!.file} keeping ids and its revision header. Keep the element id, polish in place, and check with npx marver shot ${m.draw!.frame}. ${m.draw!.since !== undefined ? `describe --since ${m.draw!.since} compares this epoch.` : 'Do not use --since across epochs.'} See design/instructions/draw.md as well as design/instructions/jam.md.`),
     none ? 'It reserves no frame: make what it asks for as new frames, in a scene of their own if nothing on the board fits (a scene the run makes is its own, its _ files included).'
       : `Frames you may edit: ${packet.frames.join(', ') || '(none)'}${packet.exclusive?.files.length ? `; and these shared files: ${packet.exclusive.files.join(', ')}` : ''}.`,
+    // 0.44 (V): the version Marver kept before it, and frames of kept versions it may only read
+    ...versionLines(packet),
     `The thread, ${packet.members.some((m) => m.brief.capture) ? 'the capture\'s picks and pictures, ' : ''}and what earlier runs did: ${packetPath(packet.batchId)}`,
     // 0.42: the files attached - the owner's to open, anyone else's context only
     ...packetFilesLines(packet),

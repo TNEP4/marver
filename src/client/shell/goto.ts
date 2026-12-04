@@ -153,6 +153,16 @@ async function landOn(home: string, target: string, carry: boolean, seq: number,
   }
 }
 
+/** Open a frame on one board named by the caller (a reply's Kept line: the version on its archive board), selected and
+ *  fitted - on this board at once, else after the switch. Never spawns, never edits a board. */
+export function openOn(board: string, target: string, h?: CmdHandle): void {
+  const s = useStore.getState()
+  if (s.board === board) return goTo(target, false, h)
+  const seq = navigated()
+  if (h) endOnLoad(h, board, 'visible')
+  void landOn(board, target, false, seq, s.board ?? '')
+}
+
 /** Show a frame where it lives, for a LINK (a pasted canvas link naming a frame the board does
  *  not show, the way back from a focus link): this board, else the first board that shows it
  *  (archive boards last), else - a frame on no board - the Not on a board view. Unlike a goto it

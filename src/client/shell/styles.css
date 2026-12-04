@@ -1209,6 +1209,8 @@ body.sh-hide-ui .sh-slides-strip { transform: translateX(-50%) translateY(6px) }
 .cm-card:has(.cm-tstat.on), .cm-card .cm-scroll:has(.cm-tstat.on) { overflow: visible }
 /* a jam reply that changed a shared file it was not given says so in one line */
 .cm-also { margin-top: 4px; font: 500 12px -apple-system, system-ui, sans-serif; color: var(--glass-ink-3) }
+.cm-kept { display: block; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 2px }
+.cm-kept:hover { color: var(--glass-ink-2) }
 .jm-spin { transform-origin: 7px 7px; animation: jm-spin 1.1s linear infinite }
 @keyframes jm-spin { to { transform: rotate(360deg) } }
 @media (prefers-reduced-motion: reduce) { .jm-spin { animation: none } }
