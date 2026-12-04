@@ -192,8 +192,9 @@ function stepOf(v: unknown, board = '', keep?: KeepFile): Step | null {
     case 'field': return { ...base, event: 'field', bundle: bundleOf(o.bundle), value: str(o.value, 2000) ?? '' }
     case 'screen': return { ...base, event: 'screen', to: str(o.to, 300) ?? '' }
     case 'scroll': return num(o.y) !== undefined ? { ...base, event: 'scroll', y: o.y } : null
-    case 'view': return { ...base, event: 'view', view: viewOf(o.view) }
-    case 'select': return { ...base, event: 'select', frames: strs(o.frames) }
+    // `start`: the step the page wrote as the capture began - kept on these two events only
+    case 'view': return { ...base, event: 'view', view: viewOf(o.view), ...(o.start === true ? { start: true as const } : {}) }
+    case 'select': return { ...base, event: 'select', frames: strs(o.frames), ...(o.start === true ? { start: true as const } : {}) }
     case 'device': return { ...base, event: 'device', frame: str(o.frame, 300) ?? '', viewport: str(o.viewport, 100) ?? '', width: num(o.width) ?? 0, height: num(o.height) ?? 0 }
     case 'theme': return o.theme === 'light' || o.theme === 'dark' ? { ...base, event: 'theme', theme: o.theme } : null
     case 'copied': return o.what === 'path' || o.what === 'image' ? { ...base, event: 'copied', what: o.what, frame: str(o.frame, 300) ?? '' } : null

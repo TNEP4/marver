@@ -133,6 +133,8 @@ describe('what a stroke touches, and where its comment goes (spec 40 10.9)', () 
     ]
     expect(touchedFrames(tl)).toEqual(['a/two', 'a/three', 'a/four'])
     expect(touchedFrames(tl.slice(0, 2))).toEqual(['a/one', 'a/two', 'a/three'])   // a place alone: the view as it began
+    // (0.44: a page that marks the view it began with - the frame most on screen; an older record keeps three)
+    expect(touchedFrames([{ ...tl[0], start: true }, tl[1]])).toEqual(['a/one'])
     expect(captureFrames(checked([laser({ frames: [{ frame: 'checkout/pay' }, { frame: 'checkout/cart' }] })]))).toEqual(['checkout/pay', 'checkout/cart'])
   })
   it('the first point is a pick or click, or a stroke\'s over[0] - a drawing element named as such', () => {
