@@ -1497,6 +1497,14 @@ describe('captures: where it began is not what it is about (0.44 fix D)', () => 
     const play = rec({ timeline: [...before, { at: 11, event: 'view', view: { frames: ['demo/e'], mode: 'play' }, start: true }, { at: 12, event: 'words', text: 'this screen' }] as any })
     ;(play.context as any).resumes = { id: 'cap-1792399514739-first1', at: 10 }
     expect(captureFrames(play)).toEqual(['demo/a', 'demo/e'])
+    // a resumed part begun on a drawing opened in play, words only: the drawing
+    const drawn = rec({ timeline: [...before, { at: 11, event: 'view', view: { frames: ['sk/flow'], mode: 'play', width: 900, height: 600 }, start: true }, { at: 12, event: 'words', text: 'this box' }] as any })
+    ;(drawn.context as any).resumes = { id: 'cap-1792399514739-first1', at: 10 }
+    expect(captureFrames(drawn)).toEqual(['demo/a', 'sk/flow'])
+    // a resumed part begun on a canvas zoomed to one frame, words only: that frame
+    const zoomed = rec({ timeline: [...before, { at: 11, event: 'view', view: { frames: ['demo/f'], mode: 'canvas', zoom: 2 }, start: true }, { at: 12, event: 'words', text: 'here' }] as any })
+    ;(zoomed.context as any).resumes = { id: 'cap-1792399514739-first1', at: 10 }
+    expect(captureFrames(zoomed)).toEqual(['demo/a', 'demo/f'])
     // a resumed part on a canvas showing several frames, touching nothing: nothing new
     const many = rec({ timeline: [...before, { at: 11, event: 'view', view: { frames: ['demo/e', 'demo/f'] }, start: true }, { at: 12, event: 'words', text: 'hm' }] as any })
     ;(many.context as any).resumes = { id: 'cap-1792399514739-first1', at: 10 }
