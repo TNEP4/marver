@@ -1,0 +1,444 @@
+// Spec 45 Parts 2 and 5, the daemon's half: `boards tidy` refused unless it is safe and written once when it is
+// (S1, S2), Undo exact or refused (S3), the Layout check note (S4), the op answered by the daemon only (S5), and the CLI
+// over it (C1, C2). A "session" is a connection whose process is this test; its commands go through the same files a
+// real session's do.
+import { afterEach, describe, expect, it } from 'vitest'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+import { createJam, type JamCore } from '../src/server/jam/daemon.ts'
+import { appendEvents, readLog, replay, type CommentEvent } from '../src/server/comments.ts'
+import { record } from '../src/server/jam/ledger.ts'
+import { claudeAdapter } from '../src/server/jam/adapter/claude.ts'
+import { readConn, upsertConn, type Conn } from '../src/server/jam/conn.ts'
+import { request } from '../src/server/jam/transport.ts'
+import { layoutSeams } from '../src/server/jam/layout.ts'
+import { boardRev } from '../src/shared/board-geometry.ts'
+import { hash } from '../src/server/hash.ts'
+import { noteRecordFile, readTidyRecord, tidyRecordFile } from '../src/server/layout-state.ts'
+import { boardsCheck, boardsTidy, boardsTidyUndo, formatCheck, rawOption, type LayoutTransport } from '../src/cli/boards-layout.ts'
+import type { JamAdapter, JobPacket } from '../src/server/jam/types.ts'
+import { goalText } from '../src/server/jam/packet.ts'
+import { CHECK_LINE, CHECK_LINE_SELF, sessionBrief } from '../src/server/jam/session-brief.ts'
+import type { JamConfig } from '../src/server/config.ts'
+
+const CFG: JamConfig = { agent: 'claude', concurrency: 3, subagents: true, proactive: false, chime: false, capture: 'confirm', loc: true, names: false, runner: 'background', session: false, context: 'fresh', mcp: true, skills: true, others: true, sessionMax: 3 }
+const AGENT = fileURLToPath(new URL('./fixtures/jam-agent.cjs', import.meta.url))
+const agent = (opts: Record<string, unknown> = {}): JamAdapter => ({
+  name: 'claude', supportsSubagents: true,
+  spawnArgs(goal) {
+    const file = /design\/\.local\/jam\/packets\/[\w-]+\.json/.exec(goal)![0]
+    return { cmd: process.execPath, args: [AGENT, file], env: { MODE: '"ok"', OPTS: JSON.stringify(opts) } }
+  },
+  parse: claudeAdapter.parse,
+})
+const SLOW = 30_000
+const OWNER = { email: 'nic@local', name: 'Nic' }
+const SES = 'ses-1792399514739-abcd12'
+const until = async (ok: () => boolean, ms = 8_000, step?: () => unknown) => {
+  const end = Date.now() + ms
+  while (Date.now() < end) { if (ok()) return true; await step?.(); await new Promise((r) => setTimeout(r, 25)) }
+  return ok()
+}
+
+/** A deck of three slides, its third far from where the recipe puts it; and a `home` board with one frame. */
+function workspace() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'mv-tidy-')))
+  for (const d of ['design/.local', 'design/boards', 'design/scenes/deck', 'design/scenes/demo', 'design/comments']) mkdirSync(join(root, d), { recursive: true })
+  writeFileSync(join(root, 'design', '.local', 'profile.json'), JSON.stringify(OWNER))
+  const frames = [
+    { id: 'deck/01-a', scene: 'deck', slide: true, title: '1 · A', file: 'design/scenes/deck/01-a.tsx' },
+    { id: 'deck/02-b', scene: 'deck', slide: true, title: '2 · B', file: 'design/scenes/deck/02-b.tsx' },
+    { id: 'deck/03-c', scene: 'deck', slide: true, title: '3 · C', file: 'design/scenes/deck/03-c.tsx' },
+    { id: 'demo/hero', scene: 'demo', title: 'Hero', file: 'design/scenes/demo/hero.tsx' },
+  ]
+  for (const f of frames) writeFileSync(join(root, f.file), 'export default () => <h1>x</h1>\n')
+  writeFileSync(join(root, 'design', 'manifest.json'), JSON.stringify({ frames, scenes: [{ name: 'deck' }, { name: 'demo' }] }))
+  const deck = { version: 1, name: 'deck', auto: false, type: 'deck', layout: { rows: [['deck']] },
+    nodes: [{ key: 'n1', frame: 'deck/01-a', x: 0, y: 0 }, { key: 'n2', frame: 'deck/02-b', x: 1420, y: 0 }, { key: 'n3', frame: 'deck/03-c', x: 9000, y: 4000 }] }
+  writeBoard(root, 'deck', deck)
+  writeBoard(root, 'home', { version: 1, name: 'home', auto: false, layout: { rows: [['demo']] }, nodes: [{ key: 'h1', frame: 'demo/hero', x: 0, y: 0 }] })
+  return root
+}
+const boardFile = (root: string, b: string) => join(root, 'design', 'boards', `${b}.json`)
+const writeBoard = (root: string, b: string, json: unknown) => writeFileSync(boardFile(root, b), JSON.stringify(json, null, 2) + '\n')
+const text = (root: string, b: string) => readFileSync(boardFile(root, b), 'utf8')
+const rev = (root: string, b: string) => boardRev(text(root, b))
+const tag = (root: string, board: string, frame: string, body = '@marver make it blue') => {
+  const id = randomUUID()
+  const ev: CommentEvent = { id, ts: Date.now(), type: 'create', commentId: id, frame, nodeKey: frame, board, author: OWNER, body }
+  appendEvents(join(root, 'design', 'comments'), board, [ev])
+  record(root, board, id)
+}
+
+let cleanup: (() => void)[] = []
+afterEach(() => { for (const f of cleanup.splice(0)) f(); delete layoutSeams.beforeRename })
+
+async function setup(o: { cfg?: Partial<JamConfig>; adapter?: JamAdapter } = {}) {
+  const root = workspace()
+  const jam = createJam(root, { ...CFG, ...o.cfg }, o.adapter ?? agent({ hang: true }))
+  cleanup.push(() => { jam.stop(); rmSync(root, { recursive: true, force: true }) })
+  await jam.tick()
+  const conn = upsertConn(root, 'claude', randomUUID(), { pid: process.pid, cwd: root }, Date.now(), true)
+  const ask = (args: Record<string, unknown>, c: Conn = conn) => op('layout', args, c)
+  const op = async (name: Parameters<typeof request>[2], args: Record<string, unknown>, c: Conn = conn) => {
+    let out: Record<string, unknown> | undefined
+    const p = request(root, readConn(root, c.id) ?? c, name, args, 20_000).then((r) => { out = r })
+    await until(() => !!out, 15_000, () => jam.runs.tick())
+    await p
+    return out!
+  }
+  const tidy = (board: string, extra: Record<string, unknown> = {}) => ask({ board, mode: 'tidy', base: rev(root, board), why: 'the runs are done', ...extra })
+  return { root, jam, conn, ask, op, tidy }
+}
+/** a batch at work (the agent hangs) for a tag on `board`, about `frame` */
+const working = async (jam: JamCore, root: string, board: string, frame: string) => {
+  tag(root, board, frame)
+  // (tick() waits for the runs it starts, and this agent never ends)
+  await jam.poke(); void jam.tick()
+  const ok = await until(() => jam.snapshot().batches.some((b) => b.state === 'claimed' && b.members.some((m) => m.board === board)), 8_000)
+  if (!ok) console.log(JSON.stringify({ cards: jam.snapshot().cards.map((c) => [c.state, c.board, c.note]), batches: jam.snapshot().batches.map((b) => [b.state, b.members]) }))
+  expect(ok).toBe(true)
+}
+
+describe('S1 tidy refusals - nothing is written for any of them', () => {
+  it('a run working on the board, by its member or by a frame it holds there (r4-3)', async () => {
+    const { root, jam, tidy } = await setup()
+    const before = text(root, 'deck')
+    // a run from home that holds deck/02-b - a frame on deck - keeps deck busy too
+    await working(jam, root, 'home', 'deck/02-b')
+    const r = await tidy('deck')
+    expect(r).toMatchObject({ ok: false, refused: 'busy', error: 'a run is still working on deck' })
+    expect(text(root, 'deck')).toBe(before)
+    expect(existsSync(tidyRecordFile(root, 'deck'))).toBe(false)
+  }, SLOW)
+
+  it('a capture of the session open, and a registration on its way in (r4-2)', async () => {
+    const { root, jam, tidy } = await setup()
+    await jam.session({ action: 'start', id: SES })
+    const cap = `cap-${Date.now()}-abc123`
+    expect(jam.captureOpen(cap, SES, true)).toBe('ok')
+    expect(await tidy('deck')).toMatchObject({ ok: false, refused: 'capture', error: 'the owner is recording a capture - try after it lands' })
+    jam.captureOpen(cap, SES, false)
+    const answered = jam.captureSeen()
+    expect((await tidy('deck')).refused).toBe('capture')
+    answered()
+    expect((await tidy('deck')).ok).toBe(true)
+  })
+
+  it('changed since --base, arranged, archive, a device view, held overlaps, the lock taken, the switch off', async () => {
+    const { root, ask, tidy } = await setup()
+    const before = text(root, 'deck')
+    expect(await ask({ board: 'deck', mode: 'tidy', base: '00000000', why: 'x' })).toMatchObject({ ok: false, refused: 'changed', error: 'deck changed since rev 00000000 - run boards check again' })
+    const base = JSON.parse(before)
+    for (const [over, why, line] of [
+      [{ arranged: true }, 'arranged', 'deck is arranged by hand - ask the owner first'],
+      [{ deviceView: 'mobile' }, 'device', 'deck is in a device view'],
+    ] as const) {
+      writeBoard(root, 'deck', { ...base, ...over })
+      const was = text(root, 'deck')
+      expect(await tidy('deck')).toMatchObject({ ok: false, refused: why, error: line })
+      expect(text(root, 'deck')).toBe(was)
+    }
+    // held: a held card where slide 2 belongs
+    writeBoard(root, 'deck', { ...base, nodes: [base.nodes[0], { ...base.nodes[1], x: 9000, y: 4000 }, { ...base.nodes[2], x: 1420, y: 0, placed: true }] })
+    expect(await tidy('deck')).toMatchObject({ ok: false, refused: 'held', error: 'a tidy would overlap 1 held frames - ask the owner to free them' })
+    // the lock held by another writer (V's pinVersion across an await): refused at once
+    writeBoard(root, 'deck', base)
+    const lock = join(root, 'design', 'boards', '.deck.lock')
+    writeFileSync(lock, `${process.pid} ${Date.now()}\n`)
+    const t0 = Date.now()
+    expect(await tidy('deck')).toMatchObject({ ok: false, refused: 'locked', error: 'being written - try again' })
+    expect(Date.now() - t0).toBeLessThan(10_000)
+    rmSync(lock)
+    expect(existsSync(tidyRecordFile(root, 'deck'))).toBe(false)
+  })
+
+  it('an archive board is reported, never rearranged', async () => {
+    const { root, tidy } = await setup()
+    writeBoard(root, 'archive', { version: 1, name: 'archive', auto: false, layout: { rows: [['deck']] }, nodes: [{ key: 'a1', frame: 'deck/01-a', x: 7000, y: 7000 }, { key: 'a2', frame: 'deck/02-b', x: 0, y: 0 }] })
+    expect(await tidy('archive')).toMatchObject({ ok: false, refused: 'archive', error: 'archive boards are reported, not rearranged' })
+  })
+
+  it('the switch off', async () => {
+    const { root, tidy } = await setup({ cfg: { layout: false } })
+    const before = text(root, 'deck')
+    expect(await tidy('deck')).toMatchObject({ ok: false, refused: 'off' })
+    expect(text(root, 'deck')).toBe(before)
+  })
+
+  it('a recipe that fails its dry run', async () => {
+    const { tidy } = await setup()
+    const r = await tidy('deck', { recipe: { rows: [['deck'], [{ space: 600 }], ['ghost']] } })
+    expect(r.ok).toBe(false)
+    expect(String(r.error)).toMatch(/^the recipe is refused: .*space.*ghost/)
+  })
+})
+
+describe('S2 tidy writes once', () => {
+  it('the positions, the recipe, laidOut and tidied in one rename; the answer\'s sha is the file\'s; the undo record holds the file before', async () => {
+    const { root, jam, tidy } = await setup()
+    // a run on home never holds deck back
+    await working(jam, root, 'home', 'demo/hero')
+    const before = text(root, 'deck')
+    const recipe = { rows: [['deck']], scenes: { deck: { rows: [['01-a', '02-b', '03-c']] } } }
+    const r = await tidy('deck', { recipe })
+    expect(r).toMatchObject({ ok: true, mode: 'tidy', recipe: true })
+    expect(r.moved).toBeGreaterThanOrEqual(1)
+    const after = text(root, 'deck')
+    expect(r.sha).toBe(hash(after))
+    const b = JSON.parse(after)
+    expect(b.layout).toEqual(recipe)
+    expect(b.tidied).toMatchObject({ why: 'the runs are done' })
+    expect(b.nodes.map((n: any) => n.y)).toEqual([0, 0, 0])
+    expect(b.nodes[0].x < b.nodes[1].x && b.nodes[1].x < b.nodes[2].x).toBe(true)
+    const rec = readTidyRecord(root, 'deck')!
+    expect([rec.wrote, rec.before, rec.why]).toEqual([hash(after), before, 'the runs are done'])
+    // nothing more to do: said, nothing written
+    expect(await tidy('deck')).toMatchObject({ ok: true, nothing: true, moved: 0 })
+    expect(text(root, 'deck')).toBe(after)
+  }, SLOW)
+
+  it('a board with no layout of its own is left to the owner', async () => {
+    const { root, tidy } = await setup()
+    const b = JSON.parse(text(root, 'deck')); delete b.layout
+    writeBoard(root, 'deck', b)
+    expect(await tidy('deck')).toMatchObject({ ok: false, refused: 'hand' })
+  })
+})
+
+describe('S3 Undo', () => {
+  it('puts the file back byte for byte while it is exactly what the tidy wrote; refused after any write since', async () => {
+    const { root, tidy } = await setup()
+    const before = text(root, 'deck')
+    expect((await tidy('deck')).ok).toBe(true)
+    expect(boardsTidyUndo(root, 'deck')).toEqual({ exit: 0, line: 'Put deck back as it was before the tidy.' })
+    expect(text(root, 'deck')).toBe(before)
+    expect(readTidyRecord(root, 'deck')).toBeNull()
+    expect(boardsTidyUndo(root, 'deck').exit).toBe(1)
+    // a page drag (any write) after the tidy: refused, nothing changes
+    expect((await tidy('deck')).ok).toBe(true)
+    const b = JSON.parse(text(root, 'deck')); b.nodes[0].x = 33; b.arranged = true
+    writeBoard(root, 'deck', b)
+    const dragged = text(root, 'deck')
+    expect(boardsTidyUndo(root, 'deck')).toEqual({ exit: 1, line: 'deck changed since the tidy - nothing was put back.' })
+    expect(text(root, 'deck')).toBe(dragged)
+  })
+
+  it('a crash between the record and the rename: the board is unchanged and Undo refuses', async () => {
+    const { root, tidy } = await setup()
+    const before = text(root, 'deck')
+    layoutSeams.beforeRename = () => { throw new Error('the power went') }
+    const r = await tidy('deck')
+    expect(r.ok).toBe(false)
+    expect(text(root, 'deck')).toBe(before)
+    expect(readTidyRecord(root, 'deck')).not.toBeNull()
+    expect(boardsTidyUndo(root, 'deck').exit).toBe(1)
+    expect(text(root, 'deck')).toBe(before)
+  })
+})
+
+describe('S4 the Layout check note', () => {
+  const thread = (root: string, board: string) => {
+    const id = JSON.parse(readFileSync(noteRecordFile(root, board), 'utf8')).commentId
+    return replay(readLog(join(root, 'design', 'comments'), board)).find((t) => t.id === id)!
+  }
+  it('check writes it when the owner findings change, edits it in place, resolves it when clean, reopens it when they return (r4-7)', async () => {
+    const { root, jam, ask } = await setup()
+    const before = text(root, 'deck')
+    expect(await ask({ board: 'deck', mode: 'check', notes: ['one thing'] })).toMatchObject({ ok: true, state: 'ready', noteWritten: true })
+    let t = thread(root, 'deck')
+    expect([t.body, t.agent, t.resolved, t.frame]).toEqual(['Layout check\n1. one thing', true, false, undefined])
+    expect((await ask({ board: 'deck', mode: 'check', notes: ['one thing'] })).noteWritten).toBe(false)
+    await ask({ board: 'deck', mode: 'check', notes: ['one thing', 'two things'] })
+    t = thread(root, 'deck')
+    expect(t.body).toBe('Layout check\n1. one thing\n2. two things')
+    await ask({ board: 'deck', mode: 'check', notes: [] })
+    t = thread(root, 'deck')
+    expect([t.body, t.resolved]).toEqual(['Layout check\nLayout looks right.', true])
+    await ask({ board: 'deck', mode: 'check', notes: ['it came back'] })
+    t = thread(root, 'deck')
+    expect([t.body, t.resolved]).toEqual(['Layout check\n1. it came back', false])
+    // one thread, never a card, and the board never changed
+    expect(replay(readLog(join(root, 'design', 'comments'), 'deck')).length).toBe(1)
+    await jam.poke()
+    expect(jam.snapshot().cards.length).toBe(0)
+    expect(text(root, 'deck')).toBe(before)
+  })
+
+  it('spawn mode: a delivered run writes the note on its board from the file-only checks, moving nothing', async () => {
+    const { root, jam } = await setup({ adapter: agent() })
+    // a held frame on the deck: an owner finding
+    const b = JSON.parse(text(root, 'deck')); b.nodes[2].placed = true
+    writeBoard(root, 'deck', b)
+    const before = text(root, 'deck')
+    tag(root, 'deck', 'deck/01-a')
+    await jam.poke()
+    expect(await until(() => existsSync(noteRecordFile(root, 'deck')), 12_000, () => jam.tick())).toBe(true)
+    expect(thread(root, 'deck').body).toMatch(/^Layout check\n1\. 1 frame on this board is held where it was dropped/)
+    expect(text(root, 'deck')).toBe(before)
+    expect(jam.snapshot().cards.filter((c) => c.thread === thread(root, 'deck').id)).toEqual([])
+  })
+})
+
+describe('the session: check states, jam next, jam done', () => {
+  it('check says busy, then ready, then tidied by your session, then arranged', async () => {
+    const { root, jam, ask } = await setup()
+    await working(jam, root, 'deck', 'deck/01-a')
+    expect(await ask({ board: 'deck', mode: 'check' })).toMatchObject({ ok: true, state: 'busy', line: 'A run is still working on deck - check again when it reports', rev: rev(root, 'deck') })
+    jam.stop()
+    const j2 = await setup()
+    expect((await j2.ask({ board: 'deck', mode: 'check' })).state).toBe('ready')
+    expect((await j2.tidy('deck')).ok).toBe(true)
+    const r = await j2.ask({ board: 'deck', mode: 'check' })
+    expect(r.state).toBe('tidied')
+    expect(String(r.line)).toMatch(/^Tidied by your session at \d\d:\d\d \(the runs are done\)$/)
+    const b = JSON.parse(text(j2.root, 'deck')); b.arranged = true
+    writeBoard(j2.root, 'deck', b)
+    expect((await j2.ask({ board: 'deck', mode: 'check' })).state).toBe('arranged')
+  }, SLOW)
+})
+
+describe('C3 jam next and jam done in a session', () => {
+  it('done warns once about the run\'s own frames (exit 2 in the CLI), then posts; next names the board it finished on', async () => {
+    const s = await setup({ cfg: { session: true, runner: 'auto', context: 'fork' }, adapter: agent() })
+    // slide 1 numbered off its place: a finding on the run's own frame
+    const m = JSON.parse(readFileSync(join(s.root, 'design', 'manifest.json'), 'utf8'))
+    m.frames[0].title = '9 · A'
+    writeFileSync(join(s.root, 'design', 'manifest.json'), JSON.stringify(m))
+    await s.jam.session({ action: 'start', id: SES })
+    tag(s.root, 'deck', 'deck/01-a')
+    await s.jam.poke()
+    const t = s.jam.tick()
+    expect(await until(() => s.jam.snapshot().batches.some((b) => !!b.offer), 8_000, () => s.jam.runs.tick())).toBe(true)
+    const n = await s.op('next', {})
+    const handle = String(n.handle)
+    expect(String(n.text)).toContain('boards check <board> --shot')
+    expect(String(n.text)).toContain("The board's layout is your session's: never --at, never tidy, never a board file")
+    const reply = '```marver-reply m1\nDone - blue.\n```'
+    const w = await s.op('done', { handle, text: reply })
+    expect(w).toMatchObject({ ok: false, warn: true })
+    expect(String(w.error)).toMatch(/^Before you hand back - your own frames:\n- deck: 1 of 3 slides in deck have a number that differs from their place[\s\S]*\nFix them, or run done again to post as it is\.$/)
+    expect((await s.op('done', { handle, text: reply })).ok).toBe(true)
+    await t
+    expect((await s.op('next', {})).text).toBe('Nothing waits for this session now.\nBoards your runs finished on: deck - npx marver boards check deck')
+    // checked: said no more
+    await s.ask({ board: 'deck', mode: 'check' })
+    expect((await s.op('next', {})).text).toBe('Nothing waits for this session now.')
+  }, SLOW)
+
+  it('off: no line in next, no warning in done', async () => {
+    const s = await setup({ cfg: { session: true, runner: 'auto', context: 'fork', layout: false }, adapter: agent() })
+    const m = JSON.parse(readFileSync(join(s.root, 'design', 'manifest.json'), 'utf8'))
+    m.frames[0].title = '9 · A'
+    writeFileSync(join(s.root, 'design', 'manifest.json'), JSON.stringify(m))
+    await s.jam.session({ action: 'start', id: SES })
+    tag(s.root, 'deck', 'deck/01-a')
+    await s.jam.poke()
+    const t = s.jam.tick()
+    expect(await until(() => s.jam.snapshot().batches.some((b) => !!b.offer), 8_000, () => s.jam.runs.tick())).toBe(true)
+    const n = await s.op('next', {})
+    expect(String(n.text)).not.toContain('boards check')
+    expect((await s.op('done', { handle: String(n.handle), text: '```marver-reply m1\nDone.\n```' })).ok).toBe(true)
+    await t
+    expect((await s.op('next', {})).text).toBe('Nothing waits for this session now.')
+  }, SLOW)
+})
+
+describe('C3 the words agents are told', () => {
+  const packet = { batchId: '12345678-aaaa-bbbb-cccc-1234567890ab', frames: ['deck/01-a'], members: [{ id: 'm1', card: 'c1', board: 'deck', frames: ['deck/01-a'], brief: { asks: [{ body: '@marver make it blue', ts: 1 }], history: [] } }] } as unknown as JobPacket
+  it('the dispatcher, the worker and the packet lines, and none when off', () => {
+    const on = sessionBrief(packet, 'r-12345678.1', undefined, { agent: 'claude', layout: true })
+    const [disp, worker] = on.split('\n----\n')
+    expect(disp).toContain(CHECK_LINE)
+    expect(worker).toContain("--after <scene/frame> --run r-12345678.1 (a new scene: npx marver boards pin <board> <scene/frame> --run r-12345678.1). The board's layout is your session's: never --at, never tidy, never a board file")
+    expect(sessionBrief(packet, 'r-12345678.1', undefined, { agent: 'codex', layout: true })).toContain(CHECK_LINE_SELF)
+    const off = sessionBrief(packet, 'r-12345678.1', undefined, { agent: 'claude' })
+    expect(off).not.toContain('boards check')
+    expect(off).not.toContain('never --at')
+    const spawned = goalText(packet, true, undefined, true)
+    expect(spawned).toContain('Leave the layout alone: never --at, never tidy, never edit a board file')
+    expect(spawned).toContain("give both files `meta.of: '<frame name>'`")
+    expect(spawned).toContain('gets its own `.note.md`')
+    expect(spawned).toContain("a slide's title number matches its place")
+    const old = goalText(packet)
+    expect(old).not.toContain('never --at')
+    expect(old).not.toContain('meta.of')
+  })
+})
+
+describe('S5 only the daemon answers', () => {
+  it('with no daemon, the request is never answered (the CLI says Marver is not running)', async () => {
+    const root = workspace()
+    cleanup.push(() => rmSync(root, { recursive: true, force: true }))
+    const conn = upsertConn(root, 'claude', randomUUID(), { pid: process.pid, cwd: root }, Date.now(), true)
+    await expect(request(root, conn, 'layout', { board: 'deck', mode: 'check' }, 600)).rejects.toThrow(/is `marver dev` running/)
+  })
+})
+
+describe('C1/C2 the CLI', () => {
+  const fake = (answer: (args: Record<string, unknown>) => Record<string, unknown>, running = true): LayoutTransport & { sent: Record<string, unknown>[] } => {
+    const sent: Record<string, unknown>[] = []
+    return { sent, running: () => running, conn: () => ({ id: 'c1' } as Conn), request: async (_r, _c, args) => { sent.push(args); return answer(args) } }
+  }
+  const ws = () => { const root = workspace(); cleanup.push(() => rmSync(root, { recursive: true, force: true })); return root }
+
+  it('check: the state line, the rev, both lists; the owner findings go to the daemon for the note', async () => {
+    const root = ws()
+    const b = JSON.parse(text(root, 'deck')); b.nodes[1].placed = true
+    writeBoard(root, 'deck', b)
+    const t = fake(() => ({ ok: true, mode: 'check', state: 'ready', line: 'Ready to tidy', rev: 'x', noteWritten: true }))
+    const r = await boardsCheck(root, 'deck', {}, t)
+    expect([r.state, r.stateLine, r.rev]).toEqual(['ready', 'Ready to tidy', rev(root, 'deck')])
+    expect(r.session.some((f) => /a tidy would move 1 frame/.test(f.text))).toBe(true)
+    expect(r.owner.some((f) => f.check === 'held')).toBe(true)
+    expect(t.sent[0]).toMatchObject({ board: 'deck', mode: 'check', notes: r.owner.map((f) => f.text) })
+    const out = formatCheck(r)
+    expect(out.split('\n').slice(0, 2)).toEqual(['Ready to tidy', `rev ${rev(root, 'deck')}`])
+    expect(out).toMatch(/\nYours:\n- /)
+    expect(out).toMatch(/\nTell the owner:\n- \d+ frame/)
+  })
+
+  it('check with no daemon: the findings and the not-running line, and no note asked for', async () => {
+    const root = ws()
+    const t = fake(() => { throw new Error('never') }, false)
+    const r = await boardsCheck(root, 'deck', {}, t)
+    expect(r.stateLine).toBe('Marver is not running here - start `npx marver dev`')
+    expect(t.sent).toEqual([])
+    expect(r.session.length).toBeGreaterThan(0)
+  })
+
+  it('check --run: only the frame checks on that run\'s frames, no note', async () => {
+    const root = ws()
+    const titles = JSON.parse(readFileSync(join(root, 'design', 'manifest.json'), 'utf8'))
+    titles.frames[2].title = '7 · C'   // numbered off its place
+    writeFileSync(join(root, 'design', 'manifest.json'), JSON.stringify(titles))
+    const t = fake(() => ({ ok: true, state: 'ready', line: 'Ready to tidy', frames: ['deck/03-c'] }))
+    const r = await boardsCheck(root, 'deck', { run: 'r-12345678.1' }, t)
+    expect(t.sent[0]).toEqual({ board: 'deck', mode: 'check', run: 'r-12345678.1' })
+    expect(r.run!.findings.map((f) => f.check)).toEqual(['deck'])
+    expect(formatCheck(r)).toMatch(/Your run's frames \(r-12345678\.1\):\n- 1 of 3 slides/)
+  })
+
+  it('tidy: exit codes, the refusal line, nothing to tidy, the recipe dry run, the rev as typed', async () => {
+    const root = ws()
+    await expect(boardsTidy(root, 'deck', { why: 'x' }, fake(() => ({})))).rejects.toThrow(/--base <rev>/)
+    await expect(boardsTidy(root, 'deck', { base: 'abcdef12' }, fake(() => ({})))).rejects.toThrow(/--why/)
+    expect(await boardsTidy(root, 'deck', { base: 'abcdef12', why: 'x' }, fake(() => ({ ok: false, error: 'a run is still working on deck' })))).toEqual({ exit: 1, line: 'a run is still working on deck' })
+    expect(await boardsTidy(root, 'deck', { base: 'abcdef12', why: 'x' }, fake(() => ({ ok: true, nothing: true })))).toMatchObject({ exit: 0, line: expect.stringMatching(/^Nothing to tidy on deck/) })
+    const ok = await boardsTidy(root, 'deck', { base: 'abcdef12', why: 'x' }, fake(() => ({ ok: true, sha: 'f'.repeat(64), moved: 2 })))
+    expect(ok).toMatchObject({ exit: 0, line: expect.stringMatching(/^Tidied deck: 2 frames moved - rev ffffffff\..*boards tidy --undo deck$/) })
+    expect(await boardsTidy(root, 'deck', { base: 'abcdef12', why: 'x' }, fake(() => ({}), false))).toEqual({ exit: 1, line: 'Marver is not running here - start `npx marver dev`' })
+    const f = join(root, 'bad-recipe.json')
+    writeFileSync(f, JSON.stringify({ rows: [['deck'], [{ space: 3 }]], columns: [['demo']] }))
+    const t = fake(() => ({ ok: true }))
+    const r = await boardsTidy(root, 'deck', { base: 'abcdef12', why: 'x', recipe: f }, t)
+    expect(r.exit).toBe(1)
+    expect(r.line).toMatch(/^the recipe is refused: the recipe has rows and columns together/)
+    expect(t.sent).toEqual([])
+    expect(rawOption(['node', 'm', 'boards', 'tidy', 'deck', '--base', '01234567'], 'base')).toBe('01234567')
+    expect(rawOption(['--base=00000001'], 'base')).toBe('00000001')
+  })
+})
