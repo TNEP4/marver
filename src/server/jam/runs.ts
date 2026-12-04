@@ -113,6 +113,12 @@ export interface RunsDeps {
   /** May this session incarnation hold `b` (F4)? Every other open run on one of its frames is held by it too (offered,
    *  taken and not stopping, or formed for it) - else it is someone else's frame now. Called under the lock. */
   mayHold(b: Batch, conn: Conn): boolean
+  /** spec 45: the `layout` op (`boards check`, `boards tidy` - layout-state.ts LayoutArgs), answered by the daemon */
+  layout?(args: Record<string, unknown>, conn: Conn): Promise<Record<string, unknown>>
+  /** spec 45: `jam done`'s own-frame checks - what to say the first time a run's own frames have findings, else null */
+  doneCheck?(b: Batch, handle: string): string | null
+  /** spec 45: the line `jam next` adds when nothing waits - the boards this session's runs finished on ('' for none) */
+  finished?(conn: Conn): string
 }
 
 export interface Runs {
@@ -461,9 +467,9 @@ export function createRuns(d: RunsDeps): Runs {
    *  holds up the requests after it). */
   const ops = async (req: Req, conn: Conn): Promise<Out | { later: Promise<Out> }> => {
     const now = Date.now()
-    // spec 45: `boards check` / `boards tidy` (layout-state.ts LayoutArgs). The contract names the op; the daemon's
-    // answer comes with slice C. Until then it is refused here, never read as a `done`
-    if (req.op === 'layout') return { ok: false, error: 'boards check and boards tidy are not in this build yet' }
+    // spec 45: `boards check` / `boards tidy` (layout-state.ts LayoutArgs) - any connected session may ask, muted too;
+    // never read as a `done`
+    if (req.op === 'layout') return d.layout ? await d.layout(req.args, conn) : { ok: false, error: 'boards check and boards tidy need Live Jam running here' }
     if (req.op === 'release') {
       let out: Out = { ok: false, error: 'that run is over' }
       let id = ''
@@ -522,6 +528,8 @@ export function createRuns(d: RunsDeps): Runs {
     }
     if (req.op === 'next') {
       const let_go: string[] = []
+      // nothing waits: the boards this session's runs finished on, to check (spec 45, Part 6)
+      const idle = (text: string): Out => { const f = d.finished?.(conn); return { ok: true, text: f ? `${text}\n${f}` : text } }
       const out = await q.lock((): Out => {
         // taken only by the session it was offered to, while sessions may take work, it is still the selected one,
         // and the very registration that signed the request - all read again here, under the lock
@@ -529,8 +537,8 @@ export function createRuns(d: RunsDeps): Runs {
         const cur = readConn(root, conn.id)
         if (!cur || cur.inc !== conn.inc || !usable(cur)) return { ok: false, error: 'this session\'s connection changed - run the command again' }
         const mine = open().filter((x) => x.offer?.conn === conn.id && x.offer.inc === conn.inc && sessionsOn(s, x)).sort((a, z) => a.offer!.at - z.offer!.at)
-        if (!sessionsOn(s) && !mine.length) return { ok: true, text: 'Nothing waits for this session now (no Jam session takes it).' }
-        if (selected(now)?.id !== conn.id) return { ok: true, text: 'Nothing waits for this session now - another session takes the work.' }
+        if (!sessionsOn(s) && !mine.length) return idle('Nothing waits for this session now (no Jam session takes it).')
+        if (selected(now)?.id !== conn.id) return idle('Nothing waits for this session now - another session takes the work.')
         // checked again as it is taken (F4, Codex's review): a run whose frame another runner holds now is not this
         // session's to take - it goes back through the scheduler, and the next one is taken
         let b: Batch | undefined
@@ -538,7 +546,7 @@ export function createRuns(d: RunsDeps): Runs {
           if (d.mayHold(x, conn)) { b = x; break }
           delete x.offer; crowdedOut(x); let_go.push(x.batchId)
         }
-        if (!b) { if (let_go.length) q.persist(); return { ok: true, text: 'Nothing waits for this session now.' } }
+        if (!b) { if (let_go.length) q.persist(); return idle('Nothing waits for this session now.') }
         const gen = Math.max(b.gen ?? 0, b.claim?.gen ?? 0) + 1
         delete b.offer; delete b.handoff
         b.gen = gen
@@ -598,6 +606,16 @@ export function createRuns(d: RunsDeps): Runs {
     // done too, and a restart delivers it from here; the answer comes once the replies are posted
     const text = String(req.args.text ?? '').slice(0, DONE_MAX)
     if (!parsedRun(text).reply) return { ok: false, error: 'the final message is empty - write the marver-reply blocks to the file' }
+    // spec 45: the run's own frames checked once before it hands back - said the first time (exit 2), posted the next
+    if (d.doneCheck) {
+      const f = claimOf(conn, req.args.handle)
+      if (typeof f !== 'string' && f.b.claim!.result === undefined && !f.b.claim!.stopping) {
+        // synchronous: nothing comes between this and the lock below (a stop meanwhile would refuse a done that is fine)
+        let warn: string | null = null
+        try { warn = d.doneCheck(f.b, String(req.args.handle)) } catch { warn = null }
+        if (warn) return { ok: false, warn: true, error: warn }
+      }
+    }
     let err: string | undefined
     let id = ''
     await q.lock(() => {

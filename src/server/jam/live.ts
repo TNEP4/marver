@@ -75,6 +75,8 @@ export const jamLive: {
   record?: (id: string) => { file: string; text: string | null; reply?: string } | null
   canWrap?: (id: string) => string | null
   captureOpen?: (capture: string, session: string, on: boolean) => 'ok' | 'ended'
+  /** spec 45 (Codex r4-2): a capture registration arrived - call the result once it is answered */
+  captureSeen?: () => () => void
   tags?: (session: string) => number
   /** a session run's choice (spec 29b): by batch and its claim's generation */
   runAct?: (batch: string, gen: number, action: 'again' | 'background' | 'drop') => Promise<{ ok: boolean; error?: string }>
