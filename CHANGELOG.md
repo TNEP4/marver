@@ -19,10 +19,10 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
   of it, is full.
 - A file is served only to people who may read its board, and only while a message there shows it; a deleted
   message's file stops at once and leaves the volume 7 days later, as does a file uploaded into a draft never sent.
-- A message can name only files its writer uploaded, or that a message on that board already shows.
-- Sync sends a message's files before the message, sends the files of your own comments the build already carried
-  (read-only boards too; never a file only someone else's message names), and brings others' files down after checking each one against its message. It says what it keeps here
-  and why: a file larger than the canvas takes, a file the canvas refused, a file not on this machine.
+- A message can show only files its writer uploaded, or files a message on that board already shows.
+- `marver comments sync` carries files both ways: yours go up before the message that shows them, and others' come
+  down checked against their message. When a file cannot go, sync says why: larger than the canvas takes, refused
+  by the canvas, or not on this machine.
 - Uploads show their progress. Before a message goes, the page checks each of its files is still on the canvas; one
   that is not reads "Upload again" and the message waits.
 - Mail about a message with files and no words says "sent 2 files".
@@ -34,8 +34,8 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 
 - Drafts on a published canvas are kept per account: someone else signing in on the same browser never sees them.
   Drafts written by 0.42 on a published canvas are not shown again.
-- A published canvas's comment writes now refuse a cross-site request outright, and a malformed `Authorization` header
-  beside a session cookie no longer skips the request token.
+- A published canvas refuses comment writes sent from another site.
+- Two `marver comments sync` runs on one repo wait for each other instead of running at once.
 
 ### Fixed
 
