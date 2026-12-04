@@ -225,6 +225,13 @@ export function merge(j: Journal, queued: Card, other: Card, now: number): Card 
   // what a run let go into the card that goes left there (F4: the frames it made, its pictures from before any edit) is
   // the survivor's - the one waiting already came first, so its pictures are the earlier (Codex's review)
   if (gone.alone) { keep.alone = joinAlone(gone.alone, keep.alone ?? {}); delete gone.alone }
+  // the versions their runs started from (0.44, R7): the rerun joins them - one scene in both keeps the lower number,
+  // the earlier state
+  if (gone.versionOf || keep.versionOf) {
+    const v = { ...keep.versionOf }
+    for (const [scene, n] of Object.entries(gone.versionOf ?? {})) v[scene] = v[scene] === undefined ? n : Math.min(v[scene], n)
+    keep.versionOf = v
+  }
   // the card that ran and failed is what the survivor follows: its asks and what came of them
   if (gone.batch || gone.ran?.length) keep.follows ??= gone.id
   keep.state = 'queued'; keep.rev += 1; keep.at = now
@@ -1068,7 +1075,11 @@ export function endStep(j: Journal, c: Card, now = Date.now()): Settled[] {
   c.events = [...c.events, p.event.id]
   c.when = { ...c.when, [p.event.id]: p.event.ts }
   c.verdict = 'more work'
-  return [{ card: requeue(j, c, now, true) }]
+  // a new round: its run keeps a version of what the last one left, never joins the one before it (0.44, V)
+  delete c.versionOf
+  const next = requeue(j, c, now, true)
+  delete next.versionOf
+  return [{ card: next }]
 }
 
 /** A step that found another comment in its place fails closed: nothing is ledgered, the card goes

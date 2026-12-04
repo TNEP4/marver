@@ -6,7 +6,7 @@
  * stands) and batches (what the daemon ran). A tag's card lives in its thread; a capture's on
  * the lane. One queue, one lock, one scheduler for both.
  */
-import type { CommentEvent } from '../../shared/events.ts'
+import type { CommentEvent, KeptVersion } from '../../shared/events.ts'
 import type { JamAgent } from './agent.ts'
 import type { AnchorLook, AnchorTarget } from '../../shared/anchor.ts'
 import { LASER_STYLE } from '../../shared/laser-path.ts'
@@ -189,6 +189,9 @@ export interface Card {
   note?: string              // why it is where it is
   resolved?: boolean         // the thread was resolved while the card was working
   exclusive?: string[]       // runs alone and may edit these shared files (a `shared` answer)
+  /** the version of each scene its run started from (0.44, V): a rerun of it - a Retry, a run back in the queue, a
+   *  shared-file rerun - joins the same one; More work, a new round, clears it */
+  versionOf?: Record<string, number>
   name?: string              // a capture's title as you named it (Rename) - in place of its first words
   autoName?: string          // a short name a small model gave it from its words, as it landed (yours wins)
   session?: string           // the session it was made in (a capture), or whose record it writes (a wrap-up)
@@ -222,7 +225,9 @@ export interface Card {
 export interface Member { id: string; card: string; board: string; brief?: Brief }
 
 export type Result =
-  | { body: string; asks: boolean; model?: string; reanchors: Reanchor[]; alsoChanged?: string[] }
+  | { body: string; asks: boolean; model?: string; reanchors: Reanchor[]; alsoChanged?: string[]
+      /** 0.44 (V): the version of each scene the run started from, and why none could be kept - said under the reply */
+      kept?: KeptVersion[]; keptFailed?: string }
   | { missing: true }
   | { shared: string[] }
 
@@ -302,6 +307,13 @@ export interface Batch {
   share?: { conn: string; inc: string }
   /** the runs it shared a frame with when it was formed (words only: the ping, the brief) */
   overlaps?: string[]
+  /** 0.44 (V): the version of each scene this run started from - kept now (`took`), joined, or the newest when nothing
+   *  changed since; `frame` is where its reply line opens it */
+  versions?: { scene: string; n: number; board: string; frame?: string; took?: true }[]
+  /** why no version could be kept (one reason line): the run went on without one */
+  keptFailed?: string
+  /** frames of kept versions its cards named (R10): never reserved, named read-only in the packet */
+  readOnly?: string[]
   at: number
 }
 
@@ -376,6 +388,9 @@ export interface JobPacket {
   batchId: string
   frames: string[]           // the frames this job may edit
   exclusive?: { files: string[] }
+  /** 0.44 (V): the versions Marver kept before this run, and frames of kept versions it may read, never edit */
+  versions?: { scene: string; n: number; board: string }[]
+  readOnly?: string[]
   members: PacketMember[]
 }
 

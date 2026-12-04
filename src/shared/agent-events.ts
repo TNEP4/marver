@@ -23,7 +23,7 @@ export function publicAgentMeta(meta: unknown): AgentMeta | undefined {
 }
 
 export function publicCommentEvent(e: CommentEvent): CommentEvent {
-  const { agentMeta, alsoChanged, ...rest } = e
+  const { agentMeta, alsoChanged, kept, keptFailed, ...rest } = e
   // Historical logs may carry a client-supplied author.agent. Provenance belongs to the event.
   if (rest.author && 'agent' in rest.author) {
     const { agent: _agent, ...author } = rest.author as NonNullable<CommentEvent['author']> & { agent?: unknown }

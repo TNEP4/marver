@@ -70,6 +70,13 @@ export function buildPacket(batchId: string, members: PacketMember[], frames: st
   return { v: 2, kind: 'marver.jam.job', batchId, frames, ...(exclusive ? { exclusive: { files: exclusive } } : {}), members }
 }
 
+/** 0.44 (V): the versions Marver kept before this run, and frames of kept versions it may only read - one line each. */
+export function versionLines(packet: Pick<JobPacket, 'versions' | 'readOnly'>): string[] {
+  const out = (packet.versions ?? []).map((v) => `Marver kept the scene as it was before this run: ${v.scene}-v${v.n}/ on the ${v.board} board. Edit the live frames in place. Never write a ${v.scene}-v<N>/ folder or an archive board; read them only, to compare or to restore.`)
+  if (packet.readOnly?.length) out.push(`These frames are kept versions - read them only, never edit them: ${packet.readOnly.join(', ')}. To change one, change its live frame when it is yours; else name the live frame in your reply.`)
+  return out
+}
+
 /** The pictures the prompt names to open first (spec 40 10.14): each member's `first` ones (stroke pictures newest first,
  *  then end pictures, 8 at most - packetPictures chose them), by file. */
 export function openFirst(packet: JobPacket): string[] {
@@ -165,6 +172,7 @@ export function goalText(packet: JobPacket, subagents = true, runner?: Runner): 
       : packet.exclusive?.files.length
       ? `THIS JOB RUNS ALONE. It may edit the frames in \`frames\` and these shared files, for this ask only: ${packet.exclusive.files.join(', ')}.`
       : 'EDIT ONLY THE FRAMES THE PACKET RESERVES (`frames`). If the same fix belongs on a sibling frame, name it in your reply as a frame link instead - the owner tags there if they want it. NEVER edit a shared file (a file under design/ that is not one of those frames: a _kit, providers, a layout): if the ask needs one, edit nothing and answer that member with `shared` (below) - the job comes back to you alone, allowed to edit it.',
+    ...(packet.members.some((m) => m.brief.wrapup) ? [] : versionLines(packet)),
     ...(packet.members.some((m) => m.brief.wrapup) ? [] : [
       `A NEW frame the ask calls for (a variant, a new screen) is yours to create, in the scene of the frame it goes beside${none ? ' (with none, a scene of its own)' : ''}. Put it on the board beside the frame it belongs next to with \`npx marver boards place <board> <scene/frame> --after <scene/frame>\`${run} (or --before; it makes room in that row, safe with the canvas open; \`npx marver boards pin <board> <scene/frame>\`${run} adds it at the end)${session ? ' - with --run the new frame is this run\'s, so no other runner gets it' : ''}. Never rearrange a board file by hand, and never name one in a \`shared\` answer: no run is ever given a board file.`,
     ]),
