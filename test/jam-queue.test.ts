@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -1883,5 +1883,150 @@ describe('files in the queue (0.42)', () => {
     expect(j.cards[0].rev).toBe(1)
     expect(act(j, 'cap-1', 1, 'note', 2, JSON.stringify({ id: 'n-abcdef1', text: 'words' })).ok).toBe(true)
     expect(j.cards[0].payload!.added).toEqual([{ at: 2, text: 'words', id: 'n-abcdef1' }])
+  })
+})
+
+describe('V (0.44): Marver keeps the version a run starts from', () => {
+  const put = (root: string, rel: string, body: string) => { mkdirSync(join(root, rel, '..'), { recursive: true }); writeFileSync(join(root, rel), body) }
+  const scene = (root: string) => {
+    put(root, 'design/scenes/demo/a.tsx', `export const meta = { title: 'A' }\nexport default () => <a data-goto="demo/b">A</a>\n`)
+    put(root, 'design/scenes/demo/b.tsx', `export const meta = { title: 'B' }\nexport default () => <b>B</b>\n`)
+    put(root, 'design/scenes/demo/_layout.tsx', 'export default ({ children }) => children\n')
+  }
+  const versions = (root: string) => (existsSync(join(root, 'design/scenes')) ? readdirSync(join(root, 'design/scenes')).filter((n) => /^demo-v\d+$/.test(n)).sort() : [])
+  const batchOf = (jam: { snapshot(): Journal }, ev: CommentEvent) => jam.snapshot().batches.find((b) => b.batchId === cardOf(jam, ev)!.batch)!
+
+  it('two batches on two frames of one scene at once keep ONE version - one takes it, the other joins; each reply says so', async () => {
+    const { root, dir, done } = setup()
+    scene(root)
+    const jam = createJam(root, CFG, agent('ok', { delay: 300 }))
+    const a = say(root, dir, '@marver tighten A', { frame: 'demo/a' })
+    const b = say(root, dir, '@marver tighten B', { frame: 'demo/b' })
+    await jam.tick(); jam.stop()
+    expect(packets(root).length).toBe(2)
+    expect(versions(root)).toEqual(['demo-v1'])
+    const va = batchOf(jam, a).versions!, vb = batchOf(jam, b).versions!
+    expect([va, vb].map((v) => v.map((x) => [x.scene, x.n, x.board]))).toEqual([[['demo', 1, 'archive']], [['demo', 1, 'archive']]])
+    expect([va[0].took, vb[0].took].filter(Boolean)).toEqual([true])
+    expect(cardOf(jam, a)!.versionOf).toEqual({ demo: 1 })
+    expect(agentReplies(dir).map((r) => r.kept).sort((x, y) => x![0].frame.localeCompare(y![0].frame))).toEqual([[{ frame: 'demo-v1/a', board: 'archive', n: 1 }], [{ frame: 'demo-v1/b', board: 'archive', n: 1 }]])
+    // the packet names it, read only
+    expect(packets(root)[0].versions).toEqual([{ scene: 'demo', n: 1, board: 'archive' }])
+    expect(goalText(packets(root)[0])).toContain('Marver kept the scene as it was before this run: demo-v1/ on the archive board.')
+    // let go once they ran: a `marver version` now keeps nothing new, nothing changed
+    const holders = () => JSON.parse(readFileSync(join(root, 'design/scenes/demo-v1/_version.json'), 'utf8')).holders
+    for (let i = 0; i < 40 && holders(); i++) await wait(25)
+    expect(holders()).toBeUndefined()
+    done()
+  })
+
+  it('a change, then the next round keeps v2; unchanged, it keeps none and starts from the newest', async () => {
+    const { root, dir, done } = setup()
+    scene(root)
+    const touching = createJam(root, CFG, agent('ok', { touch: 'design/scenes/demo/a.tsx' }))
+    say(root, dir, '@marver one', { frame: 'demo/a' })
+    await touching.tick(); touching.stop()
+    expect(versions(root)).toEqual(['demo-v1'])
+    const t2 = say(root, dir, '@marver two', { frame: 'demo/a' })
+    const still = createJam(root, CFG, agent('ok'))
+    await still.tick()
+    expect(versions(root)).toEqual(['demo-v1', 'demo-v2'])
+    expect(batchOf(still, t2).versions).toEqual([{ scene: 'demo', n: 2, board: 'archive', frame: 'demo-v2/a', took: true }])
+    const t3 = say(root, dir, '@marver three', { frame: 'demo/a' })
+    await still.tick(); still.stop()
+    expect(versions(root)).toEqual(['demo-v1', 'demo-v2'])
+    expect(batchOf(still, t3).versions).toEqual([{ scene: 'demo', n: 2, board: 'archive', frame: 'demo-v2/a' }])
+    expect(agentReplies(dir).at(-1)!.kept).toEqual([{ frame: 'demo-v2/a', board: 'archive', n: 2 }])
+    done()
+  })
+
+  it('a run on a drawing alone keeps none; `jam.versions: false` keeps none', async () => {
+    const { root, dir, done } = setup()
+    put(root, 'design/scenes/demo/sketch.excalidraw', '{"type":"excalidraw","elements":[]}')
+    const jam = createJam(root, CFG, agent())
+    const d = say(root, dir, '@marver tidy the sketch', { frame: 'demo/sketch' })
+    await jam.tick(); jam.stop()
+    expect(cardOf(jam, d)!.state).toBe('done')
+    expect(versions(root)).toEqual([])
+    scene(root)
+    const off = createJam(root, { ...CFG, versions: false }, agent())
+    const t = say(root, dir, '@marver tighten A', { frame: 'demo/a' })
+    await off.tick(); off.stop()
+    expect(cardOf(off, t)!.state).toBe('done')
+    expect(versions(root)).toEqual([])
+    expect(agentReplies(dir).at(-1)!.kept).toBeUndefined()
+    done()
+  })
+
+  it('a version made beside a run never lights its glow, is never a frame it made, never "Also changed"', async () => {
+    const { root, dir, done } = setup()
+    scene(root)
+    put(root, 'design/scenes/other/x.tsx', 'export default () => <i>x</i>\n')
+    const lit: string[] = []
+    const jam = createJam(root, CFG, agent('ok', { delay: 2600 }), undefined, { work: (f, on) => { if (on && f) lit.push(f) } })
+    const first = say(root, dir, '@marver change x', { frame: 'other/x' })
+    const run = jam.tick()
+    await wait(300)
+    say(root, dir, '@marver change A', { frame: 'demo/a' })
+    await jam.poke()
+    await run; await jam.tick(); jam.stop()
+    expect(versions(root)).toEqual(['demo-v1'])
+    expect(lit.filter((f) => f.startsWith('demo-v1/'))).toEqual([])
+    const firstReply = agentReplies(dir).find((r) => r.body?.includes('change x'))!
+    expect(firstReply.alsoChanged).toBeUndefined()
+    expect(firstReply.kept).toEqual([{ frame: 'other-v1/x', board: 'archive', n: 1 }])
+    expect(batchOf(jam, first).created).toBeUndefined()
+    done()
+  }, 15_000)
+
+  it('R7: a versioned run answers `shared`, a follow-up on its thread waited meanwhile - the exclusive rerun joins the same version', async () => {
+    const { root, dir, done } = setup()
+    scene(root)
+    const mode: Record<string, string> = {}
+    const jam = createJam(root, CFG, agent(mode, { delay: 400, touch: 'design/scenes/demo/a.tsx' }))
+    const t1 = say(root, dir, '@marver restyle A', { frame: 'demo/a' })
+    mode[`c-${t1.id}`] = 'shared'
+    const run = jam.tick()
+    await wait(150)
+    const t2 = say(root, dir, '@marver and the colour', { thread: t1.commentId })
+    await jam.poke()
+    await run; await jam.tick(); jam.stop()
+    const p = packets(root)
+    expect(p.length).toBe(2)
+    expect(p[1].exclusive).toEqual({ files: ['design/scenes/demo/_kit.tsx'] })
+    // the scene changed under the first run, and still: the rerun starts from v1 - the round's version
+    expect(versions(root)).toEqual(['demo-v1'])
+    expect(p[1].versions).toEqual([{ scene: 'demo', n: 1, board: 'archive' }])
+    const survivor = cardOf(jam, t2)!
+    expect(survivor.versionOf).toEqual({ demo: 1 })
+    expect(survivor.state).toBe('done')
+    done()
+  })
+
+  it('R7: merge keeps each scene\'s version, the lower number on a conflict; requeue keeps it; More work clears it', () => {
+    const j = { cards: [] } as unknown as Journal
+    const base = { kind: 'comment', board: 'home', frames: [], events: [], state: 'queued', made: 1, order: 1, rev: 1, at: 1 } as unknown as Card
+    const q1 = { ...base, id: 'q', thread: 't', versionOf: { demo: 3 } } as Card
+    const g = { ...base, id: 'g', thread: 't', state: 'failed', versionOf: { demo: 2, other: 1 } } as Card
+    j.cards.push(q1, g)
+    expect(merge(j, q1, g, 2).versionOf).toEqual({ demo: 2, other: 1 })
+    const r = { ...base, id: 'r', thread: 'u', state: 'failed', versionOf: { demo: 4 } } as Card
+    j.cards.push(r)
+    expect(requeue(j, r, 3).versionOf).toEqual({ demo: 4 })
+  })
+
+  it('R10: a tag on a kept version does not run - it is answered; one naming a version among live frames runs on the live ones', async () => {
+    const { root, dir, done } = setup()
+    scene(root)
+    put(root, 'design/scenes/demo-v1/a.tsx', 'export default () => <a>old</a>\n')
+    put(root, 'design/scenes/demo-v1/_version.json', JSON.stringify({ base: 'demo', n: 1, at: 1, fingerprint: 'x', board: 'archive', pinned: true }))
+    const jam = createJam(root, CFG, agent())
+    const t = say(root, dir, '@marver make it blue', { frame: 'demo-v1/a' })
+    await jam.tick(); jam.stop()
+    expect(packets(root)).toEqual([])
+    expect(cardOf(jam, t)!.state).toBe('done')
+    expect(agentReplies(dir).at(-1)!.body).toBe('That is a kept version - tag the live frame to change it.')
+    expect(versions(root)).toEqual(['demo-v1'])
+    done()
   })
 })
