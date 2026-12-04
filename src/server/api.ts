@@ -146,7 +146,9 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
   /** a live picture's whole upload, read and checked, at most (A4.6 #37: 10 s; shorter in tests) */
   livePictureMs?: number
   /** the drawings (spec 38): every write to a `.excalidraw` goes through it */
-  draw?: import('./draw/service.ts').DrawService } = {}): Connect.NextHandleFunction {
+  draw?: import('./draw/service.ts').DrawService
+  /** Live Jam's layout is on (spec 45 L12, layout-state.ts layoutOn): a drawing an agent makes on a board is pinned in its place */
+  layout?: boolean } = {}): Connect.NextHandleFunction {
   // the run's workspace (spec 28 A1.6): a --recover run serves under an earlier address's key
   const ws = opts.workspace ?? workspaceId(root)
   // the frames as the dev server knows them now (its cached manifest), else as the disk says
@@ -581,14 +583,24 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
         try { b = JSON.parse(raw) } catch { return json(res, 400, { error: 'malformed JSON' }) }
         const { DrawService, DrawOpError } = await import('./draw/service.ts')
         const w = Number(b.size?.w), h = Number(b.size?.h)
+        const size = Number.isFinite(w) && Number.isFinite(h) && w >= 120 && h >= 80 && w <= 8000 && h <= 8000 ? { w: Math.round(w), h: Math.round(h) } : undefined
         try {
           const made = DrawService.create(root, typeof b.scene === 'string' && b.scene ? b.scene : 'sketches', typeof b.name === 'string' && b.name ? b.name : undefined,
-            { title: typeof b.title === 'string' ? b.title.slice(0, 200) : undefined, size: Number.isFinite(w) && Number.isFinite(h) && w >= 120 && h >= 80 && w <= 8000 && h <= 8000 ? { w: Math.round(w), h: Math.round(h) } : undefined })
+            { title: typeof b.title === 'string' ? b.title.slice(0, 200) : undefined, size })
           let pinned: unknown
           if (validName(b.board)) {
-            const live = [...scanFrames(root).frames.map((f) => f.id)]
+            const scanned = scanFrames(root)
+            const live = [...scanned.frames.map((f) => f.id)]
             if (!live.includes(made.id)) live.push(made.id)
-            pinned = pinFrames(root, b.board, [made.id], live)
+            // spec 45 Part 1: `marver draw new <board>` is an agent's pin - written in its place, at the drawing's size
+            let geo: import('./boards.ts').PlaceGeo | undefined
+            if (opts.layout) {
+              const { geoContext } = await import('./board-geometry.ts')
+              const frames = scanned.frames.some((f) => f.id === made.id) ? scanned.frames
+                : [...scanned.frames, { id: made.id, scene: made.id.split('/')[0], kind: 'draw', size: size ?? { w: 960, h: 640 } }]
+              geo = geoContext(root, { frames, scenes: scanned.scenes }, opts.viewports ?? {})
+            }
+            pinned = pinFrames(root, b.board, [made.id], live, geo)
             wroteBoard(req, b.board, readFileSync(join(boardsDir, `${b.board}.json`), 'utf8'))
           }
           return json(res, 200, { ...made, pinned })

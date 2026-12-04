@@ -462,7 +462,7 @@ export function marverPlugin(ctx: PluginCtx): Plugin[] {
       draw.startSweep()
       onClose(() => draw.stop())
       server.middlewares.use(apiMiddleware(root, { draw, viewports: config.viewports, origin: listeningOrigin, bakeGen: () => (genClosed ? -1 : bakeGen), bakeReady: () => genReady, baked: () => bakedNow(), notify: (event) => { server.ws.send(event, {} as any); liveChanged() }, broadcast: (event, payload) => server.ws.send(event, payload as any), onClose, manifest: () => manifest, settled, workspace: ws, inputs,
-        themes: config.themes, canvasName: () => canvasIdentity(root, config).local }))
+        themes: config.themes, canvasName: () => canvasIdentity(root, config).local, layout: layoutOn(config) }))
       // the canvas's logo for the Mac app's tab (spec 28 A2.4, A2.9): proved like the document when asked with a nonce
       server.middlewares.use(logoRoute(root, () => canvasIdentity(root, config).logos, ctx.proof))
       server.middlewares.use(routesMiddleware(server, clientDir, {

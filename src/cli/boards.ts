@@ -4,12 +4,12 @@
  * call answers "what folders exist, what is in them, what ranks where" before the agent writes `folder` on a board or edits
  * `design/boards/_folders.json`. `--json` gives the tree shape the shell uses.
  */
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { NAME } from './name.ts'
-import { addFolders, checkBoardsDir, checkRealDirs, boardFields, listBoardFiles, parseAt, pinFrames, placeFrame, placeFramesAt, readMembership, readRegistry, type Placed, type PlacedAt } from '../server/boards.ts'
+import { addFolders, checkBoardsDir, checkRealDirs, boardFields, freeFrames, isRegularFile, listBoardFiles, parseAt, parseBoard, pinFrames, placeFrame, placeFramesAt, readMembership, readRegistry, runAtRefusal, type Freed, type Pinned, type PlaceGeo, type Placed, type PlacedAt } from '../server/boards.ts'
 import { annotateBoards } from '../server/board-status.ts'
-import { scanFrames } from '../server/manifest.ts'
+import { scanFrames, type Manifest } from '../server/manifest.ts'
 import { resolveTargets } from './link.ts'
 import { ALL_SCENES, buildTree, flatten, folderMap, humanize, isBoardName, type Folder, type TreeItem } from '../shared/board-tree.ts'
 import { BOARD_TYPES, FOLDER_MODULES, knownType, readCapability, resolveType, type BoardType } from '../shared/board-types.ts'
@@ -150,12 +150,37 @@ export function boardsNew(root: string, name: string, opts: { type?: string; fol
   return created
 }
 
+/** Live Jam's layout (spec 45 L12) as the board writers read it: the config's viewports and the committed Doc heights
+ *  always; while the layout is on (layout-state.ts `layoutOn`), also the geometry context write-time placement reads -
+ *  the frames as scanned now (a frame made a moment ago is in it), and the note heights the page measured. Off (or a
+ *  config that will not load): no `geo`, and every writer writes as 0.44 did. */
+async function writeContext(root: string, manifest: Manifest): Promise<{ viewports: Record<string, { width: number; height: number }>; heights: Record<string, number>; geo?: PlaceGeo }> {
+  const { loadConfig } = await import('../server/config.ts')
+  const config = await loadConfig(root).catch(() => null)
+  const viewports = config?.viewports ?? {}
+  const { layoutOn } = await import('../server/layout-state.ts')
+  if (!config || !layoutOn(config)) {
+    const { readSizes } = await import('../server/sizes.ts')
+    return { viewports, heights: readSizes(root) }
+  }
+  const { geoContext } = await import('../server/board-geometry.ts')
+  const geo = geoContext(root, { frames: manifest.frames, scenes: manifest.scenes }, viewports)
+  return { viewports, heights: geo.heights, geo }
+}
+
+/** Is this a Live Jam run's command: `--run`, or a run's own environment (the daemon spawns each run with MARVER_JAM_RUN). */
+const isRun = (opts: { run?: unknown }): boolean => opts.run !== undefined || !!process.env.MARVER_JAM_RUN
+
 /** `marver boards pin <board> <scene/frame | scene ...>` - put frames on a board without hand-editing
- *  its JSON (spec 26, Part 7): appended as nodes, the ones it already shows skipped. */
-export function boardsPin(root: string, board: string, targets: string[]): { added: string[]; already: string[] } {
+ *  its JSON (spec 26, Part 7): appended as nodes, the ones it already shows skipped. With Live Jam's layout on (spec 45)
+ *  each new node is written in its place: a new scene in a band of its own, a frame of a listed scene in its recipe,
+ *  never over a card. */
+export async function boardsPin(root: string, board: string, targets: string[]): Promise<Pinned> {
   if (!targets.length) throw new Error('name the frames: boards pin <board> <scene/frame | scene ...>')
-  const live = scanFrames(root).frames.map((f) => f.id)
-  return pinFrames(root, board, resolveTargets(live, targets).all, live)
+  const manifest = scanFrames(root)
+  const live = manifest.frames.map((f) => f.id)
+  const frames = resolveTargets(live, targets).all
+  return pinFrames(root, board, frames, live, (await writeContext(root, manifest)).geo)
 }
 
 /** `--run <handle>` (F1): a Live Jam run's new frames are given to that run first, so no other runner gets them while it
@@ -172,14 +197,15 @@ async function toRun(root: string, frames: string[], opts: { run?: unknown; as?:
 
 /** `marver boards pin <board> <scene/frame ...> --run <handle>` (F5): pinned as `boards pin` does, each frame given to that
  *  Live Jam run first - how a run that reserves no frame puts what it made on an empty board, where nothing is to place it beside. */
-export async function boardsPinRun(root: string, board: string, targets: string[], opts: { run?: unknown; as?: unknown }): Promise<{ added: string[]; already: string[] }> {
+export async function boardsPinRun(root: string, board: string, targets: string[], opts: { run?: unknown; as?: unknown }): Promise<Pinned> {
   if (!targets.length) throw new Error('name the frames: boards pin <board> <scene/frame | scene ...>')
-  const live = scanFrames(root).frames.map((f) => f.id)
+  const manifest = scanFrames(root)
+  const live = manifest.frames.map((f) => f.id)
   // read once: the frames given to the run are the ones pinned (Codex's review: a scene read again after the canvas
   // answered pinned a frame made meanwhile, never given to it)
   const frames = resolveTargets(live, targets).all
   await toRun(root, frames, opts)
-  return pinFrames(root, board, frames, live)
+  return pinFrames(root, board, frames, live, (await writeContext(root, manifest)).geo)
 }
 
 /** `marver boards place <board> <scene/frame> --after|--before <scene/frame> [--run <handle>]` (F1): a frame next to
@@ -200,10 +226,8 @@ export async function boardsPlace(root: string, board: string, targets: string[]
   }
   const frame = one(targets[0]), anchor = one((after ?? before)!)
   if (opts.run !== undefined) await toRun(root, [frame], opts)
-  const { loadConfig } = await import('../server/config.ts')
-  const viewports = await loadConfig(root).then((c) => c.viewports, () => ({}))
-  const { readSizes } = await import('../server/sizes.ts')
-  return placeFrame(root, board, frame, after ? 'after' : 'before', anchor, manifest.frames, viewports, readSizes(root))
+  const { viewports, heights, geo } = await writeContext(root, manifest)
+  return placeFrame(root, board, frame, after ? 'after' : 'before', anchor, manifest.frames, viewports, heights, geo)
 }
 
 /** `marver boards place <board> <scene/frame> --at x,y` and `boards pin <board> <scene/frame ...> --at x,y` (spec 40
@@ -226,11 +250,24 @@ export async function boardsPlaceAt(root: string, board: string, targets: string
     frames = r.exact
   }
   if (!frames.length) throw new Error(`no frame named by ${targets.join(' ')}`)
+  const { viewports, heights, geo } = await writeContext(root, manifest)
+  // spec 45 L3: a run's --at on a board that lays itself out is refused - asked before the frames are given to the run,
+  // and again under the board's lock
+  const run = geo && isRun(opts) ? { many } : undefined
+  if (run) {
+    const file = join(root, 'design', 'boards', `${board}.json`)
+    const why = isRegularFile(file) ? runAtRefusal(board, parseBoard(readFileSync(file, 'utf8')).json, frames, at, manifest.frames, viewports, heights, many) : null
+    if (why) throw new Error(why)
+  }
   if (opts.run !== undefined) await toRun(root, frames, opts)
-  const { loadConfig } = await import('../server/config.ts')
-  const viewports = await loadConfig(root).then((c) => c.viewports, () => ({}))
-  const { readSizes } = await import('../server/sizes.ts')
-  return placeFramesAt(root, board, frames, at, manifest.frames, viewports, readSizes(root))
+  return placeFramesAt(root, board, frames, at, manifest.frames, viewports, heights, run)
+}
+
+/** `marver boards free <board> [scene]` (spec 45): the frames `--at` held on a board - all, or a scene's - go back to its
+ *  layout, each freed scene with a band of its own. What a run does when the owner tags "free the held frames". */
+export function boardsFree(root: string, board: string, scene?: string): Freed {
+  if (scene !== undefined && !/^[^/\s]+$/.test(scene)) throw new Error(`"${scene}" is not a scene - name one scene, or none for every held frame`)
+  return freeFrames(root, board, scene)
 }
 
 /** `marver folders add <module...>` - the shared sidebar's typed folders (spec 20): start, features,

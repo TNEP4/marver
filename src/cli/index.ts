@@ -285,7 +285,7 @@ cli
   })
 
 cli
-  .command('boards [action] [...args]', 'The sidebar as files: every folder and board in reading order, with types and statuses, and the frames on no board · new <name>: a board in its type\'s starting layout · pin <board> <scene/frame ...>: put frames on a board · place <board> <scene/frame> --after|--before <scene/frame>: put a frame next to another, making room · place|pin ... --at x,y: at a canvas point (a Target copy)')
+  .command('boards [action] [...args]', 'The sidebar as files: every folder and board in reading order, with types and statuses, and the frames on no board · new <name>: a board in its type\'s starting layout · pin <board> <scene/frame ...>: put frames on a board · place <board> <scene/frame> --after|--before <scene/frame>: put a frame next to another, making room · place|pin ... --at x,y: at a canvas point (a Target copy) · free <board> [scene]: frames --at held go back to the board\'s layout')
   .option('--root <dir>', 'Host repo root', { default: '.' })
   .option('--json', 'The tree as JSON ({ tree, boards, landing, unplaced, registry })')
   .option('--type <type>', 'new: start | feature | surface | project | feedback | context | deck | archive (default: the folder\'s)')
@@ -299,7 +299,7 @@ cli
   .option('--run <handle>', 'place, pin: a Live Jam run\'s new frame - given to that run first (r-xxxxxxxx.N)')
   .option('--as <conn>', 'place --run, pin --run: the session connection to speak for (as `jam` does)')
   .action(async (action: string | undefined, args: string[] | undefined, opts) => {
-    const { boardsCommand, boardsNew, boardsPin, boardsPinRun, boardsPlace, boardsPlaceAt } = await import('./boards.ts')
+    const { boardsCommand, boardsFree, boardsNew, boardsPin, boardsPinRun, boardsPlace, boardsPlaceAt } = await import('./boards.ts')
     const [name, ...frames] = args ?? []
     try {
       if (action === undefined) boardsCommand(resolve(opts.root), opts)
@@ -311,16 +311,27 @@ cli
         else for (const f of p.frames) console.log(`  ${f.added ? '+' : '~'} ${f.frame} on ${name} at ${f.x},${f.y}`)
       } else if (action === 'pin') {
         if (!name) throw new Error('name the board: `boards pin <board> <scene/frame ...>`')
-        const { added, already } = opts.run !== undefined ? await boardsPinRun(resolve(opts.root), name, frames, opts) : boardsPin(resolve(opts.root), name, frames)
+        const { added, already, findings } = opts.run !== undefined ? await boardsPinRun(resolve(opts.root), name, frames, opts) : await boardsPin(resolve(opts.root), name, frames)
         for (const f of added) console.log(`  + ${f} on ${name}`)
         if (already.length) console.log(`  already on ${name}: ${already.join(', ')}`)
+        for (const f of findings ?? []) console.log(`  note: ${f}`)
       } else if (action === 'place') {
         if (!name) throw new Error('name the board: `boards place <board> <scene/frame> --after <scene/frame>`')
         const p = await boardsPlace(resolve(opts.root), name, frames, opts)
         const where = `${p.rel} ${p.anchor}`
         if (p.already) console.log(`  already there: ${p.frame} is ${where} on ${name}`)
         else if (!p.laidOut) console.log(`  + ${p.frame} on ${name}, ${where} in its list - the canvas lays the board out when it opens it`)
-        else console.log(`  ${p.added ? '+' : '~'} ${p.frame} on ${name}, ${where}${p.shifted ? ` (${p.shifted} moved right to make room)` : ''}${p.held ? ` - held there with ${p.anchor}, which --at put by hand: the layout keeps both` : ''}`)
+        else console.log(`  ${p.added ? '+' : '~'} ${p.frame} on ${name}, ${where}${p.shifted ? ` (${p.shifted} moved right to make room)` : ''}${p.pushed ? ` (${p.pushed} below moved down to make room for its note)` : ''}${p.held ? ` - held there with ${p.anchor}, which --at put by hand: the layout keeps both` : ''}`)
+      } else if (action === 'free') {
+        if (!name) throw new Error('name the board: `boards free <board> [scene]`')
+        if (frames.length > 1) throw new Error('name one scene, or none: `boards free <board> [scene]`')
+        const f = boardsFree(resolve(opts.root), name, frames[0])
+        if (!f.freed.length) console.log(`  nothing held on ${name}${frames[0] ? ` in ${frames[0]}` : ''} - the layout already places every frame`)
+        else {
+          console.log(`  freed on ${name}: ${f.freed.join(', ')} - the board's layout places them from now on`)
+          if (f.bands.length) console.log(`  a band of its own for: ${f.bands.join(', ')}`)
+          for (const x of f.findings ?? []) console.log(`  note: ${x}`)
+        }
       } else if (action === 'new') {
         if (!name) throw new Error('name the board: `boards new <name>`')
         const made = boardsNew(resolve(opts.root), name, opts)
@@ -330,7 +341,7 @@ cli
           console.log(`\n  note: no context/ yet - this board's status reads Backlog until there is one. Agent: end your reply with the context line in design/AGENTS.md ("Before the method").`)
         if (made.some((c) => c.endsWith('/_brief.md')) && !made.some((c) => /\.(tsx|jsx|html)$/.test(c)))
           console.log(`\n  next: a frame you make in these scenes shows on the board once it is pinned - a node in\n  design/boards/${name}.json (an agent does this as it works: design/AGENTS.md)`)
-      } else throw new Error(`unknown action "${action}" - \`boards\` lists, \`boards new <name>\` creates, \`boards pin <board> <scene/frame ...>\` puts frames on a board, \`boards place <board> <scene/frame> --after <scene/frame>\` puts one next to another`)
+      } else throw new Error(`unknown action "${action}" - \`boards\` lists, \`boards new <name>\` creates, \`boards pin <board> <scene/frame ...>\` puts frames on a board, \`boards place <board> <scene/frame> --after <scene/frame>\` puts one next to another, \`boards free <board> [scene]\` hands held frames back to the layout`)
     } catch (err) {
       console.error(`[${NAME}] ${(err as Error).message}`)
       process.exit(1)
