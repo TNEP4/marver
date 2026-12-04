@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -1563,4 +1563,85 @@ describe('captures: where it began is not what it is about (0.44 fix D)', () => 
     expect(canvas.map((x) => x.event)).toEqual(['view', 'select'])
     expect(captureFrames(rec({ timeline: [...canvas, words] as any }))).toEqual(['sk/b', 'sk/c'])
   })
+})
+
+describe('captures keep versions (0.44, V)', () => {
+  const put = (root: string, rel: string, body: string) => { mkdirSync(join(root, rel, '..'), { recursive: true }); writeFileSync(join(root, rel), body) }
+  const scene = (root: string, name: string, frames: string[]) => { for (const f of frames) put(root, `design/scenes/${name}/${f}.tsx`, `export const meta = { title: '${f}' }\nexport default () => <main>${f}</main>\n`) }
+  const versions = (root: string, base: string) => readdirSync(join(root, 'design/scenes')).filter((n) => new RegExp(`^${base}-v\\d+$`).test(n)).sort()
+  const say = (root: string, dir: string, body: string, frame: string) => {
+    const id = `e${Math.random().toString(36).slice(2, 10)}`
+    appendEvents(dir, 'home', [{ id, ts: tick(), type: 'create', commentId: id, frame, board: 'home', author: OWNER, body }])
+    record(root, 'home', id)
+    return id
+  }
+  const batchOf = (jam: { snapshot(): any }, id: string) => jam.snapshot().batches.find((b: any) => b.batchId === card(jam, id).batch)
+
+  it('a capture keeps v1; its run changes the scene; More work keeps v2; the next capture after a change keeps v3', async () => {
+    const { root, done } = setup()
+    scene(root, 'demo', ['a', 'b'])
+    const jam = createJam(root, CFG, agent('ok', { touch: 'design/scenes/demo/a.tsx' }))
+    const r = rec()
+    const a = await jam.capture(r)
+    await jam.act(r.id, a.card!.rev, 'confirm')
+    await jam.tick()
+    expect(card(jam, r.id).state).toBe('review')
+    expect(versions(root, 'demo')).toEqual(['demo-v1'])
+    expect(batchOf(jam, r.id).versions).toEqual([{ scene: 'demo', n: 1, board: 'archive', frame: 'demo-v1/a', took: true }])
+    expect(card(jam, r.id).versionOf).toEqual({ demo: 1 })
+    // More work: a new round on what the last one left - v2, never v1 joined again
+    expect((await jam.act(r.id, card(jam, r.id).rev, 'more', 'and the hover state')).ok).toBe(true)
+    await jam.tick()
+    expect(card(jam, r.id).state).toBe('review')
+    expect(versions(root, 'demo')).toEqual(['demo-v1', 'demo-v2'])
+    expect(packets(root).at(-1).versions).toEqual([{ scene: 'demo', n: 2, board: 'archive' }])
+    expect(card(jam, r.id).versionOf).toEqual({ demo: 2 })
+    expect(agentReplies(join(root, 'design', 'comments')).at(-1)!.kept).toEqual([{ frame: 'demo-v2/a', board: 'archive', n: 2 }])
+    // the next capture, the scene changed again by that run: v3
+    const s2 = rec()
+    const b = await jam.capture(s2)
+    await jam.act(s2.id, b.card!.rev, 'confirm')
+    await jam.tick(); jam.stop()
+    expect(versions(root, 'demo')).toEqual(['demo-v1', 'demo-v2', 'demo-v3'])
+    expect(batchOf(jam, s2.id).versions).toEqual([{ scene: 'demo', n: 3, board: 'archive', frame: 'demo-v3/a', took: true }])
+    const bands = JSON.parse(readFileSync(join(root, 'design/boards/archive.json'), 'utf8')).layout.rows.filter((x: unknown) => Array.isArray(x))
+    expect(bands).toEqual([['demo-v1'], ['demo-v2'], ['demo-v3']])
+    done()
+  }, 30_000)
+
+  it('R11: versions kept while a capture takes its before and after pictures - the pictures are still taken, the run does not fail', async () => {
+    const { root, dir, done } = setup()
+    scene(root, 'demo', ['a'])
+    scene(root, 'other', ['x'])
+    scene(root, 'third', ['x'])
+    let shots = 0
+    const during: string[] = []
+    let jam: ReturnType<typeof createJam>
+    jam = createJam(root, CFG, agent('ok', { delay: 150 }), undefined, {
+      shoot: async (frame) => {
+        shots += 1
+        // a tag on another scene while this picture is taken: its run keeps that scene's version now
+        const base = shots === 1 ? 'other' : 'third'
+        say(root, dir, `@marver change ${base}`, `${base}/x`)
+        void jam.poke()
+        for (let i = 0; i < 200 && !existsSync(join(root, `design/scenes/${base}-v1/_version.json`)); i++) await wait(25)
+        if (existsSync(join(root, `design/scenes/${base}-v1`))) during.push(`${base}-v1 while ${frame} was pictured`)
+        return `p-${String(shots).padStart(16, '0')}`
+      },
+    })
+    const r = rec()
+    const a = await jam.capture(r)
+    await jam.act(r.id, a.card!.rev, 'confirm')
+    await jam.tick()
+    for (let i = 0; i < 80 && jam.snapshot().cards.some((c: any) => c.kind === 'comment' && c.state !== 'done'); i++) { await jam.tick(); await wait(25) }
+    jam.stop()
+    expect(during).toEqual(['other-v1 while demo/a was pictured', 'third-v1 while demo/a was pictured'])
+    const k = card(jam, r.id)
+    expect(k.state).toBe('review')
+    expect(batchOf(jam, r.id).shots).toMatchObject([{ frame: 'demo/a', before: 'p-0000000000000001', after: 'p-0000000000000002' }])
+    expect(batchOf(jam, r.id).versions).toEqual([{ scene: 'demo', n: 1, board: 'archive', frame: 'demo-v1/a', took: true }])
+    expect(jam.snapshot().cards.filter((c: any) => c.kind === 'comment').map((c: any) => c.state)).toEqual(['done', 'done'])
+    expect([versions(root, 'other'), versions(root, 'third')]).toEqual([['other-v1'], ['third-v1']])
+    done()
+  }, 30_000)
 })

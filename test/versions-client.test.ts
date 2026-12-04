@@ -68,7 +68,7 @@ describe('versions in the page', () => {
       const { useJamCapture } = await import('../src/client/shell/jam-capture.ts')
       const { useDrawPlay } = await import('../src/client/shell/draw/play-state.ts')
       const { touchedFrames } = await import('../src/shared/capture-frames.ts')
-      const drawing = (id: string) => ({ id, file: `design/scenes/${id}.excalidraw`, kind: 'excalidraw' as const, scene: 'sk' })
+      const drawing = (id: string) => ({ id, file: `design/scenes/${id}.excalidraw`, kind: 'draw' as const, scene: 'sk' })
       useStore.setState({ board: 'home', boardAuto: false, viewTheme: 'light', play: null, manifest: { frames: [drawing('sk/a'), drawing('sk/b'), drawing('sk/c')], scenes: [{ name: 'sk', frames: 3 }] },
         nodes: ['a', 'b', 'c'].map((k, i) => ({ key: k, frame: `sk/${k}`, x: i * 500, y: 0, w: 400, h: 300, theme: 'light', status: 'ready' as const })),
         selection: ['b', 'c'] })
