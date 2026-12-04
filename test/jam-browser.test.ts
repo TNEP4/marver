@@ -229,3 +229,32 @@ describe('Jam V2 in the browser: a tag\'s card in its thread', () => {
     expect(await browser!.eval(s, `window.__mvStore.getState().toasts.filter((t) => t.jam?.batch === 'b-split').length`)).toBe(1)
   })
 })
+
+describe('0.44 (V) in the browser: the version Marver kept before a run', () => {
+  skippable('the reply\'s Kept line opens the archive board at the version; the live board\'s camera never moved and it gained no node', async () => {
+    agentMode({ delay: 1500 })
+    await open(null as unknown as string)
+    await until(`window.__mvStore.getState().board === 'main' && !window.__mvJamCanvas.cameraBusy()`)
+    const cam = () => browser!.eval(s, `JSON.stringify(window.__mvJamCanvas.transform())`)
+    const before = await cam()
+    const t = await browser!.eval(s, `window.__tag('spec/alpha', '@marver keep a before')`)
+    // the version appears while the run works: the live board does not move, and gains nothing
+    await until(`!!window.__mvStore.getState().manifest?.frames.some((f) => /^spec-v\\d+\\/alpha$/.test(f.id))`, 30_000)
+    await until(`window.__mvComments.getState().threads.find((x) => x.id === ${JSON.stringify(t)})?.replies.some((r) => r.agent && r.kept?.length)`, 30_000)
+    expect(await cam()).toBe(before)
+    expect(await browser!.eval(s, `window.__mvStore.getState().nodes.map((n) => n.frame).sort().join()`)).toBe('spec/alpha,spec/bravo,spec/charlie')
+    expect(JSON.parse(readFileSync(join(root, 'design/boards/main.json'), 'utf8')).nodes.length).toBe(3)
+    const kept = await browser!.eval(s, `window.__mvComments.getState().threads.find((x) => x.id === ${JSON.stringify(t)}).replies.find((r) => r.kept).kept[0]`)
+    expect(kept).toMatchObject({ board: 'archive', frame: expect.stringMatching(/^spec-v\d+\/alpha$/) })
+    await open(t)
+    await until(`!!document.querySelector('.cm-card [data-kept]')`)
+    expect(await browser!.eval(s, `document.querySelector('.cm-card [data-kept]').textContent`)).toBe(`Kept this scene as it was before, as v${kept.n} on Archive`)
+    await shot('kept')
+    await click('.cm-card [data-kept]')
+    await until(`window.__mvStore.getState().board === 'archive'`, 20_000)
+    await until(`(() => { const st = window.__mvStore.getState(); const n = st.nodes.find((x) => x.key === st.selection.at(-1)); return n?.frame === ${JSON.stringify(kept.frame)} })()`, 20_000)
+    // the way back: the live board is as it was
+    await browser!.go(s, `${ORIGIN}/#/b/main`)
+    await until(`window.__mvStore?.getState().board === 'main' && window.__mvStore.getState().nodes.length === 3`, 30_000)
+  }, 120_000)
+})
