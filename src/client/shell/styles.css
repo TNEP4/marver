@@ -2133,6 +2133,15 @@ textarea.jm-field:focus { border-color: transparent; box-shadow: 0 0 0 1px var(-
 /* a row with a second line (who works, the switches): air between rows, the line under the name kept to one line */
 .jm-sheet .rows .row:has(small) { padding-top: 5px; padding-bottom: 5px; line-height: 1.25 }
 .jm-sheet .rows .row.jm-two small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: inline-block; max-width: 200px; vertical-align: top }
+/* no session open here: the row's small line says what does each run instead, in full */
+.jm-sheet .rows .row.jm-two.jm-wrap small { white-space: normal; max-width: 250px }
+/* the connect note: its words, then the Copy of the command that opens a session here */
+.jm-sheet .jm-connect { margin: 4px 8px; flex-wrap: wrap }
+.jm-sheet .jm-connect > span { flex: 1 1 200px }
+.jm-sheet .jm-connect code { color: inherit }
+.jm-copy { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; margin-left: auto; border: 1px solid var(--glass-brd);
+  border-radius: 7px; background: none; color: var(--glass-ink); font: 500 11.5px -apple-system, system-ui, sans-serif; cursor: pointer }
+.jm-copy:hover { background: var(--glass-hover) }
 .jm-sc-row { position: relative; cursor: default; outline: none }
 .jm-record-panel .jm-body { overflow: auto }
 .jm-record-panel .jm-record { white-space: pre-wrap; overflow-wrap: anywhere }

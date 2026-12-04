@@ -2080,6 +2080,7 @@ export function startJam(root: string, cfg: JamConfig, log: (m: string) => void 
   jamLive.captureOpen = (c, ses, on) => core.captureOpen(c, ses, on)
   jamLive.tags = (id) => core.tags(id)
   jamLive.runAct = (batch, gen, action) => core.runs.act(batch, gen, action)
+  jamLive.fallback = () => core.runs.fallback()
   jamLive.refresh = () => { try { onQueue?.() } catch { /* a push is advisory */ } runTick() }
 
   // Jam arms itself, so this line is the only notice a workspace with no jam block gets -
@@ -2095,7 +2096,7 @@ export function startJam(root: string, cfg: JamConfig, log: (m: string) => void 
       watcher?.close()
       for (const w of sessionWatchers) w.close()
       core.stop()
-      delete jamLive.poke; delete jamLive.view; delete jamLive.busy; delete jamLive.withdrawn; delete jamLive.act; delete jamLive.capture
+      delete jamLive.poke; delete jamLive.view; delete jamLive.busy; delete jamLive.withdrawn; delete jamLive.act; delete jamLive.capture; delete jamLive.fallback
       jamReservations.frames.clear(); jamReservations.exclusive = null; jamReservations.settling = false
       releaseLock(root)
     },

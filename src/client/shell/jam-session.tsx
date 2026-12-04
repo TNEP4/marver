@@ -19,7 +19,7 @@ import { JamStateIcon } from './jam-ui.tsx'
 import { BoltGlyph, ChecksGlyph, ClockGlyph, Marver, moreDraftOf, setMoreDraft, useNarrow } from './jam-panel.tsx'
 import { useJamVoice, voiceSession, voiceSessionEnd, voiceSessionId } from './jam-voice.ts'
 import { HARNESS } from './Comments.tsx'
-import { ArrowRightIcon, CaretIcon, CommentIcon, KeyboardIcon, LinkIcon, MicrophoneIcon, MicrophoneSlashIcon, NotebookIcon, UserIcon, WarningIcon, WaveformIcon } from './icons.tsx'
+import { ArrowRightIcon, CaretIcon, CommentIcon, CopyIcon, KeyboardIcon, LaptopIcon, LinkIcon, MicrophoneIcon, MicrophoneSlashIcon, NotebookIcon, UserIcon, WarningIcon, WaveformIcon } from './icons.tsx'
 import { Tip } from './Tip.tsx'
 import { useSessionClock } from './jam-lane.tsx'
 import { CONFIG, stoppedFor, useStore } from './store.ts'
@@ -182,43 +182,97 @@ function ShortcutsRow() {
   )
 }
 
+/** What the owner's prefs GET says beside the switches: what a run Marver spawns would be now (null with no daemon in this
+ *  server) and this folder, for the connect command. */
+interface WhoInfo { fallback?: { kind: 'fork' | 'fresh'; agent: string; tooLong?: boolean } | null; folder?: string }
+
+/** The command that opens a session here: the folder in single quotes (a quote in it closed, escaped and reopened). */
+export const connectCommand = (folder: string, agent: 'claude' | 'codex') => `cd '${folder.replace(/'/g, `'\\''`)}' && ${agent}`
+
 /** Who does the work, and with what (spec 29b): your own coding-agent session while the Jam session runs, a copy of
- *  it, or a background agent - and the three switches over what the runs Marver spawns may use. Starting the
- *  session connects every Claude Code, Codex and Cursor session in the repo; nothing else to set up. */
-function WhoWorks({ fallback }: { fallback: string }) {
+ *  it, or a background agent - and the three switches over what the runs Marver spawns may use. A session takes the work
+ *  only when it is connected: the terminal CLI (Claude Code or Codex) or Cursor's agent, opened in this folder, whose
+ *  hooks write its connection file. Claude Desktop and sessions in other folders never connect; with none, the row says
+ *  so, says what does each run (the prefs GET's `fallback`, the same choice a run makes), and one note offers the
+ *  command that opens one. */
+function WhoWorks({ fallback: fallbackName }: { fallback: string }) {
   const sessions = useJamQueue((s) => s.sessions)
   const settings = useJamQueue((s) => s.settings)
   const agent = useJamQueue((s) => s.agent)
-  const [info, setInfo] = useState<{ connectors?: { agent: string; state: string; note?: string }[] } | null>(null)
-  useEffect(() => { api('jam/prefs', { headers: { 'x-mv-c': csrf() } }).then((r) => (r.ok ? r.json() : null)).then(setInfo, () => {}) }, [])
-  if (!settings) return <div className="row"><ArrowRightIcon size={15} /><span>Hands work to</span><span className="v"><span className="jm-agent"><i />{fallback}</span></span></div>
+  const away = useJamQueue((s) => s.away)
+  const [info, setInfo] = useState<WhoInfo | null>(null)
   const sel = sessions.find((x) => x.selected)
+  // asked again whenever what it answers for changes (R16): the sessions open, the one selected, the switches that decide
+  // who works - a session opened or ended with the sheet open, a switch flipped, says the new answer
+  const asks = [sessions.map((x) => x.id).join(','), sel?.id ?? '', away ? `${away.agent}:${away.why}` : '', settings?.session, settings?.context, settings?.runner, agent].join('|')
+  useEffect(() => {
+    let current = true   // an answer overtaken by a newer question is dropped
+    api('jam/prefs', { headers: { 'x-mv-c': csrf() } }).then((r) => (r.ok ? r.json() : null)).then((v) => { if (current) setInfo(v) }, () => {})
+    return () => { current = false }
+  }, [asks])
+  if (!settings) return <div className="row"><ArrowRightIcon size={15} /><span>Hands work to</span><span className="v"><span className="jm-agent"><i />{fallbackName}</span></span></div>
   const context = settings.context !== 'fresh'
   const name = (a: string) => HARNESS[a] ?? a
-  const forks = agent === 'claude' || agent === 'codex' || sel?.agent === 'claude' || sel?.agent === 'codex'
-  const who = !settings.session || !context || settings.runner === 'background'
-    ? { line: `A background agent - ${name(agent ?? '')}`, small: context ? 'With your last session\'s context' : 'Starting fresh' }
+  const fb = info?.fallback ?? null
+  const fbName = name(fb?.agent ?? agent ?? '')
+  const background = fb ? (fb.kind === 'fork' ? 'With your last session\'s context' : 'Starting fresh') : context ? 'With your last session\'s context' : 'Starting fresh'
+  // the tools that connect a session of their own here; any other agent only ever runs in the background
+  const connects = agent === 'claude' || agent === 'codex' || agent === 'cursor'
+  const who: { line: string; small: string; kind: string; long?: boolean } = !settings.session || !context || settings.runner === 'background'
+    ? { line: `A background agent - ${fbName}`, small: background, kind: 'background' }
     : sel
-    ? { line: `Your ${name(sel.agent)} session`, small: sel.agent === 'claude' ? 'With everything it has' : 'While it works; idle, a copy of it' }
-    : { line: forks ? 'A copy of your last session' : `A background agent - ${name(agent ?? '')}`, small: 'Open your agent here and it joins' }
+    ? { line: `Your ${name(sel.agent)} session`, small: sel.agent === 'claude' ? 'With everything it has' : fb?.kind === 'fork' ? 'While it works; idle, a copy of it' : 'While it works; idle, a fresh agent', kind: sel.agent }
+    : away
+    ? { line: `Your ${name(away.agent)} session takes no work`, small: away.why === 'plan' ? 'It is in plan mode' : 'It is muted until it ends', kind: 'away' }
+    : !connects
+    ? { line: `A background agent - ${fbName}`, small: background, kind: 'background' }
+    : { line: `No ${name(agent!)} session open in this folder`, kind: 'none', long: true,
+      small: settings.runner === 'session' ? 'Runs wait until one opens'
+        : !fb ? 'A background agent does each run.'
+        : fb.kind === 'fork' ? 'A copy of your last one does each run. Runs on the same frame go one after another.'
+        : fb.tooLong ? 'Your last session is too long to copy, so a fresh agent does each run.'
+        : 'A fresh agent does each run. Runs on the same frame go one after another.' }
   // several sessions: the next one takes the work (one click), until it ends
   const next = sessions.length > 1 ? sessions[(sessions.findIndex((x) => x.selected) + 1) % sessions.length] : undefined
-  // the Codex hint only for someone who is not working in another session now: it is noise to a Claude Code user
-  const trust = !sel && info?.connectors?.some((c) => c.agent === 'codex' && c.state === 'installed') && !sessions.some((x) => x.agent === 'codex')
   // a switch's name, never its value; the command ends on the save's answer
   const set = (arg: string, p: Parameters<ReturnType<typeof useJamQueue.getState>['setPrefs']>[0]) => void endOnOk(cmd('jam-pref', { ...CLICK, arg }), useJamQueue.getState().setPrefs(p), 'api')
   const sw = (on: boolean) => <span className="v">{on ? 'On' : 'Off'}<i className={`jm-switch${on ? ' on' : ''}`} /></span>
+  // the one note, only while no session is open here: how to open one that joins (a session in plan mode or muted is open)
+  const command = who.kind === 'none' && (agent === 'claude' || agent === 'codex') && typeof info?.folder === 'string' ? connectCommand(info.folder, agent) : null
+  const copy = () => {
+    const t = useStore.getState().toast
+    const h = cmd('jam-copy-command', CLICK)
+    if (!command) { h.fail('clipboard-blocked'); return }
+    navigator.clipboard?.writeText(command).then(() => { h.done(); t('command copied - paste it in a terminal') }, () => { h.fail('clipboard-blocked'); t('copy blocked - select it manually') })
+      ?? (h.fail('clipboard-blocked'), t('copy unavailable - select it manually'))
+  }
   return (<>
     {(() => {
       const body = (<>
         <UserIcon size={15} />
-        <span>{who.line}<br /><small title={next ? `${sessions.length} sessions open - click for the next` : undefined}>{next ? `${sessions.length} open · click for the next` : who.small}</small></span>
+        <span>{who.line}<br /><small title={next ? `${sessions.length} sessions open - click for the next` : who.small}>{next ? `${sessions.length} open · click for the next` : who.small}</small></span>
         {sel && <span className="v"><span className="jm-agent"><i /></span></span>}
       </>)
+      const cls = `row jm-two${who.long && !next ? ' jm-wrap' : ''}`
       return next
-        ? <button className="row jm-two" data-jam-who={sel ? sel.agent : 'background'} onClick={() => set('agent', { pick: next.id })}>{body}</button>
-        : <div className="row jm-two" data-jam-who={sel ? sel.agent : 'background'}>{body}</div>
+        ? <button className={cls} data-jam-who={who.kind} onClick={() => set('agent', { pick: next.id })}>{body}</button>
+        : <div className={cls} data-jam-who={who.kind}>{body}</div>
     })()}
+    {who.kind === 'none' && agent === 'claude' && (
+      <div className="note-line info jm-connect" data-jam-connect="claude"><LaptopIcon size={14} />
+        <span>Want your own session to take the work, several runs at once? Open a terminal in this folder and run <code>claude</code>. This row changes when it joins. Claude Desktop and sessions in other folders can't take the work.</span>
+        {command && <button className="jm-copy" data-jam-connect-copy="" onClick={copy}><CopyIcon size={12} />Copy</button>}
+      </div>
+    )}
+    {who.kind === 'none' && agent === 'codex' && (
+      <div className="note-line info jm-connect" data-jam-connect="codex"><LaptopIcon size={14} />
+        <span>Open a terminal in this folder and run <code>codex</code>, then type <code>/hooks</code> once and trust Marver's.</span>
+        {command && <button className="jm-copy" data-jam-connect-copy="" onClick={copy}><CopyIcon size={12} />Copy</button>}
+      </div>
+    )}
+    {who.kind === 'none' && agent === 'cursor' && (
+      <div className="note-line info jm-connect" data-jam-connect="cursor"><LaptopIcon size={14} /><span>Open this folder in Cursor and start an agent chat.</span></div>
+    )}
     <button className="row jm-two" data-jam-switch="mcp" onClick={() => set('mcp', { mcp: !settings.mcp, skills: !settings.mcp })}>
       <LinkIcon size={15} /><span>MCP servers and skills<br /><small>Background runs use yours</small></span>{sw(settings.mcp)}
     </button>
@@ -228,7 +282,6 @@ function WhoWorks({ fallback }: { fallback: string }) {
     <button className="row jm-two" data-jam-switch="others" onClick={() => set('collaborators', { others: !settings.others })}>
       <CommentIcon size={15} /><span>Collaborators' comments<br /><small>Their words reach the agent</small></span>{sw(settings.others)}
     </button>
-    {trust && <div className="note-line" style={{ margin: '4px 8px' }}><WarningIcon size={14} /><span>Codex runs go to a copy of your session. To let your open Codex session take them itself, type <code style={{ color: 'inherit' }}>/hooks</code> in Codex once and trust Marver's.</span></div>}
   </>)
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -9,14 +9,15 @@ import { appendEvents, readLog, replay, type CommentEvent } from '../src/server/
 import { createJam, type JamHooks } from '../src/server/jam/daemon.ts'
 import { claudeAdapter, sandboxReady } from '../src/server/jam/adapter/claude.ts'
 import { record } from '../src/server/jam/ledger.ts'
-import { connId, endConn, listConns, readConn, readOffers, upsertConn, writePrefs } from '../src/server/jam/conn.ts'
+import { connId, endConn, listConns, patchConn, readConn, readOffers, upsertConn, writePrefs, type Conn } from '../src/server/jam/conn.ts'
 import { ensureConnectors, OURS } from '../src/server/jam/connectors.ts'
 import { macOf, request, verify, takeRequests, reqDir } from '../src/server/jam/transport.ts'
 import { decide } from '../src/server/jam/permit.ts'
 import { hook, ownHost } from '../src/cli/jam.ts'
-import { claudeSlug, newestClaude, newestCodex } from '../src/server/jam/fork.ts'
-import { STALL_MS, OFFER_MS } from '../src/server/jam/runs.ts'
-import type { CaptureRecord, JamAdapter, JobPacket } from '../src/server/jam/types.ts'
+import { claudeSlug, FORK_MAX_BYTES, newestClaude, newestCodex } from '../src/server/jam/fork.ts'
+import { createRuns, NO_SESSION, STALL_MS, OFFER_MS } from '../src/server/jam/runs.ts'
+import { createQueue } from '../src/server/jam/queue.ts'
+import type { Batch, CaptureRecord, JamAdapter, JobPacket } from '../src/server/jam/types.ts'
 import { packetPath } from '../src/server/jam/packet.ts'
 import type { JamConfig } from '../src/server/config.ts'
 
@@ -65,10 +66,11 @@ const SESSION = () => `ses-${Date.now()}-${Math.random().toString(36).slice(2, 8
 const REPLY = (text: string) => `\`\`\`marver-reply m1\n${text}\n\`\`\``
 
 /** A daemon with a Jam session running and one Claude Code session connected (this process). */
-async function setup(o: { jam?: boolean; cfg?: Partial<JamConfig>; adapter?: JamAdapter; hooks?: JamHooks } = {}) {
+async function setup(o: { jam?: boolean; cfg?: Partial<JamConfig>; adapter?: JamAdapter; hooks?: JamHooks; conn?: false } = {}) {
   const w = workspace()
   const jam = createJam(w.root, { ...CFG, ...o.cfg }, o.adapter ?? spawned, undefined, o.hooks)
-  const conn = upsertConn(w.root, 'claude', randomUUID(), { pid: process.pid, cwd: w.root }, Date.now(), true)
+  // `conn: false`: no session open in this folder (its `conn` is then never to be used)
+  const conn = o.conn === false ? (null as unknown as Conn) : upsertConn(w.root, 'claude', randomUUID(), { pid: process.pid, cwd: w.root }, Date.now(), true)
   if (o.jam !== false) await jam.session({ action: 'start', id: SESSION() })
   // what the session runs, through the files - the daemon's session tick answers
   const ask = async (op: Parameters<typeof request>[2], args: Record<string, unknown> = {}, c = conn) => {
@@ -270,6 +272,160 @@ describe('which session a copy is made of', () => {
     expect(newestCodex(root, { CODEX_HOME: home })?.session).toBe(person)
     rmSync(home, { recursive: true, force: true })
     done()
+  })
+})
+
+/** A Claude Code home with transcripts of `root` (each `cli` or `sdk-cli`), an empty Codex home, and both in this process's
+ *  environment for `fn` (the canvas reads them there) - put back after. */
+async function withHomes(root: string, transcripts: { entry: 'cli' | 'sdk-cli'; bytes?: number }[], fn: (ids: string[]) => Promise<void> | void) {
+  const home = mkdtempSync(join(tmpdir(), 'mv-claude-home-')), codex = mkdtempSync(join(tmpdir(), 'mv-codex-home-'))
+  const dir = join(home, 'projects', claudeSlug(root))
+  mkdirSync(dir, { recursive: true })
+  const ids = transcripts.map((t) => {
+    const id = randomUUID(), f = join(dir, `${id}.jsonl`)
+    writeFileSync(f, JSON.stringify({ type: 'user', entrypoint: t.entry, cwd: root }) + '\n')
+    if (t.bytes) truncateSync(f, t.bytes)   // a sparse tail: its size is what counts
+    return id
+  })
+  const was = { c: process.env.CLAUDE_CONFIG_DIR, x: process.env.CODEX_HOME }
+  process.env.CLAUDE_CONFIG_DIR = home; process.env.CODEX_HOME = codex
+  try { await fn(ids) } finally {
+    if (was.c === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = was.c
+    if (was.x === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = was.x
+    rmSync(home, { recursive: true, force: true }); rmSync(codex, { recursive: true, force: true })
+  }
+}
+
+// 0.44 fix C: the start sheet says what a spawned run would be - the same choice a run makes (spawnChoice), never a guess.
+// marver-asteria's shape: every transcript `sdk-cli` (Marver's own runs), so every run was fresh while the sheet promised a copy
+describe('no session open: what a spawned run would be (fix C)', () => {
+  const runsOf = (root: string, cfg: Partial<JamConfig> = {}) => createRuns({
+    root, cfg: { ...CFG, ...cfg }, q: createQueue(root), log() {}, changed() {}, ready: () => true, jamOn: () => false, goal: () => '',
+    say: () => false, canSpawn: () => true, own: () => null, mayHold: () => true,
+  })
+  const batch = { batchId: '00000000-0000-4000-8000-000000000000', members: [], frames: [], state: 'claimed' } as unknown as Batch
+
+  it('a person\'s transcript of this folder: a copy of it - the sheet\'s fallback and the run\'s own choice agree', async () => {
+    const { root, done } = workspace()
+    await withHomes(root, [{ entry: 'cli' }], ([id]) => {
+      const runs = runsOf(root)
+      expect(runs.fallback()).toEqual({ kind: 'fork', agent: 'claude' })
+      expect(runs.choose(batch, Date.now(), true)).toEqual({ kind: 'fork', agent: 'claude', session: id })
+    })
+    done()
+  })
+
+  it('only Marver\'s own runs on disk (sdk-cli): a fresh agent, said so - never "a copy of your last session"', async () => {
+    const { root, done } = workspace()
+    await withHomes(root, [{ entry: 'sdk-cli' }, { entry: 'sdk-cli' }], () => {
+      const runs = runsOf(root)
+      expect(runs.fallback()).toEqual({ kind: 'fresh', agent: 'claude' })
+      expect(runs.choose(batch, Date.now(), true)).toEqual({ kind: 'fresh', agent: 'claude' })
+    })
+    done()
+  })
+
+  it('a transcript too long to copy: a fresh agent, tooLong - the run says why', async () => {
+    const { root, done } = workspace()
+    await withHomes(root, [{ entry: 'cli', bytes: FORK_MAX_BYTES + 1 }], () => {
+      const runs = runsOf(root)
+      expect(runs.fallback()).toEqual({ kind: 'fresh', agent: 'claude', tooLong: true })
+      expect(runs.choose(batch, Date.now(), true)).toMatchObject({ kind: 'fresh', agent: 'claude', why: 'your session is too long to copy - a fresh agent took it' })
+    })
+    done()
+  })
+
+  it('your context off: a fresh agent, whatever is on disk', async () => {
+    const { root, done } = workspace()
+    await withHomes(root, [{ entry: 'cli' }], () => {
+      writePrefs(root, { context: 'fresh' })
+      expect(runsOf(root).fallback()).toEqual({ kind: 'fresh', agent: 'claude' })
+    })
+    done()
+  })
+
+  it('the answer is kept 10 s for the same settings and sessions - a switch, a session opened or the time passing asks again', async () => {
+    const { root, done } = workspace()
+    await withHomes(root, [{ entry: 'sdk-cli' }], async () => {
+      const runs = runsOf(root)
+      const t0 = Date.now()
+      expect(runs.fallback(t0).kind).toBe('fresh')
+      // a person's session appears on disk: within 10 s the kept answer stands, after it the new one
+      const dir = join(process.env.CLAUDE_CONFIG_DIR!, 'projects', claudeSlug(root))
+      writeFileSync(join(dir, `${randomUUID()}.jsonl`), JSON.stringify({ type: 'user', entrypoint: 'cli', cwd: root }) + '\n')
+      expect(runs.fallback(t0 + 5_000).kind).toBe('fresh')
+      expect(runs.fallback(t0 + 10_500).kind).toBe('fork')
+      // a switch is another question: asked at once
+      writePrefs(root, { context: 'fresh' })
+      expect(runs.fallback(t0 + 11_000).kind).toBe('fresh')
+      writePrefs(root, { context: 'fork' })
+      expect(runs.fallback(t0 + 11_500).kind).toBe('fork')
+      // a session connected is another question too (its transcript is the one copied first)
+      writePrefs(root, { context: 'fresh' }); runs.fallback(t0 + 12_000)
+      writePrefs(root, { context: 'fork' })
+      upsertConn(root, 'claude', randomUUID(), { pid: process.pid, cwd: root }, t0 + 12_100, true)
+      expect(runs.fallback(t0 + 12_200).kind).toBe('fork')
+    })
+    done()
+  })
+})
+
+describe('no session open during a Jam session: the spawned run says why (fix C)', { timeout: 30_000 }, () => {
+  const why = (s: Awaited<ReturnType<typeof setup>>) => s.jam.snapshot().batches.find((b) => b.runner && b.runner.kind !== 'session')?.runner?.why
+
+  it('none open in this folder: "no session open in this folder"', async () => {
+    const s = await setup({ conn: false })
+    tag(s.root, s.dir)
+    await s.jam.tick()
+    expect(existsSync(join(s.root, 'spawned.marker'))).toBe(true)
+    expect(why(s)).toBe(NO_SESSION)
+    expect(s.jam.view().away).toBeUndefined()
+    s.jam.stop(); s.done()
+  })
+
+  it('the one open is in plan mode: it says so, and the view says that session is away - not that none is open', async () => {
+    const s = await setup()
+    upsertConn(s.root, 'claude', s.conn.session, { mode: 'plan' })
+    expect(s.jam.view().sessions).toEqual([])
+    expect(s.jam.view().away).toEqual({ agent: 'claude', why: 'plan' })
+    tag(s.root, s.dir)
+    await s.jam.tick()
+    expect(why(s)).toBe('your session is in plan mode')
+    s.jam.stop(); s.done()
+  })
+
+  it('muted: "your session is muted", and away says muted', async () => {
+    const s = await setup()
+    expect(patchConn(s.root, s.conn.id, s.conn.inc, { muted: true })).toBe(true)
+    expect(s.jam.view().away).toEqual({ agent: 'claude', why: 'muted' })
+    tag(s.root, s.dir)
+    await s.jam.tick()
+    expect(why(s)).toBe('your session is muted')
+    s.jam.stop(); s.done()
+  })
+
+  it('outside a Jam session: no reason - a background run is what it always is there', async () => {
+    const s = await setup({ conn: false, jam: false })
+    tag(s.root, s.dir)
+    await s.jam.tick()
+    expect(existsSync(join(s.root, 'spawned.marker'))).toBe(true)
+    expect(s.jam.snapshot().batches.find((b) => b.runner)?.runner?.why).toBeUndefined()
+    s.jam.stop(); s.done()
+  })
+
+  it('a reason the run had already wins: too long to copy is never overwritten by "no session open"', async () => {
+    const bin = mkdtempSync(join(tmpdir(), 'mv-jam-bin-'))
+    writeFileSync(join(bin, 'claude'), '#!/bin/sh\n'); chmodSync(join(bin, 'claude'), 0o755)   // on PATH: the daemon may copy a Claude Code session
+    const path = process.env.PATH
+    process.env.PATH = `${bin}:${path}`
+    const s = await setup({ conn: false })
+    try {
+      await withHomes(s.root, [{ entry: 'cli', bytes: FORK_MAX_BYTES + 1 }], async () => {
+        tag(s.root, s.dir)
+        await s.jam.tick()
+        expect(why(s)).toBe('your session is too long to copy - a fresh agent took it')
+      })
+    } finally { process.env.PATH = path; s.jam.stop(); s.done(); rmSync(bin, { recursive: true, force: true }) }
   })
 })
 

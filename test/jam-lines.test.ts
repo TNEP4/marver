@@ -172,6 +172,11 @@ describe('who runs it, in words (spec 29b)', () => {
       [{ kind: 'fork', agent: 'claude', why: 'the Jam session had ended' }, 'Claude Code is working · 0:42', 'In a copy of your Claude Code session (the Jam session had ended) - with your conversation, tools, MCP servers and skills'],
       [{ kind: 'fresh', agent: 'claude' }, 'Claude Code is working · 0:42', 'A background Claude Code run'],
       [{ kind: 'fresh', agent: 'claude', why: 'your session is too long to copy - a fresh agent took it' }, 'Claude Code is working · 0:42', 'A background Claude Code run (your session is too long to copy - a fresh agent took it)'],
+      // 0.44 fix C: a Jam session on and no session of yours open here (or one open that takes no work) - said on the tile
+      [{ kind: 'fresh', agent: 'claude', why: 'no session open in this folder' }, 'Claude Code is working · 0:42', 'A background Claude Code run (no session open here)'],
+      [{ kind: 'fork', agent: 'claude', why: 'no session open in this folder' }, 'Claude Code is working · 0:42', 'In a copy of your Claude Code session (no session open here) - with your conversation, tools, MCP servers and skills'],
+      [{ kind: 'fresh', agent: 'claude', why: 'your session is in plan mode' }, 'Claude Code is working · 0:42', 'A background Claude Code run (your session is in plan mode)'],
+      [{ kind: 'fork', agent: 'codex', why: 'your session is muted' }, 'Codex is working · 0:42', 'In a copy of your Codex session (your session is muted) - with your conversation, tools, MCP servers and skills'],
       // an agent with no name here: "Agent", never its bare id
       [{ kind: 'fresh', agent: 'gemini' }, 'Agent is working · 0:42', 'A background agent run'],
       [{ kind: 'session', agent: 'gemini', state: 'claimed', gen: 1 }, 'Agent is working · 0:42', 'In your session'],
