@@ -97,10 +97,13 @@ never changed; one you removed by hand is not written back until you turn that t
   goes to your session beside your other runs, in a slot of your session's: with your session full, its tile says
   "Waits · your session is full" until it has room or you choose another session. A capture or a comment reserves no
   frame: it makes what it asks for as new frames, each put on the board with `--run <handle>` (`boards pin <board>
-  <scene/frame> --run <handle>` on an empty board). The session record writes its one file and nothing else. With no
-  session taking the work it runs alone, as before - a run Marver starts finds the frames it made only when nothing runs
-  beside it - and so does one your session does not take or lets go of. Its tile says "Waits to run alone", and the
-  requests behind it "Waits · a run goes alone first". Once its run has put a frame on the board it holds that frame, and
+  <scene/frame> --run <handle>` on an empty board). The session record writes its one file and nothing else, so it
+  never runs alone: with no session taking it, a background agent writes it beside your other runs. A capture or a
+  comment with no session taking the work runs alone, as before - a run Marver starts finds the frames it made only when
+  nothing runs beside it - and so does one your session does not take or lets go of. It keeps its place in line: the
+  requests made before it run first, then it runs once nothing else runs, and the requests made after it wait for it.
+  Its tile says "Waits to run alone", and the requests after it "Waits · one before it runs alone". A request that must
+  change a shared file waits its turn the same way. Once its run has put a frame on the board it holds that frame, and
   from then on - let go of by your session, retried or tagged again - it is a request on that frame like any other.
 - **Frames placed through Marver.** A run puts a frame next to another with `npx marver boards place <board>
   <scene/frame> --after|--before <scene/frame>` (`--run <handle>`: the new frame is that run's, and its review pictures

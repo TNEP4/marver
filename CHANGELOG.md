@@ -2,6 +2,26 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
+## Unreleased (0.44)
+
+### Changed
+
+- **Live Jam captures begun on one frame no longer hold it.** The frame you had selected or in view when you pressed S
+  is where you began, not what the capture is about: it counts only when you touched nothing else. Three captures
+  started on the same selected frame, each pointing at another frame, now run at the same time, and another capture
+  can work on the frame you began on. With nothing touched at all, the one frame most on screen counts (it was up to
+  three). The agent still sees where you began, and the end pictures it as context. Captures queued before you update
+  keep the frames they had.
+- **A session record never waits to run alone.** It writes only its record file, so with no session taking the work a
+  background agent writes it beside your other runs, and a record your session does not take runs where it is.
+- **A request that runs alone keeps its place in line.** The requests made before it run first, then it runs once
+  nothing else runs, and only the requests made after it wait for it ("Waits · one before it runs alone").
+
+### Fixed
+
+- A session record's file under `design/sessions/` no longer shows as "Also changed" on a run beside it.
+- A session record that asks for a shared file fails with a reason instead of turning into a run alone.
+
 ## Unreleased
 
 ### Highlights
