@@ -144,6 +144,7 @@ jam: { agent: "claude", concurrency: 6 },
 | `skills` | `true` | Background runs use your skills |
 | `others` | `false` | Other people's words reach the agent, labelled; off: only yours |
 | `sessionMax` | unset | Runs one session holds at once - unset: 8 for Claude Code (it dispatches each to a background subagent), 3 for Codex and Cursor; set, it caps every session |
+| `versions` | `true` | Before a run changes a scene, Marver keeps it as `<scene>-v<N>` on the archive board ([versions](#versions-044)) |
 
 Shorthands: `jam: "codex"` names the agent and takes the rest of the defaults, `jam: true`
 is the default block, and **`jam: false` is the off switch**.
@@ -232,6 +233,24 @@ One prerequisite marver cannot arrange: **the CLI has to be logged in** (`droid`
 read provider API keys from the environment). An unauthenticated CLI fails the job; the
 daemon retries once, then replies that it could not finish - the dev log and
 `design/.local/jam-logs/` say why.
+
+## Versions (0.44)
+
+Before a run edits a frame of a scene, Marver copies the scene as it was to `design/scenes/<scene>-v<N>/` and pins
+it as its own band on the archive board: the board that already holds that scene's versions, else `archive`, which
+it makes the first time. Links inside the copy lead inside it, so it plays on its own, and its frame titles end
+" · v<N>". The reply says "Kept this scene as it was before, as v<N> on Archive"; click it to open the version there.
+
+- **One version per round.** Runs on the same scene at the same time share one. A run after nothing changed since
+  the newest version keeps none and starts from that one.
+- **Read only to Jam.** A tag on a version's frame is answered, not run: tag the live frame to change it. To go back,
+  tag the live frame ("go back to v2"): Marver keeps the current state first, so the restore can be undone too.
+- **What it holds.** Everything in the scene folder, drawings aside (they keep their own revisions). Files outside
+  the folder stay live, and the version's brief says so. A scene folder over 200 MB is not copied; the reply says why
+  and the run goes on.
+- **In chat.** `npx marver version <scene>` keeps the same version before a round you start yourself.
+
+Jam never commits: the version folders show in your own `git status`. `versions: false` turns this off.
 
 ## The trust boundary
 
