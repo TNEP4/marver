@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Browser } from './browser.ts'
+import { randomUUID } from 'node:crypto'
+import { closeConn, endConn, upsertConn } from '../src/server/jam/conn.ts'
 
 /**
  * The Jam session (spec 27 Part 5 - M4) where a person runs one: a REAL dev server, a fake `claude` on
@@ -163,9 +165,12 @@ describe('the Jam session in the browser', () => {
     expect(await browser!.eval(s, `document.querySelector('[data-jam-button]')?.getAttribute('data-jam-button')`)).toBe('idle')
     await key('j')
     await until(`!!document.querySelector('[data-jam-sheet="start"]')`, 5000)
-    // who works (spec 29b): no session open here - a copy of your last one, or a background agent; and the three switches
+    // who works (spec 29b, 0.44 fix C): no session open here - said so, with what does each run instead (a copy only when
+    // the prefs GET says there is one to copy) and the one note that opens a session; and the three switches
+    await until(`/No Claude Code session open in this folder/.test(document.querySelector('[data-jam-who="none"]')?.textContent ?? '') && !!document.querySelector('[data-jam-connect="claude"]')`, 5000)
     const sheet = await browser!.eval(s, `document.querySelector('[data-jam-sheet="start"]').textContent`) as string
-    expect(sheet).toMatch(/A copy of your last session|A background agent - Claude Code/)
+    const fb = await browser!.eval(s, `(async () => { const c = (/(?:^|;\\s*)mv_c=([\\w-]+)/.exec(document.cookie) || [])[1] || ''; return (await (await fetch('/__mv/api/jam/prefs', { headers: { 'x-mv-c': c } })).json()).fallback })()`)
+    if (fb?.kind !== 'fork') expect(sheet).not.toMatch(/copy of your last/)
     expect(sheet).toMatch(/MCP servers and skills.*Your session's context.*Collaborators' comments/)
     await hover('[data-jam-shortcuts]')
     await until(`/End the session\\s*J/.test(document.querySelector('.jm-sctip')?.textContent ?? '')`, 3000)
@@ -696,5 +701,87 @@ describe('the Jam session in the browser', () => {
     await key('j'); await until(`!!document.querySelector('[data-jam-sheet="wrap"]')`, 5000)
     await browser!.eval(s, `[...document.querySelectorAll('[data-jam-sheet="wrap"] .jm-btn')].find((b) => /End without a record/.test(b.textContent)).click(), 1`)
     await until(`!window.__mvJamQueue.getState().session`, 5000)
+  })
+
+  // 0.44 fix C: the sheet says when no session of yours is open here, what does each run instead, and how to open one -
+  // and it follows the sessions as they come and go, with the sheet open, no reload
+  const who = `document.querySelector('[data-jam-sheet="start"] [data-jam-who]')`
+  const whoText = `(${who}?.textContent ?? '')`
+  const prefsGets = `window.__prefsGets`
+  /** count the sheet's prefs GETs and stub the clipboard: what the Copy button writes lands in window.__copied */
+  const watchPage = () => browser!.eval(s, `(() => { const f = window.fetch; window.__fetch0 = f; window.__prefsGets = 0; window.__copied = null; window.fetch = (u, o) => {
+      if (String(u).includes('/api/jam/prefs') && (!o?.method || o.method === 'GET')) window.__prefsGets += 1
+      return f(u, o)
+    }; window.__clip0 = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (t) => { window.__copied = t; return Promise.resolve() } } })
+    window.__toastSeen = []; const t = window.__mvStore.getState().toast; window.__toast0 = t; window.__mvStore.setState({ toast: (m) => { window.__toastSeen.push(m); return t(m) } })
+    return 1 })()`)
+  const unwatchPage = () => browser!.eval(s, `(() => { if (window.__fetch0) window.fetch = window.__fetch0; if (window.__clip0) Object.defineProperty(navigator, 'clipboard', window.__clip0); else delete navigator.clipboard
+    if (window.__toast0) window.__mvStore.setState({ toast: window.__toast0 }); return 1 })()`)
+  const setPrefs = (p: object) => browser!.eval(s, `window.__mvJamQueue.getState().setPrefs(${JSON.stringify(p)}).then(() => 1)`)
+
+  alone('no session open: the row says so with what does each run, Copy gives the command; a session opening flips it live, plan mode says it takes no work, its end flips it back', async () => {
+    await watchPage()
+    const conns: string[] = []
+    try {
+      await key('j'); await until(`!!document.querySelector('[data-jam-sheet="start"]')`, 5000)
+      // none open: the row, what does each run (no transcript of this folder to copy here: a fresh agent), the one note
+      await until(`${who}?.dataset.jamWho === 'none' && /No Claude Code session open in this folder/.test(${whoText}) && /A fresh agent does each run\\. Runs on the same frame go one after another\\./.test(${whoText})`, 5000)
+      expect(await browser!.eval(s, `document.querySelectorAll('[data-jam-sheet="start"] [data-jam-connect]').length`)).toBe(1)
+      expect(await browser!.eval(s, `document.querySelector('[data-jam-connect="claude"]').textContent`)).toMatch(/Open a terminal in this folder and run claude\. This row changes when it joins\. Claude Desktop and sessions in other folders can't take the work\./)
+      await pic('c1-none')
+      // Copy: the command that opens one here, the folder quoted, and the toast
+      await click('[data-jam-connect-copy]')
+      await until(`!!window.__copied`, 3000)
+      const copied = await browser!.eval(s, `window.__copied`)
+      expect([`cd '${root}' && claude`, `cd '${realpathSync(root)}' && claude`]).toContain(copied)
+      await until(`window.__toastSeen.includes('command copied - paste it in a terminal')`, 3000)
+      // a Claude Code session opens in this folder: the row flips while the sheet is open - no reload - and the note goes
+      const ses = randomUUID()
+      const c = upsertConn(root, 'claude', ses, { pid: process.pid, cwd: root }, Date.now(), true); conns.push(c.id)
+      await until(`${who}?.dataset.jamWho === 'claude' && /Your Claude Code session/.test(${whoText}) && !document.querySelector('[data-jam-connect]')`, 5000)
+      expect(await browser!.eval(s, `!!document.querySelector('[data-jam-sheet="start"]')`)).toBe(true)
+      // in plan mode it is open and takes no work: said so, and no note (it is open)
+      upsertConn(root, 'claude', ses, { mode: 'plan' })
+      await until(`${who}?.dataset.jamWho === 'away' && /Your Claude Code session takes no work/.test(${whoText}) && /It is in plan mode/.test(${whoText}) && !document.querySelector('[data-jam-connect]')`, 5000)
+      await pic('c2-plan')
+      // it ends: none open again, the note back
+      endConn(root, c.id)
+      await until(`${who}?.dataset.jamWho === 'none' && !!document.querySelector('[data-jam-connect="claude"]')`, 5000)
+    } finally {
+      for (const id of conns) closeConn(root, id)
+      await unwatchPage()
+    }
+    await esc()
+  })
+
+  alone('with the sheet open, a switch flipped or the next session chosen asks the canvas again: the row says the new answer (R16)', async () => {
+    await watchPage()
+    const conns: string[] = []
+    try {
+      await key('j'); await until(`!!document.querySelector('[data-jam-sheet="start"]')`, 5000)
+      await until(`${who}?.dataset.jamWho === 'none' && ${prefsGets} >= 1`, 5000)
+      // your context off: no session and no copy take work - a background agent, starting fresh, asked again
+      let n = await browser!.eval(s, prefsGets) as number
+      await click('[data-jam-switch="context"]')
+      await until(`${who}?.dataset.jamWho === 'background' && /A background agent - Claude Code/.test(${whoText}) && /Starting fresh/.test(${whoText}) && !document.querySelector('[data-jam-connect]') && ${prefsGets} > ${n}`, 5000)
+      n = await browser!.eval(s, prefsGets) as number
+      await click('[data-jam-switch="context"]')
+      await until(`${who}?.dataset.jamWho === 'none' && ${prefsGets} > ${n}`, 5000)
+      // two sessions open: the newest takes the work; click the row for the next - the sheet asks again for it
+      const a = upsertConn(root, 'claude', randomUUID(), { pid: process.pid, cwd: root }, Date.now() - 1000, true); conns.push(a.id)
+      const b = upsertConn(root, 'claude', randomUUID(), { pid: process.pid, cwd: root }, Date.now(), true); conns.push(b.id)
+      await until(`window.__mvJamQueue.getState().sessions.length === 2 && /2 open · click for the next/.test(${whoText})`, 5000)
+      const sel0 = await browser!.eval(s, `window.__mvJamQueue.getState().sessions.find((x) => x.selected).id`)
+      n = await browser!.eval(s, prefsGets) as number
+      await click('[data-jam-sheet="start"] button[data-jam-who]')
+      await until(`window.__mvJamQueue.getState().sessions.find((x) => x.selected)?.id !== ${JSON.stringify(sel0)} && ${prefsGets} > ${n}`, 5000)
+      expect(await browser!.eval(s, `${who}.dataset.jamWho`)).toBe('claude')
+    } finally {
+      for (const id of conns) closeConn(root, id)
+      await setPrefs({ pick: null, context: 'fork' })
+      await unwatchPage()
+    }
+    await esc()
   })
 })
