@@ -311,9 +311,9 @@ describe('C the CLI: pin, place, free and a run\'s --at', () => {
 
 describe('an agent\'s drawing on a board (`marver draw new <board>`, POST draw/new)', () => {
   // the Connect harness of boards.test.ts: the route end to end, no HTTP server
-  const drive = (layout: boolean, body: unknown) => {
+  const drive = (layout: boolean, body: unknown, route = 'draw/new') => {
     const mw = apiMiddleware(root, { layout, viewports: { mobile: { width: 390, height: 844 } } })
-    const req: any = { method: 'POST', url: `${ROUTE}/api/draw/new`, headers: { host: 'localhost:5200', cookie: 'mv_c=tok', 'x-mv-c': 'tok', origin: 'http://localhost:5200' },
+    const req: any = { method: 'POST', url: `${ROUTE}/api/${route}`, headers: { host: 'localhost:5200', cookie: 'mv_c=tok', 'x-mv-c': 'tok', origin: 'http://localhost:5200' },
       _cbs: {} as Record<string, (arg?: unknown) => void>, on(ev: string, cb: (arg?: unknown) => void) { this._cbs[ev] = cb; return this }, destroy() {} }
     const res: any = { statusCode: 0, headers: {}, body: '', setHeader() {}, end(s?: string) { this.body = s ?? ''; this._done?.() } }
     const done = new Promise<{ status: number; json: any }>((resolve) => {
@@ -334,5 +334,12 @@ describe('an agent\'s drawing on a board (`marver draw new <board>`, POST draw/n
     expect(overlaps(cards('deck'))).toEqual([])
     await drive(false, { board: 'deck', scene: 'sketches', name: 'plain' })
     expect(read('deck').nodes[2]).toEqual({ frame: 'sketches/plain' })
+  })
+  it('POST layout/note-heights merges the page\'s measured note columns into design/.local/note-heights.json', async () => {
+    const r = await drive(true, { heights: { 'deck/01-slide#aaaa': 900.4, 'deck/02-slide#bbbb': -3 } }, 'layout/note-heights')
+    expect(r.status, JSON.stringify(r.json)).toBe(200)
+    expect(r.json).toEqual({ ok: true, changed: 1 })
+    expect(JSON.parse(readFileSync(join(root, 'design', '.local', 'note-heights.json'), 'utf8'))).toEqual({ 'deck/01-slide#aaaa': 900 })
+    expect((await drive(true, { heights: [1] }, 'layout/note-heights')).status).toBe(400)
   })
 })

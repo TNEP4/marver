@@ -465,6 +465,18 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
         ;(await import('./perf-jam.ts')).logJam(root, b)
         return json(res, 200, { ok: true })
       }
+      // spec 45 L14: the note column heights a page measured, by noteColumnKey - merged into design/.local/note-heights.json
+      // (read, merge, tmp + rename), so write-time placement and `boards tidy` see the heights the page sees
+      if (path === 'layout/note-heights' && req.method === 'POST') {
+        if (!ownerGated(req)) return json(res, 403, { error: 'forbidden' })
+        const raw = await readBody(req)
+        if (raw == null) return json(res, 400, { error: 'body too large or unreadable' })
+        let b: any; try { b = JSON.parse(raw) } catch { return json(res, 400, { error: 'malformed JSON' }) }
+        const h = b?.heights
+        if (!h || typeof h !== 'object' || Array.isArray(h)) return json(res, 400, { error: 'expected { heights: { [key]: h } }' })
+        const { mergeNoteHeights } = await import('./layout-state.ts')
+        return json(res, 200, { ok: true, changed: mergeNoteHeights(root, h) })
+      }
       // the recorder's page half (spec 28 A1.7): a page's records about its board loads, gestures and errors - each
       // rebuilt from its kind's allowlist, strings cut to 200 characters, 512 KB a request at most
       if (path === 'perf/page' && req.method === 'POST') {
