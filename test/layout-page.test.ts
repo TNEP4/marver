@@ -456,6 +456,24 @@ describe('Codex r4-2: a session capture registers before it records', () => {
     useJamCapture.getState().drop()
   })
 
+  it('an acknowledgement that comes after the capture was dropped: the server is told it is closed again', async () => {
+    const { useJamCapture } = await import('../src/client/shell/jam-capture.ts')
+    write('deck', deck())
+    await open('deck')
+    posts.length = 0
+    openDelay = 3000
+    const started = useJamCapture.getState().start(undefined, 'sess-3')
+    await vi.advanceTimersByTimeAsync(2001)
+    await started
+    const id = useJamCapture.getState().current!
+    expect(useJamCapture.getState().caps[id].unregistered).toBe(true)
+    useJamCapture.getState().drop()                 // let go here before the server answered
+    await vi.advanceTimersByTimeAsync(1500)         // ...which it does now: open
+    const told = posts.filter((p) => p.path === 'jam/capture-open' && p.body.capture === id).map((p) => p.body.on)
+    expect(told).toEqual([true, false, false])      // registered, dropped, and closed again after the late open
+    openDelay = 0
+  })
+
   it('off: a session capture records at once, as 0.44', async () => {
     CFG.jam = { chime: true, capture: 'confirm', layout: false }
     const { useJamCapture } = await import('../src/client/shell/jam-capture.ts')

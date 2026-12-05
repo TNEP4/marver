@@ -1053,13 +1053,20 @@ function registerLate(capture: string, session: string) {
   const again = () => {
     const c = capOf(capture)
     if (!c?.unregistered || c.session !== session) return
-    void sendOpen(capture, session).then((r) => {
-      if (r === 'ended') { leftOutOfSession(capture); return }
-      if (r === 'ok') { mutate((st) => { const x = st.caps[capture]; if (x) delete x.unregistered }); return }
-      setTimeout(again, 1000)
-    })
+    void sendOpen(capture, session).then((r) => { if (heardOpen(capture, session, r) === 'failed') setTimeout(again, 1000) })
   }
   setTimeout(again, 1000)
+}
+/** An answer to a capture's open that came after recording began. `ok` marks it registered - unless the capture was
+ *  let go here meanwhile (dropped, landed, on its own): the server is then told it is closed again, so it never waits
+ *  for a capture nobody holds. `ended`: it goes on as a capture of its own. */
+function heardOpen(capture: string, session: string, r: 'ok' | 'ended' | 'failed'): 'ok' | 'ended' | 'failed' {
+  if (r === 'ended') { if (capOf(capture)?.session === session) leftOutOfSession(capture) }
+  else if (r === 'ok') {
+    if (openOnServer.get(capture)?.session !== session) tellOpen(capture, session, false)
+    else mutate((st) => { const x = st.caps[capture]; if (x) delete x.unregistered })
+  }
+  return r
 }
 /** `told`: the open was just sent (start's registration) - only the renewal starts here */
 function holdOpen(capture: string, session: string, told = false) {
@@ -1658,8 +1665,11 @@ export const useJamCapture = create<CaptureState>((set, get) => ({
     registering = true
     const id = newCaptureId()
     let answer: 'ok' | 'ended' | 'failed' | 'late'
-    try { answer = await Promise.race([sendOpen(id, sess), new Promise<'late'>((r) => setTimeout(() => r('late'), REGISTER_MS))]) }
+    const opened = sendOpen(id, sess)
+    try { answer = await Promise.race([opened, new Promise<'late'>((r) => setTimeout(() => r('late'), REGISTER_MS))]) }
     finally { registering = false }
+    // an answer still on its way lands as one the one-second retry heard
+    if (answer === 'late') void opened.then((r) => heardOpen(id, sess, r))
     // what may have happened meanwhile, as at the top
     if (get().current || sessionEnding) { if (answer === 'ok') tellOpen(id, sess, false); return }
     // (an `ended` answer is an answer too: the capture goes on as one of its own)
