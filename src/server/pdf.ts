@@ -183,7 +183,7 @@ export async function boardNodes(root: string, board: string, frames: (PlanFrame
     // spec 45 as the page does it (store.ts loadBoardState): an auto board's newcomers never land on a card (Codex r4-5),
     // and an arranged board, a board laid out by hand, or one whose layout would run over a held card only has its
     // positionless nodes parked - nothing else moves. A board with no position at all is laid out, as before.
-    const { layoutBoard, parkNode } = await import('../shared/board-geometry.ts')
+    const { hostsSceneNote, layoutBoard, parkNode } = await import('../shared/board-geometry.ts')
     const { readArranged } = await import('../shared/layout-fields.ts')
     const groupOf = (id: string) => byId.get(id)?.variantGroup
     const park = (added: Set<number>, fresh: boolean) => {
@@ -191,7 +191,8 @@ export async function boardNodes(root: string, board: string, frames: (PlanFrame
       for (const i of [...added].sort((a, c) => a - c)) {
         const others = keyed.filter((_, j) => j !== i && (!added.has(j) || done.has(j)))
         const k = keyed[i]
-        const p = parkNode(others, (byId.get(k.frame) ?? { id: k.frame, scene: '' }) as GeoFrame, { w: k.w, h: k.h }, groupOf, fresh ? undefined : { x: k.x, y: k.y })
+        const f = (byId.get(k.frame) ?? { id: k.frame, scene: '' }) as GeoFrame
+        const p = parkNode(others, f, { w: k.w, h: k.h }, groupOf, fresh ? undefined : { x: k.x, y: k.y }, hostsSceneNote(others, f, manifest.scenes, (id) => byId.get(id)?.scene))
         k.x = nodes[i].x = p.x; k.y = nodes[i].y = p.y
         done.add(i)
       }

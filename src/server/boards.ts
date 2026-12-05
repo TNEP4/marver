@@ -12,7 +12,7 @@ import { hash } from './hash.ts'   // not manifest.ts: manifest imports this mod
 import { ALL_SCENES, archiveLast, buildTree, flatten, folderMap, FOLDERS_FILE, framesOn, isBoardFile, isBoardName, parseFolders, readDescription, readTitle, REGISTRY_VERSION_FLAT, REGISTRY_VERSION_NESTED, type FolderRow } from '../shared/board-tree.ts'
 import { readCapability, readReason, readStatusWord, readType, resolveType } from '../shared/board-types.ts'
 import { dropGone, parseLayout, tidy, type BoardLayout } from '../client/shell/tidy.ts'   // pure: the canvas's own layout
-import { boardNodeKeys, composedBoard, frameSize, insertBand, layoutBoard, NODE_HEADER, nodeSize, noteColumnKey, noteReserve, parkNode, sceneNoteHost, type GeoFrame, type GeoInput, type GeoNode } from '../shared/board-geometry.ts'
+import { boardNodeKeys, composedBoard, frameSize, insertBand, layoutBoard, NODE_HEADER, nodeSize, noteColumnKey, hostsSceneNote, noteReserve, parkNode, sceneNoteHost, type GeoFrame, type GeoInput, type GeoNode } from '../shared/board-geometry.ts'
 import { readArranged, readTidied, type Tidied } from '../shared/layout-fields.ts'
 import type { GeoCtx } from './board-geometry.ts'   // a type only: the loader imports this module
 
@@ -392,7 +392,7 @@ function arrangePinned(geo: PlaceGeo, board: string, b: Record<string, unknown>,
     const node = all[index[i]]
     const f: GeoFrame = byId.get(n.frame) ?? { id: n.frame, scene: sceneOf(n.frame) }
     const size = frameSize(f, geo.viewports, geo.heights)
-    const p = parkNode(cards, f, size, groupOf, slots?.get(n.key))
+    const p = parkNode(cards, f, size, groupOf, slots?.get(n.key), hostsSceneNote(cards, f, geo.scenes, sceneOf))
     node.x = p.x; node.y = p.y
     // a content (Doc) node saves no size - the canvas measures it, as it saves one
     if (!size.auto) { node.w = Math.round(size.w); node.h = Math.round(size.h) }

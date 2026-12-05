@@ -344,14 +344,22 @@ export function insertBand(layout: unknown, sceneRows: unknown, scene: string): 
 /** The margin a parked node keeps from every card (the newcomer spacing of auto-place.ts). */
 export const PARK_MARGIN = 96
 
+/** Whether a node of `frame` parked among `nodes` shows its scene's note in front of it: the scene has a note and
+ *  no node of the scene is there yet (the first one hosts it - sceneNoteHost). */
+export function hostsSceneNote(nodes: readonly { frame: string }[], frame: GeoFrame, scenes: readonly { name: string; note?: string }[] | undefined,
+  sceneOf: (frame: string) => string | undefined): boolean {
+  return !!scenes?.find((s) => s.name === frame.scene)?.note && !nodes.some((n) => sceneOf(n.frame) === frame.scene)
+}
+
 /** Where a new node goes when no band slot holds it (spec 45 Part 1, Codex r2 #4, r4-4, r4-5): from `placeNewcomers`'
  *  spot (shared/auto-place.ts: right of its variant group's rightmost node, on its row; else past the board's right
  *  edge on the top row) - or from `from`, a slot that turned out to overlap - it jumps right past every card it would
- *  overlap (with PARK_MARGIN around each, and room for its own note in front), until it overlaps none. It always ends:
- *  every jump passes a card's right edge, and past the rightmost card the board is free. `h` is the body height; cards
- *  count the node header. */
+ *  overlap (with PARK_MARGIN around each, and room for its own note in front - its frame note, or its scene's note when
+ *  it hosts one, `sceneNote`: hostsSceneNote, Codex code r1 #5), until it overlaps none. It always ends: every jump
+ *  passes a card's right edge, and past the rightmost card the board is free. `h` is the body height; cards count the
+ *  node header. */
 export function parkNode(nodes: readonly { frame: string; x: number; y: number; w: number; h: number }[], frame: GeoFrame,
-  size: { w: number; h: number }, groupOf: (f: string) => string | undefined, from?: { x: number; y: number }): { x: number; y: number } {
+  size: { w: number; h: number }, groupOf: (f: string) => string | undefined, from?: { x: number; y: number }, sceneNote = false): { x: number; y: number } {
   let x: number, y: number
   if (from) ({ x, y } = from)
   else {
@@ -361,7 +369,7 @@ export function parkNode(nodes: readonly { frame: string; x: number; y: number; 
     x = sibling ? sibling.x + sibling.w + Math.max(140, sibling.w * 0.12) : nodes.length ? maxX + PARK_MARGIN : 0
     y = sibling ? sibling.y : 0
   }
-  const reserve = noteReserve(!!frame.note, false)
+  const reserve = noteReserve(!!frame.note, sceneNote)
   const H = size.h + NODE_HEADER
   for (let guard = 0; guard <= nodes.length; guard++) {
     const blocker = nodes
@@ -377,12 +385,13 @@ export function parkNode(nodes: readonly { frame: string; x: number; y: number; 
  *  card: each goes through `parkNode` from the spot it was given, against every other node (the ones already
  *  repaired included). Edits the `added` nodes' x and y in place; returns how many moved. */
 export function parkAdded<N extends { frame: string; x: number; y: number; w: number; h: number }>(nodes: readonly N[], added: ReadonlySet<N>,
-  frameOf: (id: string) => GeoFrame | undefined, groupOf: (f: string) => string | undefined): number {
+  frameOf: (id: string) => GeoFrame | undefined, groupOf: (f: string) => string | undefined, scenes?: readonly { name: string; note?: string }[]): number {
   let moved = 0
   for (const n of nodes) {
     if (!added.has(n)) continue
     const others = nodes.filter((o) => o !== n && (!added.has(o) || nodes.indexOf(o) < nodes.indexOf(n)))
-    const p = parkNode(others, frameOf(n.frame) ?? { id: n.frame, scene: '' }, { w: n.w, h: n.h }, groupOf, { x: n.x, y: n.y })
+    const f = frameOf(n.frame) ?? { id: n.frame, scene: '' }
+    const p = parkNode(others, f, { w: n.w, h: n.h }, groupOf, { x: n.x, y: n.y }, hostsSceneNote(others, f, scenes, (id) => frameOf(id)?.scene))
     if (p.x !== Math.round(n.x) || p.y !== Math.round(n.y)) { n.x = p.x; n.y = p.y; moved++ }
   }
   return moved

@@ -3,7 +3,7 @@ import { ROUTE } from '../const.ts'
 import { tidy, parseLayout, type BoardLayout, type TidyNode } from './tidy.ts'
 import { clearNoteHeights, noteHeight, noteReserve, notesCramped, sceneNoteHost, scopeNotes, setNoteHeight, tidyNodes } from './notes.ts'
 import { stableNodeKey } from './keys.ts'
-import { frameSize as geoFrameSize, layoutBoard, noteColumnKey, parkNode, type GeoInput } from '../../shared/board-geometry.ts'
+import { frameSize as geoFrameSize, hostsSceneNote, layoutBoard, noteColumnKey, parkNode, type GeoInput } from '../../shared/board-geometry.ts'
 import { jamLayoutOn, readArranged, readTidied } from '../../shared/layout-fields.ts'
 import { canvasCtl } from './canvas/ctl.ts'
 import { api, beforeResume, canvasStopped, holdsReload, lostInResume, mvFetch, noteUnsaved, onLinkNotice, savedInResume, scoped, STOPPED_WAY, withWs } from './api.ts'
@@ -356,7 +356,8 @@ function parkNodes(nodes: Node[], added: ReadonlySet<Node>, manifest: Manifest, 
   for (const n of nodes) {
     if (!added.has(n)) continue
     const others = nodes.filter((o) => o !== n && (!added.has(o) || done.has(o)))
-    const p = parkNode(others, frameOf(n.frame) ?? { id: n.frame, scene: '' }, { w: n.w, h: n.h }, groupOf, fresh ? undefined : { x: n.x, y: n.y })
+    const f = frameOf(n.frame) ?? { id: n.frame, scene: '' }
+    const p = parkNode(others, f, { w: n.w, h: n.h }, groupOf, fresh ? undefined : { x: n.x, y: n.y }, hostsSceneNote(others, f, manifest.scenes, (id) => frameOf(id)?.scene))
     if (p.x !== n.x || p.y !== n.y) { n.x = p.x; n.y = p.y; moved++ }
     done.add(n)
   }

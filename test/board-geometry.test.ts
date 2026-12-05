@@ -249,6 +249,22 @@ describe('U4 parkNode: a new node never overlaps a card', () => {
     const p = geo.parkNode(nodes, { id: 's/b', scene: 's', note: 'hi' }, { w: 1000, h: 700 }, () => undefined)
     expect(p.x - geo.noteReserve(true, false)).toBeGreaterThanOrEqual(1000)
   })
+  it('a node that hosts its scene\'s note keeps that note\'s room clear too (Codex code r1 #5)', () => {
+    const nodes = [card('a/01', 0)]
+    const f = { id: 's/b', scene: 's' }
+    const scenes = [{ name: 's', note: 'why s' }, { name: 'a' }]
+    const sceneOf = (id: string) => id.split('/')[0]
+    expect(geo.hostsSceneNote(nodes, f, scenes, sceneOf)).toBe(true)
+    expect(geo.hostsSceneNote([...nodes, card('s/a', 3000)], f, scenes, sceneOf)).toBe(false)
+    expect(geo.hostsSceneNote(nodes, f, [{ name: 's' }], sceneOf)).toBe(false)
+    const p = geo.parkNode(nodes, f, { w: 1000, h: 700 }, () => undefined, undefined, true)
+    expect(p.x - geo.noteReserve(false, true)).toBeGreaterThanOrEqual(1000)
+    // parkAdded hands it the scenes
+    const added = { frame: 's/b', x: 1096, y: 0, w: 1000, h: 700 }
+    const all = [{ frame: 'a/01', x: 0, y: 0, w: 1000, h: 700 }, added]
+    geo.parkAdded(all, new Set([added]), (id) => (id === 's/b' ? f : { id, scene: sceneOf(id) }), () => undefined, scenes)
+    expect(added.x - geo.noteReserve(false, true)).toBeGreaterThanOrEqual(1000)
+  })
   it('placeNewcomers itself is unchanged', () => {
     const nodes = [{ frame: 's/a', x: 0, y: 0, w: 1000 }, { frame: 's/c', x: 1200, y: 0, w: 500 }]
     const out = placeNewcomers(nodes, [{ id: 's/a', variantGroup: 'g' }, { id: 's/b', variantGroup: 'g' }, { id: 's/d' }], () => ({ w: 400, h: 300 }), (f, x, y, w) => ({ frame: f.id, x, y, w }))

@@ -154,6 +154,22 @@ describe('U5 boards pin: every new node is written in its place', () => {
     expect(overlaps(cards('device'))).toEqual([])
   })
 
+  it('a new scene with a scene note pinned onto a hand board: its card leaves the note room in front of it (Codex code r1 #5)', async () => {
+    writeFileSync(join(root, 'design', 'scenes', 'extra', '_note.md'), 'Why the extra scene is here.\n')
+    w('hand', { version: 1, nodes: [S(0, 'deck/01-slide')] })
+    await boardsPin(root, 'hand', ['extra/01-extra'])
+    const n = read('hand').nodes[1]
+    expect(n.y).toBe(0)
+    // the scene note's column (SCENE_NOTE_W + NOTE_GAP) sits in front of the card it is hosted by, clear of the card before
+    expect(n.x - (380 + NOTE_GAP)).toBeGreaterThanOrEqual(1280)
+    // a second frame of the scene does not host it: no extra room
+    frame('extra', '02-extra')
+    await boardsPin(root, 'hand', ['extra/02-extra'])
+    const m = read('hand').nodes[2]
+    expect(m.x - (n.x + 1280)).toBeLessThan(380)
+    expect(overlaps(cards('hand'))).toEqual([])
+  })
+
   it('a Doc is written with no size, as the canvas saves one, and still placed', async () => {
     frame('extra', 'notes', "import { Doc } from '@marver-design/marver/content'\nexport default () => <Doc><p>x</p></Doc>\n")
     w('deck', { version: 1, layout: { rows: [['deck']] }, nodes: [S(0, 'deck/01-slide')] })
