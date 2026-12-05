@@ -105,15 +105,21 @@ export function createLayout(d: LayoutDeps): Layout {
   }
   /** A run at work on the board: a member on it, or a frame it holds (its own or one it made) on it - a run from
    *  another board that pinned a frame here counts (r4-3). An exclusive run may change any board. */
-  const busyOn = (board: string, frames: ReadonlySet<string>): boolean => {
+  const busyOn = (board: string, on: (frame: string) => boolean): boolean => {
     for (const b of d.active()) {
       if (b.exclusive) return true
       if (b.members.some((m) => m.board === board)) return true
-      if ([...b.frames, ...(b.created ?? [])].some((f) => frames.has(f))) return true
+      if ([...b.frames, ...(b.created ?? [])].some(on)) return true
     }
     return false
   }
-  const framesOn = (g: GeoBoard) => new Set(g.input.nodes.map((n) => n.frame))
+  /** Whether a frame is on the board: one of its nodes - or, on an auto board, any frame at all: it shows every frame of
+   *  the canvas, listed or not, and a frame a run makes joins it (Codex code r1 #4). */
+  const framesOn = (g: GeoBoard): ((frame: string) => boolean) => {
+    if (g.json.auto === true) return () => true
+    const listed = new Set(g.input.nodes.map((n) => n.frame))
+    return (f) => listed.has(f)
+  }
   const capturing = () => d.capturing() || registering()
 
   // ---- the Layout check note (Part 5, r4-7) ----

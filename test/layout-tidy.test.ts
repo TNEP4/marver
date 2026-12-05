@@ -115,6 +115,19 @@ describe('S1 tidy refusals - nothing is written for any of them', () => {
     expect(existsSync(tidyRecordFile(root, 'deck'))).toBe(false)
   }, SLOW)
 
+  it('an auto board: a run holding a frame the board shows but does not list is at work on it (Codex code r1 #4)', async () => {
+    const { root, jam, ask, tidy } = await setup()
+    // `all` lists only deck/01-a (far off): every other frame of the canvas is on it too, unlisted
+    writeBoard(root, 'all', { version: 1, name: 'all', auto: true, nodes: [{ key: 'a1', frame: 'deck/01-a', x: 9000, y: 9000 }] })
+    const before = text(root, 'all')
+    await working(jam, root, 'home', 'demo/hero')
+    expect((await ask({ board: 'all', mode: 'check' })).state).toBe('busy')
+    expect(await tidy('all')).toMatchObject({ ok: false, refused: 'busy', error: 'a run is still working on all' })
+    expect(text(root, 'all')).toBe(before)
+    // a board that neither lists nor shows the run's frame is not held back by it
+    expect((await ask({ board: 'deck', mode: 'check' })).state).not.toBe('busy')
+  }, SLOW)
+
   it('a capture of the session open, and a registration on its way in (r4-2)', async () => {
     const { root, jam, tidy } = await setup()
     await jam.session({ action: 'start', id: SES })
