@@ -392,7 +392,7 @@ function arrangePinned(geo: PlaceGeo, board: string, b: Record<string, unknown>,
     const node = all[index[i]]
     const f: GeoFrame = byId.get(n.frame) ?? { id: n.frame, scene: sceneOf(n.frame) }
     const size = frameSize(f, geo.viewports, geo.heights)
-    const p = parkNode(cards, f, size, groupOf, slots?.get(n.key), hostsSceneNote(cards, f, geo.scenes, sceneOf))
+    const p = parkNode(cards, f, size, groupOf, slots?.get(n.key), hostsSceneNote(cards, f, geo.scenes, (id) => byId.get(id)?.scene))   // a frame gone from disk hosts nothing: the page skips it (Codex code r3)
     node.x = p.x; node.y = p.y
     // a content (Doc) node saves no size - the canvas measures it, as it saves one
     if (!size.auto) { node.w = Math.round(size.w); node.h = Math.round(size.h) }

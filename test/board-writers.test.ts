@@ -188,6 +188,20 @@ describe('U5 boards pin: every new node is written in its place', () => {
     expect(overlaps([...cs.filter((c) => c !== host), { frame: 'note', ...col }]).filter((o) => o.includes('note'))).toEqual([])
   })
 
+  it('a node whose frame is gone from disk never hosts the scene note: the newcomer that does gets its room (Codex code r3)', async () => {
+    writeFileSync(join(root, 'design', 'scenes', 'extra', '_note.md'), 'Why the extra scene is here.\n')
+    frame('extra', '02-extra')
+    // extra/09-gone reads first (y -1200) but has no file: the page skips it, so extra/02-extra hosts the note
+    w('mine', { version: 1, arranged: true, layout: { rows: [['deck'], ['extra']] }, nodes: [S(0, 'deck/01-slide'), S(0, 'extra/09-gone', -1200)] })
+    await boardsPin(root, 'mine', ['extra/02-extra'])
+    const cs = cards('mine').filter((c) => c.frame !== 'extra/09-gone')
+    expect(overlaps(cs)).toEqual([])
+    const host = cs.find((c) => c.frame === 'extra/02-extra')!
+    const room = 380 + NOTE_GAP
+    const col = { x: host.x - room, y: host.y, w: room, h: host.h }
+    expect(overlaps([...cs.filter((c) => c !== host), { frame: 'note', ...col }]).filter((o) => o.includes('note'))).toEqual([])
+  })
+
   it('a Doc is written with no size, as the canvas saves one, and still placed', async () => {
     frame('extra', 'notes', "import { Doc } from '@marver-design/marver/content'\nexport default () => <Doc><p>x</p></Doc>\n")
     w('deck', { version: 1, layout: { rows: [['deck']] }, nodes: [S(0, 'deck/01-slide')] })
