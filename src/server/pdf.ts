@@ -61,6 +61,8 @@ export interface PdfCtx {
   settled: () => boolean
   /** a frame's document revision, dependency-aware (marks.ts docRev) */
   docRev: (id: string) => string
+  /** spec 45: Live Jam's layout rules are on (layout-state.ts layoutOn) - a board loads as the page loads it */
+  layout?: boolean
 }
 
 /** Budgets (spec 31 How): refused with a message, never silently. */
@@ -124,7 +126,7 @@ export function playsAsSlides(root: string, board: string): boolean {
 
 /** The board file's nodes with the positions the canvas would give them: its own, else its layout's (a board an agent
  *  wrote as a frame list is laid out by the canvas when it opens - the same pure layout). */
-export async function boardNodes(root: string, board: string, frames: (PlanFrame & { note?: string; scene?: string; variantGroup?: string; variant?: string; contentWidth?: number; kind?: string })[], viewports: Viewports, themes: string[], scenes: readonly { name: string; note?: string }[] = []): Promise<{ nodes: PlanNode[]; title?: string } | null> {
+export async function boardNodes(root: string, board: string, frames: (PlanFrame & { note?: string; scene?: string; variantGroup?: string; variant?: string; contentWidth?: number; kind?: string })[], viewports: Viewports, themes: string[], scenes: readonly { name: string; note?: string }[] = [], layoutOn = false): Promise<{ nodes: PlanNode[]; title?: string } | null> {
   if (!BOARD_NAME.test(board) || board.length > 64) return null
   const { checkBoardsDir, isRegularFile } = await import('./boards.ts')
   const dir = join(root, 'design', 'boards'), file = join(dir, `${board}.json`)
@@ -159,6 +161,9 @@ export async function boardNodes(root: string, board: string, frames: (PlanFrame
   const def = (f: (typeof frames)[number] | undefined): { w: number; h: number } => { const d = frameSize(f, viewports, heights); return { w: d.w, h: d.h } }
   const size = (n: Raw) => nodeSize(n, byId.get(n.frame) as GeoFrame | undefined, viewports, heights)
   const nodes: PlanNode[] = raw.map((n) => ({ frame: n.frame, x: num(n.x) ? n.x : 0, y: num(n.y) ? n.y : 0, w: size(n).w, ...(themeOf(n) ? { theme: themeOf(n) } : {}), ...(byId.has(n.frame) ? {} : { missing: true }) }))
+  // the file's nodes with no position, by index (before an auto board's newcomers join)
+  const positionless = new Set(raw.flatMap((n, i) => (!num(n.x) || !num(n.y) ? [i] : [])))
+  const before = nodes.length
   if (auto) {
     // frames not on the board yet, placed by the canvas's own rule (src/shared/auto-place.ts), at its device view's size
     const dv = typeof b.deviceView === 'string' ? viewports[b.deviceView] : undefined
@@ -173,7 +178,36 @@ export async function boardNodes(root: string, board: string, frames: (PlanFrame
   const manifest = { frames: frames.map((f) => ({ ...f, scene: f.scene ?? f.id.split('/')[0] })), scenes: [...scenes] }
   const keyed = nodes.map((n, i) => ({ key: String(i), frame: n.frame, x: n.x, y: n.y, ...size(raw[i]), ...(n.missing ? { missing: true } : {}) }))
   const cramped = !needTidy && composed && notesCramped(keyed, manifest, () => 0)
-  if ((needTidy || cramped) && nodes.length) {
+  let tidied = (needTidy || cramped) && nodes.length > 0
+  if (layoutOn) {
+    // spec 45 as the page does it (store.ts loadBoardState): an auto board's newcomers never land on a card (Codex r4-5),
+    // and an arranged board, a board laid out by hand, or one whose layout would run over a held card only has its
+    // positionless nodes parked - nothing else moves. A board with no position at all is laid out, as before.
+    const { layoutBoard, parkNode } = await import('../shared/board-geometry.ts')
+    const { readArranged } = await import('../shared/layout-fields.ts')
+    const groupOf = (id: string) => byId.get(id)?.variantGroup
+    const park = (added: Set<number>, fresh: boolean) => {
+      const done = new Set<number>()
+      for (const i of [...added].sort((a, c) => a - c)) {
+        const others = keyed.filter((_, j) => j !== i && (!added.has(j) || done.has(j)))
+        const k = keyed[i]
+        const p = parkNode(others, (byId.get(k.frame) ?? { id: k.frame, scene: '' }) as GeoFrame, { w: k.w, h: k.h }, groupOf, fresh ? undefined : { x: k.x, y: k.y })
+        k.x = nodes[i].x = p.x; k.y = nodes[i].y = p.y
+        done.add(i)
+      }
+    }
+    if (nodes.length > before) park(new Set(nodes.slice(before).map((_, j) => before + j)), false)
+    if (tidied && positionless.size < nodes.length) {
+      const held = raw.some((n) => (n as { placed?: unknown }).placed === true)
+      const keep = readArranged(b.arranged) || !composed || (held && layoutBoard({
+        nodes: keyed.map((k, i) => ({ ...k, ...((raw[i] as { placed?: unknown }).placed === true ? { placed: true } : {}) })),
+        frames: manifest.frames as GeoFrame[], scenes: manifest.scenes, viewports, heights, noteH: () => 0,
+        layout: b.layout, ...(b.sceneRows !== undefined ? { sceneRows: b.sceneRows } : {}), auto,
+      }).heldOverlaps.length > 0)
+      if (keep) { tidied = false; park(positionless, true) }
+    }
+  }
+  if (tidied) {
     const { tidy } = await import('../client/shell/tidy.ts')
     // a user-placed node (spec 40 10.16) keeps its x, y, as the canvas keeps it
     const laid = keyed.filter((_, i) => (raw[i] as { placed?: unknown }).placed !== true)
@@ -187,9 +221,9 @@ export async function boardNodes(root: string, board: string, frames: (PlanFrame
 export type PlanAnswer = { ok: true; plan: Plan; title: string } | { ok: false; status: number; error: string }
 
 /** The board's plan with its budgets checked: 404 for a board that is not there, 400 for one that cannot print. */
-export async function planFor(ctx: Pick<PdfCtx, 'root' | 'viewports' | 'themes' | 'frames' | 'scenes'>, board: string, theme?: string): Promise<PlanAnswer> {
+export async function planFor(ctx: Pick<PdfCtx, 'root' | 'viewports' | 'themes' | 'frames' | 'scenes' | 'layout'>, board: string, theme?: string): Promise<PlanAnswer> {
   const frames = ctx.frames()
-  const b = await boardNodes(ctx.root, board, frames, ctx.viewports, ctx.themes, ctx.scenes?.() ?? [])
+  const b = await boardNodes(ctx.root, board, frames, ctx.viewports, ctx.themes, ctx.scenes?.() ?? [], ctx.layout === true)
   if (!b) return { ok: false, status: 404, error: `no board "${board}" - boards are in design/boards/` }
   const plan = exportPlan({ slides: playsAsSlides(ctx.root, board), nodes: b.nodes, frames, viewports: ctx.viewports, theme })
   if (!plan.pages.length) return { ok: false, status: 400, error: `nothing to print on "${board}"${plan.skipped.length ? ` (${plan.skipped.length} frame(s) skipped: ${plan.skipped.slice(0, 3).map((s) => `${s.frame} - ${s.why}`).join(', ')})` : ''}` }

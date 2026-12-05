@@ -152,6 +152,29 @@ describe('the board a job reads', () => {
     const b = await boardNodes(root, 'deck', frames, VP, ['light'])
     expect(b!.nodes.at(-1)).toMatchObject({ frame: 's/c', x: 1500 + 1280 + 96, y: 0, w: VP.monitor.width })
   })
+  it('spec 45 on: an arranged board keeps its positions and parks a positionless node clear of every card, as the page loads it; off, laid out again', async () => {
+    canvas({ arranged: true, layout: { rows: [['s']] }, nodes: [{ frame: 's/a', x: 0, y: 3000, w: 1280, h: 720 }, { frame: 's/b', x: 0, y: 0, w: 1280, h: 720 }, { frame: 's/c' }] })
+    const on = await boardNodes(root, 'deck', frames, VP, ['light'], [{ name: 's' }], true)
+    expect(on!.nodes.slice(0, 2).map((n) => [n.frame, n.x, n.y])).toEqual([['s/a', 0, 3000], ['s/b', 0, 0]])
+    const c = on!.nodes[2]
+    expect(c.x).toBeGreaterThanOrEqual(1280)
+    const off = await boardNodes(root, 'deck', frames, VP, ['light'], [{ name: 's' }])
+    expect(off!.nodes.find((n) => n.frame === 's/a')!.y).not.toBe(3000)
+  })
+  it('spec 45 on (Codex r4-5): an auto board\'s newcomer that would land on a card is moved past it', async () => {
+    const fr = [
+      { ...f('s/g1', { slide: true }), scene: 's', file: 'design/scenes/s/g1.tsx', variantGroup: 'g' },
+      { ...f('s/z', { slide: true }), scene: 's', file: 'design/scenes/s/z.tsx' },
+      { ...f('s/g2', { slide: true }), scene: 's', file: 'design/scenes/s/g2.tsx', variantGroup: 'g' },
+    ]
+    canvas({ auto: true, nodes: [{ frame: 's/g1', x: 0, y: 0, w: 1280, h: 720 }, { frame: 's/z', x: 1280 + 153.6, y: 0, w: 1280, h: 720 }] })
+    const off = await boardNodes(root, 'deck', fr, VP, ['light'])
+    expect(off!.nodes[2]).toMatchObject({ frame: 's/g2', x: 1280 + 153.6, y: 0 })
+    const on = await boardNodes(root, 'deck', fr, VP, ['light'], [], true)
+    expect(on!.nodes.slice(0, 2).map((n) => [n.x, n.y])).toEqual([[0, 0], [1280 + 153.6, 0]])
+    expect(on!.nodes[2].frame).toBe('s/g2')
+    expect(on!.nodes[2].x).toBeGreaterThanOrEqual(1280 + 153.6 + 1280)
+  })
   it('a node\'s theme: its own pin, else a legacy stored theme that differs from the frame\'s default', async () => {
     canvas({ nodes: [{ frame: 's/a', x: 0, y: 0, themeUser: 'dark' }, { frame: 's/b', x: 1, y: 0, theme: 'light' }, { frame: 's/c', x: 2, y: 0, theme: 'dark' }] })
     const b = await boardNodes(root, 'deck', frames, VP, ['light', 'dark'])
