@@ -274,7 +274,8 @@ session checks and tidies a board once its runs on it are done.
 
 - **At write time.** `boards place --after` leaves the gap the canvas's own tidy leaves, with room for a note. A
   frame of a new scene pinned with `boards pin` gets a band of its own, on the board's own axis (rows or columns). A
-  run's `--at` on a board with a recipe is refused, and names the frame to place it `--after`.
+  run's `--at` on a board with a recipe is refused, and names the frame to place it `--after` - unless you arranged
+  that board by hand, which makes it yours: `--at` works there, as on any hand board.
 - **Your session checks and tidies.** When a subagent reports back and it was the last run on a board, Claude Code
   runs `npx marver boards check <board> --shot`. Codex and Cursor do it for each board their runs finished on, once
   `jam next` says nothing waits (it names those boards). The check prints:

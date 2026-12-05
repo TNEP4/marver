@@ -720,11 +720,13 @@ export function placeFramesAt(root: string, board: string, frames: readonly stri
 // ---- spec 45: a run's --at, and boards free --------------------------------------------------------------------------
 
 /** Why a Live Jam run's `--at` is refused on this board (spec 45 L3), or null: a board the canvas lays out itself (a
- *  recipe, scene rows, the auto board) is never one a run holds frames on - an `--at` there froze rows (audit D1). The
- *  words name the frame nearest the point, for `--after`. The owner's `--at` is never asked. */
+ *  recipe, scene rows, the auto board) is never one a run holds frames on - an `--at` there froze rows (audit D1). An
+ *  arranged one is laid out by hand now (L8), as a hand board is: an `--at` there is allowed. The words name the frame
+ *  nearest the point, for `--after`. The owner's `--at` is never asked. */
 export function runAtRefusal(board: string, b: unknown, frames: readonly string[], at: { x: number; y: number },
   infos: readonly PlaceFrameInfo[], viewports: Record<string, { width: number; height: number }> = {}, heights: Record<string, number> = {}, many = false): string | null {
   if (!b || typeof b !== 'object' || Array.isArray(b) || !composedBoard(b as Record<string, unknown>)) return null
+  if (readArranged((b as { arranged?: unknown }).arranged)) return null
   const nodes = (Array.isArray((b as { nodes?: unknown }).nodes) ? (b as { nodes: unknown[] }).nodes : [])
     .filter((n): n is { frame: string; x: number; y: number; w?: unknown; h?: unknown } => !!n && typeof (n as { frame?: unknown }).frame === 'string'
       && isNum((n as { x?: unknown }).x) && isNum((n as { y?: unknown }).y) && !frames.includes((n as { frame: string }).frame))

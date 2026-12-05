@@ -260,6 +260,21 @@ describe('U7 a run\'s --at, and boards free', () => {
     expect((await boardsPlaceAt(root, 'hand', ['deck/03-slide'], { at: '3000,0' }, false)).frames[0]).toMatchObject({ x: 3000, y: 0, added: true })
   })
 
+  it('an arranged composed board is arranged by hand: a run\'s --at is allowed there and holds the frame; the same board not arranged still refuses it', async () => {
+    process.env.MARVER_JAM_RUN = 'r-12345678.1'
+    w('mine', { version: 1, arranged: true, layout: { rows: [['deck']] }, nodes: [S(0, 'deck/01-slide'), S(1434, 'deck/02-slide', 900)] })
+    expect((await boardsPlaceAt(root, 'mine', ['deck/03-slide'], { at: '3000,2000' }, false)).frames[0]).toMatchObject({ x: 3000, y: 2000, added: true })
+    expect(read('mine').nodes[2]).toMatchObject({ frame: 'deck/03-slide', x: 3000, y: 2000 })
+    expect(read('mine').arranged).toBe(true)
+    // pin --at too
+    expect((await boardsPlaceAt(root, 'mine', ['extra/01-extra'], { at: '6000,0' }, true)).frames[0]).toMatchObject({ x: 6000, y: 0 })
+    delete process.env.MARVER_JAM_RUN
+    w('deck', { version: 1, layout: { rows: [['deck']] }, nodes: [S(0, 'deck/01-slide'), S(1434, 'deck/02-slide', 900)] })
+    const was = raw('deck')
+    await expect(boardsPlaceAt(root, 'deck', ['deck/03-slide'], { at: '3000,2000', run: 'r-12345678.1' }, false)).rejects.toThrow(/deck lays its frames out itself/)
+    expect(raw('deck')).toBe(was)
+  })
+
   it('off: a run\'s --at holds the frame, as 0.44', async () => {
     layoutOff()
     process.env.MARVER_JAM_RUN = 'r-12345678.1'

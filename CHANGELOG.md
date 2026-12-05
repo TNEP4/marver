@@ -36,7 +36,7 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 
 - New frames land in place on disk: `boards pin` gives every frame a spot that overlaps no card (a new scene gets its
   own band), and `boards place --after` leaves room for notes. A run's `--at` on a board that lays itself out is
-  refused and names the frame to place it `--after`.
+  refused and names the frame to place it `--after` (a board you arranged by hand takes it).
 - Drag a frame on a board with a recipe and Marver leaves that board's layout to you, in every window, until you
   press Tidy (`U`). A move you had not saved yet is kept when the board changes under it.
 
