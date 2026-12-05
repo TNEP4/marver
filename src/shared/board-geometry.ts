@@ -344,22 +344,29 @@ export function insertBand(layout: unknown, sceneRows: unknown, scene: string): 
 /** The margin a parked node keeps from every card (the newcomer spacing of auto-place.ts). */
 export const PARK_MARGIN = 96
 
-/** Whether a node of `frame` parked among `nodes` shows its scene's note in front of it: the scene has a note and
- *  no node of the scene is there yet (the first one hosts it - sceneNoteHost). */
-export function hostsSceneNote(nodes: readonly { frame: string }[], frame: GeoFrame, scenes: readonly { name: string; note?: string }[] | undefined,
-  sceneOf: (frame: string) => string | undefined): boolean {
-  return !!scenes?.find((s) => s.name === frame.scene)?.note && !nodes.some((n) => sceneOf(n.frame) === frame.scene)
+/** Whether a node of `frame` parked among `nodes` at `at` shows its scene's note in front of it: the scene has a note
+ *  and the node reads before every node of the scene already there - smallest y, then x, as sceneNoteHost picks the
+ *  host on the page (Codex code r2 #1: hosting follows reading order, so a newcomer above or left of the scene's
+ *  first node takes the note over). A node parked at the very spot of another reads after it (it comes later in the
+ *  list), so a tie never hosts. Asked for each spot parkNode tries. */
+export function hostsSceneNote(nodes: readonly { frame: string; x: number; y: number }[], frame: GeoFrame, scenes: readonly { name: string; note?: string }[] | undefined,
+  sceneOf: (frame: string) => string | undefined): (at: { x: number; y: number }) => boolean {
+  if (!scenes?.find((s) => s.name === frame.scene)?.note) return () => false
+  const members = nodes.filter((n) => sceneOf(n.frame) === frame.scene)
+  return (at) => members.every((n) => n.y > at.y || (n.y === at.y && n.x > at.x))
 }
 
 /** Where a new node goes when no band slot holds it (spec 45 Part 1, Codex r2 #4, r4-4, r4-5): from `placeNewcomers`'
  *  spot (shared/auto-place.ts: right of its variant group's rightmost node, on its row; else past the board's right
  *  edge on the top row) - or from `from`, a slot that turned out to overlap - it jumps right past every card it would
  *  overlap (with PARK_MARGIN around each, and room for its own note in front - its frame note, or its scene's note when
- *  it hosts one, `sceneNote`: hostsSceneNote, Codex code r1 #5), until it overlaps none. It always ends: every jump
+ *  it hosts one, `sceneNote`: hostsSceneNote, Codex code r1 #5 - asked again at every spot tried, since whether it
+ *  hosts follows where it reads, Codex code r2 #1), until it overlaps none. It always ends: every jump
  *  passes a card's right edge, and past the rightmost card the board is free. `h` is the body height; cards count the
  *  node header. */
 export function parkNode(nodes: readonly { frame: string; x: number; y: number; w: number; h: number }[], frame: GeoFrame,
-  size: { w: number; h: number }, groupOf: (f: string) => string | undefined, from?: { x: number; y: number }, sceneNote = false): { x: number; y: number } {
+  size: { w: number; h: number }, groupOf: (f: string) => string | undefined, from?: { x: number; y: number },
+  sceneNote: boolean | ((at: { x: number; y: number }) => boolean) = false): { x: number; y: number } {
   let x: number, y: number
   if (from) ({ x, y } = from)
   else {
@@ -369,9 +376,12 @@ export function parkNode(nodes: readonly { frame: string; x: number; y: number; 
     x = sibling ? sibling.x + sibling.w + Math.max(140, sibling.w * 0.12) : nodes.length ? maxX + PARK_MARGIN : 0
     y = sibling ? sibling.y : 0
   }
-  const reserve = noteReserve(!!frame.note, sceneNote)
+  const hosts = typeof sceneNote === 'function' ? sceneNote : () => sceneNote
   const H = size.h + NODE_HEADER
   for (let guard = 0; guard <= nodes.length; guard++) {
+    // the room in front of the card at this spot: a jump right only ever makes it read later, so it can only lose the
+    // scene note, never gain it - the loop still ends
+    const reserve = noteReserve(!!frame.note, hosts({ x: Math.round(x), y: Math.round(y) }))
     const blocker = nodes
       .filter((n) => x - reserve < n.x + n.w + PARK_MARGIN && x + size.w + PARK_MARGIN > n.x && y < n.y + n.h + NODE_HEADER + PARK_MARGIN && y + H + PARK_MARGIN > n.y)
       .reduce<(typeof nodes)[number] | null>((a, n) => (!a || n.x + n.w > a.x + a.w ? n : a), null)

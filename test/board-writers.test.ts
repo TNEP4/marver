@@ -170,6 +170,24 @@ describe('U5 boards pin: every new node is written in its place', () => {
     expect(overlaps(cards('hand'))).toEqual([])
   })
 
+  it('a frame pinned above its scene\'s node takes the scene note over: its room is left clear on an arranged board (Codex code r2 #1)', async () => {
+    writeFileSync(join(root, 'design', 'scenes', 'extra', '_note.md'), 'Why the extra scene is here.\n')
+    frame('extra', '02-extra')
+    w('mine', { version: 1, arranged: true, layout: { rows: [['deck'], ['extra']] }, nodes: [S(0, 'deck/01-slide'), S(0, 'extra/01-extra', 1200)] })
+    await boardsPin(root, 'mine', ['extra/02-extra'])
+    const b = read('mine')
+    expect(b.arranged).toBe(true)
+    expect(b.nodes.slice(0, 2)).toEqual([S(0, 'deck/01-slide'), S(0, 'extra/01-extra', 1200)])
+    const cs = cards('mine')
+    expect(overlaps(cs)).toEqual([])
+    // the scene's host is whichever of its nodes reads first; the note's column in front of it overlaps no card
+    const ex = cs.filter((c) => c.frame.startsWith('extra/')).sort((a, c) => a.y - c.y || a.x - c.x)
+    const host = ex[0]
+    const room = 380 + NOTE_GAP
+    const col = { x: host.x - room, y: host.y, w: room, h: host.h }
+    expect(overlaps([...cs.filter((c) => c !== host), { frame: 'note', ...col }]).filter((o) => o.includes('note'))).toEqual([])
+  })
+
   it('a Doc is written with no size, as the canvas saves one, and still placed', async () => {
     frame('extra', 'notes', "import { Doc } from '@marver-design/marver/content'\nexport default () => <Doc><p>x</p></Doc>\n")
     w('deck', { version: 1, layout: { rows: [['deck']] }, nodes: [S(0, 'deck/01-slide')] })

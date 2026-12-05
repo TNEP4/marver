@@ -254,9 +254,13 @@ describe('U4 parkNode: a new node never overlaps a card', () => {
     const f = { id: 's/b', scene: 's' }
     const scenes = [{ name: 's', note: 'why s' }, { name: 'a' }]
     const sceneOf = (id: string) => id.split('/')[0]
-    expect(geo.hostsSceneNote(nodes, f, scenes, sceneOf)).toBe(true)
-    expect(geo.hostsSceneNote([...nodes, card('s/a', 3000)], f, scenes, sceneOf)).toBe(false)
-    expect(geo.hostsSceneNote(nodes, f, [{ name: 's' }], sceneOf)).toBe(false)
+    expect(geo.hostsSceneNote(nodes, f, scenes, sceneOf)({ x: 1096, y: 0 })).toBe(true)
+    // a node of the scene already there that reads first keeps the note; one that reads later loses it (Codex code r2 #1)
+    expect(geo.hostsSceneNote([...nodes, card('s/a', 3000)], f, scenes, sceneOf)({ x: 4000, y: 0 })).toBe(false)
+    expect(geo.hostsSceneNote([...nodes, card('s/a', 3000)], f, scenes, sceneOf)({ x: 1096, y: 0 })).toBe(true)
+    expect(geo.hostsSceneNote([...nodes, card('s/a', 0, 1200)], f, scenes, sceneOf)({ x: 1096, y: 0 })).toBe(true)
+    expect(geo.hostsSceneNote([...nodes, card('s/a', 0, 1200)], f, scenes, sceneOf)({ x: 0, y: 2400 })).toBe(false)
+    expect(geo.hostsSceneNote(nodes, f, [{ name: 's' }], sceneOf)({ x: 1096, y: 0 })).toBe(false)
     const p = geo.parkNode(nodes, f, { w: 1000, h: 700 }, () => undefined, undefined, true)
     expect(p.x - geo.noteReserve(false, true)).toBeGreaterThanOrEqual(1000)
     // parkAdded hands it the scenes
@@ -264,6 +268,27 @@ describe('U4 parkNode: a new node never overlaps a card', () => {
     const all = [{ frame: 'a/01', x: 0, y: 0, w: 1000, h: 700 }, added]
     geo.parkAdded(all, new Set([added]), (id) => (id === 's/b' ? f : { id, scene: sceneOf(id) }), () => undefined, scenes)
     expect(added.x - geo.noteReserve(false, true)).toBeGreaterThanOrEqual(1000)
+  })
+  it('a newcomer that reads before the scene\'s node already there hosts its note, and keeps its room (Codex code r2 #1)', () => {
+    // Codex's repro: A at (0,0), B1 at (0,1200), both 1280x720; B2 parks on the top row, above B1, so it hosts b's note
+    const nodes = [card('a/01', 0, 0, 1280, 720), card('b/01', 0, 1200, 1280, 720)]
+    const scenes = [{ name: 'a' }, { name: 'b', note: 'why b' }]
+    const sceneOf = (id: string) => id.split('/')[0]
+    const f = { id: 'b/02', scene: 'b' }
+    const p = geo.parkNode(nodes, f, { w: 1280, h: 720 }, () => undefined, undefined, geo.hostsSceneNote(nodes, f, scenes, sceneOf))
+    const all = [...nodes.map((n, i) => ({ ...n, key: `k${i}` })), { frame: 'b/02', ...p, w: 1280, h: 720, key: 'new' }]
+    expect(geo.sceneNoteHost(all, sceneOf, 'b')).toBe('new')
+    // the hosted note's column in front of its host overlaps no card
+    const r = geo.noteReserve(false, true)
+    const note = { x0: p.x - r, x1: p.x, y0: p.y, y1: p.y + 720 + geo.NODE_HEADER }
+    for (const n of nodes) expect(note.x0 < n.x + n.w && note.x1 > n.x && note.y0 < n.y + n.h + geo.NODE_HEADER && note.y1 > n.y).toBe(false)
+    expect(overlaps(p, { w: 1280, h: 720 }, nodes)).toBe(false)
+    expect(geo.notesCramped(all, { frames: [{ id: 'a/01', scene: 'a' }, { id: 'b/01', scene: 'b' }, f], scenes }, () => 0)).toBe(false)
+    // parkAdded and the page's parking ask the same question at every spot
+    const added = { frame: 'b/02', x: 1376, y: 0, w: 1280, h: 720 }
+    const list = [...nodes, added]
+    geo.parkAdded(list, new Set([added]), (id) => ({ id, scene: sceneOf(id) }), () => undefined, scenes)
+    expect({ x: added.x, y: added.y }).toEqual(p)
   })
   it('placeNewcomers itself is unchanged', () => {
     const nodes = [{ frame: 's/a', x: 0, y: 0, w: 1000 }, { frame: 's/c', x: 1200, y: 0, w: 500 }]
