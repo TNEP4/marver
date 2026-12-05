@@ -551,6 +551,35 @@ describe('Codex r4-2: a session capture registers before it records', () => {
     } finally { openDelay = 0; useJamQueue.setState({ session: null }) }
   })
 
+  it('a draft queued from another tab while its resume registers: resume answers no, nothing records, and the registration is let go (Codex code r2 #2)', async () => {
+    const { useJamCapture } = await import('../src/client/shell/jam-capture.ts')
+    const { useJamQueue } = await import('../src/client/shell/jam-queue.ts')
+    const { resumeDraft } = await import('../src/client/shell/jam-keys.ts')
+    write('deck', deck())
+    await open('deck')
+    const card = (state: string) => ({ id: 'cap-draft-1', state, board: 'deck', frames: [] }) as never
+    useJamQueue.setState({ session: { id: 'sess-r' } as never, cards: [card('draft')] })
+    try {
+      posts.length = 0
+      openDelay = 800
+      const resumed = resumeDraft('cap-draft-1')
+      await vi.advanceTimersByTimeAsync(400)
+      expect(posts.filter((p) => p.path === 'jam/capture-open')).toHaveLength(1)
+      // meanwhile another tab queues the draft
+      useJamQueue.setState({ cards: [card('queued')] })
+      await vi.advanceTimersByTimeAsync(500)        // the server acknowledges the open
+      expect(await resumed).toBe(false)
+      expect(useJamCapture.getState().current).toBeNull()
+      expect(useJamCapture.getState().caps).toEqual({})
+      // registered, then let go: the server holds no open capture for it
+      const opens = posts.filter((p) => p.path === 'jam/capture-open')
+      expect(opens.map((p) => p.body.on)).toEqual([true, false])
+      expect(new Set(opens.map((p) => p.body.capture)).size).toBe(1)
+      expect(posts.filter((p) => p.path !== 'jam/capture-open')).toEqual([])   // nothing recorded or sent
+      expect(useJamCapture.getState().settling).toBeNull()
+    } finally { openDelay = 0; useJamQueue.setState({ session: null, cards: null }) }
+  })
+
   it('off: a session capture records at once, as 0.44', async () => {
     CFG.jam = { chime: true, capture: 'confirm', layout: false }
     const { useJamCapture } = await import('../src/client/shell/jam-capture.ts')

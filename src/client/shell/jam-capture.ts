@@ -1656,6 +1656,9 @@ async function resumeNow(draft: string, ready?: () => Promise<boolean>): Promise
   // Codex r4-2 (code r1 #3): a resumed session capture registers before it records, as a new one does
   const pre = await registerOpen(sess)
   if (!pre) return false
+  // Codex code r2 #2: the draft may have changed while it registered (queued from another tab): the caller's test
+  // again, and the registration let go when it no longer holds - nothing records
+  if (ready && !(await ready())) { pre.letGo(); return false }
   // as things are NOW, once more: nothing recording, not wrapping up, still on the capture's board
   if (useJamCapture.getState().current || sessionEnding) { pre.letGo(); return false }
   if (rec.context.board !== useStore.getState().board) { pre.letGo(); useStore.getState().toast('open the capture\'s board to resume it'); return false }
