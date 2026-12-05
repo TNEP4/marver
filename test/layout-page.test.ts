@@ -366,6 +366,55 @@ describe('Codex r4-1: a 409 rebases the owner\'s unsaved moves', () => {
     expect(st().nodes.find((n) => n.key === 'b')!.w).toBe(390)
   })
 
+  it('a move already saved is never put back: drag A, its save in flight, drag B; another writer moves A; B\'s 409 rebases B only (Codex code r1 #1)', async () => {
+    write('deck', deck({ arranged: true }))
+    await open('deck')
+    // the first PUT waits until the test lets it answer
+    let release!: () => void
+    const held = new Promise<void>((r) => { release = r })
+    const real = g.fetch as (u: string, i?: RequestInit) => Promise<Response>
+    let first = true
+    g.fetch = async (u: string, i: RequestInit = {}) => {
+      if (i.method === 'PUT' && first) { first = false; await held }
+      return real(u, i)
+    }
+    try {
+      st().moveNode('a', 50, 4000)
+      await vi.advanceTimersByTimeAsync(600)          // A's save is on its way
+      st().moveNode('b', 60, 5000)                     // B moved before it answers
+      release()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(puts.map((p) => p.status)).toEqual([200])
+      expect(read('deck').nodes.find((n: any) => n.key === 'a').x).toBe(50)
+      // another window moves A after A's save landed
+      const now = read('deck')
+      write('deck', { ...now, nodes: now.nodes.map((n: any) => (n.key === 'a' ? { ...n, x: 400, y: 0 } : n.key === 'b' ? { ...n, x: 3000, y: 1500 } : n)) })
+      await vi.advanceTimersByTimeAsync(600)          // B's save: 409, rebased, saved
+    } finally { g.fetch = real }
+    expect(puts.map((p) => p.status)).toEqual([200, 409, 200])
+    const file = read('deck')
+    expect(file.nodes.map((n: any) => [n.key, n.x, n.y])).toEqual([['a', 400, 0], ['b', 60, 5000], ['c', 6000, 0]])
+    expect(st().toasts.map((t) => t.text)).toContain(MOVE_KEPT)
+  })
+
+  it('a save put off by a resize in flight is not an edit of another kind: the drag and the resize are both rebased (Codex code r1 #2)', async () => {
+    write('deck', deck())
+    await open('deck')
+    st().moveNode('a', 50, 4000)                       // a drag...
+    st().setGesture(true); st().resizeNode('b', 500, 900)   // ...and a resize begun before its save fires
+    await vi.advanceTimersByTimeAsync(600)            // the save fires mid-resize and is put off
+    expect(puts).toHaveLength(0)
+    write('deck', deck({}, HAND.map((n) => ({ ...n, y: n.y + 7 }))))   // another writer meanwhile
+    st().setGesture(false)
+    await vi.advanceTimersByTimeAsync(600)
+    expect(puts.map((p) => p.status)).toEqual([409, 200])
+    const file = read('deck')
+    expect(file.nodes.map((n: any) => [n.key, n.x, n.y, n.w])).toEqual([['a', 50, 4000, 390], ['b', 3000, 1500, 500], ['c', 6000, 7, 390]])
+    expect(file.arranged).toBe(true)
+    expect(st().toasts.map((t) => t.text)).toContain(MOVE_KEPT)
+    expect(st().toasts.map((t) => t.text)).not.toContain(DISK_WON)
+  })
+
   it('other unsaved edits keep today\'s rule: the disk wins', async () => {
     write('deck', deck())
     await open('deck')

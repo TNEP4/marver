@@ -944,19 +944,30 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
   // tree write on the same file.
   let saveHolds = 0
   const holdSaves = () => { saveHolds++; clearTimeout(saveTimer) }
-  const releaseSaves = () => { if (--saveHolds === 0 && get().dirty) scheduleSave() }
+  const releaseSaves = () => { if (--saveHolds === 0 && get().dirty) resave() }
   let structChain: Promise<unknown> = Promise.resolve()
   const structural = <T,>(fn: () => Promise<T>): Promise<T> => { const p = structChain.then(fn, fn); structChain = p.catch(() => {}); return p }
-  // Codex r4-1: what the unsaved edits are. `moved`: nodes the owner dragged or resized (their x/y/w/h); `other`: any
-  // other edit. A save that loses to another writer (409) rebases when only the owner's moves are unsaved.
-  const unsaved = { moved: new Set<string>(), other: false }
-  const forgetUnsaved = () => { unsaved.moved.clear(); unsaved.other = false }
+  // Codex r4-1: what the unsaved edits are, each by the edit (editRev) that made it. `moved`: nodes the owner dragged or
+  // resized (their x/y/w/h), by their LAST move; `other`: the last edit of any other kind (0: none unsaved). A save
+  // that loses to another writer (409) rebases when only the owner's moves are unsaved. A save that lands clears the
+  // edits it carried (rev <= its own), never a newer one - and an older one never stays behind a newer one: a move
+  // already on disk is not put back over a later writer's (Codex r1 #1).
+  const unsaved = { moved: new Map<string, number>(), other: 0 }
+  const forgetUnsaved = (rev = Infinity) => {
+    for (const [k, r] of unsaved.moved) if (r <= rev) unsaved.moved.delete(k)
+    if (unsaved.other <= rev) unsaved.other = 0
+  }
   /** `moved`: the edit is the owner moving or resizing these nodes (none: an edit of another kind) */
   const scheduleSave = (moved?: Iterable<string>) => {
-    if (moved) for (const k of moved) unsaved.moved.add(k)
-    else unsaved.other = true
-    editRev++; if (saveHolds > 0) return; clearTimeout(saveTimer); saveTimer = setTimeout(() => get().save(), 500)
+    editRev++
+    if (moved) for (const k of moved) unsaved.moved.set(k, editRev)
+    else unsaved.other = editRev
+    armSave()
   }
+  /** The save asked for again, with no new edit: a deferral (a resize in flight, saves held) is not an edit of
+   *  another kind, so it never turns a rebase of the owner's moves off (Codex r1 #2). */
+  const resave = () => { editRev++; armSave() }
+  const armSave = () => { if (saveHolds > 0) return; clearTimeout(saveTimer); saveTimer = setTimeout(() => get().save(), 500) }
 
   // One cancelable, BOARD-SCOPED reflow after content measurements settle.
   // The captured board name is the generation guard - a debounce surviving a board
@@ -1844,7 +1855,7 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
             : s.baseLayout,
         }
       }))
-      unsaved.moved.add(key)   // the owner's resize: a 409 rebases it (Codex r4-1)
+      unsaved.moved.set(key, editRev + 1)   // the owner's resize: a 409 rebases it (Codex r4-1); its edit is the next save's
       // mid-gesture saves would persist torn state (new sizes, pre-recipe positions);
       // the gesture-end hook saves once, after any retidy
       if (!inGesture) scheduleSave([key])
@@ -2443,7 +2454,7 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       if (canvasStopped()) return Promise.resolve(false)
       // a resize gesture in flight = torn state (new sizes, pre-recipe positions):
       // even a PREVIOUSLY scheduled timer must defer to the gesture-end save
-      if (get().gesture && resizedInGesture) { scheduleSave(); return Promise.resolve(false) }
+      if (get().gesture && resizedInGesture) { resave(); return Promise.resolve(false) }
       // a published canvas is read-only ON DISK: theme pins persist to the
       // session instead, and dirty must clear or switchBoard's save-flush loop wedges
       if (DATA) {
@@ -2458,7 +2469,7 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
         // recheck INSIDE the serialized chain: a save queued behind an in-flight PUT
         // may only execute after a resize gesture began - the entry guard above ran
         // too early to see it (torn PUT #2 behind blocked PUT #1)
-        if (get().gesture && resizedInGesture) { scheduleSave(); return false }
+        if (get().gesture && resizedInGesture) { resave(); return false }
         const boardName = get().board
         const put = () => {
           const { nodes, boardHash, deviceView, baseLayout, boardAuto, arranged } = get()
@@ -2509,7 +2520,7 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
           const { sha256 } = await res.json()
           // an edit that landed after this save started keeps dirty set for the next save
           set({ boardHash: sha256, ...(editRev === rev ? { dirty: false } : {}) })
-          if (editRev === rev) forgetUnsaved()
+          forgetUnsaved(rev)   // the edits this save carried are on disk; a newer one stays
           savedInResume()   // a save while a resume is owed (the resume's, or this autosave): the page after its reload says the edits were saved
         }
         try {
@@ -2538,7 +2549,7 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
               if (!await get().boot(undefined, 'save-conflict', undefined, rebase)) return false   // edited meanwhile: dirty, retried
               if (get().board !== boardName) return true
               clearTimeout(saveTimer)
-              for (const n of get().nodes) if (mine.has(n.key)) unsaved.moved.add(n.key)
+              for (const n of get().nodes) if (mine.has(n.key)) unsaved.moved.set(n.key, editRev)
               const rev2 = editRev
               const again = await put()
               if (get().board !== boardName) return true
