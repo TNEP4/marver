@@ -16,7 +16,7 @@
 import { onScreen, usable } from './inset.ts'
 import { create } from 'zustand'
 import { slideSize } from '../const.ts'
-import { CONFIG, PUBLISHED, SLIDE_INTRINSIC, geometryCause, stoppedFor, useStore, type Node } from './store.ts'
+import { CONFIG, PUBLISHED, SLIDE_INTRINSIC, geometryCause, layoutOn, stoppedFor, useStore, type Node } from './store.ts'
 import { UNPLACED } from './hash.ts'
 import type { Bundle, CaptureRecord, Step, View } from '../../server/jam/types.ts'
 import type { ComposerFile } from './composer.tsx'
@@ -141,6 +141,8 @@ interface Cap {
   resumes?: { id: string; at: number }
   /** the Jam session it was made in (Part 5) */
   session?: string
+  /** Codex r4-2: the server had not acknowledged it as open when recording began (it is told again until it does) */
+  unregistered?: true
   /** spec 40 5b: each stroke recorded in it, by its number - what its step is rebuilt from as its probes answer (a
    *  resumed capture's inherited strokes are not here: they are frozen, 10.18) */
   lasers: Map<number, { work: LaserWork; step: Step }>
@@ -166,8 +168,9 @@ interface CaptureState {
   /** a number that changes on every capture change - for components to redraw (timer, counts) */
   tick: number
   /** Start one - never while one records (it says so instead) */
-  /** `session`: the session it belongs to, when the caller knows it before the queue shows it (Start) */
-  start(reviewing?: Cap['reviewing'], session?: string): void
+  /** `session`: the session it belongs to, when the caller knows it before the queue shows it (Start). A session's
+   *  capture waits (2 s at most) for the server to acknowledge it as open before it records (spec 45, Codex r4-2) */
+  start(reviewing?: Cap['reviewing'], session?: string): Promise<void>
   /** E: it goes straight to the queue once it seals; ⇧E (`review`): its read-back opens to check and add to first */
   end(review?: boolean): void
   drop(): void
@@ -1005,6 +1008,9 @@ const broadcast = (msg: unknown) => { for (const inst of instances.values()) pos
 
 /** The session is being wrapped up (its talk flushing, its record being written): no capture starts. */
 let sessionEnding = false
+/** A session capture's start is waiting for the server's acknowledgement (Codex r4-2). */
+let registering = false
+const newCaptureId = () => `cap-${Date.now()}-${rand(6)}`
 export const setSessionEnding = (on: boolean) => { sessionEnding = on }
 
 /** A capture of a session tells the server it is open - recording, sealing, waiting to send - and renews
@@ -1030,8 +1036,41 @@ function leftOutOfSession(capture: string) {
   })
   useStore.getState().toast('the session ended in another tab - this capture is on its own, not in its record')
 }
-function holdOpen(capture: string, session: string) {
-  tellOpen(capture, session, true)
+/** Codex r4-2: how long a session capture waits for the server's acknowledgement before it records anyway. */
+export const REGISTER_MS = 2000
+/** Tell the server a capture of `session` is open, and hear its answer: `ok` (acknowledged), `ended` (the session's
+ *  record is written), or `failed` (no answer, or another refusal). */
+async function sendOpen(capture: string, session: string): Promise<'ok' | 'ended' | 'failed'> {
+  try {
+    const r = await api('jam/capture-open', { method: 'POST', headers: { 'content-type': 'application/json', 'x-mv-c': csrf() }, body: JSON.stringify({ capture, session, on: true }) })
+    if (r.ok) return 'ok'
+    return r.status === 409 && (await r.json().catch(() => null))?.ended ? 'ended' : 'failed'
+  } catch { return 'failed' }
+}
+/** A capture recording though its open was never acknowledged: told again every second until it is (or it is gone,
+ *  or the server refuses it outright - the 20 s renewal goes on either way). */
+function registerLate(capture: string, session: string) {
+  const again = () => {
+    const c = capOf(capture)
+    if (!c?.unregistered || c.session !== session) return
+    void sendOpen(capture, session).then((r) => { if (heardOpen(capture, session, r) === 'failed') setTimeout(again, 1000) })
+  }
+  setTimeout(again, 1000)
+}
+/** An answer to a capture's open that came after recording began. `ok` marks it registered - unless the capture was
+ *  let go here meanwhile (dropped, landed, on its own): the server is then told it is closed again, so it never waits
+ *  for a capture nobody holds. `ended`: it goes on as a capture of its own. */
+function heardOpen(capture: string, session: string, r: 'ok' | 'ended' | 'failed'): 'ok' | 'ended' | 'failed' {
+  if (r === 'ended') { if (capOf(capture)?.session === session) leftOutOfSession(capture) }
+  else if (r === 'ok') {
+    if (openOnServer.get(capture)?.session !== session) tellOpen(capture, session, false)
+    else mutate((st) => { const x = st.caps[capture]; if (x) delete x.unregistered })
+  }
+  return r
+}
+/** `told`: the open was just sent (start's registration) - only the renewal starts here */
+function holdOpen(capture: string, session: string, told = false) {
+  if (!told) tellOpen(capture, session, true)
   const timer = setInterval(() => {
     const st = useJamCapture.getState()
     if (st.current === capture || st.caps[capture] || st.unsent.includes(capture) || pendingUploads.has(capture)) tellOpen(capture, session, true)
@@ -1057,14 +1096,15 @@ void import('./jam-queue.ts').then(({ useJamQueue }) => {
   cardFrames = (id) => useJamQueue.getState().cards?.find((c) => c.id === id)?.frames ?? []
 })
 
-function begin(reviewing?: Cap['reviewing'], from?: CaptureRecord, session = sessionNow()): boolean {
+/** `pre`: a session capture start registered first - its id, and whether the server acknowledged it (Codex r4-2) */
+function begin(reviewing?: Cap['reviewing'], from?: CaptureRecord, session = sessionNow(), pre?: { id: string; told: boolean }): boolean {
   const s = useStore.getState()
   // checked here, as recording starts: a Resume that began loading before the session's wrap-up never
   // starts recording into it
   if (sessionEnding) { s.toast('the session is being wrapped up - a moment'); return false }
   // a capture becomes a thread on a board: the Not on a board view takes none (as it takes no comment)
   if (s.board === UNPLACED) { s.toast('captures need a board - open one first'); return false }
-  const id = `cap-${Date.now()}-${rand(6)}`
+  const id = pre?.id ?? newCaptureId()
   const t = now()
   // Resume: the draft's steps, moved up so its last step meets this instant (the pause between the two
   // is not part of the capture), its pictures and its numbered points; then recording goes on
@@ -1083,6 +1123,7 @@ function begin(reviewing?: Cap['reviewing'], from?: CaptureRecord, session = ses
     probes: 0, shots: 0, strokes: [], strokeShots: 0, shotFrames: steps.flatMap((x) => (x.event === 'picture' && x.frame ? [x.frame] : [])), hearing: false, flushWait: new Map(), ...(reviewing ? { reviewing } : {}), ...(from ? { resumes: { id: from.id, at: t }, inherited: cardFrames(from.id) } : {}),
     lasers: new Map(), laserN: Math.max(0, ...steps.flatMap((x) => (x.event === 'laser' ? [x.n] : []))),
     ...(session ? { session } : {}),
+    ...(pre && session && !pre.told ? { unregistered: true as const } : {}),
   }
   // what is on screen and selected as it starts - a resumed one too, just after the resume (you may have
   // moved to another frame in the pause: the record names it)
@@ -1096,7 +1137,9 @@ function begin(reviewing?: Cap['reviewing'], from?: CaptureRecord, session = ses
   // the sizes it starts with: the stage's device in play, the selected frames on the canvas
   if (s.play) { const z = sizeNow(s.play.at); if (z) cap.sizes[s.play.at] = z } else if (dp0) { const z = sizeNow(dp0); if (z) cap.sizes[dp0] = z } else if (s.selection.length) sample(cap, cap.steps[cap.steps.length - 1] as { event: string; frames?: string[] }, s.selection)
   useJamCapture.setState((st) => ({ current: id, caps: { ...st.caps, [id]: cap }, tick: st.tick + 1, ...(from ? { resuming: [...st.resuming, from.id] } : {}) }))
-  if (cap.session) holdOpen(id, cap.session)
+  // a start that registered first has told the server already: one not acknowledged is told again by registerLate
+  if (cap.session) holdOpen(id, cap.session, !!pre)
+  if (cap.session && cap.unregistered) registerLate(id, cap.session)
   broadcast({ type: 'sh:capture', id, on: true })
   watchUi()
   void voiceBegin(id, cap.t0)   // your words, if you said yes to the microphone (spec 27 Part 4)
@@ -1608,13 +1651,30 @@ export const useJamCapture = create<CaptureState>((set, get) => ({
     if (sessionEnding) { useStore.getState().toast('the session is being wrapped up - a moment'); return false }
     return resumeNow(draft, ready)
   },
-  start(reviewing, session) {
+  async start(reviewing, session) {
     // the canvas stopped (spec 28 A1.11): a new capture waits for it - one recording goes on, and is kept
     if (!get().current && stoppedFor('Jam needs the canvas running')) return
     // one capture at a time: the one recording is ended or dropped first
     if (get().current) { useStore.getState().toast('a capture is recording - press E to end it first'); return }
     if (sessionEnding) { useStore.getState().toast('the session is being wrapped up - a moment'); return }
-    begin(reviewing, undefined, session)
+    const sess = session ?? sessionNow()
+    if (!sess || !layoutOn()) { begin(reviewing, undefined, session); return }
+    // Codex r4-2: a session's capture is open on the server before it records - `boards tidy` refuses while one is -
+    // waiting 2 s at most; past that it records anyway, and keeps telling the server until it hears back
+    if (registering) return   // S pressed again while the first one registers: that one is starting
+    registering = true
+    const id = newCaptureId()
+    let answer: 'ok' | 'ended' | 'failed' | 'late'
+    const opened = sendOpen(id, sess)
+    try { answer = await Promise.race([opened, new Promise<'late'>((r) => setTimeout(() => r('late'), REGISTER_MS))]) }
+    finally { registering = false }
+    // an answer still on its way lands as one the one-second retry heard
+    if (answer === 'late') void opened.then((r) => heardOpen(id, sess, r))
+    // what may have happened meanwhile, as at the top
+    if (get().current || sessionEnding) { if (answer === 'ok') tellOpen(id, sess, false); return }
+    // (an `ended` answer is an answer too: the capture goes on as one of its own)
+    if (!begin(reviewing, undefined, sess, { id, told: answer === 'ok' || answer === 'ended' })) { if (answer === 'ok') tellOpen(id, sess, false); return }
+    if (answer === 'ended') leftOutOfSession(id)
   },
   end(review = false) {
     const id = get().current
