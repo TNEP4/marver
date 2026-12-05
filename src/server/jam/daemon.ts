@@ -49,6 +49,8 @@ import { buildWrapup, moreOf, readWrapup, wrapupWithoutDeleted, recordFile, reco
 import { sessionBrief } from './session-brief.ts'
 import { isApproval } from '../../shared/approval.ts'
 import { createRuns, handleOf, type AgentRun, type Choice, type Runs } from './runs.ts'
+import { createLayout } from './layout.ts'
+import { jamLayoutOn } from '../../shared/layout-fields.ts'
 import { connDir, readConn } from './conn.ts'
 import { reqDir } from './transport.ts'
 import { hookBin } from './connectors.ts'
@@ -98,6 +100,9 @@ export interface JamCore {
    *  every 20 s by its page while it is; one not renewed for a minute (its tab gone) is forgotten. */
   /** 'ended': the session is over - the capture is not in it */
   captureOpen(capture: string, session: string, on: boolean): 'ok' | 'ended'
+  /** spec 45 (Codex r4-2): a capture registration reached the dev server - `boards tidy` waits for its answer (3 s at
+   *  most); call the result once it is answered */
+  captureSeen(): () => void
   /** Session runs (spec 29b): the requests from sessions, the offers, the stalls - what `startJam` ticks. */
   runs: Runs
 }
@@ -402,7 +407,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       // the frames it holds now: one an earlier session run of it was given (`boards pin --run`) and let go of is its own to
       // finish - the brief, and the packet its subagent reads, say so (Codex's review: they said it reserves no frame)
       if (packet && packet.frames.join('\n') !== b.frames.join('\n')) { packet.frames = [...b.frames]; writeFileSync(join(root, packetPath(b.batchId)), JSON.stringify(packet, null, 1), { mode: 0o600 }) }
-      return packet ? sessionBrief(packet, handle, as, { agent: conn.agent, conn: conn.id, overlaps: overlapsOf(b, conn) }) : `The packet of this run is missing (${packetPath(b.batchId)}) - release it: \`npx marver jam release ${handle}${as ? ` --as ${as}` : ''}\`.`
+      return packet ? sessionBrief(packet, handle, as, { agent: conn.agent, conn: conn.id, overlaps: overlapsOf(b, conn), layout: jamLayoutOn(cfg) }) : `The packet of this run is missing (${packetPath(b.batchId)}) - release it: \`npx marver jam release ${handle}${as ? ` --as ${as}` : ''}\`.`
     },
     say: (b) => ensureEarly(b),
     gone: (board) => goneCached(board),
@@ -426,6 +431,19 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       return null
     },
     mayHold: (b, conn) => [...runningBatches.values()].every((x) => x.batchId === b.batchId || !x.frames.some((f) => b.frames.includes(f)) || heldBy(x, conn)),
+    // spec 45: the orchestrator's layout - check, tidy, the boards its runs finished on, and done's own-frame checks
+    layout: (args, conn) => layout.op(args, conn),
+    doneCheck: (b, handle) => layout.doneCheck(b, handle),
+    finished: (conn) => layout.finished(conn),
+  })
+  /** spec 45 Parts 2 and 5: `boards check`/`boards tidy` answered here, the Layout check note, `jam next`'s boards */
+  const layout = createLayout({
+    root, cfg, log,
+    active: () => runningBatches.values(),
+    capturing: () => { const now = Date.now(); for (const [k, v] of openCaps) if (v.until < now) openCaps.delete(k); return openCaps.size > 0 || landing.size > 0 },
+    batches: () => q.j.batches,
+    who: () => me(),
+    changed: (board) => { try { hooks.changed?.(board) } catch { /* a nudge */ } },
   })
   /** A frame a run made, given to it or found as its own, in a scene that was not there when it began and that no other run
    *  made first: the scene is this run's (F5) - its `_` files are no shared file it changed. Under the lock. */
@@ -801,6 +819,8 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     queueChanged()
     const replies = Object.keys(posted).length
     log(`  jam: replied ${replies} of ${b.members.length}${b.model ? ` (${b.model})` : ''}${repinned ? ` · re-pinned ${repinned}` : ''}`)
+    // spec 45: a session run's boards for its session to check; any other run's Layout check note (never a layout)
+    try { layout.delivered(b) } catch { /* advisory */ }
   }
 
   // ---- versions kept by Marver (0.44, spec 44 V) ------------------------------------------------------------
@@ -1190,7 +1210,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
             // a copy that fails is tried once more fresh (the session it copied may be gone, or too long since)
             // (from the saved runner, a restart included; it turns fresh only after a copy was tried and failed, below)
             const forked = b.runner?.kind === 'fork' ? b.runner.session : undefined
-            const goal = goalText(packet, cfg.subagents && ad.supportsSubagents, full ? { kind: forked ? 'fork' : 'fresh', shell: true, mcp: s.mcp, skills: s.skills, sandbox: SANDBOX_SAYS[agent], ...(CANVAS_UNREACHABLE.has(agent) ? { canvas: false } : {}) } : undefined)
+            const goal = goalText(packet, cfg.subagents && ad.supportsSubagents, full ? { kind: forked ? 'fork' : 'fresh', shell: true, mcp: s.mcp, skills: s.skills, sandbox: SANDBOX_SAYS[agent], ...(CANVAS_UNREACHABLE.has(agent) ? { canvas: false } : {}) } : undefined, jamLayoutOn(cfg))
             run = await runAgent(ad, opts && { ...opts, fork: forked }, goal, handleOf(b, b.gen ?? 0), (pid) => { b.pgid = pid; q.persist() },
               one?.thread && !b.early ? (text, asks, model) => {
                 if (stopped) return   // output buffered past stop(): a successor owns the log
@@ -1997,6 +2017,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       reserve(); queueChanged(); void pump()
       return { ok: true, session: null, card: r.card }
     },
+    captureSeen: () => layout.captureSeen(),
     captureOpen(capture, session, on) {
       if (!CAPTURE_ID.test(capture) || !SESSION_ID.test(session)) return 'ok'
       if (!on) { openCaps.delete(capture); return 'ok' }
@@ -2172,6 +2193,7 @@ export function startJam(root: string, cfg: JamConfig, log: (m: string) => void 
   jamLive.record = (id) => core.record(id)
   jamLive.canWrap = (id) => core.canWrap(id)
   jamLive.captureOpen = (c, ses, on) => core.captureOpen(c, ses, on)
+  jamLive.captureSeen = () => core.captureSeen()
   jamLive.tags = (id) => core.tags(id)
   jamLive.runAct = (batch, gen, action) => core.runs.act(batch, gen, action)
   jamLive.fallback = () => core.runs.fallback()
@@ -2190,7 +2212,7 @@ export function startJam(root: string, cfg: JamConfig, log: (m: string) => void 
       watcher?.close()
       for (const w of sessionWatchers) w.close()
       core.stop()
-      delete jamLive.poke; delete jamLive.view; delete jamLive.busy; delete jamLive.withdrawn; delete jamLive.act; delete jamLive.capture; delete jamLive.fallback
+      delete jamLive.poke; delete jamLive.view; delete jamLive.busy; delete jamLive.withdrawn; delete jamLive.act; delete jamLive.capture; delete jamLive.fallback; delete jamLive.captureSeen
       jamReservations.frames.clear(); jamReservations.exclusive = null; jamReservations.settling = false
       releaseLock(root)
     },

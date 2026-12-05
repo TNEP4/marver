@@ -292,6 +292,16 @@ without a record** writes nothing.
 
 Sessions are optional: captures, the lane and review all work without one.
 
+### Board layout after a session's runs (0.45)
+
+While a session runs, your agent's runs put new frames beside the frames they belong with and leave the board's
+layout alone. When the last run on a board reports back, your session checks the board (`npx marver boards check
+<board> --shot`), looks at two pictures of it, and tidies it once if it needs it. A tidy waits while you record a
+capture: it is refused until the capture lands. Each window keeps what you were looking at in place as the board
+reloads, and says "Your session tidied <Board>: <why>". A board where you dragged a frame stays as you left it until
+you press Tidy (`U`). What only you can decide (held frames, alternatives, numbering) comes as one Layout check note
+on the board, and your session says it too ([board layout](live-jam.md#board-layout-045)).
+
 ## Words, on this Mac
 
 The first `S` or `J` asks once whether to use the microphone. Speech becomes words on your
@@ -345,6 +355,7 @@ jam: { agent: "claude", concurrency: 6, chime: true, names: true, loc: true },
 | `chime` | `true` | A soft chime when a capture is ready to review |
 | `names` | `true` | Name each capture with Claude Haiku (Claude Code only) |
 | `loc` | `true` | Stamp each element of your design files with `data-mv-loc` (dev only, never published) |
+| `layout` | `true` | Board layout after runs: placement at write time, your session's check and tidy, views kept on reload ([board layout](live-jam.md#board-layout-045)) |
 
 The rest - `agent`, `concurrency`, `subagents` - is in the [Live Jam guide](live-jam.md#the-config-block).
 A bad value says so at boot and takes the default; nothing here turns Jam off.

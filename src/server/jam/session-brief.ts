@@ -44,7 +44,18 @@ export interface BriefOpts {
   /** its connection id - what a command names (`--as`) when the session's id does not reach it */
   conn?: string
   overlaps?: Overlap[]
+  /** spec 45: Live Jam's layout is on (layout-state.ts layoutOn) - the board's layout is the session's, and it checks and
+   *  tidies the boards its runs finished on */
+  layout?: boolean
 }
+
+/** What the session does when a run reports back (spec 45, Part 6): its dispatcher's line. */
+export const CHECK_LINE = 'When a subagent reports back and it was your last run on its board: `npx marver boards check <board> --shot`, then tidy if it needs it (design/instructions/jam.md, "When a subagent reports back").'
+/** The same for Codex and Cursor, which do their runs themselves: once `jam next` says nothing waits. */
+export const CHECK_LINE_SELF = 'When `npx marver jam next` says nothing waits: `npx marver boards check <board> --shot` for each board your runs finished on, then tidy once if it needs it (design/instructions/jam.md, "When a subagent reports back").'
+/** A run leaves the board's layout to its session (spec 45, Part 6). */
+export const LAYOUT_NOT_YOURS = "The board's layout is your session's: never --at, never tidy, never a board file"
+
 
 export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: BriefOpts = {}): string {
   const jam = (op: string, rest = '') => `npx marver jam ${op} ${handle}${as ? ` --as ${as}` : ''}${rest}`
@@ -104,7 +115,11 @@ export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: 
     `   Need an answer from the owner first? Open the block with \`\`\`marver-reply ${packet.members[0]?.id ?? 'm1'} asks instead.`,
   ]
   const run = ` --run ${handle}${as ? ` --as ${as}` : ''}`
-  const newFrame = none
+  const newFrame = o.layout
+    ? (none
+      ? `Edit no frame that exists; each new frame goes on board ${board} with npx marver boards place ${board} <scene/frame> --after <scene/frame>${run} (a new scene, or an empty board: npx marver boards pin ${board} <scene/frame>${run}). ${LAYOUT_NOT_YOURS}`
+      : `Edit only those frames; a new frame goes on the board with npx marver boards place <board> <scene/frame> --after <scene/frame>${run} (a new scene: npx marver boards pin <board> <scene/frame>${run}). ${LAYOUT_NOT_YOURS}`)
+    : none
     ? `Edit no frame that exists; each new frame goes on board ${board} with npx marver boards place ${board} <scene/frame> --after <scene/frame>${run} (on an empty board: npx marver boards pin ${board} <scene/frame>${run})`
     : `Edit only those frames; a new frame goes on the board with npx marver boards place <board> <scene/frame> --after <scene/frame>${run}`
   // F4: a run of this same session holds a frame of this one - whoever does it decides how the two meet
@@ -118,6 +133,7 @@ export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: 
       `Live Jam run ${handle} from the owner's canvas - dispatch it, so you are free for the next request:`,
       'start ONE background subagent (Agent tool, run_in_background: true) whose prompt is everything below the line, plus what this conversation knows that matters for it.',
       `Then run \`npx marver jam next\` again until nothing waits, and end your turn. Dispatch every run, however small - the next request may be on its way, and it waits while you work. Only if you cannot start a background subagent, do it here by the same steps. Cannot take it: ${jam('release')}.`,
+      ...(o.layout ? [CHECK_LINE] : []),
       ...(overlapping ? [`${overlapping.slice(0, -1)} - a subagent of yours may be editing ${ov.length === 1 ? 'it' : 'them'}. Your call, for speed and quality:`,
         'send this run to that subagent (SendMessage: do it after, or fold it in now - it answers both handles), or run it in parallel as a variant in a NEW frame placed beside it. Never two subagents on one frame.'] : []),
       '----',
@@ -143,5 +159,6 @@ export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: 
     `${one ? '3' : '2'}. ${jam('done', ' --file <that file>')} - the canvas posts it and frees the frames.`,
     `A long run: ${jam('progress')} every few minutes. Cannot do it now: ${jam('release')}.`,
     `${newFrame}. Captures, re-pins and shared files: design/instructions/jam.md, "Runs from the canvas".`,
+    ...(o.layout ? [CHECK_LINE_SELF] : []),
   ].join('\n')
 }

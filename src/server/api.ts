@@ -1537,9 +1537,12 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
       if (path === 'jam/capture-open' && req.method === 'POST') {
         // a capture of a session is open on this page (or no longer) - the record waits for it - owner only
         if (!ownerGated(req)) return json(res, 403, { error: 'forbidden' })
+        const { jamLive } = await import('./jam/live.ts')
+        // spec 45 (Codex r4-2): `boards tidy` waits while a registration is on its way in, until it is answered
+        const seen = jamLive.captureSeen?.()
+        if (seen) { res.once('finish', seen); res.once('close', seen) }
         const raw = await readBody(req)
         let b: any; try { b = JSON.parse(raw ?? '') } catch { return json(res, 400, { error: 'malformed JSON' }) }
-        const { jamLive } = await import('./jam/live.ts')
         if (!jamLive.captureOpen) return json(res, 409, { error: 'jam is not running here' })
         if (typeof b?.capture !== 'string' || typeof b?.session !== 'string') return json(res, 400, { error: 'expected { capture, session, on }' })
         const r = jamLive.captureOpen(b.capture, b.session, b.on === true)

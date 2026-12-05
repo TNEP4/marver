@@ -136,7 +136,17 @@ export interface Runner {
   canvas?: boolean
 }
 
-export function goalText(packet: JobPacket, subagents = true, runner?: Runner): string {
+/** spec 45 (Part 6): a run's own frames, before it hands back - what a spawned run is told, and what `jam done` checks. */
+export const OWN_FRAME_RULES = [
+  'YOUR OWN FRAMES, BEFORE YOU HAND BACK:',
+  "- An alternative to an existing frame is a variant, never a new number in the sequence: give both files `meta.of: '<frame name>'`, with `variant: 'a'` on the existing one and `'b'` on yours - or a folder named for the frame with `a-<idea>.tsx` and `b-<idea>.tsx` in it (a lettered file loose in a scene folder groups with every other lettered file there).",
+  '- A new frame in a scene whose frames carry notes gets its own `.note.md`.',
+  "- On a deck, a slide's title number matches its place.",
+]
+
+/** `layout` (spec 45): Live Jam's layout is on (layout-state.ts layoutOn) - the run places frames beside the frame they
+ *  belong with and leaves the board's layout alone. */
+export function goalText(packet: JobPacket, subagents = true, runner?: Runner, layout = false): string {
   const many = packet.members.length > 1
   const ids = packet.members.map((m) => m.id).join(', ')
   const session = runner?.kind === 'session'
@@ -174,7 +184,10 @@ export function goalText(packet: JobPacket, subagents = true, runner?: Runner): 
       : 'EDIT ONLY THE FRAMES THE PACKET RESERVES (`frames`). If the same fix belongs on a sibling frame, name it in your reply as a frame link instead - the owner tags there if they want it. NEVER edit a shared file (a file under design/ that is not one of those frames: a _kit, providers, a layout): if the ask needs one, edit nothing and answer that member with `shared` (below) - the job comes back to you alone, allowed to edit it.',
     ...(packet.members.some((m) => m.brief.wrapup) ? [] : versionLines(packet)),
     ...(packet.members.some((m) => m.brief.wrapup) ? [] : [
-      `A NEW frame the ask calls for (a variant, a new screen) is yours to create, in the scene of the frame it goes beside${none ? ' (with none, a scene of its own)' : ''}. Put it on the board beside the frame it belongs next to with \`npx marver boards place <board> <scene/frame> --after <scene/frame>\`${run} (or --before; it makes room in that row, safe with the canvas open; \`npx marver boards pin <board> <scene/frame>\`${run} adds it at the end)${session ? ' - with --run the new frame is this run\'s, so no other runner gets it' : ''}. Never rearrange a board file by hand, and never name one in a \`shared\` answer: no run is ever given a board file.`,
+      layout
+        ? `A NEW frame the ask calls for (a variant, a new screen) is yours to create, in the scene of the frame it goes beside${none ? ' (with none, a scene of its own)' : ''}. Put it on the board beside the frame it belongs with: \`npx marver boards place <board> <scene/frame> --after <scene/frame>\`${run} (or --before; a new scene: \`npx marver boards pin <board> <scene/frame>\`${run}, which gives it a band of its own)${session ? ' - with --run the new frame is this run\'s, so no other runner gets it' : ''}. Leave the layout alone: never --at, never tidy, never edit a board file, and never name one in a \`shared\` answer - no run is ever given a board file.`
+        : `A NEW frame the ask calls for (a variant, a new screen) is yours to create, in the scene of the frame it goes beside${none ? ' (with none, a scene of its own)' : ''}. Put it on the board beside the frame it belongs next to with \`npx marver boards place <board> <scene/frame> --after <scene/frame>\`${run} (or --before; it makes room in that row, safe with the canvas open; \`npx marver boards pin <board> <scene/frame>\`${run} adds it at the end)${session ? ' - with --run the new frame is this run\'s, so no other runner gets it' : ''}. Never rearrange a board file by hand, and never name one in a \`shared\` answer: no run is ever given a board file.`,
+      ...(layout ? OWN_FRAME_RULES : []),
     ]),
     ...(packet.members.some((m) => m.brief.capture) ? [
       'A member with `brief.capture` is a CAPTURE: what the owner said and did, recorded as they worked. Its',
@@ -204,7 +217,9 @@ export function goalText(packet: JobPacket, subagents = true, runner?: Runner): 
       'stroke\'s picture numbers its marks as `over[].mark`. Picks and clicks carry `pos` (frame px) and the element\'s',
       '`bundle.rect`; on a drawing their `bundle.draw` names the element (id, type, label, labelId). A `place` step is where they',
       'pointed on the empty canvas (`where.world`, with the frames `near` it) - put new work there with',
-      '`npx marver boards place <board> <scene/frame> --at x,y`. A `comment` step is a comment they wrote meanwhile: context;',
+      layout
+        ? '`npx marver boards place <board> <scene/frame> --after <the frame nearest it>` (a board that lays itself out refuses a run\'s --at). A `comment` step is a comment they wrote meanwhile: context;'
+        : '`npx marver boards place <board> <scene/frame> --at x,y`. A `comment` step is a comment they wrote meanwhile: context;',
       'one with `queued` tagged @marver and is its own job - never do it twice here.',
       'Its pictures are files: the member\'s `pictures` names each one\'s `file` - open the ones you need. A `live` one is',
       'the owner\'s screen in play as they saw it (an open menu, text they typed); a `drawing` one is the drawing\'s own export;',

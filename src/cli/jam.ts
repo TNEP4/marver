@@ -268,7 +268,9 @@ export async function jamCommand(root: string, action: string, args: string[], o
     a.text = text
   }
   const r = await request(root, conn, action as Op, a, action === 'done' ? 120_000 : 30_000)
-  if (opts.json) { console.log(JSON.stringify(r, null, 1)); return }
+  if (opts.json) { console.log(JSON.stringify(r, null, 1)); if (r.ok === false && r.warn === true) process.exitCode = 2; return }
+  // spec 45: `done`'s own-frame checks, said once - exit 2, and the next `done` posts
+  if (r.ok === false && r.warn === true) { console.log(String(r.error ?? '')); process.exitCode = 2; return }
   if (r.ok === false) throw new Error(String(r.error ?? 'refused'))
   if (typeof r.text === 'string') console.log(r.text)
 }
