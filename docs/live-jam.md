@@ -294,7 +294,10 @@ session checks and tidies a board once its runs on it are done.
 - **Your view stays.** Every open window keeps the frame you were looking at where it was when the board reloads,
   unless its camera is moving at that moment. After a tidy, each window says "Your session tidied <Board>: <why>".
 - **Boards you arranged.** Drag a frame on a board with a recipe and Marver leaves that board's layout to you; Tidy
-  (`U`) hands it back. `boards tidy` refuses an arranged board.
+  (`U`) hands it back. `boards tidy` refuses an arranged board. A move you had not saved yet when the board changed
+  on disk is put back on top of the new board, and kept.
+- **Held frames.** `npx marver boards free <board> [scene]` hands frames held where `--at` put them back to the
+  board's layout (all of them, or one scene's). Tag @marver "free the held frames" in a note to have a run do it.
 - **The Layout check note.** One note per board, from Marver, lists at most five things only you can decide. It is
   edited in place as they change, resolved with "Layout looks right." when there are none, and opened again if they
   come back. Without a session (runs Marver spawns), it is written after each run, and nothing on the board moves.

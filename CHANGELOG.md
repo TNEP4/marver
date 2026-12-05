@@ -28,9 +28,17 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 - `jam next`, when nothing waits, names the boards your runs finished on and the command that checks each.
 - `jam done` checks the run's own frames once (an alternative made as a new number, a missing note in a noted scene,
   a slide numbered off its place) and exits 2 with the list; running it again posts.
+- `npx marver boards free <board> [scene]`: frames held where `--at` put them go back to the board's layout (all of
+  them, or one scene's).
 - `jam: { layout: false }` in `design/config.ts` turns all of this off: Live Jam leaves board layout as 0.44 did.
 
 ### Changed
+
+- New frames land in place on disk: `boards pin` gives every frame a spot that overlaps no card (a new scene gets its
+  own band), and `boards place --after` leaves room for notes. A run's `--at` on a board that lays itself out is
+  refused and names the frame to place it `--after`.
+- Drag a frame on a board with a recipe and Marver leaves that board's layout to you, in every window, until you
+  press Tidy (`U`). A move you had not saved yet is kept when the board changes under it.
 
 - What runs are told about the board (`design/instructions/jam.md`, the session brief and the spawned run's prompt):
   place a new frame `--after` the frame it belongs with, or pin it (a new scene gets its own band); never `--at`,
