@@ -543,7 +543,8 @@ export async function giveFeedback(card: string, from: CmdOpts): Promise<boolean
     const cap = useJamCapture.getState()
     if (cap.current) { useStore.getState().toast('a capture is recording - press E to end it first'); h.fail('refused'); return false }
     if (!useJamQueue.getState().session) await startSession({ reviewing: link })
-    else useJamCapture.getState().start(link)
+    // (a session's capture records once the server has it open - spec 45 r4-2: waited for, never assumed)
+    else await useJamCapture.getState().start(link)
     if (!feedbackRecording(card)) { h.fail('refused'); return false }
     const ui = useJamUi.getState()
     ui.setRound({ items: [...(ui.round?.items ?? []).filter((i) => !(i.card === card && i.batch === link.batch)), { card, batch: link.batch, verdict: 'feedback' }] })
@@ -809,7 +810,7 @@ const rows = (): Row[] => {
       // capture, and the toolbar shows no Jam button either
       on: () => !PUBLISHED && !!CONFIG.jam,
       keys: {
-        s: (o) => { const h = cmd('jam-capture', o); startCapture(); endOnRecording(h) },
+        s: (o) => { const h = cmd('jam-capture', o); void startCapture().then(() => endOnRecording(h)) },
         j: (o) => pressJ(cmd('jam-session', o)),
         q: (o) => {
           const h = cmd('jam-lane', o)

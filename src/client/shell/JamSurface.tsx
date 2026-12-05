@@ -239,7 +239,7 @@ export function JamSurface({ sidebarRight }: { sidebarRight: number }) {
   // a session between captures (none recording, none still sealing here): its own tile
   const between = session && !cap.current ? {
     since: session.since, mic: voice.live,
-    onCapture: (h: CmdHandle) => { startCapture(); endOnRecording(h) },   // as S: one started over an open review follows it
+    onCapture: (h: CmdHandle) => { void startCapture().then(() => endOnRecording(h)) },   // as S: one started over an open review follows it
     // the crossed mic asks again, as the recording tile's does
     onMic: (h: CmdHandle) => { useJamVoice.setState({ asking: true, choice: null }); endAfterFrames(h) },
   } : undefined

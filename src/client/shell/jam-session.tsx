@@ -54,6 +54,9 @@ export async function startSession(opts?: { reviewing?: { card: string; batch: s
   // the talk starts once the queue shows the session - whichever comes first: the push (before the answer,
   // or after it), or the refresh; a session ended meanwhile never gets the microphone
   const hear = () => { if (useJamQueue.getState().session?.id === id && voiceSessionId() !== id) void voiceSession(id, now()) }
+  // the first capture's start: a session's capture records once the server has it open (spec 45 r4-2), and the
+  // caller (Give feedback) reads whether it records when this returns
+  let capturing: Promise<boolean> | undefined
   const ok = await post({ action: 'start', id }, (ok) => {
     if (!ok) return
     try { sessionStorage.setItem(MIC_OWNER, id) } catch { /* this page only */ }
@@ -61,12 +64,13 @@ export async function startSession(opts?: { reviewing?: { card: string; batch: s
     // the session starts capturing at once - its first capture is under way as soon as it starts (its talk
     // begins when that capture ends)
     // (over an open review it follows that review, as S does)
-    if (!useJamCapture.getState().current) { if (opts?.reviewing) useJamCapture.getState().start(opts.reviewing, id); else startCapture(id) }
+    if (!useJamCapture.getState().current) capturing = opts?.reviewing ? useJamCapture.getState().start(opts.reviewing, id) : startCapture(id)
     hear()
   })
   if (!ok) { useStore.getState().toast('the session could not start - look again'); return false }
   useJamUi.getState().setSheet(null)
   hear()
+  await capturing
   return true
 }
 /** The session whose microphone this tab holds (per tab: it survives a reload, not another tab). */

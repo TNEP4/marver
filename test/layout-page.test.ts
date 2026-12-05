@@ -42,6 +42,8 @@ g.fetch = async (url: string, init: RequestInit = {}) => {
   const m = /^\/__mv\/api\/(.+)$/.exec(path)
   const api = m?.[1] ?? ''
   if (api === 'sizes') return answer({ heights: {}, measuring: [] })
+  // a sealed draft capture on board `deck`, to resume (Codex code r1 #3)
+  if (api.startsWith('jam/capture?id=')) return answer({ sealed: true, record: { format: 'marver.jam.capture', v: 1, id: decodeURIComponent(api.slice(15)), context: { canvas: 'c', board: 'deck', session: 'sess-r' }, view: {}, timeline: [], pictures: [] } })
   const b = /^boards\/([\w-]+)$/.exec(api)
   if (b && (!init.method || init.method === 'GET')) {
     const t = files.get(b[1])
@@ -521,6 +523,32 @@ describe('Codex r4-2: a session capture registers before it records', () => {
     const told = posts.filter((p) => p.path === 'jam/capture-open' && p.body.capture === id).map((p) => p.body.on)
     expect(told).toEqual([true, false, false])      // registered, dropped, and closed again after the late open
     openDelay = 0
+  })
+
+  it('a resumed session capture registers too: it records once the server has it, else after 2 s, unregistered and told again (Codex code r1 #3)', async () => {
+    const { useJamCapture } = await import('../src/client/shell/jam-capture.ts')
+    const { useJamQueue } = await import('../src/client/shell/jam-queue.ts')
+    write('deck', deck())
+    await open('deck')
+    useJamQueue.setState({ session: { id: 'sess-r' } as never })
+    try {
+      posts.length = 0
+      openDelay = Infinity
+      const resumed = useJamCapture.getState().resume('cap-draft-1')
+      await vi.advanceTimersByTimeAsync(1999)
+      expect(useJamCapture.getState().current).toBeNull()
+      expect(posts.filter((p) => p.path === 'jam/capture-open')).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(2)
+      expect(await resumed).toBe(true)
+      const id = useJamCapture.getState().current!
+      expect(useJamCapture.getState().caps[id].resumes?.id).toBe('cap-draft-1')
+      expect(useJamCapture.getState().caps[id].unregistered).toBe(true)
+      expect(posts.filter((p) => p.path === 'jam/capture-open').map((p) => p.body.capture)).toEqual([id])   // the open was told once, with its id
+      openDelay = 0
+      await vi.advanceTimersByTimeAsync(1100)        // the one-second retry
+      expect(useJamCapture.getState().caps[id].unregistered).toBeUndefined()
+      useJamCapture.getState().drop()
+    } finally { openDelay = 0; useJamQueue.setState({ session: null }) }
   })
 
   it('off: a session capture records at once, as 0.44', async () => {

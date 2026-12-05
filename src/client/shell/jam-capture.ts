@@ -167,10 +167,10 @@ interface CaptureState {
   noteFiles: ComposerFile[]
   /** a number that changes on every capture change - for components to redraw (timer, counts) */
   tick: number
-  /** Start one - never while one records (it says so instead) */
+  /** Start one - never while one records (it says so instead). True once it records. */
   /** `session`: the session it belongs to, when the caller knows it before the queue shows it (Start). A session's
    *  capture waits (2 s at most) for the server to acknowledge it as open before it records (spec 45, Codex r4-2) */
-  start(reviewing?: Cap['reviewing'], session?: string): Promise<void>
+  start(reviewing?: Cap['reviewing'], session?: string): Promise<boolean>
   /** E: it goes straight to the queue once it seals; ⇧E (`review`): its read-back opens to check and add to first */
   end(review?: boolean): void
   drop(): void
@@ -1611,6 +1611,29 @@ unsavedWhen('capture-recording', () => Object.keys(useJamCapture.getState().caps
 // (a refused record kept only in this page's memory - its localStorage copy failed - is as unsent: it asks too)
 unsavedWhen('capture-unsent', () => useJamCapture.getState().unsent.length > 0 || refusedVolatile.size > 0)
 
+/** Codex r4-2: tell the server a capture of `sess` is open and wait (REGISTER_MS at most) for its answer, before it
+ *  records. Null while another start registers (that one is starting). `letGo`: the capture never began - the server
+ *  is told it is closed again (now, or when a late answer comes). */
+async function registerOpen(sess: string): Promise<{ id: string; told: boolean; ended: boolean; letGo: () => void } | null> {
+  if (registering) return null
+  registering = true
+  const id = newCaptureId()
+  let answer: 'ok' | 'ended' | 'failed' | 'late'
+  const opened = sendOpen(id, sess)
+  try { answer = await Promise.race([opened, new Promise<'late'>((r) => setTimeout(() => r('late'), REGISTER_MS))]) }
+  finally { registering = false }
+  // an answer still on its way lands as one the one-second retry heard (one for a capture that never began closes it)
+  if (answer === 'late') void opened.then((r) => heardOpen(id, sess, r))
+  // (an `ended` answer is an answer too: the capture goes on as one of its own)
+  return { id, told: answer === 'ok' || answer === 'ended', ended: answer === 'ended', letGo: () => { if (answer === 'ok') tellOpen(id, sess, false) } }
+}
+/** Begin a capture whose open `registerOpen` sent. */
+function beginRegistered(reviewing: Cap['reviewing'] | undefined, from: CaptureRecord | undefined, sess: string, pre: { id: string; told: boolean; ended: boolean; letGo: () => void }): boolean {
+  if (!begin(reviewing, from, sess, pre)) { pre.letGo(); return false }
+  if (pre.ended) leftOutOfSession(pre.id)
+  return true
+}
+
 /** Resume's work, while the caller holds `settling`: load the record, let the caller settle, start. */
 async function resumeNow(draft: string, ready?: () => Promise<boolean>): Promise<boolean> {
   let rec: CaptureRecord | null = null
@@ -1628,7 +1651,15 @@ async function resumeNow(draft: string, ready?: () => Promise<boolean>): Promise
   // as things are NOW: nothing recording, still on the capture's board
   if (useJamCapture.getState().current) return false
   if (rec.context.board !== useStore.getState().board) { useStore.getState().toast('open the capture\'s board to resume it'); return false }
-  return begin(rec.context.reviewing, rec)
+  const sess = sessionNow()
+  if (!sess || !layoutOn()) return begin(rec.context.reviewing, rec, sess)
+  // Codex r4-2 (code r1 #3): a resumed session capture registers before it records, as a new one does
+  const pre = await registerOpen(sess)
+  if (!pre) return false
+  // as things are NOW, once more: nothing recording, not wrapping up, still on the capture's board
+  if (useJamCapture.getState().current || sessionEnding) { pre.letGo(); return false }
+  if (rec.context.board !== useStore.getState().board) { pre.letGo(); useStore.getState().toast('open the capture\'s board to resume it'); return false }
+  return beginRegistered(rec.context.reviewing, rec, sess, pre)
 }
 
 export const useJamCapture = create<CaptureState>((set, get) => ({
@@ -1653,28 +1684,19 @@ export const useJamCapture = create<CaptureState>((set, get) => ({
   },
   async start(reviewing, session) {
     // the canvas stopped (spec 28 A1.11): a new capture waits for it - one recording goes on, and is kept
-    if (!get().current && stoppedFor('Jam needs the canvas running')) return
+    if (!get().current && stoppedFor('Jam needs the canvas running')) return false
     // one capture at a time: the one recording is ended or dropped first
-    if (get().current) { useStore.getState().toast('a capture is recording - press E to end it first'); return }
-    if (sessionEnding) { useStore.getState().toast('the session is being wrapped up - a moment'); return }
+    if (get().current) { useStore.getState().toast('a capture is recording - press E to end it first'); return false }
+    if (sessionEnding) { useStore.getState().toast('the session is being wrapped up - a moment'); return false }
     const sess = session ?? sessionNow()
-    if (!sess || !layoutOn()) { begin(reviewing, undefined, session); return }
+    if (!sess || !layoutOn()) return begin(reviewing, undefined, session)
     // Codex r4-2: a session's capture is open on the server before it records - `boards tidy` refuses while one is -
     // waiting 2 s at most; past that it records anyway, and keeps telling the server until it hears back
-    if (registering) return   // S pressed again while the first one registers: that one is starting
-    registering = true
-    const id = newCaptureId()
-    let answer: 'ok' | 'ended' | 'failed' | 'late'
-    const opened = sendOpen(id, sess)
-    try { answer = await Promise.race([opened, new Promise<'late'>((r) => setTimeout(() => r('late'), REGISTER_MS))]) }
-    finally { registering = false }
-    // an answer still on its way lands as one the one-second retry heard
-    if (answer === 'late') void opened.then((r) => heardOpen(id, sess, r))
+    const pre = await registerOpen(sess)
+    if (!pre) return false   // S pressed again while the first one registers: that one is starting
     // what may have happened meanwhile, as at the top
-    if (get().current || sessionEnding) { if (answer === 'ok') tellOpen(id, sess, false); return }
-    // (an `ended` answer is an answer too: the capture goes on as one of its own)
-    if (!begin(reviewing, undefined, sess, { id, told: answer === 'ok' || answer === 'ended' })) { if (answer === 'ok') tellOpen(id, sess, false); return }
-    if (answer === 'ended') leftOutOfSession(id)
+    if (get().current || sessionEnding) { pre.letGo(); return false }
+    return beginRegistered(reviewing, undefined, sess, pre)
   },
   end(review = false) {
     const id = get().current
