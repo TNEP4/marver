@@ -6,7 +6,7 @@ import { stableNodeKey } from './keys.ts'
 import { frameSize as geoFrameSize, hostsSceneNote, layoutBoard, noteColumnKey, parkNode, type GeoInput } from '../../shared/board-geometry.ts'
 import { jamLayoutOn, readArranged, readTidied } from '../../shared/layout-fields.ts'
 import { canvasCtl } from './canvas/ctl.ts'
-import { api, beforeResume, canvasStopped, holdsReload, lostInResume, mvFetch, noteUnsaved, onLinkNotice, savedInResume, scoped, STOPPED_WAY, withWs } from './api.ts'
+import { api, beforeResume, canvasStopped, holdsReload, lostInResume, mvFetch, noteUnsaved, onLinkNotice, resumeOwed, savedInResume, scoped, STOPPED_WAY, withWs } from './api.ts'
 import { unsavedWhen, workChanged } from './unsaved.ts'
 import { nextSeq, PAGE_ID } from './recorder-seams.ts'
 import type { BoardWriter, HeldBy, LoadTrigger } from '../../shared/perf-records.ts'
@@ -2538,8 +2538,10 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
               return true
             }
             // Codex r4-1: someone else wrote the board (a run, a tidy, another window) while the owner's only unsaved
-            // edits are frames they moved or resized - those go back on top of the board as it is now, and save again
-            if (layoutOn() && unsaved.moved.size && !unsaved.other) {
+            // edits are frames they moved or resized - those go back on top of the board as it is now, and save again.
+            // Only while the canvas runs as normal: back from a stop (a resume owed), the file wins and the page says
+            // so, as before (spec 28 A1.11)
+            if (layoutOn() && !resumeOwed() && unsaved.moved.size && !unsaved.other) {
               const mine = new Map(get().nodes.filter((n) => unsaved.moved.has(n.key)).map((n) => [n.key, n]))
               const rebase = (nodes: Node[]) => nodes.map((n) => {
                 const m = mine.get(n.key)

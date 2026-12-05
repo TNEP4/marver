@@ -242,6 +242,9 @@ let savedOnResume = false
 export function lostInResume(why: 'disk' | 'gone') { if (owed) lostOnResume ??= why }
 /** A board save, while a resume is owed - the resume's or the autosave's: what this tab held reached the disk (store.ts). */
 export function savedInResume() { if (owed) savedOnResume = true }
+/** A resume is owed: the canvas stopped, and this page has not reloaded since (or needed no reload). A board save
+ *  then keeps the stopped canvas's rule - the file wins, and the page says so - never a rebase (store.ts, spec 45). */
+export const resumeOwed = (): boolean => owed
 
 const RESUMED = 'mv-resumed'
 const keepers = new Set<() => Record<string, unknown>>()
