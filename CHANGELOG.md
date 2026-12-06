@@ -2,49 +2,6 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
-## Unreleased (0.45)
-
-### Highlights
-
-- **Your session keeps the board tidy after its runs.** Runs put new frames beside the frames they belong with and
-  leave the layout alone. When the last run on a board reports back, your session checks the board, looks at two
-  pictures of it and tidies it once, in one guarded step that waits while you record a capture. Every open window
-  keeps what you were looking at in place. See [docs/live-jam.md](docs/live-jam.md#board-layout-045).
-- **One Layout check note per board** tells you what only you can decide: held frames, alternatives played in the
-  sequence, slide numbers off their place. It updates itself and resolves when the board looks right.
-
-### Added
-
-- `npx marver boards check <board> [--shot] [--run <handle>]`: the board's state, its rev, what your session can fix
-  and what to tell you; `--shot` adds two pictures (the board at fit, its first three bands at about 25%), and
-  `--run` checks only that run's own frames.
-- `npx marver boards tidy <board> --base <rev> --why "<one line>" [--recipe <file>]`: one tidy by the canvas, refused
-  while a run works on the board, while you record a capture, when the board changed since the check, when you
-  arranged it by hand, on an archive board, in a device view, or when held frames are in the way.
-  `boards tidy --undo <board>` puts it back while nobody has changed it since.
-- The Layout check note: one Marver note per board, at most five lines, edited in place, resolved with "Layout looks
-  right." when the board is clean and opened again when something comes back. Runs Marver spawns write it after each
-  run, from the board files, and move nothing.
-- `jam next`, when nothing waits, names the boards your runs finished on and the command that checks each.
-- `jam done` checks the run's own frames once (an alternative made as a new number, a missing note in a noted scene,
-  a slide numbered off its place) and exits 2 with the list; running it again posts.
-- `npx marver boards free <board> [scene]`: frames held where `--at` put them go back to the board's layout (all of
-  them, or one scene's).
-- `jam: { layout: false }` in `design/config.ts` turns all of this off: Live Jam leaves board layout as 0.44 did.
-
-### Changed
-
-- New frames land in place on disk: `boards pin` gives every frame a spot that overlaps no card (a new scene gets its
-  own band), and `boards place --after` leaves room for notes. A run's `--at` on a board that lays itself out is
-  refused and names the frame to place it `--after` (a board you arranged by hand takes it).
-- Drag a frame on a board with a recipe and Marver leaves that board's layout to you, in every window, until you
-  press Tidy (`U`). A move you had not saved yet is kept when the board changes under it.
-
-- What runs are told about the board (`design/instructions/jam.md`, the session brief and the spawned run's prompt):
-  place a new frame `--after` the frame it belongs with, or pin it (a new scene gets its own band); never `--at`,
-  never tidy, never edit a board file. An alternative is a variant (`meta.of`, or `a-`/`b-` files in a folder named
-  for the frame), never a new number. Run `npx marver init` to refresh the instructions.
-
 ## Unreleased
 
 ### Highlights
@@ -58,6 +15,12 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
   [docs/live-jam.md](docs/live-jam.md#versions-044).
 - **It tells you when no session of yours is connected.** Live Jam runs in your own Claude Code session only when
   one is open in the canvas folder. The start sheet now says when none is, and gives you the command to open one.
+- **Your session keeps the board tidy after its runs.** Runs put new frames beside the frames they belong with and
+  leave the layout alone. When the last run on a board reports back, your session checks the board, looks at two
+  pictures of it and tidies it once, in one guarded step that waits while you record a capture. Every open window
+  keeps what you were looking at in place. See [docs/live-jam.md](docs/live-jam.md#board-layout-045).
+- **One Layout check note per board** tells you what only you can decide: held frames, alternatives played in the
+  sequence, slide numbers off their place. It updates itself and resolves when the board looks right.
 
 ### Added
 
@@ -78,6 +41,22 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
   does each run". A **Copy** button gives you `cd '<folder>' && claude`, and the row changes as soon as the session
   joins. A session in plan mode or muted reads "Your Claude Code session takes no work". A run that went to a
   background agent for this reason says so on its tile.
+- `npx marver boards check <board> [--shot] [--run <handle>]`: the board's state, its rev, what your session can fix
+  and what to tell you; `--shot` adds two pictures (the board at fit, its first three bands at about 25%), and
+  `--run` checks only that run's own frames.
+- `npx marver boards tidy <board> --base <rev> --why "<one line>" [--recipe <file>]`: one tidy by the canvas, refused
+  while a run works on the board, while you record a capture, when the board changed since the check, when you
+  arranged it by hand, on an archive board, in a device view, or when held frames are in the way.
+  `boards tidy --undo <board>` puts it back while nobody has changed it since.
+- The Layout check note: one Marver note per board, at most five lines, edited in place, resolved with "Layout looks
+  right." when the board is clean and opened again when something comes back. Runs Marver spawns write it after each
+  run, from the board files, and move nothing.
+- `jam next`, when nothing waits, names the boards your runs finished on and the command that checks each.
+- `jam done` checks the run's own frames once (an alternative made as a new number, a missing note in a noted scene,
+  a slide numbered off its place) and exits 2 with the list; running it again posts.
+- `npx marver boards free <board> [scene]`: frames held where `--at` put them go back to the board's layout (all of
+  them, or one scene's).
+- `jam: { layout: false }` in `design/config.ts` turns all of this off: Live Jam leaves board layout as 0.44 did.
 
 ### Changed
 
@@ -89,14 +68,25 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
   run first, and only the ones after it wait ("Waits · one before it runs alone").
 - The docs state what connects your session: the terminal CLI (or Cursor's agent) opened in the canvas folder.
   Claude Desktop and sessions in other folders never take the work.
+- New frames land in place on disk: `boards pin` gives every frame a spot that overlaps no card (a new scene gets its
+  own band), and `boards place --after` leaves room for notes. A run's `--at` on a board that lays itself out is
+  refused and names the frame to place it `--after` (a board you arranged by hand takes it).
+- Drag a frame on a board with a recipe and Marver leaves that board's layout to you, in every window, until you
+  press Tidy (`U`). A move you had not saved yet is kept when the board changes under it.
+- What runs are told about the board (`design/instructions/jam.md`, the session brief and the spawned run's prompt):
+  place a new frame `--after` the frame it belongs with, or pin it (a new scene gets its own band); never `--at`,
+  never tidy, never edit a board file. An alternative is a variant (`meta.of`, or `a-`/`b-` files in a folder named
+  for the frame), never a new number. Run `npx marver init` to refresh the instructions.
 
 ### Fixed
 
 - A session record's file no longer shows as "Also changed" on a run beside it.
 - A session record that asks for a shared file fails with a reason instead of turning into a run alone.
+- On a browser's first visit to a canvas, the Live Jam start sheet could say "No coding agent found" although your
+  agent was set up: the page now retries once it has its sign-in cookie.
 
-Upgrading: `npx marver init` (the agent guides changed: Live Jam runs leave versions to Marver, chat rounds use
-`npx marver version`). Captures already queued keep the frames they had.
+Upgrading: `npx marver init` (the agent guides changed: Live Jam runs leave versions and board layout to Marver and
+your session; chat rounds use `npx marver version`). Captures already queued keep the frames they had.
 
 ## 0.43.0 - 2026-12-04
 
