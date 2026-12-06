@@ -1,5 +1,21 @@
 # Changelog - the Marver Mac app
 
+## 1.4.0 - 2026-12-06
+
+### Highlights
+- Save the pictures and files people attach to comments on a shared canvas
+- Files save under their real type, so a disguised script never lands ready to run
+- Only the tab you opened for a canvas can save its files, one save at a time
+
+Use it with canvases on marver 0.43.0; older canvases keep working as before, without Download.
+
+- **Files on shared canvases.** Since marver 0.43.0, reviewers attach screenshots, PDFs and other files to their
+  comments on a published canvas. In the app, Download in the picture viewer and on a file's chip now saves the file,
+  as it does in a browser. Before, the app offered no Download on a shared canvas (Copy still worked).
+- **Safe by default.** The app saves a file only when you clicked Download in the tab opened for that canvas, from
+  that canvas's own address, and only a file its comments show. A file keeps an extension of its real type: a "PDF"
+  named `Brief.command` saves as `Brief.command.pdf`. Everything else a shared canvas tries to download is refused.
+
 ## 1.3.1 - 2026-12-02
 
 ### Highlights
