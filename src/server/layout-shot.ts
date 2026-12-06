@@ -22,6 +22,8 @@ export const BAND_ZOOM = 0.25
 export const BAND_COUNT = 3
 /** The largest side a shot's viewport takes. */
 export const SHOT_SIDE_MAX = 8000
+/** The canvas's smallest zoom (Canvas.tsx `minScale`): the fit shot's viewport is grown so the whole board fits at it. */
+export const FIT_ZOOM_MIN = 0.05
 
 export const shotsDir = (root: string) => join(layoutDir(root), 'shots')
 
@@ -60,6 +62,14 @@ export function bandsBox(g: Pick<GeoBoard, 'input'>, scenes: readonly string[]):
     x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x + s.w); y1 = Math.max(y1, p.y + s.h + NODE_HEADER)
   }
   return Number.isFinite(x0) ? { w: x1 - x0, h: y1 - y0 } : null
+}
+
+/** The fit shot's viewport for a board covering `whole` (world px): null when 1440 x 900 holds it at the canvas's
+ *  smallest zoom, else a viewport grown to hold it there (with a margin), capped at SHOT_SIDE_MAX a side. */
+export function fitViewport(whole: { w: number; h: number } | null): { w: number; h: number } | null {
+  if (!whole || (whole.w * FIT_ZOOM_MIN <= 1440 - 120 && whole.h * FIT_ZOOM_MIN <= 900 - 120)) return null
+  const side = (v: number, min: number) => Math.max(min, Math.min(SHOT_SIDE_MAX, Math.round(v * FIT_ZOOM_MIN * 1.1 + 120)))
+  return { w: side(whole.w, 1440), h: side(whole.h, 900) }
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -107,6 +117,13 @@ export async function boardShots(root: string, board: string, origin: string, g:
       return file
     }
     const paths: string[] = []
+    // the whole board must fit: the canvas zooms out to 5% at most (Canvas.tsx minScale), so a board taller or wider
+    // than 1440 x 900 at 5% (a deck of four bands, the Calepin RC 6 Dec) is cut at fit - the viewport grows to hold it
+    const byId = new Map(g.input.frames.map((f) => [f.id, f]))
+    const all = [...new Set(g.input.nodes.map((n) => byId.get(n.frame)?.scene ?? n.frame.split('/')[0]))]
+    const whole = all.length ? bandsBox(g, all) : null
+    const vp = fitViewport(whole)
+    if (vp) { await metrics(vp.w, vp.h); await sleep(200) }
     await evalue('window.__mvPerfRun ? window.__mvPerfRun.fit() : false', true)
     await rest(15_000)
     paths.push(await shoot('fit'))
