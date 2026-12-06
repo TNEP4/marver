@@ -1,4 +1,4 @@
-<!-- marver:managed 0b3c701c1f923c18c07e8c890091bb6885caae184807cb9ba6c1c96c4cfc0d06 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
+<!-- marver:managed aefe3ad0b40aead14b841ece69d589170da86199b68dd5a931443c40efdb0dd7 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
 # Design canvas - agent contract
 
 You design by writing files. The canvas at the printed localhost URL reflects them live.
@@ -414,9 +414,9 @@ creating a board, organising boards, or publishing anything, read instructions/b
 A round of feedback on a scene the human has already reviewed starts with a
 **version snapshot** (`design/scenes/<scene>-v<N>/` on the `archive` board) BEFORE
 the first edit - the human iterates fast knowing every version is one board away.
-instructions/iterate.md has the mechanics. This is for rounds a human starts in a chat
-session: a jam job never snapshots (it touches only the frames its packet reserves -
-instructions/jam.md).
+instructions/iterate.md has the mechanics; `npx marver version <scene>` keeps it in one step.
+This is for rounds a human starts in a chat session: a Live Jam run never snapshots -
+Marver keeps the version before it runs (instructions/jam.md).
 
 ## Upstream feedback (when marver itself misbehaves)
 
