@@ -24,6 +24,9 @@ export const BAND_COUNT = 3
 export const SHOT_SIDE_MAX = 8000
 /** The canvas's smallest zoom (Canvas.tsx `minScale`): the fit shot's viewport is grown so the whole board fits at it. */
 export const FIT_ZOOM_MIN = 0.05
+/** What the canvas's chrome takes from a fit, across and down (sidebar + side margins; toolbar + margins), with slack. */
+export const FIT_CHROME_W = 380
+export const FIT_CHROME_H = 200
 
 export const shotsDir = (root: string) => join(layoutDir(root), 'shots')
 
@@ -67,9 +70,12 @@ export function bandsBox(g: Pick<GeoBoard, 'input'>, scenes: readonly string[]):
 /** The fit shot's viewport for a board covering `whole` (world px): null when 1440 x 900 holds it at the canvas's
  *  smallest zoom, else a viewport grown to hold it there (with a margin), capped at SHOT_SIDE_MAX a side. */
 export function fitViewport(whole: { w: number; h: number } | null): { w: number; h: number } | null {
-  if (!whole || (whole.w * FIT_ZOOM_MIN <= 1440 - 120 && whole.h * FIT_ZOOM_MIN <= 900 - 120)) return null
-  const side = (v: number, min: number) => Math.max(min, Math.min(SHOT_SIDE_MAX, Math.round(v * FIT_ZOOM_MIN * 1.1 + 120)))
-  return { w: side(whole.w, 1440), h: side(whole.h, 900) }
+  // the canvas's chrome takes room a fit leaves free: the sidebar and the fit's side margins (326 px across, Codex),
+  // the toolbar and margins down - counted with some slack on both axes
+  const fits = (box: { w: number; h: number }, w: number, h: number) => box.w * FIT_ZOOM_MIN <= w - FIT_CHROME_W && box.h * FIT_ZOOM_MIN <= h - FIT_CHROME_H
+  if (!whole || fits(whole, 1440, 900)) return null
+  const side = (v: number, chrome: number, min: number) => Math.max(min, Math.min(SHOT_SIDE_MAX, Math.round(v * FIT_ZOOM_MIN * 1.1 + chrome)))
+  return { w: side(whole.w, FIT_CHROME_W, 1440), h: side(whole.h, FIT_CHROME_H, 900) }
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))

@@ -13,6 +13,10 @@ describe('the fit shot viewport', () => {
     expect(vp.w).toBe(1440)
     expect(vp.h).toBeGreaterThanOrEqual(46000 * FIT_ZOOM_MIN + 120)
   })
+  it('the sidebar and margins count: a 26000 x 10000 board (1300 px at 5%) no longer fits 1440 across (Codex)', () => {
+    const vp = fitViewport({ w: 26000, h: 10000 })!
+    expect(vp.w).toBeGreaterThanOrEqual(26000 * FIT_ZOOM_MIN + 326)
+  })
   it('never past the cap', () => {
     const vp = fitViewport({ w: 900000, h: 900000 })!
     expect([vp.w, vp.h]).toEqual([SHOT_SIDE_MAX, SHOT_SIDE_MAX])
