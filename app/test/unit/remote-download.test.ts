@@ -14,7 +14,7 @@ import { filesTarget, filesUrlOn } from '../../src/main/files-route.ts'
 
 type Fn = (...a: any[]) => any
 const BASE_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Marver/1.4.0 Chrome/140.0.7339.41 Electron/45.0.0 Safari/537.36'
-const fx = vi.hoisted(() => ({ sessions: new Map<string, any>(), dest: null as string | null }))
+const fx = vi.hoisted(() => ({ sessions: new Map<string, any>(), dest: null as string | null, n: 0 }))
 
 vi.mock('electron', () => {
   const fakeSession = (name: string) => {
@@ -33,7 +33,7 @@ vi.mock('electron', () => {
   return {
     app: { on: () => {}, commandLine: { appendSwitch: () => {} }, getPath: () => '/tmp' },
     // the save panel answers fx.dest (a let-through download is staged beside it); no window in a unit test
-    dialog: { showSaveDialogSync: () => fx.dest ?? undefined, showMessageBox: async () => ({ response: 0 }) },
+    dialog: { showSaveDialogSync: () => (fx.dest ? fx.dest.replace(/(\.\w+)$/, `-${++fx.n}$1`) : undefined), showMessageBox: async () => ({ response: 0 }) },
     BaseWindow: { getFocusedWindow: () => null },
     session: { fromPartition: (p: string) => { if (!fx.sessions.has(p)) fx.sessions.set(p, fakeSession(p)); return fx.sessions.get(p) } },
     shell: { openExternal: async () => {} },
@@ -82,6 +82,7 @@ const item = ({ chain = [FILE], gesture = true, initiator = ORIGIN }: Item = {})
     // Electron's DownloadItem: 'done' once the save ends, and where it went
     once(ev: string, f: Fn) { once.set(ev, f) }, savePath: '', getSavePath() { return this.savePath }, onceHandlers: once,
     getFilename: () => 'Screenshot.png', setSavePath(p: string) { this.savePath = p },
+    on(ev: string, f: Fn) { once.set(`on:${ev}`, f) }, cancelled: 0, cancel() { this.cancelled++; once.get('done')?.({}, 'cancelled') },
   }
 }
 
@@ -417,10 +418,32 @@ describe('a saved file from a shared canvas reaches the chosen path only quarant
     const wc = remoteView()
     const it1 = item()
     expect(download(wc, it1)).toBe(true)
-    expect(it1.savePath).toMatch(/\.marver-download-[^/]+\/Screenshot\.png$/)
+    expect(it1.savePath).toMatch(/\.marver-download-[^/]+\/Screenshot(-\d+)?\.png$/)
     expect(it1.onceHandlers.get('done')).toBeTypeOf('function')
     const it2 = item({ gesture: false })
     expect(download(wc, it2)).toBe(false)
     expect(it2.savePath).toBe('')
+  })
+  it('two saves to one new name: the second is refused and says so; once the first ends, the name is free again (Codex r2 #1)', async () => {
+    const { join } = await import('node:path')
+    const dest = join(await tmp(), 'Brief.pdf')
+    const a = item(), b = item(), c = item()
+    const { p, alerts } = ports({ dest })
+    expect(s.stageDownload(a as never, p)).toBe(true)
+    expect(s.stageDownload(b as never, p)).toBe(false)
+    expect(alerts[0]).toMatch(/^Brief\.pdf: Another download is being saved under this name/)
+    a.onceHandlers.get('done')!({}, 'cancelled')
+    expect(s.stageDownload(c as never, p)).toBe(true)
+    c.onceHandlers.get('done')!({}, 'cancelled')
+  })
+  it('a resumable interruption is cancelled at once, so nothing is left behind (Codex r2 #2)', async () => {
+    const { writeFileSync, readdirSync } = await import('node:fs'); const { join } = await import('node:path')
+    const dir = await tmp(), dest = join(dir, 'big.zip')
+    const it1 = item()
+    s.stageDownload(it1 as never, ports({ dest }).p)
+    writeFileSync(it1.savePath, 'part')
+    it1.onceHandlers.get('on:updated')!({}, 'interrupted')
+    expect(it1.cancelled).toBe(1)
+    expect(readdirSync(dir)).toEqual([])
   })
 })

@@ -402,9 +402,11 @@ export const downloadPorts: DownloadPorts = {
  * chosen - so the file you chose exists only marked. False when the panel was cancelled (or the folder could not be
  * made): the download is cancelled.
  */
-export function stageDownload(item: Pick<DownloadItem, 'getFilename' | 'setSavePath' | 'once'>, ports: DownloadPorts = downloadPorts): boolean {
+export function stageDownload(item: Pick<DownloadItem, 'getFilename' | 'setSavePath' | 'once' | 'on' | 'cancel'>, ports: DownloadPorts = downloadPorts): boolean {
   const dest = ports.ask(item.getFilename() || 'download')
   if (!dest) return false
+  // two saves to one new name: the panel asked neither about replacing - the second is refused (Codex r2 #1)
+  if (pendingDests.has(dest)) { ports.alert(basename(dest), 'Another download is being saved under this name - wait for it, or choose another name.'); return false }
   let stage: string
   try { stage = mkdtempSync(join(dirname(dest), '.marver-download-')) } catch (err) {
     ports.alert(basename(dest), `Marver could not prepare the folder: ${(err as Error).message}`)
@@ -412,9 +414,16 @@ export function stageDownload(item: Pick<DownloadItem, 'getFilename' | 'setSaveP
   }
   const staged = join(stage, basename(dest))
   item.setSavePath(staged)
-  item.once('done', (_ev: unknown, state: string) => { finishDownload(state, staged, dest, stage, ports) })
+  pendingDests.add(dest)
+  // a resumable interruption (a lost connection, a full disk) never reaches 'done' on its own: cancel it, so the
+  // hidden folder and its partial bytes go (Codex r2 #2) - nothing here resumes a download
+  item.on('updated', (_ev: unknown, state: string) => { if (state === 'interrupted') item.cancel() })
+  item.once('done', (_ev: unknown, state: string) => { pendingDests.delete(dest); finishDownload(state, staged, dest, stage, ports) })
   return true
 }
+
+/** The paths a staged download will be renamed onto, while it runs. */
+const pendingDests = new Set<string>()
 
 /** The end of a staged download: complete - marked, then renamed onto `dest`; anything else, or a mark or a rename
  *  that fails - nothing at `dest` from it. The hidden folder goes either way; a failure to remove it is said, never
