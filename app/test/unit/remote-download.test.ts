@@ -14,7 +14,7 @@ import { filesTarget, filesUrlOn } from '../../src/main/files-route.ts'
 
 type Fn = (...a: any[]) => any
 const BASE_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Marver/1.4.0 Chrome/140.0.7339.41 Electron/45.0.0 Safari/537.36'
-const fx = vi.hoisted(() => ({ sessions: new Map<string, any>() }))
+const fx = vi.hoisted(() => ({ sessions: new Map<string, any>(), dest: null as string | null }))
 
 vi.mock('electron', () => {
   const fakeSession = (name: string) => {
@@ -31,7 +31,10 @@ vi.mock('electron', () => {
     return s
   }
   return {
-    app: { on: () => {}, commandLine: { appendSwitch: () => {} } },
+    app: { on: () => {}, commandLine: { appendSwitch: () => {} }, getPath: () => '/tmp' },
+    // the save panel answers fx.dest (a let-through download is staged beside it); no window in a unit test
+    dialog: { showSaveDialogSync: () => fx.dest ?? undefined, showMessageBox: async () => ({ response: 0 }) },
+    BaseWindow: { getFocusedWindow: () => null },
     session: { fromPartition: (p: string) => { if (!fx.sessions.has(p)) fx.sessions.set(p, fakeSession(p)); return fx.sessions.get(p) } },
     shell: { openExternal: async () => {} },
     ipcMain: { on: () => {}, handle: () => {} },
@@ -78,6 +81,7 @@ const item = ({ chain = [FILE], gesture = true, initiator = ORIGIN }: Item = {})
     getURL: () => chain[chain.length - 1], getURLChain: () => chain, hasUserGesture: () => gesture, getInitiatorOrigin: () => initiator,
     // Electron's DownloadItem: 'done' once the save ends, and where it went
     once(ev: string, f: Fn) { once.set(ev, f) }, savePath: '', getSavePath() { return this.savePath }, onceHandlers: once,
+    getFilename: () => 'Screenshot.png', setSavePath(p: string) { this.savePath = p },
   }
 }
 
@@ -102,7 +106,13 @@ async function load(testRun: boolean): Promise<void> {
 }
 /** the origin the tab was opened for - the view's own unless a case says otherwise */
 let tabOrigin = ORIGIN
-beforeEach(() => { tabOrigin = ORIGIN; vi.useFakeTimers({ toFake: ['Date'] }); return load(false) })
+beforeEach(async () => {
+  tabOrigin = ORIGIN; vi.useFakeTimers({ toFake: ['Date'] })
+  // the save panel's answer for a let-through download: a fresh folder, so its staging folder lands there
+  const { mkdtempSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join } = await import('node:path')
+  fx.dest = join(mkdtempSync(join(tmpdir(), 'mv-dl-')), 'Screenshot.png')
+  return load(false)
+})
 afterEach(() => { vi.useRealTimers() })
 
 /** A shared canvas's view as views.ts makes it: registered remote with the bridge. */
@@ -341,46 +351,76 @@ describe('app 1.4.0 security review (F3, F5)', () => {
   })
 })
 
-describe('a saved file from a shared canvas is quarantined (0.43 security review F2; app 1.4.0 clean-VM acceptance, 6 Dec)', () => {
+describe('a saved file from a shared canvas reaches the chosen path only quarantined (0.43 security review F2; app 1.4.0 clean-VM acceptance, 6 Dec; Codex: stage, mark, publish)', () => {
+  const tmp = async () => {
+    const { mkdtempSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join } = await import('node:path')
+    return mkdtempSync(join(tmpdir(), 'mv-dl-'))
+  }
+  const ports = (o: Partial<import('../../src/main/sessions.ts').DownloadPorts> & { dest?: string | null } = {}) => {
+    const alerts: string[] = []
+    return { alerts, p: { ask: () => o.dest ?? null, mark: o.mark ?? (() => {}), alert: (n: string, w: string) => { alerts.push(`${n}: ${w}`) } } }
+  }
   it('the value: Chrome\'s flags, the time in hex seconds, Marver, the event id', () => {
     expect(s.quarantineValue(Date.UTC(2026, 11, 6, 13, 0, 0), 'ABC')).toBe(`0081;${Math.floor(Date.UTC(2026, 11, 6, 13, 0, 0) / 1000).toString(16)};Marver;ABC`)
   })
-  it('a real file gets com.apple.quarantine from /usr/bin/xattr', async () => {
-    if (process.platform !== 'darwin') return
+  it('the bytes go to a hidden folder beside the chosen path; complete, they are marked, then renamed onto it - the real xattr', async () => {
     vi.useRealTimers()
-    const { mkdtempSync, writeFileSync, existsSync } = await import('node:fs')
-    const { execFileSync } = await import('node:child_process')
-    const { tmpdir } = await import('node:os')
-    const { join } = await import('node:path')
-    const f = join(mkdtempSync(join(tmpdir(), 'mv-qtn-')), 'Screenshot.png')
-    writeFileSync(f, 'x')
-    await new Promise<void>((done) => {
-      s.quarantineSaved(f, (c, a, cb) => (import('node:child_process').then(({ execFile }) => execFile(c, a, (err) => { cb(err); done() }))))
-    })
-    expect(existsSync(f)).toBe(true)
-    expect(execFileSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', f], { encoding: 'utf8' })).toMatch(/^0081;[0-9a-f]+;Marver;[0-9A-F-]+\n$/)
+    const { writeFileSync, existsSync, readdirSync } = await import('node:fs'); const { join, dirname, basename } = await import('node:path')
+    const dir = await tmp(), dest = join(dir, 'Screenshot.png')
+    const it1 = item()
+    expect(s.stageDownload(it1 as never, ports({ dest, mark: s.downloadPorts.mark }).p)).toBe(true)
+    // where Electron writes: inside .marver-download-*, beside the destination, under the chosen name
+    expect(basename(dirname(it1.savePath))).toMatch(/^\.marver-download-/)
+    expect(dirname(dirname(it1.savePath))).toBe(dir)
+    expect(existsSync(dest)).toBe(false)
+    writeFileSync(it1.savePath, 'bytes')
+    it1.onceHandlers.get('done')!({}, 'completed')
+    expect(existsSync(dest)).toBe(true)
+    expect(readdirSync(dir)).toEqual(['Screenshot.png'])        // the hidden folder is gone
+    if (process.platform === 'darwin') {
+      const { execFileSync } = await import('node:child_process')
+      expect(execFileSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', dest], { encoding: 'utf8' })).toMatch(/^0081;[0-9a-f]+;Marver;[0-9A-F-]+\n$/)
+    }
   })
-  it('a file that could not be marked is removed, never left unchecked', async () => {
-    const { mkdtempSync, writeFileSync, existsSync } = await import('node:fs')
-    const { tmpdir } = await import('node:os')
-    const { join } = await import('node:path')
-    const f = join(mkdtempSync(join(tmpdir(), 'mv-qtn-')), 'archive.zip')
-    writeFileSync(f, 'x')
+  it('a mark that fails leaves nothing at the chosen path, says so, and removes the hidden folder', async () => {
+    const { writeFileSync, existsSync, readdirSync } = await import('node:fs'); const { join } = await import('node:path')
+    const dir = await tmp(), dest = join(dir, 'archive.zip')
+    const { p, alerts } = ports({ dest, mark: () => { throw new Error('xattr failed') } })
     const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-    s.quarantineSaved(f, (_c, _a, cb) => cb(new Error('xattr failed')))
-    expect(existsSync(f)).toBe(false)
-    expect(String(err.mock.calls.at(-1)?.[0])).toMatch(/could not be quarantined/)
+    const it1 = item()
+    s.stageDownload(it1 as never, p)
+    writeFileSync(it1.savePath, 'zip bytes')
+    expect(s.finishDownload('completed', it1.savePath, dest, join(it1.savePath, '..'), p)).toBe('dropped')
+    expect(existsSync(dest)).toBe(false)
+    expect(readdirSync(dir)).toEqual([])
+    expect(alerts[0]).toMatch(/^archive\.zip: Marver could not save it safely/)
     err.mockRestore()
   })
-  it('the download let through marks its file when the save completes - and only then', () => {
+  it('a download cancelled or interrupted leaves nothing behind', async () => {
+    const { writeFileSync, existsSync, readdirSync } = await import('node:fs'); const { join } = await import('node:path')
+    const dir = await tmp(), dest = join(dir, 'Brief.pdf')
+    const marks: string[] = []
+    const it1 = item()
+    s.stageDownload(it1 as never, ports({ dest, mark: (x) => { marks.push(x) } }).p)
+    writeFileSync(it1.savePath, 'half')
+    it1.onceHandlers.get('done')!({}, 'interrupted')
+    expect([existsSync(dest), readdirSync(dir), marks]).toEqual([false, [], []])
+  })
+  it('the panel cancelled: the download is cancelled, nothing made', async () => {
+    const it1 = item()
+    expect(s.stageDownload(it1 as never, ports({ dest: null }).p)).toBe(false)
+    expect(it1.savePath).toBe('')
+  })
+  it('persist:remote stages the download it lets through; a refused one is cancelled with nothing staged', async () => {
+    const { join } = await import('node:path')
+    fx.dest = join(await tmp(), 'Screenshot.png')
     const wc = remoteView()
     const it1 = item()
     expect(download(wc, it1)).toBe(true)
-    const done = it1.onceHandlers.get('done')
-    expect(done).toBeTypeOf('function')
-    // a refused one registers nothing
+    expect(it1.savePath).toMatch(/\.marver-download-[^/]+\/Screenshot\.png$/)
+    expect(it1.onceHandlers.get('done')).toBeTypeOf('function')
     const it2 = item({ gesture: false })
     expect(download(wc, it2)).toBe(false)
-    expect(it2.onceHandlers.has('done')).toBe(false)
+    expect(it2.savePath).toBe('')
   })
 })
