@@ -431,6 +431,16 @@ describe('the Jam session in the browser', () => {
     await dropAuto()   // (Start began a capture all the same - it goes on its own; dropped here)
   })
 
+  alone('a brand-new browser\'s first queue load, sent before the cookie exists, is answered 403: it primes the cookie and asks again, so the sheet knows the agent (0.45 RC, 6 Dec)', async () => {
+    // the dev server sets mv_c on the first API GET; a first load racing it went out with no token
+    await browser!.eval(s, `(document.cookie = 'mv_c=; Max-Age=0; path=/', 1)`)
+    expect(await browser!.eval(s, `/mv_c=/.test(document.cookie)`)).toBe(false)
+    await browser!.eval(s, `(window.__mvJamQueue.setState({ agent: null }), 1)`)
+    expect(await browser!.eval(s, `window.__mvJamQueue.getState().load()`)).toBe(true)
+    expect(await browser!.eval(s, `window.__mvJamQueue.getState().agent`)).not.toBeNull()
+    expect(await browser!.eval(s, `/mv_c=/.test(document.cookie)`)).toBe(true)
+  })
+
   alone('a slow queue answer overtaken by the push of the session ending never brings the session (or its microphone) back', async () => {
     // the start lands; the queue's answer (with the session) is held while another tab ends it and the push
     // of that arrives - then the old answer comes in

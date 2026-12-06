@@ -108,7 +108,12 @@ export const useJamQueue = create<QueueState>((set, get) => {
     async load(opts) {
       if (PUBLISHED) return false
       try {
-        const res = await api('jam/queue', { headers: { 'x-mv-c': csrf() }, ...(opts?.signal ? { signal: opts.signal } : {}) })
+        const ask = () => api('jam/queue', { headers: { 'x-mv-c': csrf() }, ...(opts?.signal ? { signal: opts.signal } : {}) })
+        let res = await ask()
+        // a brand-new browser's first load can go out before the dev server has set its mv_c cookie (it is set on the
+        // first API GET): 403 - and the sheet said "No coding agent found". Prime the cookie once, then ask again
+        // (0.45 RC, 6 Dec; the page recorder does the same, recorder-reloads.ts)
+        if (res.status === 403 && !opts?.signal?.aborted) { await api('work').catch(() => {}); res = await ask() }
         if (!res.ok) return false
         const v = await res.json()
         // the canvas's stand-in while its queue is not up (a restart) is not a view of it: never applied - it would
