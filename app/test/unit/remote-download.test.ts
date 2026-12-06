@@ -446,4 +446,15 @@ describe('a saved file from a shared canvas reaches the chosen path only quarant
     expect(it1.cancelled).toBe(1)
     expect(readdirSync(dir)).toEqual([])
   })
+  it('names that differ only by case or Unicode form are one name on a Mac volume: the second save is refused (Codex r3)', async () => {
+    const { join } = await import('node:path')
+    const dir = await tmp()
+    const a = item(), b = item(), c = item()
+    expect(s.stageDownload(a as never, ports({ dest: join(dir, 'Brief.pdf') }).p)).toBe(true)
+    expect(s.stageDownload(b as never, ports({ dest: join(dir, 'brief.PDF') }).p)).toBe(false)
+    // é as one code point, then as e + combining accent
+    expect(s.stageDownload(c as never, ports({ dest: join(dir, 'R\u00e9sum\u00e9.pdf') }).p)).toBe(true)
+    expect(s.stageDownload(item() as never, ports({ dest: join(dir, 'Re\u0301sume\u0301.pdf') }).p)).toBe(false)
+    a.onceHandlers.get('done')!({}, 'cancelled'); c.onceHandlers.get('done')!({}, 'cancelled')
+  })
 })
