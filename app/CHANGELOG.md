@@ -14,7 +14,8 @@ Use it with canvases on marver 0.43.0; older canvases keep working as before, wi
   as it does in a browser. Before, the app offered no Download on a shared canvas (Copy still worked).
 - **Safe by default.** The app saves a file only when you clicked Download in the tab opened for that canvas, from
   that canvas's own address, and only a file its comments show. A file keeps an extension of its real type: a "PDF"
-  named `Brief.command` saves as `Brief.command.pdf`. Everything else a shared canvas tries to download is refused.
+  named `Brief.command` saves as `Brief.command.pdf`. You choose where each file goes, and macOS checks it the first
+  time you open it, as it does for a file from a browser. Everything else a shared canvas tries to download is refused.
 
 ## 1.3.1 - 2026-12-02
 
