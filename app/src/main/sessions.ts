@@ -46,7 +46,9 @@
  *   `MARVER_APP_TEST_HOSTS` (host resolver rules for `*.test` hosts), `MARVER_APP_TEST_REMOTE_CERT` (exactly that
  *   certificate accepted, any other Chromium's own verdict) and `MARVER_APP_TEST_FRONT_DOOR`.
  */
-import { readFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { readFileSync, rmSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { app, session, shell, type DownloadItem, type MediaAccessPermissionRequest, type PermissionCheckHandlerHandlerDetails, type PermissionRequest, type Session, type WebContents, type WebFrameMain, type WebPreferences } from 'electron'
@@ -353,13 +355,32 @@ export function remoteSession(): Session {
     const why = refuseRemoteDownload(wc, item, frame)
     if (__MV_TEST__ && testMode()) note('download', { url: item.getURL(), wc: wc?.id, saved: why === null, why })
     // a test build records the decision and never shows the save sheet, as a local session's does
-    if (why !== null || (__MV_TEST__ && testMode())) e.preventDefault()
+    if (why !== null || (__MV_TEST__ && testMode())) { e.preventDefault(); return }
+    // a file from a shared canvas comes from the internet: it is quarantined once saved, as Safari and Chrome do, so
+    // Gatekeeper checks what it holds (an app inside a zip) - Electron's downloads carry no quarantine of their own
+    // (0.43 security review F2, found missing in the 1.4.0 draft's clean-VM acceptance, 6 Dec)
+    item.once('done', (_ev, state) => { if (state === 'completed') quarantineSaved(item.getSavePath()) })
   })
   // test builds only: the harness's certificate, by its fingerprint; any other gets Chromium's own verdict (-3), so a
   // bad certificate stays a failure there too
   const cert = __MV_TEST__ && testMode() ? process.env.MARVER_APP_TEST_REMOTE_CERT : undefined
   if (cert) ses.setCertificateVerifyProc((req, cb) => cb(req.certificate.fingerprint === cert ? 0 : -3))
   return remote = ses
+}
+
+/** The `com.apple.quarantine` value a download from a shared canvas carries: Chrome's flags (0081), the time in hex
+ *  seconds, the agent, a fresh event id - what LaunchServices and Gatekeeper read. */
+export const quarantineValue = (nowMs: number, id: string): string => `0081;${Math.floor(nowMs / 1000).toString(16)};Marver;${id}`
+
+/** Quarantines a saved file (`/usr/bin/xattr -w`). Fails closed: a file that could not be marked is removed, never
+ *  left on disk unchecked, and the failure is written to stderr. `run` is the port tests replace. */
+export function quarantineSaved(path: string, run: (cmd: string, args: string[], cb: (err: Error | null) => void) => void = (c, a, cb) => { execFile(c, a, { timeout: 10_000 }, (err) => cb(err)) }, now = Date.now(), id = randomUUID().toUpperCase()): void {
+  if (!path) return
+  run('/usr/bin/xattr', ['-w', 'com.apple.quarantine', quarantineValue(now, id), path], (err) => {
+    if (!err) return
+    process.stderr.write(`marver-app: a shared canvas's download could not be quarantined, so it was removed: ${err.message}\n`)
+    try { rmSync(path, { force: true }) } catch { /* nothing more to do */ }
+  })
 }
 
 /** What Electron 45's `ses.fetch` rejects with when `redirect: 'manual'` meets a redirect (net-client-request.ts). */

@@ -72,9 +72,14 @@ class FakeWc {
   setWindowOpenHandler() {}
 }
 interface Item { chain?: string[]; gesture?: boolean; initiator?: string }
-const item = ({ chain = [FILE], gesture = true, initiator = ORIGIN }: Item = {}) => ({
-  getURL: () => chain[chain.length - 1], getURLChain: () => chain, hasUserGesture: () => gesture, getInitiatorOrigin: () => initiator,
-})
+const item = ({ chain = [FILE], gesture = true, initiator = ORIGIN }: Item = {}) => {
+  const once = new Map<string, Fn>()
+  return {
+    getURL: () => chain[chain.length - 1], getURLChain: () => chain, hasUserGesture: () => gesture, getInitiatorOrigin: () => initiator,
+    // Electron's DownloadItem: 'done' once the save ends, and where it went
+    once(ev: string, f: Fn) { once.set(ev, f) }, savePath: '', getSavePath() { return this.savePath }, onceHandlers: once,
+  }
+}
 
 type S = typeof import('../../src/main/sessions.ts')
 type B = typeof import('../../src/main/bridge.ts')
@@ -333,5 +338,49 @@ describe('app 1.4.0 security review (F3, F5)', () => {
     // another view has its own second
     const wc2 = remoteView()
     expect(s.refuseRemoteDownload(wc2 as never, item() as never, wc2.mainFrame as never)).toBeNull()
+  })
+})
+
+describe('a saved file from a shared canvas is quarantined (0.43 security review F2; app 1.4.0 clean-VM acceptance, 6 Dec)', () => {
+  it('the value: Chrome\'s flags, the time in hex seconds, Marver, the event id', () => {
+    expect(s.quarantineValue(Date.UTC(2026, 11, 6, 13, 0, 0), 'ABC')).toBe(`0081;${Math.floor(Date.UTC(2026, 11, 6, 13, 0, 0) / 1000).toString(16)};Marver;ABC`)
+  })
+  it('a real file gets com.apple.quarantine from /usr/bin/xattr', async () => {
+    if (process.platform !== 'darwin') return
+    vi.useRealTimers()
+    const { mkdtempSync, writeFileSync, existsSync } = await import('node:fs')
+    const { execFileSync } = await import('node:child_process')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const f = join(mkdtempSync(join(tmpdir(), 'mv-qtn-')), 'Screenshot.png')
+    writeFileSync(f, 'x')
+    await new Promise<void>((done) => {
+      s.quarantineSaved(f, (c, a, cb) => (import('node:child_process').then(({ execFile }) => execFile(c, a, (err) => { cb(err); done() }))))
+    })
+    expect(existsSync(f)).toBe(true)
+    expect(execFileSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', f], { encoding: 'utf8' })).toMatch(/^0081;[0-9a-f]+;Marver;[0-9A-F-]+\n$/)
+  })
+  it('a file that could not be marked is removed, never left unchecked', async () => {
+    const { mkdtempSync, writeFileSync, existsSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const f = join(mkdtempSync(join(tmpdir(), 'mv-qtn-')), 'archive.zip')
+    writeFileSync(f, 'x')
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    s.quarantineSaved(f, (_c, _a, cb) => cb(new Error('xattr failed')))
+    expect(existsSync(f)).toBe(false)
+    expect(String(err.mock.calls.at(-1)?.[0])).toMatch(/could not be quarantined/)
+    err.mockRestore()
+  })
+  it('the download let through marks its file when the save completes - and only then', () => {
+    const wc = remoteView()
+    const it1 = item()
+    expect(download(wc, it1)).toBe(true)
+    const done = it1.onceHandlers.get('done')
+    expect(done).toBeTypeOf('function')
+    // a refused one registers nothing
+    const it2 = item({ gesture: false })
+    expect(download(wc, it2)).toBe(false)
+    expect(it2.onceHandlers.has('done')).toBe(false)
   })
 })
