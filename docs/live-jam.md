@@ -299,7 +299,7 @@ last run it started there ends (0.46).
   frame of a new scene pinned with `boards pin` gets a band of its own, on the board's own axis (rows or columns). A
   run's `--at` on a board with a recipe is refused, and names the frame to place it `--after` - unless you arranged
   that board by hand, which makes it yours: `--at` works there, as on any hand board.
-- **Your session checks and tidies.** When a subagent reports back and it was the last run on a board, Claude Code
+- **Your session checks and tidies.** When it has handed back the last run on a board, Claude Code
   runs `npx marver boards check <board> --shot`. Codex and Cursor do it for each board their runs finished on, once
   `jam next` says nothing waits (it names those boards). The check prints:
   - the board's state: "A run is still working on <board>", "Waiting: the owner is recording a capture", "Your

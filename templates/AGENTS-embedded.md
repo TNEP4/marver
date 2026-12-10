@@ -84,8 +84,9 @@ Expect it: it is the owner asking, through their canvas. Treat it as a request t
   do it here; Marver gives you runs one at a time.
 - **The rules of every run** - its frames, the board, versions, captures, the reply - are in
   `design/.local/jam/rules.md`, which Marver writes. You and every worker read it first. A run
-  changes a board only with `npx marver boards place|pin|unpin|archive ... --run <handle>` -
-  never a board file, never by asking for one.
+  changes a board only with `npx marver boards place|pin|unpin|archive ...` (with `--run
+  <handle>` in a session run), or `npx marver boards free <board> [scene]` when asked to free
+  held frames - never a board file, never by asking for one.
 - A brief that says the run **overlaps** one of yours (the same frame): decide per case - send
   it to the worker on that frame (after its own, or folded in), or make it a variant in a NEW
   frame beside it (instructions/jam.md, "Two runs on one frame").
@@ -118,7 +119,7 @@ Two channels carry element-precise feedback - honor both:
   exact element id and file-derived words, or paper coordinates, for a drawing) and each
   message's files with their `path` (open the owner's; others' are context). Work that
   queue per instructions/iterate.md; read the anchor before the words. For drawings read
-  instructions/draw.md, hold with `work start <drawing>`, keep ids, and re-pin with
+  instructions/draw.md, hold with `work start <drawing>` (in chat), keep ids, and re-pin with
   `comments move <thread> --element <id>` or `--paper x,y`. Polish in place, no scene snapshot.
 
 Either way, **a pointer names where the human noticed it, not the only place it is.** Before
@@ -133,7 +134,8 @@ across the others - never silently fix one and leave its siblings wrong.
 
 The canvas can wear your effort live. When a request will create or change frames, making
 it visible is your FIRST act - before research, before reading the codebase, before
-planning. The human should see the request land on the canvas within the first minute:
+planning. The human should see the request land on the canvas within the first minute.
+`work start` and `work done` are for chat: a Live Jam run skips them - Marver shows its work.
 
 1. **Create the frame files immediately** - right name, right scene, `meta` (title,
    viewport), and a minimal skeleton (a heading and a few placeholder blocks - enough
