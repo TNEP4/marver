@@ -7,13 +7,14 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { NAME } from './name.ts'
-import { addFolders, checkBoardsDir, checkRealDirs, boardFields, freeFrames, isRegularFile, listBoardFiles, parseAt, parseBoard, pinFrames, placeFrame, placeFramesAt, readMembership, readRegistry, runAtRefusal, type Freed, type Pinned, type PlaceGeo, type Placed, type PlacedAt } from '../server/boards.ts'
+import { addFolders, checkBoardsDir, checkRealDirs, boardFields, frameNodes, freeFrames, isRegularFile, listBoardFiles, parseAt, parseBoard, pinFrames, placeFrame, placeFramesAt, readMembership, readRegistry, runAtRefusal, unpinFrames, type Freed, type Pinned, type PlaceGeo, type Placed, type PlacedAt, type UnpinRun } from '../server/boards.ts'
 import { annotateBoards } from '../server/board-status.ts'
 import { scanFrames, type Manifest } from '../server/manifest.ts'
 import { resolveTargets } from './link.ts'
 import { ALL_SCENES, buildTree, flatten, folderMap, humanize, isBoardName, type Folder, type TreeItem } from '../shared/board-tree.ts'
 import { BOARD_TYPES, FOLDER_MODULES, knownType, readCapability, resolveType, type BoardType } from '../shared/board-types.ts'
 import { PHASE_LABEL, STATUS_LABEL } from '../shared/status.ts'
+import type { ArchivedScene } from '../server/versions.ts'
 
 export function boardsCommand(root: string, opts: { json?: boolean }): void {
   const dir = join(root, 'design', 'boards')
@@ -268,6 +269,117 @@ export async function boardsPlaceAt(root: string, board: string, targets: string
 export function boardsFree(root: string, board: string, scene?: string): Freed {
   if (scene !== undefined && !/^[^/\s]+$/.test(scene)) throw new Error(`"${scene}" is not a scene - name one scene, or none for every held frame`)
   return freeFrames(root, board, scene)
+}
+
+// ---- spec 46: boards unpin, boards archive ------------------------------------------------------------------------
+
+const RUN_HANDLE = /^r-([0-9a-f]{8})\.(\d+)$/
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((f): f is string => typeof f === 'string') : [])
+
+/** A spawned run (MARVER_JAM_RUN, no channel to the daemon from its sandbox): the journal and the work holds, read once -
+ *  its batch must be working now (not handed back, not taken by a session, this generation), and no frame another
+ *  unfinished batch holds or made, or your agent in chat holds. A snapshot, best effort: the board's lock and
+ *  compare-and-swap protect the file. The frames the run was given, or why not. */
+function journalHold(root: string, handle: string, frames: readonly string[]): { why: string } | { mine: string[] } {
+  const over = { why: `run ${handle} is not working now - it is over, or another runner has it: nothing was taken off` }
+  const m = RUN_HANDLE.exec(handle)
+  if (!m) return over
+  type B = { batchId?: unknown; frames?: unknown; created?: unknown; state?: unknown; results?: unknown; claim?: unknown; posted?: unknown; gen?: unknown }
+  let batches: B[]
+  try { batches = (JSON.parse(readFileSync(join(root, 'design', '.local', 'jam-jobs.json'), 'utf8')) as { batches?: B[] }).batches ?? [] } catch { return over }
+  const me = batches.find((b) => typeof b.batchId === 'string' && b.batchId.startsWith(m[1]))
+  if (!me || me.state !== 'claimed' || me.results !== undefined || me.claim !== undefined || (typeof me.gen === 'number' ? me.gen : 0) !== Number(m[2])) return over
+  let holds: Record<string, unknown> = {}
+  try { holds = JSON.parse(readFileSync(join(root, 'design', '.local', 'work-holds.json'), 'utf8')) ?? {} } catch { /* no chat holds */ }
+  for (const f of frames) {
+    if (batches.some((b) => b !== me && b.state === 'claimed' && b.posted !== true && (strings(b.frames).includes(f) || strings(b.created).includes(f)))) return { why: `another run is working on ${f} - leave it on the board` }
+    if (typeof holds[f] === 'number' && (holds[f] as number) > Date.now()) return { why: `your agent in chat is working on ${f} - leave it on the board` }
+  }
+  return { mine: strings(me.frames) }
+}
+
+/** `boards archive` for a run: never a scene that holds a frame the run was given to edit. */
+const givenIn = (mine: readonly string[], scenes?: readonly string[]): string | null => {
+  const f = scenes && mine.find((x) => scenes.includes(x.split('/')[0]))
+  return f ? `${f.split('/')[0]} holds ${f}, a frame this run was given to edit - archive the older scenes, never the one you iterate` : null
+}
+
+/** A Live Jam run's guard for `unpin` and `archive` (spec 46), or none: the owner's command. A session's worker (`--run`)
+ *  asks the daemon once, before any write (`holds`: its handle a live claim of this session, no frame another running
+ *  batch's or your chat agent's); under the board lock its frames must be the ones it asked about. A spawned run
+ *  (MARVER_JAM_RUN) reads the journal under the board lock (`journalHold`). `scenes`: archive's own-scene refusal. */
+async function runGuard(root: string, board: string, opts: { run?: unknown; as?: unknown }, frames: readonly string[], scenes?: readonly string[]): Promise<UnpinRun | undefined> {
+  if (opts.run !== undefined) {
+    if (typeof opts.run !== 'string' || !RUN_HANDLE.test(opts.run)) throw new Error('name the run: --run <handle> (r-xxxxxxxx.N, from jam next)')
+    const { ownConn } = await import('./jam.ts')
+    const { request } = await import('../server/jam/transport.ts')
+    const r = await request(root, ownConn(root, process.env, typeof opts.as === 'string' ? opts.as : undefined), 'holds', { handle: opts.run, frames: [...frames] })
+    if (r.ok === false) throw new Error(String(r.error ?? 'the canvas refused it'))
+    const mine = strings(r.frames), asked = new Set(frames)
+    return { check: (fs) => (fs.some((f) => !asked.has(f)) ? `${board} changed while the canvas was asked - run the command again` : givenIn(mine, scenes)) }
+  }
+  const handle = process.env.MARVER_JAM_RUN
+  if (!handle) return undefined
+  return { check: (fs) => { const h = journalHold(root, handle, fs); return 'why' in h ? h.why : givenIn(h.mine, scenes) } }
+}
+
+/** The frames on a board as its file says now, read without the lock (the lock-held read decides). */
+const onBoard = (root: string, board: string): string[] => {
+  const file = join(root, 'design', 'boards', `${board}.json`)
+  return isRegularFile(file) ? frameNodes(parseBoard(readFileSync(file, 'utf8')).json).map((n) => n.frame) : []
+}
+
+/** The line that puts frames back on a board: a scene by its name when every frame of it came off, else each frame.
+ *  Null when none of them is on disk any more. */
+function undoLine(board: string, removed: readonly string[], live: readonly string[]): string | null {
+  const back = removed.filter((f) => live.includes(f))
+  if (!back.length) return null
+  const sceneOf = (f: string) => f.split('/')[0]
+  const names = [...new Set(back.map(sceneOf))].flatMap((s) => {
+    const mine = back.filter((f) => sceneOf(f) === s)
+    return live.filter((f) => sceneOf(f) === s).every((f) => mine.includes(f)) ? [s] : mine
+  })
+  return `npx ${NAME} boards pin ${board} ${names.join(' ')}`
+}
+
+export interface UnpinReport { board: string; removed: string[]; unplaced: string[]; undo: string | null }
+
+/** `marver boards unpin <board> <scene/frame | scene ...> [--run <handle>]` (spec 46 D3): frames off a board - their
+ *  nodes and their names in its recipe - and never their files. A scene names its frames on that board. Refused, nothing
+ *  written: a frame not on it, a device view, an auto board, a frame with an open thread there (D4); for a Live Jam run,
+ *  an archive board, a frame another run or your chat agent has, a run not working now. */
+export async function boardsUnpin(root: string, board: string, targets: string[], opts: { run?: unknown; as?: unknown } = {}): Promise<UnpinReport> {
+  if (!targets.length) throw new Error('name the frames: boards unpin <board> <scene/frame | scene ...>')
+  const manifest = scanFrames(root)
+  const live = manifest.frames.map((f) => f.id)
+  const on = onBoard(root, board)
+  const known = [...new Set([...live, ...on])]
+  const frames: string[] = []
+  for (const t of targets) {
+    const r = resolveTargets(known, [t])
+    const fs = r.exact.length ? r.exact : r.all.filter((f) => on.includes(f))
+    if (!fs.length) throw new Error(`${t} is not on ${board} - nothing was taken off`)
+    for (const f of fs) if (!frames.includes(f)) frames.push(f)
+  }
+  const run = await runGuard(root, board, opts, frames)
+  const groups = new Map(manifest.frames.map((f) => [f.id, f.variantGroup]))
+  const r = unpinFrames(root, board, frames, { run, groupOf: (f) => groups.get(f) })
+  return { board, removed: r.removed, unplaced: readMembership(root, r.removed.filter((f) => live.includes(f))).unplaced, undo: undoLine(board, r.removed, live) }
+}
+
+/** `marver boards archive <board> <scene ...> [--run <handle>]` (spec 46 D3): each whole scene moved from a live board to
+ *  its archive board as a band of its own (server/versions.ts `archiveScenes`); files never move. A run may not archive
+ *  a scene that holds a frame it was given to edit. */
+export async function boardsArchive(root: string, board: string, scenes: string[], opts: { run?: unknown; as?: unknown } = {}): Promise<{ archived: ArchivedScene[]; undo: string | null }> {
+  if (!scenes.length) throw new Error('name the scenes: boards archive <board> <scene ...>')
+  const names = scenes.map((s) => s.replace(/^design\/scenes\//, '').replace(/\/+$/, ''))
+  const manifest = scanFrames(root)
+  const live = manifest.frames.map((f) => f.id)
+  const run = await runGuard(root, board, opts, onBoard(root, board).filter((f) => names.includes(f.split('/')[0])), names)
+  const groups = new Map(manifest.frames.map((f) => [f.id, f.variantGroup]))
+  const { archiveScenes } = await import('../server/versions.ts')
+  const archived = await archiveScenes(root, board, names, { run, groupOf: (f) => groups.get(f) })
+  return { archived, undo: undoLine(board, archived.flatMap((a) => a.frames), live) }
 }
 
 /** `marver folders add <module...>` - the shared sidebar's typed folders (spec 20): start, features,
