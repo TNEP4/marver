@@ -47,6 +47,7 @@ import { has as ledgerHas, record as ledgerRecord } from './ledger.ts'
 import { recordOwn } from '../own.ts'
 import { buildWrapup, moreOf, readWrapup, wrapupWithoutDeleted, recordFile, recordPathProblem, SESSION_ID, storeWrapup } from './session.ts'
 import { sessionBrief } from './session-brief.ts'
+import { writeRules } from './rules.ts'
 import { isApproval } from '../../shared/approval.ts'
 import { createRuns, handleOf, type AgentRun, type Choice, type Runs } from './runs.ts'
 import { createLayout } from './layout.ts'
@@ -410,6 +411,8 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       // the frames it holds now: one an earlier session run of it was given (`boards pin --run`) and let go of is its own to
       // finish - the brief, and the packet its subagent reads, say so (Codex's review: they said it reserves no frame)
       if (packet && packet.frames.join('\n') !== b.frames.join('\n')) { packet.frames = [...b.frames]; writeFileSync(join(root, packetPath(b.batchId)), JSON.stringify(packet, null, 1), { mode: 0o600 }) }
+      // the rules its brief points at, there even after a restart (spec 46 D2)
+      if (packet) writeRules(root, jamLayoutOn(cfg))
       return packet ? sessionBrief(packet, handle, as, { agent: conn.agent, conn: conn.id, overlaps: overlapsOf(b, conn), layout: jamLayoutOn(cfg) }) : `The packet of this run is missing (${packetPath(b.batchId)}) - release it: \`npx marver jam release ${handle}${as ? ` --as ${as}` : ''}\`.`
     },
     say: (b) => ensureEarly(b),
@@ -988,7 +991,8 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     // written again before every spawned attempt, with the frames the run holds then: one given to it as your session worked
     // (`boards pin --run`) is its own, so the run spawned once your session let it go is told to finish it, never that the
     // job reserves no frame (Codex's review: the packet stayed as it first ran; a session's brief reads them in goal())
-    const writePacket = () => { packet.frames = [...b.frames]; writeFileSync(join(root, packetPath(b.batchId)), JSON.stringify(packet, null, 1), { mode: 0o600 }) }
+    // (the rules of every run beside it, written when they changed - spec 46 D2: the prompt inlines the same bytes)
+    const writePacket = () => { packet.frames = [...b.frames]; writeFileSync(join(root, packetPath(b.batchId)), JSON.stringify(packet, null, 1), { mode: 0o600 }); writeRules(root, jamLayoutOn(cfg)) }
     writePacket()
     const cards = () => b.members.map((m) => q.j.cards.find((c) => c.id === m.card)).filter((c): c is Card => !!c)
     // Presence glow that FOLLOWS the work. Jam agents have no shell to run `marver work`, so the
@@ -1268,8 +1272,8 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       if (created.length && hooks.shoot) {
         // pictured as they are now (again on a rerun: the frame may have changed since)
         const shots = (b.shots ?? []).filter((x) => !x.new)
-        // (all of them are its frames; three are pictured)
-        for (const f of created.slice(0, 3)) { if (stopped) return; if (shots.some((x) => x.frame === f)) continue; const id = await hooks.shoot(f, theme, { batch: b.batchId }, sizeOnBoard(f, one!.board)).catch(() => null); shots.push({ frame: f, ...(id ? { after: id } : {}), new: true }) }
+        // (all of them are its frames; eight are pictured, so a deck its lead fanned out is reviewed whole - spec 46 Part 4)
+        for (const f of created.slice(0, 8)) { if (stopped) return; if (shots.some((x) => x.frame === f)) continue; const id = await hooks.shoot(f, theme, { batch: b.batchId }, sizeOnBoard(f, one!.board)).catch(() => null); shots.push({ frame: f, ...(id ? { after: id } : {}), new: true }) }
         // its own frames came out as they were: it asked for something new - its thread goes onto the new frame
         const own = shots.filter((x) => !x.new && one!.frames.includes(x.frame))
         if (one!.thread && own.every((x) => x.same)) hosts = [{ member: b.members[0].id, frame: created[0] }]

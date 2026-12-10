@@ -1216,7 +1216,7 @@ describe('captures: trial 2 (sizes, new frames, notes added after, names)', () =
     done()
   })
 
-  it('every frame a run made is its own (four new frames: all four held and named; three pictured)', async () => {
+  it('every frame a run made is its own (four new frames: all four held, named and pictured - spec 46 raised the cap to 8)', async () => {
     const { root, done } = setup()
     freshBoard(root)
     const four = ['one', 'two', 'three', 'four'].map((x) => `design/scenes/demo/${x}.tsx`)
@@ -1228,7 +1228,7 @@ describe('captures: trial 2 (sizes, new frames, notes added after, names)', () =
     const b: any = jam.snapshot().batches[0]
     expect(b.created.sort()).toEqual(['demo/four', 'demo/one', 'demo/three', 'demo/two'])
     expect(card(jam, r.id).frames).toEqual(expect.arrayContaining(['demo/four', 'demo/one', 'demo/three', 'demo/two']))
-    expect(b.shots.filter((x: any) => x.new)).toHaveLength(3)
+    expect(b.shots.filter((x: any) => x.new)).toHaveLength(4)
     done()
   })
 

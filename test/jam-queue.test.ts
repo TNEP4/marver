@@ -323,26 +323,25 @@ describe('Jam V2: the brief is frozen at claim', () => {
     expect(g).toContain('`npx marver boards place <board> <scene/frame> --after <scene/frame>`')
     expect(g).toContain('never name one in a `shared` answer: no run is ever given a board file')
     expect(g).not.toContain('--run')
-    // a session's run: --run with its handle, so the new frame is the run's
-    expect(goalText(packet, true, { kind: 'session', handle: 'r-12345678.1' })).toContain('--after <scene/frame>` --run r-12345678.1')
   })
 
   it('F5: a run that reserves no frame makes what it asks for as new frames, in a scene of its own - never told it may edit nothing, never sent to a `shared` answer to make its own scene', () => {
     const m = { id: 'm1', card: 'cap-1700000000000-abcdef', kind: 'capture' as const, board: 'volume-ui', frames: [] as string[], brief: { asks: [], history: [] } }
     const packet = { v: 2 as const, kind: 'marver.jam.job' as const, batchId: 'b-1', frames: [] as string[], members: [m] }
-    const g = goalText(packet, true, { kind: 'session', handle: 'r-12345678.1' })
+    const g = goalText(packet)
     expect(g).toContain('THIS JOB RESERVES NO FRAME: make what it asks for as NEW frames')
-    expect(g).toContain('A scene you create for them is yours whole, its `_` files (a helper, a note) included')
+    expect(g).toContain('A scene the run makes is its own whole, its `_` files (`_layout`, `_kit`, `_brief.md`, a note) included.')
     expect(g).not.toContain('EDIT ONLY THE FRAMES')
-    expect(g).toContain('`npx marver boards pin <board> <scene/frame>` --run r-12345678.1 adds it at the end')
+    expect(g).toContain('`npx marver boards pin <board> <scene/frame>` adds it at the end')
     // spawned alone, with no frame and no shared file to edit: the same words, never "it may edit the frames in `frames`"
     expect(goalText({ ...packet, exclusive: { files: [] } })).toContain('THIS JOB RESERVES NO FRAME')
     expect(goalText({ ...packet, exclusive: { files: [] } })).not.toContain('RUNS ALONE')
     const t = sessionBrief(packet, 'r-12345678.1', undefined, { agent: 'claude' })
     expect(t).not.toContain('Frames you may edit')
     expect(t).toContain('- on board volume-ui, ')
-    expect(t).toContain('It reserves no frame: make what it asks for as new frames, in a scene of their own if nothing on the board fits (a scene the run makes is its own, its _ files included).')
-    expect(t).toContain('Edit no frame that exists; each new frame goes on board volume-ui with npx marver boards place volume-ui <scene/frame> --after <scene/frame> --run r-12345678.1 (on an empty board: npx marver boards pin volume-ui <scene/frame> --run r-12345678.1).')
+    expect(t).toContain('It reserves no frame: make what it asks for as new frames on board volume-ui, in a scene of their own if nothing on the board fits.')
+    expect(t).toContain('- Edit no frame that exists, only the new frames you make.')
+    expect(t).toContain('(a new frame: npx marver boards place volume-ui <scene/frame> --after <scene/frame> --run r-12345678.1; a new scene or an empty board: npx marver boards pin volume-ui <scene/frame> --run r-12345678.1)')
     // with a frame, as before
     expect(sessionBrief({ ...packet, frames: ['demo/a'], members: [{ ...m, frames: ['demo/a'] }] }, 'r-12345678.1')).toContain('Frames you may edit: demo/a.')
   })
