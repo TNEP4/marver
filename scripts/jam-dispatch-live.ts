@@ -448,6 +448,15 @@ async function splitCase(k: 'one' | 'three' | 'deck', conn: Conn): Promise<boole
   const files = sceneFiles()
   const writers = new Map<string, { who: string; how: string; i: number }[]>()
   for (const s of all) for (const w of writesOf(s, files)) (writers.get(w.file) ?? writers.set(w.file, []).get(w.file)!).push({ who: s.who, how: w.how, i: s.i })
+  // a file no step names (a shell function or loop that builds its name, `cat > "$1.tsx"`): its writer is the one
+  // transcript whose shell commands write and name its folder or its frame id - said as inferred, never guessed among two
+  const SHELL_WRITE = /(^|[^>&2])>>?\s*\S|\btee\b|\bsed\s+-i|writeFile|open\([^)]*['"][wa]['"]|\.write_text|\.write\(/
+  for (const f of files.filter((x) => !writers.has(x) && before.get(x) !== readScene(x) && !/^[^/]+-v\d+\//.test(x))) {
+    const folder = `scenes/${f.split('/').slice(0, -1).join('/')}`, id = f.replace(/\.\w+$/, '')
+    const by = [...new Set(all.filter((s) => { const c = cmdOf(s); return SHELL_WRITE.test(c) && (c.includes(folder) || c.includes(id)) }).map((s) => s.who))]
+    if (by.length === 1) writers.set(f, [{ who: by[0], how: 'shell (inferred: it writes in that folder)', i: all.find((s) => s.who === by[0] && cmdOf(s).includes(folder))?.i ?? 0 }])
+    else if (by.length > 1) say(`writer of ${f}: not one transcript - ${by.join(', ')} each write in its folder`)
+  }
   // (never a version Marver kept before the run, `<scene>-v<N>/`: Marver's, not the run's)
   const changed = files.filter((f) => before.get(f) !== readScene(f) && !/^[^/]+-v\d+\//.test(f))
   const firstAgent = agentUses[0]?.i ?? Infinity
@@ -508,7 +517,9 @@ async function splitCase(k: 'one' | 'three' | 'deck', conn: Conn): Promise<boole
     const titled = DECK_TITLES.map((t) => slides.filter((f) => readScene(f).includes(t)))
     const deckScenes = [...new Set(slides.map((f) => f.split('/').slice(0, -1).join('/')))]
     const layouts = files.filter((f) => /(^|\/)_layout\.(tsx|jsx)$/.test(f) && deckScenes.some((s) => f.startsWith(`${s}/`) || f === `${s}/${f.split('/').pop()}`))
-    const footer = layouts.some((f) => readScene(f).includes('Tidewell launch deck')) || slides.every((f) => readScene(f).includes('Tidewell launch deck'))
+    // the footer once in the scene's shared files (its _layout, or a `_` module the slides import), else on every slide
+    const sceneShared = files.filter((f) => deckScenes.some((sc) => f.startsWith(`${sc}/_`)))
+    const footer = sceneShared.some((f) => readScene(f).includes('Tidewell launch deck')) || slides.every((f) => readScene(f).includes('Tidewell launch deck'))
     const onBoard = (() => { try { return (JSON.parse(readFileSync(join(root, 'design', 'boards', `${DECK}.json`), 'utf8')).nodes as { frame?: string }[]).map((n) => n.frame) } catch { return [] } })()
     say(`deck: slides ${slides.join(', ') || 'none'}; scene(s) ${deckScenes.join(', ') || '-'}; _layout ${layouts.join(', ') || 'none'}; board ${DECK}: ${onBoard.join(', ') || '(empty)'}`)
     check('2 to 4 workers', workers.length >= 2 && workers.length <= 4, `${workers.length}`)
@@ -525,7 +536,8 @@ async function splitCase(k: 'one' | 'three' | 'deck', conn: Conn): Promise<boole
       const id = f.replace(/\.\w+$/, '')
       const w = writersOf(f)[0]
       const sub = subs.find((s) => s.who === w)
-      return { id, ok: !!sub && sub.steps.some((s) => new RegExp(`marver boards (pin|place) ${DECK}\\b[^\\n;&|]*${id.replace(/[.]/g, '\\.')}[^\\n;&|]*--run r-`).test(cmdOf(s)) || new RegExp(`marver boards (pin|place) ${DECK}\\b[^\\n;&|]*--run r-[^\\n;&|]*${id}`).test(cmdOf(s))) }
+      // a pin or place on the deck board with --run, in a command that names the slide (or a variable it sets: `F="a b"; boards pin deck $F`)
+      return { id, ok: !!sub && sub.steps.some((s) => new RegExp(`marver boards (pin|place) ${DECK}\\b[^\\n;&|]*--run r-`).test(cmdOf(s)) && cmdOf(s).includes(id)) }
     })
     const leadPins = lead.flatMap((s) => [...cmdOf(s).matchAll(/marver boards (pin|place)[^\n;&|]*/g)].map((m) => one(m[0], 120)))
     check('each slide was put on the board by the worker that made it, with --run', slides.length > 0 && pinned.every((p) => p.ok), `${pinned.map((p) => `${p.id}: ${p.ok}`).join(', ')}${leadPins.length ? `; the lead itself: ${leadPins.join(' / ')}` : ''}`)
