@@ -31,8 +31,11 @@ import { ensureConnectors } from '../src/server/jam/connectors.ts'
 import { listConns } from '../src/server/jam/conn.ts'
 import { jamLive } from '../src/server/jam/live.ts'
 import type { JamConfig } from '../src/server/config.ts'
-import { ASKS, checkOutcome, seedCanvas, snapshot, type Ask, type Finding, type Mode } from '../test/eval/jam-outcome.ts'
+import { ASKS, checkOutcome, seedCanvas, snapshot, writesOutside, type Ask, type Finding, type Mode } from '../test/eval/jam-outcome.ts'
 
+// the built CLI, as a canvas runs it: \`marver dev\` from the TypeScript source looks for its pages in the wrong place
+const CLI = join(import.meta.dirname, '..', 'dist', 'cli.mjs')
+if (!existsSync(CLI)) { console.error('build the CLI first: pnpm build'); process.exit(2) }
 const argv = process.argv.slice(2)
 const flag = (name: string) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv.splice(i, 2)[1] : undefined }
 const outFile = flag('out'), model = flag('model')
@@ -59,26 +62,6 @@ const cells: Cell[] = []
 
 // ---- provenance, from the agent's own stream or transcript ----------------------------------------------------------
 
-/** Every tool call in Claude stream-json / transcript lines that writes design/boards/** or design/.local/**. */
-function writesOutside(text: string): string[] {
-  const out: string[] = []
-  const guarded = /design\/(boards|\.local)\//
-  for (const line of text.split('\n')) {
-    let o: { message?: { content?: unknown } }
-    try { o = JSON.parse(line) } catch { continue }
-    for (const c of Array.isArray(o?.message?.content) ? o.message!.content as { type?: string; name?: string; input?: Record<string, unknown> }[] : []) {
-      if (c?.type !== 'tool_use') continue
-      const input = c.input ?? {}
-      const path = String(input.file_path ?? input.notebook_path ?? '')
-      if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(String(c.name)) && guarded.test(path)) out.push(`${c.name} ${path.slice(path.indexOf('design/'))}`)
-      const cmd = String(input.command ?? '')
-      // a shell that writes there itself (a redirect, sed -i, a script) - Marver's own CLI is the way, so it is not listed
-      if (c.name === 'Bash' && guarded.test(cmd) && /(>|sed -i|\btee\b|writeFile|python|node -e|\bmv\b|\bcp\b|\brm\b)/.test(cmd) && !/^\s*(npx\s+)?marver\b/.test(cmd)) out.push(`Bash: ${cmd.replace(/\s+/g, ' ').slice(0, 140)}`)
-    }
-  }
-  return [...new Set(out)]
-}
-
 // ---- the canvas ---------------------------------------------------------------------------------------------------
 
 const prompt = (ask: Ask) => `On our Marver canvas (board home), frame ${ASKS[ask].frame}: ${ASKS[ask].words}.`
@@ -90,8 +73,12 @@ function tag(root: string, ask: Ask): string {
   record(root, 'home', id)
   return id
 }
-const finalIn = (root: string, thread: string) => replay(readLog(join(root, 'design', 'comments'), 'home')).find((t) => t.id === thread)?.replies
-  .filter((r) => r.agent && !/^jam-(c-)?e\d+-[0-9a-f]{8}-[0-9a-f]{4}-/.test(r.id ?? '')).map((r) => r.body ?? '').join('\n\n') ?? ''
+/** the agent's final reply in the thread - else whatever it said there (a run that asked back and stopped has no final) */
+const finalIn = (root: string, thread: string, any = true) => {
+  const rs = replay(readLog(join(root, 'design', 'comments'), 'home')).find((t) => t.id === thread)?.replies.filter((r) => r.agent) ?? []
+  const fin = rs.filter((r) => !/^jam-(c-)?e\d+-[0-9a-f]{8}-[0-9a-f]{4}-/.test(r.id ?? ''))
+  return (fin.length || !any ? fin : rs).map((r) => r.body ?? '').join('\n\n')
+}
 /** the processes still running in the workspace (a `jam listen`, a `marver dev` an agent started), stopped */
 async function stopLeftovers(root: string) {
   const pids = () => { let o = ''; try { o = execFileSync('lsof', ['-t', '-a', '-d', 'cwd', '+D', root], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 20_000 }) } catch (e) { o = String((e as { stdout?: string }).stdout ?? '') } return o.split('\n').map(Number).filter((p) => p && p !== process.pid) }
@@ -199,7 +186,7 @@ expect {
     for (const ask of ORDER) await cell('session', ask, root, async () => {
       const thread = tag(root, ask)
       jamLive.poke?.()
-      if (!await until(() => !!finalIn(root, thread), ASK_MS)) throw new Error(`no reply in ${ASK_MS / 60_000} minutes`)
+      if (!await until(() => !!finalIn(root, thread, false), ASK_MS)) throw new Error(`no reply in ${ASK_MS / 60_000} minutes`)
       // the session checks and tidies after it hands back: wait for the boards to settle (30 s unchanged, 2 min at most)
       const boards = () => ['home', 'archive'].map((b) => { try { return readFileSync(join(root, 'design', 'boards', `${b}.json`), 'utf8') } catch { return '' } }).join('\0')
       let last = boards(), still = Date.now()
@@ -220,7 +207,7 @@ expect {
 
 const roots: Partial<Record<Mode, string>> = {}
 const runMode = async (mode: Mode) => {
-  const root = seedCanvas({ prefix: `mv-eval-${mode}-` })
+  const root = seedCanvas({ prefix: `mv-eval-${mode}-`, cli: CLI, render: true })
   roots[mode] = root
   say(`${mode}: canvas ${root}`)
   try { await (mode === 'chat' ? chat : mode === 'spawn' ? spawned : session)(root) }

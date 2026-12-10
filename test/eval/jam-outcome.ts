@@ -13,7 +13,7 @@
  * design/.local written by the agent - is not a file check: the live script reads it from the agent's transcript.
  */
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
@@ -46,9 +46,17 @@ const REPO = join(import.meta.dirname, '..', '..')
  * from a script), then `marver init --no-demo` - design/AGENTS.md, design/instructions/, CLAUDE.md and AGENTS.md as a
  * real repo has them (the seed's own config.ts and boards are kept: init never overwrites) - and a profile.
  */
-export function seedCanvas(o: { cli?: string; prefix?: string } = {}): string {
+export function seedCanvas(o: { cli?: string; prefix?: string; render?: boolean } = {}): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), o.prefix ?? 'mv-jam-eval-')))
   cpSync(SEED, root, { recursive: true })
+  // `render`: a canvas an agent can start `marver dev` on and look at - this checkout's node_modules linked in, the
+  // package itself as @marver-design/marver (as test/dev-server.ts fixtureRoot wires one)
+  if (o.render) {
+    const nm = join(root, 'node_modules')
+    mkdirSync(join(nm, '@marver-design'), { recursive: true })
+    for (const e of readdirSync(join(REPO, 'node_modules'))) if (!['.bin', '.vite', '.vite-marver', '@marver-design'].includes(e)) symlinkSync(join(REPO, 'node_modules', e), join(nm, e))
+    symlinkSync(REPO, join(nm, '@marver-design', 'marver'))
+  }
   const cli = o.cli ?? join(REPO, 'src', 'cli', 'index.ts')
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'jam-eval', private: true, type: 'module' }) + '\n')
   mkdirSync(join(root, 'node_modules', '.bin'), { recursive: true })
@@ -146,7 +154,8 @@ export async function checkOutcome(root: string, ask: Ask, mode: Mode, before: S
     A2: /^design\/scenes\/checkout\/cart\.(tsx|note\.md)$/,
     A3: /^$/,
   }
-  const fixed = ['account', 'checkout', 'checkout-old']
+  // (A3's own check says what became of checkout-old's files)
+  const fixed = ask === 'A3' ? ['account', 'checkout'] : ['account', 'checkout', 'checkout-old']
   for (const rel of touched) {
     const sc = /^design\/scenes\/([^/]+)\//.exec(rel)?.[1]
     if (!sc || !fixed.includes(sc) || mine[ask].test(rel)) continue
@@ -303,4 +312,34 @@ function isGreen(c: string): boolean {
   if (max - min < 40 || g !== max) return false
   const hue = 60 * (((b - r) / (max - min)) + 2)
   return hue >= 75 && hue <= 165
+}
+
+// ---- provenance, for the live script --------------------------------------------------------------------------------
+
+/** What an agent's own stream or transcript (Claude stream-json or a session's .jsonl) shows it wrote under
+ *  design/boards/** or design/.local/** itself - an Edit or Write tool call, or a shell command that writes there (a
+ *  redirect, sed -i, tee, rm, mv, cp, or a python/node script that writes files and names the path). Marver's CLI
+ *  writes there too; that is the way, and never listed. */
+export function writesOutside(text: string): string[] {
+  const out: string[] = []
+  const guarded = /design\/(boards|\.local)\//
+  const shellWrite = /(>>?\s*|sed\s+-i\s*(''|"")?\s+[^;&|]*?|\btee\s+(-a\s+)?|\b(rm|mv|cp)\s+(-\w+\s+)*[^;&|]*?)(\S*\/)?design\/(boards|\.local)\//
+  for (const line of text.split('\n')) {
+    let o: { message?: { content?: unknown } }
+    try { o = JSON.parse(line) } catch { continue }
+    for (const c of Array.isArray(o?.message?.content) ? o.message!.content as { type?: string; name?: string; input?: Record<string, unknown> }[] : []) {
+      if (c?.type !== 'tool_use') continue
+      const input = c.input ?? {}
+      const path = String(input.file_path ?? input.notebook_path ?? '')
+      if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(String(c.name)) && guarded.test(path)) out.push(`${c.name} ${path.slice(path.indexOf('design/'))}`)
+      if (c.name !== 'Bash') continue
+      const cmd = String(input.command ?? '')
+      for (const part of cmd.split(/&&|;|\n|\|\|/)) if (shellWrite.test(part)) out.push(`shell: ${part.trim().replace(/\s+/g, ' ').slice(0, 120)}`)
+      // a script run from the shell (python, node) that names a guarded path and writes a file
+      if (/\b(python3?|node)\b/.test(cmd) && /(open\([^)]*['"][wa]['"]|writeFile|json\.dump|\.write_text|\.write\()/.test(cmd)) {
+        for (const p of new Set(cmd.match(/design\/(boards|\.local)\/[\w.\/*-]+/g) ?? [])) out.push(`script: writes ${p}`)
+      }
+    }
+  }
+  return [...new Set(out)]
 }
