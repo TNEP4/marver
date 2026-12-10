@@ -152,7 +152,7 @@ export async function shootFrame(opts: {
   }
   const tmp = join(shotsDir, `.${slug(frameId)}--${theme}.${randomBytes(6).toString('hex')}.tmp.png`)
   const req: ShotRequest = { url: frameUrl(origin, frame, theme, !!isolated), width: plan.width, height: plan.initialHeight, out: tmp, fullHeight: plan.fullHeight, scale, ...(opts.stroke ? { stroke: opts.stroke } : {}) }
-  const result = browser ? await captureIn(req, browser) : await capture(req, opts.lane ?? 'shot', isolated && isolationFor(root, origin, [frame], theme, isolated.refused))
+  const result = browser ? await captureIn(req, browser) : await capture(req, opts.lane ?? (isolated ? 'look' : 'shot'), isolated && isolationFor(root, origin, [frame], theme, isolated.refused))
   // its timing, as a code and numbers (spec 27a Part D)
   logJam(root, shotEvent(frameId, scale, result))
   if (!result.ok) { rmSync(tmp, { force: true }); return { ok: false, error: result.error } }
@@ -263,15 +263,22 @@ export async function shootBatch(opts: {
   /** true once nobody waits for the batch (its caller left, its deadline passed): a batch still queued starts no
    *  browser, a frame not yet begun is not rendered */
   given?: () => boolean
+  /** when (epoch ms) the batch answers whatever it has: the frames ready by then, each other one saying it is not */
+  by?: number
 }): Promise<BatchEntry[]> {
-  const { root, viewports, frames, theme, origin, scale, isolated, given } = opts
+  const { root, viewports, frames, theme, origin, scale, isolated, given, by } = opts
   const isolate = isolated && isolationFor(root, origin, frames.map((id) => manifestFrame(root, id)).filter((f): f is ManifestFrame => !!f), theme, isolated.refused)
   const GIVEN = 'given up: nobody waits for this shot any more'
-  return withBrowser('shot', (b) => pool(shotConcurrency(), frames, async (frameId) => {
+  const ready: (BatchEntry | undefined)[] = []
+  const all = withBrowser(isolated ? 'look' : 'shot', (b) => pool(shotConcurrency(), frames, async (frameId, i) => {
     if (given?.()) return { frame: frameId, ok: false as const, error: GIVEN }
     const r = await shootFrame({ root, viewports, frameId, theme, origin, scale, browser: b, ...(isolated ? { isolated } : {}) }).catch((e) => ({ ok: false as const, error: (e as Error).message }))
-    return { frame: frameId, ...r }
+    return ready[i] = { frame: frameId, ...r }
   }), { ...(isolate ? { isolate } : {}), ...(given ? { skip: given, skipped: frames.map((frame) => ({ frame, ok: false as const, error: GIVEN })) } : {}) })
+  if (by === undefined) return all
+  let t: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<BatchEntry[]>((r) => { t = setTimeout(() => r(frames.map((frame, i) => ready[i] ?? { frame, ok: false, error: 'not ready in time - look at it again' })), Math.max(0, by - Date.now())) })
+  return Promise.race([all, late]).finally(() => clearTimeout(t))
 }
 
 /** Kill the headless browsers earlier versions left behind (they outlived their server, and
@@ -362,10 +369,12 @@ function sweepTemps(dir: string) {
  *  may ask for its poster mid-render, and on the shot's lane that request would wait for the
  *  very shot that is waiting for it - and so do anchor checks, which have a deadline of their
  *  own and must not wait out a batch of shots, and a capture's pictures: a capture waits at most 20 s for each,
- *  and a bake pass on the shot lane (a frame can take 20 s to settle) would outlast that. */
+ *  and a bake pass on the shot lane (a frame can take 20 s to settle) would outlast that. And a run's looks (the
+ *  isolated shots): a run edits, the canvas bakes again for half a minute a pass, and the look it asks next waited
+ *  that out - 1 s of rendering behind 60 s of queue (2026-12-10). */
 const chains = new Map<string, Promise<unknown>>()
 
-export function withBrowser<T>(lane: 'shot' | 'poster' | 'check' | 'picture', fn: (b: Browser) => Promise<T>, o: { skip?: () => boolean; skipped?: T; isolate?: Isolation } = {}): Promise<T> {
+export function withBrowser<T>(lane: 'shot' | 'poster' | 'check' | 'picture' | 'look', fn: (b: Browser) => Promise<T>, o: { skip?: () => boolean; skipped?: T; isolate?: Isolation } = {}): Promise<T> {
   const run = async () => {
     // asked once the lane is free: an operation nobody waits for any more (a perf run that ended) starts no browser
     if (o.skip?.()) return o.skipped as T
@@ -387,7 +396,7 @@ export function withBrowser<T>(lane: 'shot' | 'poster' | 'check' | 'picture', fn
 }
 
 /** One frame as its own operation (a poster, the shell's copy-as-image, a single `shot`). */
-export function capture(req: ShotRequest, lane: 'shot' | 'poster' | 'picture' = 'shot', isolate?: Isolation | false): Promise<ShotResult> {
+export function capture(req: ShotRequest, lane: 'shot' | 'poster' | 'picture' | 'look' = 'shot', isolate?: Isolation | false): Promise<ShotResult> {
   return withBrowser(lane, (b) => captureIn(req, b), isolate ? { isolate } : {}).catch((e) => ({ ok: false as const, error: (e as Error).message }))
 }
 

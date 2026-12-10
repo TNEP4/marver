@@ -324,8 +324,8 @@ export default () => <main style={{ minHeight: '100vh', margin: 0, background: '
 
   it('a look nobody waits for starts no browser: past its deadline, or once its caller has gone (Codex r1 P2)', async () => {
     const { value: r, cmds } = await launches(async () => {
-      // the shot lane busy with a plain batch meanwhile
-      const busy = shots({ frames: ['look/img', 'look/page', 'look/sketch', 'look/secret'], scale: 1 })
+      // the look lane busy with another look meanwhile
+      const busy = shots({ frames: ['look/img', 'look/page', 'look/sketch', 'look/secret'], isolated: true, scale: 1 })
       await new Promise((r2) => setTimeout(r2, 100))
       const late = shots({ frames: ['look/img'], isolated: true, scale: 1, deadline: 0 })
       const leaving = new AbortController()
@@ -338,9 +338,9 @@ export default () => <main style={{ minHeight: '100vh', margin: 0, background: '
       await new Promise((r2) => setTimeout(r2, 1500))   // the lane after both
       return answer
     })
-    expect(r.body.results).toEqual([{ frame: 'look/img', ok: false, error: 'given up: nobody waits for this shot any more' }])
-    expect(cmds.length).toBeGreaterThan(0)   // the plain batch's browser
-    for (const c of cmds) expect(c).not.toContain('--proxy-server')
+    expect(r.body.results).toEqual([{ frame: 'look/img', ok: false, error: 'not ready in time - look at it again' }])
+    // one browser: the look that was under way
+    expect(new Set(cmds.map((c) => /--user-data-dir=(\S+)/.exec(c)![1])).size).toBe(1)
   }, 90_000)
 
   it('the detector works: the dev server does launch the editor when /__open-in-editor is asked directly', async () => {

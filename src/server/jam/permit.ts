@@ -75,7 +75,7 @@ export function decide(p: PermitPolicy, tool: string, input: Record<string, unkn
 
 /** What one look may cost (spec 46 Part 5): frames per call and per run, counted when it starts; one at a time, a call
  *  asked meanwhile waiting its turn; the deadline of a call from when it was asked, its waits included (for the look
- *  before it, and for the canvas's shot lane); the biggest picture answered inline. */
+ *  before it, and for the canvas's look lane); the biggest picture answered inline. */
 export const LOOK_LIMITS = { perCall: 4, perRun: 30, ms: 60_000, inline: 4 * 1024 * 1024 }
 export const NOT_RUNNING = 'the canvas is not running - you cannot look in this run'
 
@@ -116,6 +116,8 @@ export function createLook(root: string, o: { fetch?: typeof fetch; limits?: Par
     if (used + frames.length > lim.perRun) return say(`this run has looked at ${used} frames - ${lim.perRun} is the most a run may`)
     // counted as it starts (no other look runs meanwhile), spent whatever comes of it
     used += frames.length
+    // the canvas answers a little before the deadline, with the pictures it has: what is ready is never lost to the abort
+    const left = Math.max(1, by - Date.now()), spare = Math.min(2000, left / 10)
     const { readDevInfo } = await import('../work.ts')
     const info = readDevInfo(root)
     if (!info) return say(NOT_RUNNING)
@@ -124,7 +126,7 @@ export function createLook(root: string, o: { fetch?: typeof fetch; limits?: Par
       const res = await get(`http://localhost:${info.port}/__mv/api/shots`, {
         method: 'POST', headers: { 'x-mv-work': info.token, 'content-type': 'application/json' },
         // the canvas skips the look once the deadline has passed (or this call has gone) and it has not begun
-        body: JSON.stringify({ frames, theme, scale: 1, isolated: true, deadline: Math.max(0, by - Date.now()) }), signal: AbortSignal.timeout(Math.max(1, by - Date.now())),
+        body: JSON.stringify({ frames, theme, scale: 1, isolated: true, deadline: Math.round(left - spare) }), signal: AbortSignal.timeout(Math.ceil(left)),
       })
       // an answer that is not JSON (a proxy's error page) is said with its status, never taken for "not running"
       data = await res.json().catch(() => null)
