@@ -18,6 +18,9 @@ import { tidyRecordFile } from '../src/server/layout-state.ts'
  *  2. The capture ends: `boards tidy --base <rev>` writes once.
  *  3. In A, slide 3 stays where it was on screen (within 1 px) at the same zoom; in B, slide 1 likewise.
  *  4. Neither window runs a reflow of its own, nor writes the board.
+ * Spec 46 D1, with no session at work: a spawned run (a fake `claude` on PATH) leaves, Marver tidies the board, each
+ * window says "Marver tidied Deck" with Undo and keeps its view; Undo puts the board back; Undo after a further change is
+ * refused with the sentence, nothing written.
  * Skips without Chrome.
  */
 
@@ -27,6 +30,16 @@ const NODES = [1, 2, 3, 4].map((i) => ({ key: `n${i}`, frame: `d/0${i}`, x: (i -
 const BOARD = { version: 1, name: 'deck', order: 0, auto: false, layout: { rows: [['d']] }, nodes: NODES }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const sha = (t: string) => createHash('sha256').update(t).digest('hex')
+/** A fake `claude -p <goal>`: answers every member of the packet the goal names (as jam-browser.test.ts's). */
+const FAKE_CLAUDE = `#!/usr/bin/env node
+const fs = require('fs')
+const goal = process.argv[process.argv.indexOf('-p') + 1] || ''
+const file = (/design\\/\\.local\\/jam\\/packets\\/[\\w-]+\\.json/.exec(goal) || [])[0]
+if (!file) process.exit(1)
+const p = JSON.parse(fs.readFileSync(file, 'utf8'))
+const F = '\`\`\`'
+process.stdout.write(JSON.stringify({ type: 'result', result: p.members.map((m) => F + 'marver-reply ' + m.id + '\\nDone.\\n' + F).join('\\n') }) + '\\n')
+`
 
 let root = '', bin = ''
 let dev: Dev | null = null
@@ -43,12 +56,13 @@ const boards = (args: string[]) => new Promise<{ code: number; out: string; err:
 
 beforeAll(async () => {
   root = fixtureRoot('mv-jam-layout-', {
-    'design/config.ts': "export default { jam: { agent: 'claude', concurrency: 1 } }\n",
+    // runs in the background: the connection the CLI speaks for below is no session to offer them to
+    'design/config.ts': "export default { jam: { agent: 'claude', concurrency: 1, runner: 'background' } }\n",
     ...Object.fromEntries([1, 2, 3, 4].map((i) => [`design/scenes/d/0${i}.tsx`, FRAME(`Slide ${i}`)])),
     'design/boards/deck.json': JSON.stringify(BOARD, null, 2) + '\n',
   })
   bin = mkdtempSync(join(tmpdir(), 'mv-jam-layout-bin-'))
-  writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexit 0\n')
+  writeFileSync(join(bin, 'claude'), FAKE_CLAUDE)
   chmodSync(join(bin, 'claude'), 0o755)
   dev = await startDev(root, { env: { PATH: `${bin}:${process.env.PATH}` } })
   browser = await Browser.launch()
@@ -149,5 +163,73 @@ describe('spec 45, end to end: a capture holds the tidy back; the tidy writes on
       expect(await ev(s, `JSON.stringify(__mvStore.getState().nodes.map((n) => [n.key, n.x, n.y]))`)).toBe(placed)
       expect(await ev(s, `__mvStore.getState().dirty`)).toBe(false)
     }
+  }, 150_000)
+})
+
+describe('spec 46 D1, end to end: a spawned run leaves, Marver tidies; the toast says so, its Undo puts the board back', () => {
+  /** a tag from window A, as the owner writes one */
+  const tagFrom = (s: string, frame: string) => ev(s, `(async () => {
+    const id = crypto.randomUUID()
+    const key = __mvStore.getState().nodes.find((n) => n.frame === ${JSON.stringify(frame)}).key
+    await window.__mvComments.getState().send([{ id, ts: Date.now(), type: 'create', commentId: id, frame: ${JSON.stringify(frame)}, nodeKey: key, body: '@marver make it blue' }], 'main')
+    return id
+  })()`)
+  const marverToasts = (s: string) => ev(s, `__mvStore.getState().toasts.filter((t) => t.text.startsWith('Marver tidied')).map((t) => [t.text, t.action && t.action.label])`)
+  /** the board laid out by hand again, off its recipe, and every window on it */
+  const handLaid = async () => {
+    writeFileSync(file(), JSON.stringify(BOARD, null, 2) + '\n')
+    for (const s of [A, B]) await browser!.until(s, `__mvStore.getState().boardHash === ${JSON.stringify(sha(text()))}`, 15_000)
+  }
+  /** a run on d/01 that Marver tidies after: the bytes it wrote, once every window has them */
+  const tidiedByMarver = async () => {
+    const was = text()
+    await tagFrom(A, 'd/01')
+    const end = Date.now() + 45_000
+    while (Date.now() < end && (text() === was || JSON.parse(text()).tidied?.by !== 'marver')) await sleep(200)
+    const wrote = text()
+    expect(JSON.parse(wrote).tidied).toMatchObject({ by: 'marver', why: 'after a Live Jam run' })
+    for (const s of [A, B]) await browser!.until(s, `__mvStore.getState().boardHash === ${JSON.stringify(sha(wrote))}`, 15_000)
+    return wrote
+  }
+
+  it('the toast says Marver tidied with Undo, the view is held; Undo restores the positions; Undo after a further change is refused', async (ctx) => {
+    if (!browser) return ctx.skip()
+    await handLaid()
+    await ev(A, `__mvJamCanvas.fitNode('n3'), 1`)
+    await browser.until(A, `!__mvJamCanvas.cameraBusy()`, 5000)
+    await sleep(300)
+    const a0 = await rect(A, 'n3')
+    const before = text()
+
+    const wrote = await tidiedByMarver()
+    expect(wrote).not.toBe(before)
+    expect(JSON.parse(readFileSync(tidyRecordFile(root, 'deck'), 'utf8')).before).toBe(before)
+    for (const s of [A, B]) await browser.until(s, `__mvStore.getState().toasts.some((t) => t.text.startsWith('Marver tidied'))`, 5000)
+    for (const s of [A, B]) expect(await marverToasts(s)).toEqual([['Marver tidied Deck: after a Live Jam run', 'Undo']])
+    // the view is held on the reload
+    await sleep(400)
+    const a1 = await rect(A, 'n3')
+    expect(Math.abs(a1.x - a0.x), 'A: slide 3 stays put').toBeLessThanOrEqual(1)
+    expect(Math.abs(a1.y - a0.y)).toBeLessThanOrEqual(1)
+    expect(a1.z).toBe(a0.z)
+
+    // Undo from A's toast: the board as it was, every window back on the hand-laid positions
+    await ev(A, `[...document.querySelectorAll('.sh-toast')].find((t) => t.textContent.includes('Marver tidied')).querySelector('.sh-toast-act').click(), 1`)
+    for (const s of [A, B]) await browser.until(s, `__mvStore.getState().boardHash === ${JSON.stringify(sha(before))}`, 15_000)
+    expect(text()).toBe(before)
+    expect(existsSync(tidyRecordFile(root, 'deck'))).toBe(false)
+    for (const s of [A, B]) expect(await ev(s, `JSON.stringify(__mvStore.getState().nodes.map((n) => [n.key, n.x, n.y]))`)).toBe(JSON.stringify(NODES.map((n) => [n.key, n.x, n.y])))
+
+    // tidied again; the board changes after; its Undo is refused with the sentence, and nothing is written
+    await tidiedByMarver()
+    await browser.until(A, `__mvStore.getState().toasts.some((t) => t.text.startsWith('Marver tidied') && t.action)`, 5000)
+    await ev(A, `window.__undoTidy = __mvStore.getState().toasts.find((t) => t.text.startsWith('Marver tidied')).action.run, 1`)
+    const moved = JSON.parse(text()); moved.nodes[0].x += 40
+    writeFileSync(file(), JSON.stringify(moved, null, 2) + '\n')
+    const changed = text()
+    await browser.until(A, `__mvStore.getState().boardHash === ${JSON.stringify(sha(changed))}`, 15_000)
+    await ev(A, `window.__undoTidy(), 1`)
+    await browser.until(A, `__mvStore.getState().toasts.some((t) => t.text === 'deck changed since the tidy - nothing was put back.')`, 10_000)
+    expect(text()).toBe(changed)
   }, 150_000)
 })

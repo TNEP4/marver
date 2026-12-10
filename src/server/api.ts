@@ -959,6 +959,22 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
 
       }
 
+      // The tidied toast's Undo (spec 46 D1): the board as it was before its last tidy - a session's or Marver's own -
+      // only while it is still exactly what that tidy wrote, as `boards tidy --undo`. Refused (409) with the sentence the
+      // owner reads. Owner-gated (a mutation).
+      const undoMatch = /^boards\/([^/]+)\/tidy-undo$/.exec(path)
+      if (undoMatch && req.method === 'POST') {
+        if (!ownerGated(req)) return json(res, 403, { error: 'forbidden' })
+        const board = undoMatch[1]
+        if (!validName(board)) return json(res, 400, { error: 'invalid board name' })
+        { const de = dirError(); if (de) return json(res, 400, { error: de }) }
+        const { undoTidy } = await import('./layout-state.ts')
+        const r = undoTidy(root, board)
+        if (!r.ok) return json(res, 409, { error: r.line })
+        try { wroteBoard(req, board, readFileSync(join(boardsDir, `${board}.json`), 'utf8')) } catch { /* attribution only */ }
+        return json(res, 200, { ok: true, line: r.line })
+      }
+
       const boardMatch = /^boards\/([^/]+)$/.exec(path)
       if (boardMatch) {
         const p = boardPath(boardMatch[1])

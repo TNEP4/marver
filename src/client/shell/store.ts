@@ -4,7 +4,7 @@ import { tidy, parseLayout, type BoardLayout, type TidyNode } from './tidy.ts'
 import { clearNoteHeights, noteHeight, noteReserve, notesCramped, sceneNoteHost, scopeNotes, setNoteHeight, tidyNodes } from './notes.ts'
 import { stableNodeKey } from './keys.ts'
 import { frameSize as geoFrameSize, hostsSceneNote, layoutBoard, noteColumnKey, parkNode, type GeoInput } from '../../shared/board-geometry.ts'
-import { jamLayoutOn, readArranged, readTidied } from '../../shared/layout-fields.ts'
+import { jamLayoutOn, readArranged, readTidied, type Tidied } from '../../shared/layout-fields.ts'
 import { canvasCtl } from './canvas/ctl.ts'
 import { api, beforeResume, canvasStopped, holdsReload, lostInResume, mvFetch, noteUnsaved, onLinkNotice, resumeOwed, savedInResume, scoped, STOPPED_WAY, withWs } from './api.ts'
 import { unsavedWhen, workChanged } from './unsaved.ts'
@@ -323,6 +323,16 @@ export async function addToBoard(board: string, frames: string[]): Promise<void>
     if (r.ok) h.done(); else h.fail('api')
     toast(r.ok ? `${body.added?.length ? 'pinned' : 'already'} on ${boardLabel(board)}` : body.error ?? `could not pin (${r.status})`)
   } catch { h.fail('api'); toast('could not reach the dev server') }
+}
+
+/** The tidied toast's Undo (spec 46 D1): the board as it was before the tidy, while it is still exactly what the tidy
+ *  wrote - else the server's sentence says why nothing was put back. The file change reloads the view. */
+export async function undoTidy(board: string): Promise<void> {
+  const { toast } = useStore.getState()
+  try {
+    const r = await postOwner(`boards/${encodeURIComponent(board)}/tidy-undo`, {})
+    if (!r.ok) toast((await r.json().catch(() => ({})) as { error?: string }).error ?? `could not undo the tidy (${r.status})`, undefined, 6000)
+  } catch { toast('could not reach the dev server') }
 }
 
 const HEADER = 28
@@ -1030,15 +1040,17 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
     withCause(cause, () => { if (hold) canvasCtl.holdView(); s.runTidy() })
     return true
   }
-  /** Spec 45 Part 3: the orchestrator's last `boards tidy` of each board this window has read (its `tidied.at`). A
-   *  reload that brings a newer one says so, once; opening a board only learns it. */
+  /** Spec 45 Part 3: the last tidy of each board this window has read (its `tidied.at`) - a session's `boards tidy`, or
+   *  Marver's own after a Live Jam run (spec 46 D1). A reload that brings a newer one says so, once, with Undo; opening
+   *  a board only learns it. */
   const tidiedSeen = new Map<string, string>()
-  const sawTidied = (board: string, t: { at: string; why: string } | undefined, reload: boolean) => {
+  const sawTidied = (board: string, t: Tidied | undefined, reload: boolean) => {
     const was = tidiedSeen.get(board)
     tidiedSeen.set(board, t?.at ?? was ?? '')
     if (!reload || !t || !layoutOn() || t.at === was) return
     if (was && Date.parse(t.at) <= Date.parse(was)) return
-    get().toast(t.why ? `Your session tidied ${boardLabel(board)}: ${t.why}` : `Your session tidied ${boardLabel(board)}`, undefined, 6000)
+    const who = t.by === 'marver' ? (BRANDING ? 'Marver tidied' : 'Tidied') : 'Your session tidied'
+    get().toast(t.why ? `${who} ${boardLabel(board)}: ${t.why}` : `${who} ${boardLabel(board)}`, { label: 'Undo', id: 'tidy-undo', run: () => { void undoTidy(board) } }, 10_000)
   }
   /** Boards whose layout the shell owns: a recipe, scene rows, or the auto board. Room for a
    *  note is made here; a board the human placed by hand is never moved (spec 18, 0.19.1). */
@@ -1234,7 +1246,7 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
   /** `tidied`: this load laid the rows out itself (no positions, a cramped note) - every position is the recipe's, made
    *  around the sizes it read */
   /** `arranged`: read the board as arranged whatever its file says (a rebase makes it so: its load moves nothing) */
-  const loadBoardState = async (boardName: string, arrangedNow = false): Promise<{ state: Partial<State>; sizes: SizeRead | null; tidied: boolean; tidiedBy?: { at: string; why: string } } | null> => {
+  const loadBoardState = async (boardName: string, arrangedNow = false): Promise<{ state: Partial<State>; sizes: SizeRead | null; tidied: boolean; tidiedBy?: Tidied } | null> => {
     clearNoteHeights()                     // heights are per column drawn; a key shared by two board files carries none across
     loadErrors.delete(boardName)
     try {
@@ -1266,7 +1278,7 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       let baseLaidOut: LaidOut | null = null
       let needTidy = false
       let arranged = false
-      let tidiedBy: { at: string; why: string } | undefined
+      let tidiedBy: Tidied | undefined
       // published build: boards come from the inlined data; absent = fresh (the 404 path)
       let loaded: { board: any; sha256: string } | 'fresh' | null
       if (DATA) loaded = DATA.boards[boardName] ? { board: DATA.boards[boardName], sha256: 'published' } : 'fresh'
