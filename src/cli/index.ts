@@ -304,7 +304,7 @@ cli
   .option('--why <line>', 'tidy: one line, kept on the board and shown to the owner')
   .option('--undo', 'tidy --undo <board>: the board as it was before the tidy, while it is still exactly what the tidy wrote')
   .action(async (action: string | undefined, args: string[] | undefined, opts) => {
-    const { boardsArchive, boardsCommand, boardsFree, boardsNew, boardsPin, boardsPinRun, boardsPlace, boardsPlaceAt, boardsUnpin } = await import('./boards.ts')
+    const { boardsArchive, boardsCommand, boardsFree, boardsNew, boardsPin, boardsPinRun, boardsPlace, boardsPlaceAt, boardsUnpin, putBackText } = await import('./boards.ts')
     const [name, ...frames] = args ?? []
     try {
       if (action === 'check' || action === 'tidy') {
@@ -354,7 +354,7 @@ cli
         const u = await boardsUnpin(resolve(opts.root), name, frames, opts)
         for (const f of u.removed) console.log(`  - ${f} off ${name}`)
         if (u.unplaced.length) console.log(`  now on no board: ${u.unplaced.join(', ')} - their files stay (npx ${NAME} boards lists them)`)
-        for (const l of u.putBack) console.log(`  put back: ${l}`)
+        for (const l of putBackText(u.putBack)) console.log(l)
       } else if (action === 'archive') {
         // spec 46: whole scenes from a live board to their archive board, as a band of their own
         if (!name) throw new Error('name the board: `boards archive <board> <scene ...>`')
@@ -363,7 +363,7 @@ cli
           if (s.already) console.log(`  = ${s.scene} is on ${s.archive} already, and no longer on ${name}`)
           else console.log(`  > ${s.scene} (${s.frames.length} frame${s.frames.length === 1 ? '' : 's'}) on ${s.archive}, off ${name}`)
         }
-        for (const l of a.putBack) console.log(`  put back: ${l}`)
+        for (const l of putBackText(a.putBack)) console.log(l)
       } else if (action === 'new') {
         if (!name) throw new Error('name the board: `boards new <name>`')
         const made = boardsNew(resolve(opts.root), name, opts)

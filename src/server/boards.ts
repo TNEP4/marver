@@ -676,7 +676,7 @@ function rowLanes(b: { layout?: unknown; sceneRows?: unknown }): unknown[][] | n
  *  board as it was before (`was`) and checked on the board as it is now (`now`). On a board the canvas lays out itself,
  *  each frame goes beside a neighbour it had in its row (`boards place --after|--before`, one already back counts), and
  *  only when place's own check, run on a copy, keeps it there; a frame held where it was put, or on a board laid out by
- *  hand, goes back to its point (`boards pin --at`). Any other is pinned, and said to come back at the end. A frame no
+ *  hand, goes back to its point (`boards pin --at`). Any other is pinned, and comes back at the end. A frame no
  *  longer on disk is not named. A spacer that left with a frame, a node's key and a scene recipe that went with its
  *  scene do not come back: "put back", never "undo". */
 export function putBack(board: string, was: unknown, now: unknown, removed: readonly string[], frames: readonly PlaceFrameInfo[],
@@ -728,7 +728,7 @@ export function putBack(board: string, was: unknown, now: unknown, removed: read
       rest.push(...row.filter((_, i) => !back[i]))
     }
   }
-  for (const f of rest) lines.push(`${cmd} pin ${board} ${f}  (it comes back at the end - drag it or tidy)`)
+  for (const f of rest) lines.push(`${cmd} pin ${board} ${f}`)
   return lines
 }
 

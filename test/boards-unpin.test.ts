@@ -68,7 +68,7 @@ describe('boards unpin: the nodes, and every shape of recipe', () => {
   it('a frame: its node and its name go, a lane left empty goes with the spacer that led into it; no other node moves, the author fields stay', async () => {
     const before = board('home')
     const r = await boardsUnpin(root, 'home', ['demo/outro'])
-    expect(r).toEqual({ board: 'home', removed: ['demo/outro'], unplaced: ['demo/outro'], putBack: ['npx marver boards pin home demo/outro  (it comes back at the end - drag it or tidy)'] })
+    expect(r).toEqual({ board: 'home', removed: ['demo/outro'], unplaced: ['demo/outro'], putBack: ['npx marver boards pin home demo/outro'] })
     const b = board('home')
     expect(b.nodes).toEqual(before.nodes.filter((n: { frame: string }) => n.frame !== 'demo/outro'))
     expect(b.layout.scenes.demo).toEqual({ rows: [['intro', { space: 1 }, 'hero']] })
@@ -208,11 +208,11 @@ describe('boards unpin: the put-back lines put the frames back where they were',
     expect(await laid('home')).toEqual(was)
   })
 
-  it('columns - a scene\'s, or the board\'s: a place the layout would not keep is never printed; the frame is pinned, said to come back at the end', async () => {
+  it('columns - a scene\'s, or the board\'s: a place the layout would not keep is never printed; the frame is pinned', async () => {
     put('design/boards/home.json', { version: 1, name: 'home', layout: { rows: [['old']], scenes: { old: { columns: [['01'], ['02']] } } }, nodes: [G('old/01', 0), G('old/02', 500)] })
-    expect((await boardsUnpin(root, 'home', ['old/01'])).putBack).toEqual(['npx marver boards pin home old/01  (it comes back at the end - drag it or tidy)'])
+    expect((await boardsUnpin(root, 'home', ['old/01'])).putBack).toEqual(['npx marver boards pin home old/01'])
     put('design/boards/home.json', { version: 1, name: 'home', layout: { columns: [['old'], ['other']] }, nodes: [G('old/01', 0), G('other/x', 500)] })
-    expect((await boardsUnpin(root, 'home', ['old'])).putBack).toEqual(['npx marver boards pin home old/01  (it comes back at the end - drag it or tidy)'])
+    expect((await boardsUnpin(root, 'home', ['old'])).putBack).toEqual(['npx marver boards pin home old/01'])
   })
 
   it('a spacer that left with a frame does not come back: the frames do, in their order', async () => {
@@ -433,14 +433,14 @@ describe('the CLI: unpin and archive', () => {
   it('prints each frame taken off, the frames now on no board and the lines that put them back; a refusal exits 1; archive prints each scene', async () => {
     const u = await run(['unpin', 'home', 'demo/outro'])
     expect(u.code).toBe(0)
-    expect(u.out).toBe('  - demo/outro off home\n  now on no board: demo/outro - their files stay (npx marver boards lists them)\n  put back: npx marver boards pin home demo/outro  (it comes back at the end - drag it or tidy)\n')
+    expect(u.out).toBe('  - demo/outro off home\n  now on no board: demo/outro - their files stay (npx marver boards lists them)\n  put back:\n    npx marver boards pin home demo/outro\n  a frame pinned with no place comes back at the end - drag it or tidy\n')
     const id = thread('home', 'demo/intro')
     const no = await run(['unpin', 'home', 'demo/intro'])
     expect(no.code).toBe(1)
     expect(no.err).toContain(`an open thread on home: demo/intro (${id}) - resolve them first: the thread would vanish with the frame`)
     const a = await run(['archive', 'home', 'old'])
     expect(a.code).toBe(0)
-    expect(a.out).toBe('  > old (2 frames) on archive, off home\n  put back: npx marver boards place home old/01 --before other/x\n  put back: npx marver boards place home old/02 --before old/01\n')
+    expect(a.out).toBe('  > old (2 frames) on archive, off home\n  put back:\n    npx marver boards place home old/01 --before other/x\n    npx marver boards place home old/02 --before old/01\n  a frame put back opens its own room; the frames after it move right - Tidy (U) closes it up\n')
     expect((await run(['archive', 'home', 'old'])).out).toBe('  = old is on archive already, and no longer on home\n')
   }, 30_000)
 })

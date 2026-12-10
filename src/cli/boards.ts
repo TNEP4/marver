@@ -338,6 +338,14 @@ const boardNow = (root: string, board: string): unknown => {
   return isBoardName(board) && isRegularFile(file) ? parseBoard(readFileSync(file, 'utf8')).json : null
 }
 
+/** The put-back commands as printed: each alone on its line, to copy and run; then, once, what they do not restore. */
+export function putBackText(lines: readonly string[]): string[] {
+  if (!lines.length) return []
+  return ['  put back:', ...lines.map((l) => `    ${l}`),
+    ...(lines.some((l) => / --(after|before) /.test(l)) ? ['  a frame put back opens its own room; the frames after it move right - Tidy (U) closes it up'] : []),
+    ...(lines.some((l) => !/ --(after|before|at) /.test(l)) ? ['  a frame pinned with no place comes back at the end - drag it or tidy'] : [])]
+}
+
 export interface UnpinReport { board: string; removed: string[]; unplaced: string[]; putBack: string[] }
 
 /** `marver boards unpin <board> <scene/frame | scene ...> [--run <handle>]` (spec 46 D3): frames off a board - their
