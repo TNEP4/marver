@@ -430,6 +430,13 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       reserve()
       return null
     },
+    holds: (b, frames) => {
+      for (const frame of frames) {
+        if ([...runningBatches.values()].some((x) => x.batchId !== b.batchId && x.frames.includes(frame))) return `another run is working on ${frame} - leave it on the board`
+        if (hooks.held?.(frame)) return `your agent in chat is working on ${frame} - leave it on the board`
+      }
+      return null
+    },
     mayHold: (b, conn) => [...runningBatches.values()].every((x) => x.batchId === b.batchId || !x.frames.some((f) => b.frames.includes(f)) || heldBy(x, conn)),
     // spec 45: the orchestrator's layout - check, tidy, the boards its runs finished on, and done's own-frame checks
     layout: (args, conn) => layout.op(args, conn),

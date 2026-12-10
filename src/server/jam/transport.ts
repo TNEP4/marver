@@ -21,9 +21,10 @@ const KEEP_MS = 10 * 60_000
 const REQ_ID = /^[0-9a-f-]{36}$/
 
 /** `layout` (spec 45): `boards check` and `boards tidy` - its arguments and answer are layout-state.ts LayoutArgs and
- *  LayoutAnswer. Only the daemon answers it (one per repo). */
-export type Op = 'next' | 'say' | 'progress' | 'done' | 'release' | 'status' | 'mute' | 'own' | 'layout'
-export const OPS: Op[] = ['next', 'say', 'progress', 'done', 'release', 'status', 'mute', 'own', 'layout']
+ *  LayoutAnswer. Only the daemon answers it (one per repo). `holds` (spec 46): may a session's run take these frames off a
+ *  board (`boards unpin|archive --run`) - read only. */
+export type Op = 'next' | 'say' | 'progress' | 'done' | 'release' | 'status' | 'mute' | 'own' | 'holds' | 'layout'
+export const OPS: Op[] = ['next', 'say', 'progress', 'done', 'release', 'status', 'mute', 'own', 'holds', 'layout']
 
 export interface Req { v: 1; id: string; conn: string; op: Op; args: Record<string, unknown>; ts: number; mac: string }
 
