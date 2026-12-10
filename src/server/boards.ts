@@ -11,7 +11,7 @@ import { join, sep } from 'node:path'
 import { hash } from './hash.ts'   // not manifest.ts: manifest imports this module
 import { ALL_SCENES, archiveLast, buildTree, flatten, folderMap, FOLDERS_FILE, framesOn, isBoardFile, isBoardName, parseFolders, readDescription, readTitle, REGISTRY_VERSION_FLAT, REGISTRY_VERSION_NESTED, type FolderRow } from '../shared/board-tree.ts'
 import { readCapability, readReason, readStatusWord, readType, resolveType } from '../shared/board-types.ts'
-import { dropGone, parseLayout, tidy, type BoardLayout } from '../client/shell/tidy.ts'   // pure: the canvas's own layout
+import { dropAtoms, parseLayout, tidy, type BoardLayout } from '../client/shell/tidy.ts'   // pure: the canvas's own layout
 import { boardNodeKeys, boardRev, composedBoard, frameSize, insertBand, layoutBoard, NODE_HEADER, nodeSize, noteColumnKey, hostsSceneNote, noteReserve, parkNode, sceneNoteHost, type GeoFrame, type GeoInput, type GeoNode } from '../shared/board-geometry.ts'
 import { readArranged, readTidied, type Tidied } from '../shared/layout-fields.ts'
 import type { GeoCtx } from './board-geometry.ts'   // a type only: the loader imports this module
@@ -494,10 +494,8 @@ function placeInRecipe(layout: unknown, scene: string, frame: string, anchor: st
   const name = (id: string) => (id.startsWith(`${scene}/`) ? id.slice(scene.length + 1) : id)
   const f = name(frame), a = name(anchor)
   const isLane = (e: unknown): e is unknown[] => Array.isArray(e)
-  const src = flow[axis] as unknown[]
-  const lanes = src.map((e) => (isLane(e) && e.includes(f) ? dropGone(e, (x) => x === f) : e))
-  // a lane the frame was alone in goes too, with the spacer that led into it
-  const kept = dropGone(lanes, (e) => e !== src[lanes.indexOf(e)] && isLane(e) && !e.some((x) => typeof x === 'string'))
+  // out of its lane, with the spacer that led into it - and a lane it was alone in goes too
+  const kept = dropAtoms(flow[axis] as unknown[], (x) => x === f)
   const home = kept.find((e): e is unknown[] => isLane(e) && e.includes(a))
   if (home) home.splice(home.indexOf(a) + (rel === 'after' ? 1 : 0), 0, f)
   flow[axis] = kept
@@ -804,8 +802,12 @@ export function freeFrames(root: string, board: string, scene?: string): Freed {
 export class BoardChanged extends Error {}
 
 /** A Live Jam run's command (spec 46 D3): its guard, called under the board lock with the frames to take off - why the
- *  run may not, or null. Being given one is what makes the caller a run. */
-export interface UnpinRun { check(frames: readonly string[]): string | null }
+ *  run may not, or null. Being given one is what makes the caller a run. A session's run asks the daemon here (`holds`),
+ *  so it answers within a few seconds, well under the lock's takeover time. */
+/** Why a run may not take frames off a board while another run changes the whole canvas (an exclusive job: a shared
+ *  file) - the daemon's `holds` and a spawned run's journal read say it alike. */
+export const EXCLUSIVE_HOLD = 'another run is changing the whole canvas (a shared file) - leave the board as it is until it is done, then run the command again'
+export interface UnpinRun { check(frames: readonly string[]): string | null | Promise<string | null> }
 
 export interface UnpinOpts {
   /** the rev (`boardRev`) the caller read the board at: at any other, nothing is taken off (`boards archive`'s fence) */
@@ -815,6 +817,8 @@ export interface UnpinOpts {
   groupOf?: (frame: string) => string | undefined
   /** every guard, and nothing written */
   dry?: boolean
+  /** a last guard under the lock (`boards archive`: the archive board still shows them) */
+  still?: (frames: readonly string[]) => string | null
 }
 /** What `boards unpin` took off (or, `dry`, would), the rev it read the board at, and the board as read. */
 export interface Unpinned { board: string; removed: string[]; rev: string; json: Record<string, unknown> }
@@ -831,14 +835,17 @@ export const frameNodes = (b: unknown): FrameNode[] => {
  *  stay. Written as `pinFrames` writes: under the board's lock, a temp file renamed over the file only as it was read.
  *  Every guard (`unpinRefusal`) is asked there, on the board as read, and a refusal writes nothing. `frames`: the frames,
  *  or how to pick them from the board as read (`boards archive`: a scene's nodes on it). */
-export function unpinFrames(root: string, board: string, frames: readonly string[] | ((b: Record<string, unknown>) => string[]), o: UnpinOpts = {}): Unpinned {
+export async function unpinFrames(root: string, board: string, frames: readonly string[] | ((b: Record<string, unknown>) => string[]), o: UnpinOpts = {}): Promise<Unpinned> {
   if (!isBoardName(board) || board === ALL_SCENES) throw new Error(`"${board}" is not a board name - lowercase letters, numbers and dashes`)
   const dir = join(root, 'design', 'boards')
   const de = checkBoardsDir(root, dir)
   if (de) throw new Error(de)
   const file = join(dir, `${board}.json`)
   if (!isRegularFile(file)) throw new Error(`no board "${board}" in design/boards/ - npx marver boards lists them`)
-  const out = withFileLock(boardLock(dir, board), 5_000, (): Unpinned => {
+  // the lock waited for without blocking: a run's guard asks the daemon while it is held
+  const release = await takeFileLock(boardLock(dir, board), 5_000)
+  if (!release) throw new Error(`design/boards/${board}.json is being written by another writer - try again`)
+  try {
     const content = readFileSync(file, 'utf8')
     const { json, error } = parseBoard(content)
     if (error || !json || typeof json !== 'object' || Array.isArray(json)) throw new Error(`design/boards/${board}.json is not a board object - fix the file${error ? ` (${error})` : ''}`)
@@ -846,7 +853,7 @@ export function unpinFrames(root: string, board: string, frames: readonly string
     const rev = boardRev(content)
     if (o.base !== undefined && rev !== o.base) throw new BoardChanged(`${board} changed since it was read - nothing was taken off it`)
     const fs = [...new Set(typeof frames === 'function' ? frames(b) : frames)]
-    const why = unpinRefusal(root, board, b, fs, o)
+    const why = unpinRefusal(root, board, b, fs, o) ?? o.still?.(fs) ?? await o.run?.check(fs) ?? null
     if (why) throw new Error(why)
     if (o.dry || !fs.length) return { board, removed: fs, rev, json: b }
     const gone = new Set(fs)
@@ -858,9 +865,7 @@ export function unpinFrames(root: string, board: string, frames: readonly string
     if (readFileSync(file, 'utf8') !== content) { rmSync(tmp, { force: true }); throw new BoardChanged(`design/boards/${board}.json changed while unpinning - try again`) }
     renameSync(tmp, file)
     return { board, removed: fs, rev: boardRev(text), json: b }
-  })
-  if (!out) throw new Error(`design/boards/${board}.json is being written by another writer - try again`)
-  return out
+  } finally { release() }
 }
 
 /** Why these frames may not leave this board (spec 46 D3, D4), on the board as read under its lock - or null. */
@@ -877,27 +882,14 @@ function unpinRefusal(root: string, board: string, b: Record<string, unknown>, f
     const by = [...new Set(open.map((t) => t.frame!))].map((f) => `${f} (${open.filter((t) => t.frame === f).map((t) => t.id).join(', ')})`)
     return `${open.length === 1 ? 'an open thread' : 'open threads'} on ${board}: ${by.join(', ')} - resolve them first: the thread would vanish with the frame`
   }
-  return o.run?.check(frames) ?? null
-}
-
-/** Lanes without the atoms `gone` names, each with the spacer that led into it (`dropGone`); a lane that loses its last
- *  name goes too, with its own spacer (`placeInRecipe`'s clean-up). A lane that lost nothing is kept as it is. */
-function dropAtoms(entries: unknown[], gone: (atom: string) => boolean): unknown[] {
-  const hit = (x: unknown) => typeof x === 'string' && gone(x)
-  const emptied = new Set<unknown>()
-  const lanes = entries.map((e) => {
-    if (!Array.isArray(e) || !e.some(hit)) return e
-    const kept = dropGone(e, hit)
-    if (!kept.some((x) => typeof x === 'string')) emptied.add(kept)
-    return kept
-  })
-  return dropGone(lanes, (e) => emptied.has(e))
+  return null
 }
 
 /** The frames that left, out of the board's recipe (spec 46): a scene with no node left goes from the board's lanes and
  *  its legacy `sceneRows`, and its own recipe (`layout.scenes[s]`) goes; a scene that keeps nodes loses only the atoms
  *  that named what left - a frame's name, a variant group's once none of its members is left. Edits `b`. */
 function unpinRecipe(b: Record<string, unknown>, removed: readonly string[], groupOf: (f: string) => string | undefined): void {
+  const composed = composedBoard(b)
   const sceneOf = (id: string) => id.split('/')[0]
   const rel = (id: string, s: string) => (id.startsWith(`${s}/`) ? id.slice(s.length + 1) : id)
   const names = (f: string, s: string) => { const g = groupOf(f); return g ? [rel(f, s), rel(g, s)] : [rel(f, s)] }
@@ -913,9 +905,13 @@ function unpinRecipe(b: Record<string, unknown>, removed: readonly string[], gro
     const touched = new Set(removed.filter((f) => sceneOf(f) === s).flatMap((f) => names(f, s)))
     const alive = new Set(kept.flatMap((f) => names(f, s)))
     for (const axis of ['rows', 'columns'] as const) if (Array.isArray(flow[axis])) flow[axis] = dropAtoms(flow[axis] as unknown[], (a) => touched.has(a) && !alive.has(a))
+    // a recipe left with no lane names nothing: it goes, and the frames left lay out as the scene's default (a later pin joins)
+    if (!(['rows', 'columns'] as const).some((axis) => Array.isArray(flow[axis]) && (flow[axis] as unknown[]).some(Array.isArray))) delete recipes![s]
   }
-  if (!gone.length) return
+  if (recipes && layout && !Object.keys(recipes).length) delete layout.scenes
   const isGone = (a: string) => gone.includes(a)
   if (layout) for (const axis of ['rows', 'columns'] as const) if (Array.isArray(layout[axis])) layout[axis] = dropAtoms(layout[axis] as unknown[], isGone)
   if (Array.isArray(b.sceneRows)) b.sceneRows = dropAtoms(b.sceneRows, isGone)
+  // a layout of scene recipes only, its last recipe gone: the board stays one the canvas lays out (the implicit flow)
+  if (layout && composed && !composedBoard(b)) layout.rows = []
 }

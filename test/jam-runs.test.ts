@@ -1655,11 +1655,14 @@ describe('spec 46: `holds` - may a session\'s run take frames off a board (board
 
   it('answered from the daemon\'s state and read only: a run handed to a spawned runner is refused (the real handoff, same generation), so are the spawned run\'s frame, a chat hold and a run handed back; a free frame comes off through the CLI', async () => {
     let chat = ''
-    const s = await setup({ cfg: { sessionMax: undefined }, adapter: slowly, hooks: { held: (f) => f === chat } })
-    put(s.root, 'design/scenes/demo/other.tsx'); put(s.root, 'design/scenes/demo/spare.tsx')
+    // `late[f]`: a chat hold on f that starts after that many asks - the early ask passes, a later one under a lock is refused
+    const late: Record<string, number> = {}
+    const s = await setup({ cfg: { sessionMax: undefined }, adapter: slowly, hooks: { held: (f) => f === chat || (f in late && --late[f] < 0) } })
+    put(s.root, 'design/scenes/demo/other.tsx'); put(s.root, 'design/scenes/demo/spare.tsx'); put(s.root, 'design/scenes/demo/late.tsx')
+    mkdirSync(join(s.root, 'design', 'scenes', 'old'), { recursive: true }); put(s.root, 'design/scenes/old/01.tsx')
     mkdirSync(join(s.root, 'design', 'boards'), { recursive: true })
     const home = join(s.root, 'design', 'boards', 'home.json')
-    writeFileSync(home, JSON.stringify({ version: 1, name: 'home', nodes: ['demo/hero', 'demo/other', 'demo/spare'].map((frame, i) => ({ frame, x: i * 500, y: 0, w: 390, h: 844 })) }))
+    writeFileSync(home, JSON.stringify({ version: 1, name: 'home', nodes: ['demo/hero', 'demo/other', 'demo/spare', 'demo/late', 'old/01'].map((frame, i) => ({ frame, x: i * 500, y: 0, w: 390, h: 844 })) }))
     tag(s.root, s.dir)
     const t = s.jam.tick()
     await until(() => (offered(s)?.n ?? 0) === 1, 8_000, () => s.jam.runs.tick())
@@ -1690,6 +1693,29 @@ describe('spec 46: `holds` - may a session\'s run take frames off a board (board
     void boardsUnpin(s.root, 'home', ['demo/spare'], { run: h2, as: s.conn.id }).then((x) => { out = x }, (e) => { out = e })
     expect(await until(() => out !== undefined, 15_000, () => s.jam.runs.tick())).toBe(true)
     expect(out).toMatchObject({ removed: ['demo/spare'] })
+    // a chat hold that starts after the early ask: the ask under the board lock refuses it, nothing written
+    late['demo/late'] = 1
+    const before = readFileSync(home, 'utf8')
+    out = undefined
+    void boardsUnpin(s.root, 'home', ['demo/late'], { run: h2, as: s.conn.id }).then((x) => { out = x }, (e) => { out = e })
+    expect(await until(() => out !== undefined, 15_000, () => s.jam.runs.tick())).toBe(true)
+    expect((out as Error).message).toBe('your agent in chat is working on demo/late - leave it on the board')
+    expect(readFileSync(home, 'utf8')).toBe(before)
+    // the same between archive's halves (asked early, at the read, then at the removal): archived, nothing taken off
+    late['old/01'] = 2
+    const { boardsArchive } = await import('../src/cli/boards.ts')
+    out = undefined
+    void boardsArchive(s.root, 'home', ['old'], { run: h2, as: s.conn.id }).then((x) => { out = x }, (e) => { out = e })
+    expect(await until(() => out !== undefined, 15_000, () => s.jam.runs.tick())).toBe(true)
+    expect((out as Error).message).toBe('archived on archive; nothing was taken off home: your agent in chat is working on old/01 - leave it on the board - run the command again')
+    expect(readFileSync(home, 'utf8')).toBe(before)
+    expect(JSON.parse(readFileSync(join(s.root, 'design', 'boards', 'archive.json'), 'utf8')).nodes).toContainEqual({ frame: 'old/01' })
+    // run again with the hold gone: boards archive --run finishes
+    delete late['old/01']
+    out = undefined
+    void boardsArchive(s.root, 'home', ['old'], { run: h2, as: s.conn.id }).then((x) => { out = x }, (e) => { out = e })
+    expect(await until(() => out !== undefined, 15_000, () => s.jam.runs.tick())).toBe(true)
+    expect(out).toMatchObject({ archived: [{ scene: 'old', archive: 'archive', frames: ['old/01'] }] })
     expect((await s.ask('done', { handle: h2, text: REPLY('Done.') })).ok).toBe(true)
     expect((await s.ask('holds', { handle: h2, frames: [] })).ok).toBe(false)
     await Promise.allSettled([t, t2])

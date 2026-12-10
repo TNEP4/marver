@@ -7,10 +7,11 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { NAME } from './name.ts'
-import { addFolders, checkBoardsDir, checkRealDirs, boardFields, frameNodes, freeFrames, isRegularFile, listBoardFiles, parseAt, parseBoard, pinFrames, placeFrame, placeFramesAt, readMembership, readRegistry, runAtRefusal, unpinFrames, type Freed, type Pinned, type PlaceGeo, type Placed, type PlacedAt, type UnpinRun } from '../server/boards.ts'
+import { addFolders, checkBoardsDir, checkRealDirs, boardFields, frameNodes, freeFrames, isRegularFile, listBoardFiles, parseAt, parseBoard, pinFrames, placeFrame, placeFramesAt, readMembership, readRegistry, runAtRefusal, unpinFrames, EXCLUSIVE_HOLD, type Freed, type Pinned, type PlaceGeo, type Placed, type PlacedAt, type UnpinRun } from '../server/boards.ts'
 import { annotateBoards } from '../server/board-status.ts'
 import { scanFrames, type Manifest } from '../server/manifest.ts'
 import { resolveTargets } from './link.ts'
+import { HANDLE } from './boards-layout.ts'
 import { ALL_SCENES, buildTree, flatten, folderMap, humanize, isBoardName, type Folder, type TreeItem } from '../shared/board-tree.ts'
 import { BOARD_TYPES, FOLDER_MODULES, knownType, readCapability, resolveType, type BoardType } from '../shared/board-types.ts'
 import { PHASE_LABEL, STATUS_LABEL } from '../shared/status.ts'
@@ -273,7 +274,8 @@ export function boardsFree(root: string, board: string, scene?: string): Freed {
 
 // ---- spec 46: boards unpin, boards archive ------------------------------------------------------------------------
 
-const RUN_HANDLE = /^r-([0-9a-f]{8})\.(\d+)$/
+/** How long a guard under a board lock waits for the daemon's `holds` answer: well under the lock's 10 s takeover. */
+const HOLDS_MS = 3_000
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((f): f is string => typeof f === 'string') : [])
 
 /** A spawned run (MARVER_JAM_RUN, no channel to the daemon from its sandbox): the journal and the work holds, read once -
@@ -282,17 +284,21 @@ const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((f): f is
  *  compare-and-swap protect the file. The frames the run was given, or why not. */
 function journalHold(root: string, handle: string, frames: readonly string[]): { why: string } | { mine: string[] } {
   const over = { why: `run ${handle} is not working now - it is over, or another runner has it: nothing was taken off` }
-  const m = RUN_HANDLE.exec(handle)
+  const m = HANDLE.exec(handle)
   if (!m) return over
-  type B = { batchId?: unknown; frames?: unknown; created?: unknown; state?: unknown; results?: unknown; claim?: unknown; posted?: unknown; gen?: unknown }
+  type B = { batchId?: unknown; frames?: unknown; created?: unknown; state?: unknown; results?: unknown; claim?: unknown; posted?: unknown; gen?: unknown; exclusive?: unknown; dropped?: unknown; offer?: unknown }
   let batches: B[]
   try { batches = (JSON.parse(readFileSync(join(root, 'design', '.local', 'jam-jobs.json'), 'utf8')) as { batches?: B[] }).batches ?? [] } catch { return over }
   const me = batches.find((b) => typeof b.batchId === 'string' && b.batchId.startsWith(m[1]))
-  if (!me || me.state !== 'claimed' || me.results !== undefined || me.claim !== undefined || (typeof me.gen === 'number' ? me.gen : 0) !== Number(m[2])) return over
+  // working now: formed, no results yet, run by no session (no claim, not offered to one), not dropped, this generation
+  if (!me || me.state !== 'claimed' || me.results !== undefined || me.claim !== undefined || me.offer !== undefined || me.dropped === true
+    || (typeof me.gen === 'number' ? me.gen : 0) !== Number(m[2])) return over
+  const others = batches.filter((b) => b !== me && b.state === 'claimed' && b.posted !== true)
+  if (others.some((b) => b.exclusive === true)) return { why: EXCLUSIVE_HOLD }
   let holds: Record<string, unknown> = {}
   try { holds = JSON.parse(readFileSync(join(root, 'design', '.local', 'work-holds.json'), 'utf8')) ?? {} } catch { /* no chat holds */ }
   for (const f of frames) {
-    if (batches.some((b) => b !== me && b.state === 'claimed' && b.posted !== true && (strings(b.frames).includes(f) || strings(b.created).includes(f)))) return { why: `another run is working on ${f} - leave it on the board` }
+    if (others.some((b) => strings(b.frames).includes(f) || strings(b.created).includes(f))) return { why: `another run is working on ${f} - leave it on the board` }
     if (typeof holds[f] === 'number' && (holds[f] as number) > Date.now()) return { why: `your agent in chat is working on ${f} - leave it on the board` }
   }
   return { mine: strings(me.frames) }
@@ -305,28 +311,34 @@ const givenIn = (mine: readonly string[], scenes?: readonly string[]): string | 
 }
 
 /** A Live Jam run's guard for `unpin` and `archive` (spec 46), or none: the owner's command. A session's worker (`--run`)
- *  asks the daemon once, before any write (`holds`: its handle a live claim of this session, no frame another running
- *  batch's or your chat agent's); under the board lock its frames must be the ones it asked about. A spawned run
- *  (MARVER_JAM_RUN) reads the journal under the board lock (`journalHold`). `scenes`: archive's own-scene refusal. */
-async function runGuard(root: string, board: string, opts: { run?: unknown; as?: unknown }, frames: readonly string[], scenes?: readonly string[]): Promise<UnpinRun | undefined> {
+ *  asks the daemon (`holds`: its handle a live claim of this session, no frame another running batch's or your chat
+ *  agent's) once early, and again under each board lock that takes frames off. A spawned run (MARVER_JAM_RUN) reads the
+ *  journal under the board lock (`journalHold`). `scenes`: archive's own-scene refusal. */
+async function runGuard(root: string, opts: { run?: unknown; as?: unknown }, frames: readonly string[], scenes?: readonly string[]): Promise<UnpinRun | undefined> {
   if (opts.run !== undefined) {
-    if (typeof opts.run !== 'string' || !RUN_HANDLE.test(opts.run)) throw new Error('name the run: --run <handle> (r-xxxxxxxx.N, from jam next)')
+    if (typeof opts.run !== 'string' || !HANDLE.test(opts.run)) throw new Error('name the run: --run <handle> (r-xxxxxxxx.N, from jam next)')
     const { ownConn } = await import('./jam.ts')
     const { request } = await import('../server/jam/transport.ts')
-    const r = await request(root, ownConn(root, process.env, typeof opts.as === 'string' ? opts.as : undefined), 'holds', { handle: opts.run, frames: [...frames] })
-    if (r.ok === false) throw new Error(String(r.error ?? 'the canvas refused it'))
-    const mine = strings(r.frames), asked = new Set(frames)
-    return { check: (fs) => (fs.some((f) => !asked.has(f)) ? `${board} changed while the canvas was asked - run the command again` : givenIn(mine, scenes)) }
+    const conn = ownConn(root, process.env, typeof opts.as === 'string' ? opts.as : undefined), handle = opts.run
+    const holds = async (fs: readonly string[], ms?: number): Promise<string | null> => {
+      const r = await request(root, conn, 'holds', { handle, frames: [...fs] }, ms)
+      return r.ok === false ? String(r.error ?? 'the canvas refused it') : givenIn(strings(r.frames), scenes)
+    }
+    // asked once early (a refusal before any lock), and again under each board lock, answered within a few seconds -
+    // well under the lock's takeover time; no answer by then, nothing is taken off
+    const early = await holds(frames)
+    if (early) throw new Error(early)
+    return { check: (fs) => holds(fs, HOLDS_MS).catch(() => 'the canvas did not answer in time - nothing was taken off; run the command again') }
   }
   const handle = process.env.MARVER_JAM_RUN
   if (!handle) return undefined
   return { check: (fs) => { const h = journalHold(root, handle, fs); return 'why' in h ? h.why : givenIn(h.mine, scenes) } }
 }
 
-/** The frames on a board as its file says now, read without the lock (the lock-held read decides). */
-const onBoard = (root: string, board: string): string[] => {
+/** A board as its file says now, read without the lock (the lock-held read decides); null when there is none. */
+const boardNow = (root: string, board: string): unknown => {
   const file = join(root, 'design', 'boards', `${board}.json`)
-  return isRegularFile(file) ? frameNodes(parseBoard(readFileSync(file, 'utf8')).json).map((n) => n.frame) : []
+  return isBoardName(board) && isRegularFile(file) ? parseBoard(readFileSync(file, 'utf8')).json : null
 }
 
 /** The line that puts frames back on a board: a scene by its name when every frame of it came off, else each frame.
@@ -352,18 +364,19 @@ export async function boardsUnpin(root: string, board: string, targets: string[]
   if (!targets.length) throw new Error('name the frames: boards unpin <board> <scene/frame | scene ...>')
   const manifest = scanFrames(root)
   const live = manifest.frames.map((f) => f.id)
-  const on = onBoard(root, board)
-  const known = [...new Set([...live, ...on])]
-  const frames: string[] = []
-  for (const t of targets) {
-    const r = resolveTargets(known, [t])
-    const fs = r.exact.length ? r.exact : r.all.filter((f) => on.includes(f))
-    if (!fs.length) throw new Error(`${t} is not on ${board} - nothing was taken off`)
-    for (const f of fs) if (!frames.includes(f)) frames.push(f)
+  // each target on the board as read under its lock: a frame, or a scene's frames there - one with none there is named
+  // as it is, so the board's own refusal (auto, device view) comes first, then "not on"
+  const pick = (b: unknown): string[] => {
+    const on = frameNodes(b).map((n) => n.frame), known = [...new Set([...live, ...on])]
+    return [...new Set(targets.flatMap((t) => {
+      const r = resolveTargets(known, [t])
+      const fs = r.exact.length ? r.exact : r.all.filter((f) => on.includes(f))
+      return fs.length ? fs : [t]
+    }))]
   }
-  const run = await runGuard(root, board, opts, frames)
+  const run = await runGuard(root, opts, pick(boardNow(root, board)))
   const groups = new Map(manifest.frames.map((f) => [f.id, f.variantGroup]))
-  const r = unpinFrames(root, board, frames, { run, groupOf: (f) => groups.get(f) })
+  const r = await unpinFrames(root, board, pick, { run, groupOf: (f) => groups.get(f) })
   return { board, removed: r.removed, unplaced: readMembership(root, r.removed.filter((f) => live.includes(f))).unplaced, undo: undoLine(board, r.removed, live) }
 }
 
@@ -375,7 +388,7 @@ export async function boardsArchive(root: string, board: string, scenes: string[
   const names = scenes.map((s) => s.replace(/^design\/scenes\//, '').replace(/\/+$/, ''))
   const manifest = scanFrames(root)
   const live = manifest.frames.map((f) => f.id)
-  const run = await runGuard(root, board, opts, onBoard(root, board).filter((f) => names.includes(f.split('/')[0])), names)
+  const run = await runGuard(root, opts, frameNodes(boardNow(root, board)).map((n) => n.frame).filter((f) => names.includes(f.split('/')[0])), names)
   const groups = new Map(manifest.frames.map((f) => [f.id, f.variantGroup]))
   const { archiveScenes } = await import('../server/versions.ts')
   const archived = await archiveScenes(root, board, names, { run, groupOf: (f) => groups.get(f) })

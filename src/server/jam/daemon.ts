@@ -48,6 +48,7 @@ import { recordOwn } from '../own.ts'
 import { buildWrapup, moreOf, readWrapup, wrapupWithoutDeleted, recordFile, recordPathProblem, SESSION_ID, storeWrapup } from './session.ts'
 import { sessionBrief } from './session-brief.ts'
 import { isApproval } from '../../shared/approval.ts'
+import { EXCLUSIVE_HOLD } from '../boards.ts'
 import { createRuns, handleOf, type AgentRun, type Choice, type Runs } from './runs.ts'
 import { createLayout } from './layout.ts'
 import { jamLayoutOn } from '../../shared/layout-fields.ts'
@@ -436,8 +437,10 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       return null
     },
     holds: (b, frames) => {
+      const others = [...runningBatches.values()].filter((x) => x.batchId !== b.batchId)
+      if (others.some((x) => x.exclusive)) return EXCLUSIVE_HOLD
       for (const frame of frames) {
-        if ([...runningBatches.values()].some((x) => x.batchId !== b.batchId && x.frames.includes(frame))) return `another run is working on ${frame} - leave it on the board`
+        if (others.some((x) => x.frames.includes(frame) || !!x.created?.includes(frame))) return `another run is working on ${frame} - leave it on the board`
         if (hooks.held?.(frame)) return `your agent in chat is working on ${frame} - leave it on the board`
       }
       return null

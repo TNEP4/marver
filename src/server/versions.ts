@@ -459,16 +459,19 @@ export async function pinVersion(root: string, board: string, scene: string, ver
   if (checkBoardsDir(root, dir)) return 'the boards folder is a link'
   await mkdir(dir, { recursive: true })
   const file = join(dir, `${board}.json`)
-  if (!nodeExists(file) && board === 'archive') {
-    const reg = readRegistry(dir)
-    const folder = reg.state === 'ok' && reg.folders.some((f) => f.name === 'archive') ? { folder: 'archive' } : {}
-    const fresh = { version: 1, name: 'archive', order: 90, auto: false, type: 'archive', ...folder, layout: { rows: [] }, nodes: [] }
-    try { await writeFile(file, JSON.stringify(fresh, null, 2) + '\n', { flag: 'wx' }) } catch { /* made meanwhile: that one */ }
-  }
-  if (!isRegularFile(file)) return `there is no board ${board}`
   const release = await takeFileLock(boardLock(dir, board), 5_000)
   if (!release) return 'the archive board is being written, try again'
   try {
+    // the archive board, made the first time - under its lock, whole (a temp file renamed into place)
+    if (!nodeExists(file) && board === 'archive') {
+      const reg = readRegistry(dir)
+      const folder = reg.state === 'ok' && reg.folders.some((f) => f.name === 'archive') ? { folder: 'archive' } : {}
+      const fresh = { version: 1, name: 'archive', order: 90, auto: false, type: 'archive', ...folder, layout: { rows: [] }, nodes: [] }
+      const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
+      await writeFile(tmp, JSON.stringify(fresh, null, 2) + '\n', { flag: 'wx' })
+      await rename(tmp, file)
+    }
+    if (!isRegularFile(file)) return `there is no board ${board}`
     for (let tries = 0; tries < 3; tries++) {
       const content = await readFile(file, 'utf8')
       const { json, error } = parseBoard(content)
@@ -485,7 +488,13 @@ export async function pinVersion(root: string, board: string, scene: string, ver
       if (layout && Array.isArray(layout.rows) && !Array.isArray(layout.columns)) {
         if (!layout.rows.some((l) => Array.isArray(l) && l.includes(version))) { if (layout.rows.length) layout.rows.push({ space: 4 }); layout.rows.push([version]); changed = true }
         const scenes = layout.scenes && typeof layout.scenes === 'object' && !Array.isArray(layout.scenes) ? layout.scenes as Record<string, unknown> : undefined
-        if (!scenes?.[version]) { layout.scenes = { ...(scenes ?? {}), [version]: t.recipe === undefined ? recipeFor(root, scene, version, frames) : t.recipe ?? rowOf(root, version, frames) }; changed = true }
+        // a recipe given (`boards archive`) is the band's as it stands now: written again when it changed since (a run again
+        // after its board changed); none - one row of the band's frames on this board
+        const want = t.recipe === undefined ? undefined
+          : t.recipe ?? rowOf(root, version, frameNodes(b).map((n) => n.frame).filter((f) => f.startsWith(`${version}/`)))
+        if (want === undefined ? !scenes?.[version] : JSON.stringify(scenes?.[version]) !== JSON.stringify(want)) {
+          layout.scenes = { ...(scenes ?? {}), [version]: want ?? recipeFor(root, scene, version, frames) }; changed = true
+        }
       }
       if (!changed) return null
       const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
@@ -562,17 +571,18 @@ export interface ArchivedScene { scene: string; archive: string; frames: string[
  *  when its archive board shows it. (`t`: tests, a writer after the read and after the pin.) */
 export async function archiveScenes(root: string, board: string, scenes: readonly string[],
   o: { run?: UnpinRun; groupOf?: (frame: string) => string | undefined } = {},
-  t: { afterRead?: () => void | Promise<void>; afterPin?: () => void | Promise<void> } = {}): Promise<ArchivedScene[]> {
+  t: { afterRead?: () => void | Promise<void>; afterPin?: () => void | Promise<void>; afterUnpin?: () => void | Promise<void> } = {}): Promise<ArchivedScene[]> {
   if (!scenes.length) throw new Error('name the scenes: boards archive <board> <scene ...>')
   for (const s of scenes) if (!SCENE_NAME.test(s)) throw new Error(`"${s}" is not a scene - name a scene (its folder); to take single frames off: npx marver boards unpin`)
-  const { files, isArchive } = boardsInOrder(root)
-  if (isArchive(board)) throw new Error(`${board} is an archive board - boards archive takes a scene from a live board to its archive`)
+  if (boardsInOrder(root).isArchive(board)) throw new Error(`${board} is an archive board - boards archive takes a scene from a live board to its archive`)
   const sceneOf = (f: string) => f.split('/')[0]
+  /** an archive board as its file says now (undefined: none yet) */
+  const now = (name: string): unknown => { const f = join(root, 'design', 'boards', `${name}.json`); return isRegularFile(f) ? parseBoard(readFileSync(f, 'utf8')).json : undefined }
   // 1. read once: the rev, the scenes' nodes on the board, their recipes there - unpin's guards asked, nothing written
-  const read = unpinFrames(root, board, (b) => frameNodes(b).map((n) => n.frame).filter((f) => scenes.includes(sceneOf(f))), { ...o, dry: true })
+  const read = await unpinFrames(root, board, (b) => frameNodes(b).map((n) => n.frame).filter((f) => scenes.includes(sceneOf(f))), { ...o, dry: true })
   const plan = [...new Set(scenes)].map((scene) => ({ scene, archive: archiveDestination(root, scene), frames: read.removed.filter((f) => sceneOf(f) === scene) }))
   for (const p of plan) {
-    const there = files.find((f) => f.name === p.archive)?.json
+    const there = now(p.archive)
     if (!p.frames.length) {
       // run again after it was moved: done, when its archive board shows it
       if (!frameNodes(there).some((n) => sceneOf(n.frame) === p.scene)) throw new Error(`${p.scene} is not on ${board}`)
@@ -595,14 +605,21 @@ export async function archiveScenes(root: string, board: string, scenes: readonl
   }
   await t.afterPin?.()
   // 3. exactly those frames off <board>, only while it is as read in 1 - a frame added meanwhile never leaves unarchived
+  //    and only while each archive board still shows them - asked right before, and again after
   const frames = plan.flatMap((p) => p.frames)
+  const on = [...new Set(plan.filter((p) => p.frames.length).map((p) => p.archive))].join(', ')
+  const lost = () => plan.flatMap((p) => { const shown = new Set(frameNodes(now(p.archive)).map((n) => n.frame)); return p.frames.filter((f) => !shown.has(f)) })
   if (frames.length) {
-    try { unpinFrames(root, board, frames, { ...o, base: read.rev }) }
+    let gone: string[] = []
+    try { await unpinFrames(root, board, frames, { ...o, base: read.rev, still: () => (gone = lost()).length ? 'lost' : null }) }
     catch (e) {
-      const on = [...new Set(plan.filter((p) => p.frames.length).map((p) => p.archive))].join(', ')
+      if (gone.length) throw new Error(`${on} no longer shows ${gone.join(', ')} (it changed meanwhile) - nothing was taken off ${board}; run the command again`)
       if (e instanceof BoardChanged) throw new Error(`archived on ${on}; ${board} changed meanwhile, nothing was taken off it - run the command again`)
       throw new Error(`archived on ${on}; nothing was taken off ${board}: ${(e as Error).message} - run the command again`)
     }
+    await t.afterUnpin?.()
+    gone = lost()
+    if (gone.length) throw new Error(`taken off ${board}, but ${on} no longer shows ${gone.join(', ')} (it changed meanwhile) - put them back: npx marver boards pin ${board} ${gone.join(' ')}`)
   }
   return plan.map((p) => (p.frames.length ? p : { ...p, already: true }))
 }

@@ -28,7 +28,8 @@ export interface LayoutTransport {
   request(root: string, conn: Conn, args: Record<string, unknown>): Promise<Record<string, unknown>>
 }
 
-const HANDLE = /^r-([0-9a-f]{8})\.(\d+)$/
+/** A Live Jam run's handle, as `jam next` prints it: the batch id's first 8 hex digits, and its generation. */
+export const HANDLE = /^r-([0-9a-f]{8})\.(\d+)$/
 
 export const DOWN_LINE = `Marver is not running here - start \`npx ${NAME} dev\``
 const UNCONNECTED = (why: string) => `Not connected to Live Jam (${why}) - the state and the note need a session the canvas knows`
