@@ -528,9 +528,10 @@ describe('session runs in the daemon', { timeout: 30_000 }, () => {
     expect(String(n.text)).toContain(`npx marver jam done ${handle}`)
     // the brief, not the spawned agent's prompt: the ask in the owner's words, a dozen lines
     expect(String(n.text)).toContain('make it say Hello')
-    expect(String(n.text).split('\n').length).toBeLessThan(24)
+    // (spec 46: the lead writes the reply now, so its template sits above the line, and the worker carries its guardrails)
+    expect(String(n.text).split('\n').length).toBeLessThan(28)
     expect(String(n.text)).not.toContain('You are the owner')
-    // Claude Code dispatches it to a background subagent (F3)
+    // Claude Code leads it: its workers are background subagents (F3, spec 46 D5)
     expect(String(n.text)).toContain('run_in_background: true')
     expect((await s.ask('say', { handle, text: 'On it - saying Hello.' })).ok).toBe(true)
     expect((await s.ask('say', { handle, text: 'again' })).ok).toBe(false)   // once
@@ -941,7 +942,7 @@ describe('F4: the same frame twice - offered to your session, which decides; run
     expect(await until(() => (offered(s)?.n ?? 0) === 1 && (offered(s)?.line ?? '').includes('redesign the images'), 8_000, () => s.jam.runs.tick())).toBe(true)
     expect(offered(s)?.line).toMatch(new RegExp(`^Live Jam: new request from your Marver canvas - "redesign the images" \\([0-9a-f]{8}, overlaps your run ${h1.replace('.', '\\.')}\\) - run \`npx marver jam next\`\\.$`))
     const n2 = await s.ask('next')
-    expect(String(n2.text)).toContain(`It overlaps your run ${h1} ("icon labels") on demo/hero - a subagent of yours may be editing it.`)
+    expect(String(n2.text)).toContain(`It overlaps your run ${h1} ("icon labels") on demo/hero - a worker of yours may be editing it.`)
     // both handed back: two replies, as the session's
     expect((await s.ask('done', { handle: h1, text: REPLY('Labels done.') })).ok).toBe(true)
     expect((await s.ask('done', { handle: String(n2.handle), text: REPLY('Images done.') })).ok).toBe(true)
