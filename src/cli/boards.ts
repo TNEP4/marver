@@ -112,7 +112,7 @@ export function boardsNew(root: string, name: string, opts: { type?: string; fol
     put(`design/scenes/${scene}/_brief.md`, `---\ntitle: ${title}\n${phase ? `phase: ${phase}\n` : ''}---\n${body}\n`)
 
   let nodes: { frame: string }[] = []
-  let layout: unknown
+  let layout: unknown = { rows: [] }   // a plain board: Marver lays out what lands on it, with room for notes, and can tidy it
   if (type === 'feature') {
     const cap = opts.capability ?? name
     const [specs, lofi, hifi] = [`${name}-specs`, `${name}-lofi`, name]
@@ -143,7 +143,7 @@ export function boardsNew(root: string, name: string, opts: { type?: string; fol
     ...(opts.description ? { description: opts.description } : {}),
     ...(opts.capability ? { capability: opts.capability } : {}),
     nodes,
-    ...(layout ? { layout } : {}),
+    layout,
   }
   mkdirSync(dir, { recursive: true })
   try { writeFileSync(file, JSON.stringify(board, null, 2) + '\n', { flag: 'wx' }) }

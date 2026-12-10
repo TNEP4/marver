@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { boardsFree, boardsPin, boardsPlace, boardsPlaceAt } from '../src/cli/boards.ts'
+import { boardsFree, boardsNew, boardsPin, boardsPlace, boardsPlaceAt } from '../src/cli/boards.ts'
 import { apiMiddleware } from '../src/server/api.ts'
 import { ROUTE } from '../src/cli/name.ts'
 import { loadGeoContext, readGeoBoard } from '../src/server/board-geometry.ts'
@@ -90,6 +90,21 @@ describe('U5 boards pin: every new node is written in its place', () => {
     expect((await tidyOf('deck')).moved).toBe(0)
   })
 
+  it('a deck on a plain new board, its notes written after its slides are pinned (a Jam run\'s stubs): the board is Marver\'s to lay out, and a tidy gives the notes room', async () => {
+    boardsNew(root, 'talk', {})
+    expect(read('talk').layout).toEqual({ rows: [] })
+    await boardsPin(root, 'talk', ['deck/01-slide', 'deck/02-slide', 'deck/03-slide'])
+    expect(read('talk').layout).toEqual({ rows: [['deck']] })
+    for (const f of ['01-slide', '02-slide', '03-slide']) note('deck', f, 'Aim, key, visual.')
+    const cramped = async () => {
+      const ctx = await loadGeoContext(root)
+      return notesCramped(read('talk').nodes.map((n: Card & { key?: string }) => ({ ...n, key: n.key ?? n.frame })), { frames: ctx.frames, scenes: ctx.scenes }, () => 0)
+    }
+    expect(await cramped()).toBe(true)
+    await layOut('talk')
+    expect(await cramped()).toBe(false)
+    expect(overlaps(cards('talk'))).toEqual([])
+  })
   it('a frame of a listed scene joins the end of its recipe (a variant right after its group), at its slot', async () => {
     frame('deck', 'pay/a-card'); frame('deck', 'pay/b-cash'); frame('deck', 'pay/c-apple')
     w('deck', { version: 1, layout: { rows: [['deck']], scenes: { deck: { rows: [['01-slide', 'pay/a-card', 'pay/b-cash', '02-slide']] } } },
