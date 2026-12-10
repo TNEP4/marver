@@ -606,7 +606,8 @@ function placeOn(json: Record<string, unknown>, board: string, frame: string, re
         const raAfter = notes && sceneOf(frame) === sceneOf(A.frame) ? noteReserve(!!info(A.frame)?.note, false) : ra
         room = X + f.w + gap + raAfter - A.x!
       }
-      for (const n of row) if (rel === 'after' ? n.x! > A.x! : n.x! >= A.x!) { n.x = Math.round(n.x! + room); shifted++ }
+      const from = A.x!   // before the loop moves the anchor itself (`before`): the frames after it move too
+      for (const n of row) if (rel === 'after' ? n.x! > from : n.x! >= from) { n.x = Math.round(n.x! + room); shifted++ }
       node.x = Math.round(X); node.y = Math.round(A.y!)
       // a content (Doc) node saves no size - the canvas measures it, as it saves one
       if (!M) { const fi = sizeOf(info(frame), viewports, heights); if (!fi.auto) { node.w = Math.round(f.w); node.h = Math.round(f.h) } }

@@ -727,6 +727,13 @@ describe('boards place (F1): a frame next to another, through Marver - "put this
     expect(read('deck').nodes.length).toBe(4)
   })
 
+  it('before, a wide frame: every frame from the anchor on moves - the anchor\'s own move never hides the next one from it', async () => {
+    const narrow = (x: number, f: string) => ({ ...S(x, f), w: 390, h: 844 })
+    w('narrow', { version: 1, nodes: [narrow(0, 'deck/02-slide'), narrow(530, 'deck/03-slide')] })
+    expect(await place('narrow', 'deck/01b-variant', { before: 'deck/02-slide' })).toMatchObject({ shifted: 2 })
+    expect(Object.fromEntries(read('narrow').nodes.map((n: any) => [n.frame, n.x]))).toEqual({ 'deck/01b-variant': 0, 'deck/02-slide': 1434, 'deck/03-slide': 1964 })
+  })
+
   it('a content (Doc) frame is written with no size - the canvas measures it, as it saves one; an auto anchor is sized as the canvas sizes it', async () => {
     w('mix', { version: 1, nodes: [{ key: 'n1', frame: 'notes/idea', x: 0, y: 0 }, S(2000, 'deck/02-slide')] })
     await place('mix', 'deck/01b-variant', { after: 'notes/idea' })
