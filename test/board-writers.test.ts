@@ -233,7 +233,7 @@ describe('U6 boards place: the canvas tidy\'s gap, with room for notes', () => {
     expect(gap).toBe(Math.max(140, 1280 * 0.12) + NOTE_W + NOTE_GAP)
     const at = (id: string) => read('deck').nodes.find((n: Card) => n.frame === id)
     expect(at('deck/03-slide').x).toBe(Math.round(1280 + gap))
-    expect(at('deck/02-slide').x).toBe(Math.round(1280 + gap + 1280 + 1280 * 0.12))   // where the layout has it
+    expect(at('deck/02-slide').x).toBe(Math.round(1434 + 1280 + gap))
     const nodes = read('deck').nodes.map((n: Card & { key: string }) => ({ ...n }))
     expect(notesCramped(nodes, { frames: ctx.frames, scenes: ctx.scenes }, () => 0)).toBe(false)
     // before: the noted frame keeps its note room in front of it, its anchor follows
@@ -244,7 +244,7 @@ describe('U6 boards place: the canvas tidy\'s gap, with room for notes', () => {
     expect(notesCramped(n2, { frames: ctx.frames, scenes: ctx.scenes }, () => 0)).toBe(false)
   })
 
-  it('a tall measured note pushes the bands below down by the room that is missing, to where the layout has them; without a note, today\'s positions', async () => {
+  it('a tall measured note pushes the bands below down by the difference; without a note, today\'s positions', async () => {
     note('deck', '03-slide', 'A long note.')
     const lower = S(0, 'appendix/01-more', 1200)
     w('deck', { version: 1, layout: { rows: [['deck'], ['appendix']] }, nodes: [S(0, 'deck/01-slide'), lower] })
@@ -252,9 +252,7 @@ describe('U6 boards place: the canvas tidy\'s gap, with room for notes', () => {
     writeFileSync(join(root, 'design', '.local', 'note-heights.json'), JSON.stringify({ [noteColumnKey('deck/03-slide', 'A long note.')]: 2000 }))
     const p = await boardsPlace(root, 'deck', ['deck/03-slide'], { after: 'deck/01-slide' })
     expect(p.pushed).toBe(1)
-    const g = readGeoBoard(await loadGeoContext(root), 'deck')
-    expect(read('deck').nodes.find((n: Card) => n.frame === 'appendix/01-more').y).toBe(2120)
-    expect(layoutBoard(g.input).moved).toBe(0)
+    expect(read('deck').nodes.find((n: Card) => n.frame === 'appendix/01-more').y).toBe(1200 + 2000 - (720 + NODE_HEADER))
     // no note: 0.44's numbers, nothing pushed
     w('plain', { version: 1, layout: { rows: [['deck'], ['appendix']] }, nodes: [S(0, 'deck/01-slide'), lower] })
     const q = await boardsPlace(root, 'plain', ['deck/02-slide'], { after: 'deck/01-slide' })

@@ -507,8 +507,7 @@ function placeInRecipe(layout: unknown, scene: string, frame: string, anchor: st
 }
 
 /** `boards place <board> <frame> --after|--before <anchor>` (F1): put a frame right after (or before) another in its
- *  row, where the board's layout puts it, moving the frames after it right by the room that is missing (none, when a
- *  frame taken off left its gap) - so it also plays right after it. Under the board's write lock,
+ *  row, moving the frames after it right to make room - so it also plays right after it. Under the board's write lock,
  *  over the file as read. Its node is added, or moved when the frame is already on the board; a content (Doc) node is
  *  written with no size, as the canvas saves it. Its node also goes next to the anchor's in the board's list, and its
  *  name next to the anchor's in the scene's recipe when it has one: a board the canvas lays out itself (a recipe, scene
@@ -521,7 +520,7 @@ function placeInRecipe(layout: unknown, scene: string, frame: string, anchor: st
  *  (but for the scene recipe), `sceneRows` and `laidOut` are kept as they are. */
 export function placeFrame(root: string, board: string, frame: string, rel: 'after' | 'before', anchor: string,
   frames: readonly PlaceFrameInfo[], viewports: Record<string, { width: number; height: number }> = {}, heights: Record<string, number> = {},
-  geo?: PlaceGeo): Placed {
+  notes?: PlaceNotes): Placed {
   if (!isBoardName(board) || board === ALL_SCENES) throw new Error(`"${board}" is not a board name - lowercase letters, numbers and dashes`)
   if (frame === anchor) throw new Error('name two different frames: the one to place, and the one it goes next to')
   const dir = join(root, 'design', 'boards')
@@ -534,7 +533,7 @@ export function placeFrame(root: string, board: string, frame: string, rel: 'aft
     const { json, error } = parseBoard(content)
     if (error || !json || typeof json !== 'object' || Array.isArray(json)) throw new Error(`design/boards/${board}.json is not a board object - fix the file${error ? ` (${error})` : ''}`)
     const b = json as Record<string, unknown>
-    const r = placeOn(b, board, frame, rel, anchor, frames, viewports, heights, geo)
+    const r = placeOn(b, board, frame, rel, anchor, frames, viewports, heights, notes)
     if (r.already) return r
     const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
     writeFileSync(tmp, JSON.stringify(b, null, 2) + '\n', { flag: 'wx' })
@@ -551,7 +550,7 @@ export function placeFrame(root: string, board: string, frame: string, rel: 'aft
  *  not; `already` when nothing changed. */
 function placeOn(json: Record<string, unknown>, board: string, frame: string, rel: 'after' | 'before', anchor: string,
   frames: readonly PlaceFrameInfo[], viewports: Record<string, { width: number; height: number }>, heights: Record<string, number>,
-  geo?: PlaceGeo): Placed {
+  notes?: PlaceNotes): Placed {
   const b = json as { nodes?: unknown; deviceView?: unknown; auto?: unknown; layout?: unknown; sceneRows?: unknown }
   if (typeof b.deviceView === 'string') throw new Error(`${board} is in a device view (${b.deviceView}) - switch it back to Default on the canvas, then place the frame`)
   type N = { frame: string; key?: string; x?: number; y?: number; w?: number; h?: number; [k: string]: unknown }
@@ -577,6 +576,56 @@ function placeOn(json: Record<string, unknown>, board: string, frame: string, re
   const held = A.placed === true && num(A.x) && num(A.y)
   if (held) node.placed = true
   else delete node.placed
+  let shifted = 0, pushed = 0
+  if (laidOut) {
+    const a = size(A)
+    const f = M ? size(M) : sizeOf(info(frame), viewports, heights)
+    const gap = Math.max(140, Math.max(a.w, f.w) * 0.12)
+    // spec 45 (Live Jam's layout on): the canvas tidy's gap - room for the note in front of the frame on the right, its
+    // own and the scene's when it shows it (shared/board-geometry.ts laneGap, with the nodes' own widths)
+    const room4 = (n: N | null, id: string, at: { x: number; y: number }) => (notes ? noteRoom(notes, nodes, n, id, at, info, sceneOf) : { w: 0, col: 0 })
+    // its row: every placed node beside the anchor (overlapping it top to bottom)
+    const inRow = (n: N) => num(n.x) && num(n.y) && n.y < A.y! + a.h && n.y + size(n).h > A.y!
+    const row = nodes.filter((n) => n !== M && inRow(n))
+    // already the anchor's neighbour on that side, in its row: it stays where it is
+    const there = !!M && inRow(M) && (() => {
+      const order = [...row, M].sort((p, q) => p.x! - q.x!)
+      return order.indexOf(M) === order.indexOf(A) + (rel === 'after' ? 1 : -1)
+    })()
+    if (!there) {
+      let X: number, room: number
+      if (rel === 'after') {
+        const rf = room4(M ?? null, frame, { x: A.x! + a.w + gap, y: A.y! }).w
+        X = A.x! + a.w + gap + rf; room = f.w + gap + rf
+      } else {
+        // before: the frame takes the anchor's slot, its own note where the anchor's was; the anchor follows it, with
+        // the room its note needs once the frame shows the scene's note in its place
+        const ra = room4(A, A.frame, { x: A.x!, y: A.y! }).w
+        const rf = room4(M ?? null, frame, { x: A.x! - ra, y: A.y! }).w
+        X = A.x! - ra + rf
+        const raAfter = notes && sceneOf(frame) === sceneOf(A.frame) ? noteReserve(!!info(A.frame)?.note, false) : ra
+        room = X + f.w + gap + raAfter - A.x!
+      }
+      for (const n of row) if (rel === 'after' ? n.x! > A.x! : n.x! >= A.x!) { n.x = Math.round(n.x! + room); shifted++ }
+      node.x = Math.round(X); node.y = Math.round(A.y!)
+      // a content (Doc) node saves no size - the canvas measures it, as it saves one
+      if (!M) { const fi = sizeOf(info(frame), viewports, heights); if (!fi.auto) { node.w = Math.round(f.w); node.h = Math.round(f.h) } }
+      // spec 45: its note column (measured, else its card) taller than its band - every band below moves down by the
+      // difference, so the note never runs into the next band (the page's roomForNotes then has nothing to do)
+      if (notes) {
+        const now = M ? nodes : [...nodes, node]
+        const card = (n: N) => n.y! + size(n).h + NODE_HEADER
+        const ext = (n: N) => Math.max(card(n), n.y! + noteRoom(notes, now, n, n.frame, { x: n.x!, y: n.y! }, info, sceneOf).col)
+        const band = [A, ...row].filter((n, i, l) => n !== node && l.indexOf(n) === i)
+        const bottom = Math.max(...band.map(ext))
+        const mine = Math.max(node.y! + f.h + NODE_HEADER, node.y! + noteRoom(notes, now, node, frame, { x: node.x!, y: node.y! }, info, sceneOf).col)
+        if (mine > bottom) {
+          const by = Math.round(mine - bottom)
+          for (const n of nodes) if (n !== node && !band.includes(n) && num(n.x) && num(n.y) && n.y > A.y! && !inRow(n)) { n.y = n.y + by; pushed++ }
+        }
+      }
+    }
+  }
   // next to the anchor in the list (the order the canvas lays a scene out in), and in the scene's recipe
   const rest = all.filter((n) => n !== M)
   rest.splice(rest.indexOf(A) + (rel === 'after' ? 1 : 0), 0, node)
@@ -597,8 +646,6 @@ function placeOn(json: Record<string, unknown>, board: string, frame: string, re
   }
   // a board the canvas lays out (itself, or when it opens one not laid out yet): its layout must keep it there
   const { composed, flow } = boardLayoutOf(b)
-  // where that layout puts each node, the frame in it: what its place and the room it needs are read from (null: by hand)
-  let slots: Map<unknown, { x: number; y: number }> | null = null
   if (!held && (composed || !laidOut)) {
     const placed = rest.filter((n): n is N => !!n && typeof (n as N).frame === 'string' && (n === node || n === A || (n as N).placed !== true))
     const tn = placed.map((n, i) => { const fi = info(n.frame); const s = size(n); return { key: String(i), frame: n.frame, scene: sceneOf(n.frame), group: fi?.variantGroup, variant: fi?.variant, w: s.w, h: s.h } })
@@ -610,83 +657,6 @@ function placeOn(json: Record<string, unknown>, board: string, frame: string, re
       const how = composed ? `${board} lays its frames out itself` : `the canvas lays ${board} out when it opens it`
       if (sceneOf(frame) !== sceneOf(anchor)) throw new Error(`${how}, scene by scene - ${frame} (scene ${sceneOf(frame)}) cannot stay ${rel} ${anchor} (scene ${sceneOf(anchor)}): make the frame in ${sceneOf(anchor)}/ and place that, or place it by hand on the canvas`)
       throw new Error(`${how}, and its layout keeps ${sceneOf(anchor)} in an order of its own (a variant group, or the scene's recipe) - ${frame} cannot stay ${rel} ${anchor}: place it by hand on the canvas`)
-    }
-    if (composed && !readArranged(json.arranged)) {
-      if (geo) {   // with the notes' room, as the page lays it out and `boards check` reads it
-        const { input, index } = geoInputOf(geo, board, json)
-        const to = layoutBoard(input).positions
-        slots = new Map(input.nodes.flatMap((n, i) => { const p = to.get(n.key); return p ? [[rest[index[i]], p] as const] : [] }))
-      } else slots = new Map(placed.flatMap((n, i) => { const p = at.get(String(i)); return p ? [[n, p] as const] : [] }))
-    }
-  }
-  let shifted = 0, pushed = 0
-  if (laidOut) {
-    const a = size(A)
-    const f = M ? size(M) : sizeOf(info(frame), viewports, heights)
-    const gap = Math.max(140, Math.max(a.w, f.w) * 0.12)
-    // spec 45 (Live Jam's layout on): the canvas tidy's gap - room for the note in front of the frame on the right, its
-    // own and the scene's when it shows it (shared/board-geometry.ts laneGap, with the nodes' own widths)
-    const room4 = (n: N | null, id: string, at: { x: number; y: number }) => (geo ? noteRoom(geo, nodes, n, id, at, info, sceneOf) : { w: 0, col: 0 })
-    // its row: every placed node beside the anchor (overlapping it top to bottom)
-    const inRow = (n: N) => num(n.x) && num(n.y) && n.y < A.y! + a.h && n.y + size(n).h > A.y!
-    const row = nodes.filter((n) => n !== M && inRow(n))
-    // already the anchor's neighbour on that side, in its row: it stays where it is
-    const there = !!M && inRow(M) && (() => {
-      const order = [...row, M].sort((p, q) => p.x! - q.x!)
-      return order.indexOf(M) === order.indexOf(A) + (rel === 'after' ? 1 : -1)
-    })()
-    if (!there) {
-      let X: number, room: number
-      if (rel === 'after') {
-        const rf = room4(M ?? null, frame, { x: A.x! + a.w + gap, y: A.y! }).w
-        X = A.x! + a.w + gap + rf; room = f.w + gap + rf
-      } else {
-        // before: the frame takes the anchor's slot, its own note where the anchor's was; the anchor follows it, with
-        // the room its note needs once the frame shows the scene's note in its place
-        const ra = room4(A, A.frame, { x: A.x!, y: A.y! }).w
-        const rf = room4(M ?? null, frame, { x: A.x! - ra, y: A.y! }).w
-        X = A.x! - ra + rf
-        const raAfter = geo && sceneOf(frame) === sceneOf(A.frame) ? noteReserve(!!info(A.frame)?.note, false) : ra
-        room = X + f.w + gap + raAfter - A.x!
-      }
-      const order = [...row].sort((p, q) => p.x! - q.x!), iA = order.indexOf(A)
-      const next = rel === 'after' ? order.slice(iA + 1).find((n) => n.x! > A.x!) : A
-      const p = slots?.get(node), q = slots?.get(A)
-      if (slots && p && q) {
-        // where the layout puts it: as far from the anchor as there, never over the frame before it
-        X = p.x + (Math.abs(A.x! - q.x) <= 0.5 ? 0 : A.x! - q.x)
-        if (rel === 'before') {
-          const prev = order[iA - 1], l = prev && slots.get(prev)
-          X = Math.max(X, !prev ? Math.min(p.x, A.x!) : l && l.y === p.y && l.x < p.x ? prev.x! + p.x - l.x : prev.x! + size(prev).w + gap)
-        }
-        const after = rel === 'before' ? q.x : Math.min(...[...slots.values()].filter((o) => o.y === p.y && o.x > p.x).map((o) => o.x))
-        if (next && Number.isFinite(after)) room = X + after - p.x - next.x!
-      } else if (rel === 'after' && next) {
-        const g = Math.max(140, Math.max(f.w, size(next).w) * 0.12)
-        room = Math.min(room, X + f.w + g + room4(next, next.frame, { x: next.x!, y: next.y! }).w - next.x!)
-      }
-      // only the room that is missing: a gap already there (a frame taken off) is used, and nothing moves
-      if (room > 0.5) for (const n of row) if (rel === 'after' ? n.x! > A.x! : n.x! >= A.x!) { n.x = Math.round(n.x! + room); shifted++ }
-      node.x = Math.round(X); node.y = Math.round(A.y!)
-      // a content (Doc) node saves no size - the canvas measures it, as it saves one
-      if (!M) { const fi = sizeOf(info(frame), viewports, heights); if (!fi.auto) { node.w = Math.round(f.w); node.h = Math.round(f.h) } }
-      // spec 45: its note column (measured, else its card) taller than its band - every band below moves down by the
-      // difference, so the note never runs into the next band (the page's roomForNotes then has nothing to do)
-      if (geo) {
-        const now = M ? nodes : [...nodes, node]
-        const card = (n: N) => n.y! + size(n).h + NODE_HEADER
-        const ext = (n: N) => Math.max(card(n), n.y! + noteRoom(geo, now, n, n.frame, { x: n.x!, y: n.y! }, info, sceneOf).col)
-        const band = [A, ...row].filter((n, i, l) => n !== node && l.indexOf(n) === i)
-        const bottom = Math.max(...band.map(ext))
-        const mine = Math.max(node.y! + f.h + NODE_HEADER, node.y! + noteRoom(geo, now, node, frame, { x: node.x!, y: node.y! }, info, sceneOf).col)
-        if (mine > bottom) {
-          const below = nodes.filter((n) => n !== node && !band.includes(n) && num(n.x) && num(n.y) && n.y > A.y! && !inRow(n))
-          // the room the layout gives under the band may be there already: only what is missing
-          const lack = q ? Math.max(0, ...below.flatMap((n) => { const o = slots?.get(n); return o && o.y > q.y ? [A.y! + o.y - q.y - n.y!] : [] })) : Infinity
-          const by = Math.round(Math.min(mine - bottom, lack))
-          if (by > 0) for (const n of below) { n.y = n.y! + by; pushed++ }
-        }
-      }
     }
   }
   const base = { board, frame, anchor, rel, ...(held ? { held: true } : {}), ...(pushed ? { pushed } : {}) }
