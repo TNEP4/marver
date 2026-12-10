@@ -323,7 +323,7 @@ const capture = async (board: string, touched: string[], words: string): Promise
 }
 
 /** One tool call or result, or a line of text, in a transcript - the lead's or one of its subagents'. */
-type Step = { i: number; who: string; kind: 'use'; id: string; name: string; input: Record<string, any> }
+type Step = { i: number; who: string; kind: 'use'; id: string; name: string; input: Record<string, any>; ts: number }
   | { i: number; who: string; kind: 'result'; id: string; text: string; error: boolean }
   | { i: number; who: string; kind: 'text'; text: string }
 /** A subagent of the session: its transcript, and the Agent call that started it (`use`, in the lead's). */
@@ -345,7 +345,7 @@ function transcripts(session: string): { dir: string; lead: Step[]; subs: Sub[] 
       let o: any
       try { o = JSON.parse(line) } catch { continue }
       for (const c of Array.isArray(o?.message?.content) ? o.message.content : []) {
-        if (c?.type === 'tool_use' && !known.has(`u${c.id}`)) { known.add(`u${c.id}`); out.push({ i: out.length, who, kind: 'use', id: String(c.id), name: String(c.name), input: c.input ?? {} }) }
+        if (c?.type === 'tool_use' && !known.has(`u${c.id}`)) { known.add(`u${c.id}`); out.push({ i: out.length, who, kind: 'use', id: String(c.id), name: String(c.name), input: c.input ?? {}, ts: Date.parse(o?.timestamp ?? '') || 0 }) }
         if (c?.type === 'tool_result' && !known.has(`r${c.tool_use_id}`)) {
           known.add(`r${c.tool_use_id}`)
           const t = typeof c.content === 'string' ? c.content : Array.isArray(c.content) ? c.content.map((x: any) => x?.text ?? '').join('\n') : ''
@@ -404,6 +404,9 @@ function writesOf(s: Step, known: string[]): { file: string; how: string }[] {
   const cmd = cmdOf(s)
   if (!cmd) return []
   const out: { file: string; how: string }[] = []
+  // a script run from the shell (python, node) that writes files: every frame path it names is its
+  if (/\b(python3?|node)\b/.test(cmd) && /(open\([^)]*['"][wa]['"]|writeFile|\.write_text|\.write\()/.test(cmd))
+    for (const f of known) if (cmd.includes(`scenes/${f}`)) out.push({ file: f, how: 'shell: a script that writes' })
   const writes = /(^|[^>&2])>>?\s*\S|\btee\b|\bsed\s+-i|\b(cp|mv)\s|writeFile|open\([^)]*['"][wa]['"]|\.write_text|\.write\(/
   for (const part of cmd.split(/&&|;|\n|\|\|/)) {
     if (!writes.test(part)) continue
@@ -411,7 +414,7 @@ function writesOf(s: Step, known: string[]): { file: string; how: string }[] {
       const base = f.split('/').pop()!
       // through a variable the command sets to its folder: `D=design/scenes/tidewell; cat > $D/01-why.tsx`
       const folder = `scenes/${f.split('/').slice(0, -1).join('/')}`.replace(/[.]/g, '\\.')
-      if (new RegExp(`\\$\\{?\\w+\\}?/${base.replace(/[.]/g, '\\.')}(?![\\w.-])`).test(part) && new RegExp(`${folder}(?=[/\\s'"]|$)`, 'm').test(cmd)) { out.push({ file: f, how: `shell: ${one(part, 100)}` }); continue }
+      if (new RegExp(`\\$\\{?\\w+\\}?/${base.replace(/[.]/g, '\\.')}(?![\\w.-])`).test(part) && new RegExp(`${folder}(?![\\w.-])`).test(cmd)) { out.push({ file: f, how: `shell: ${one(part, 100)}` }); continue }
       // its path from scenes/ (any prefix), or its bare name - a command run in its folder; never another folder's file of that name
       if (part.includes(`scenes/${f}`) || part.startsWith(f) || new RegExp(`(^|[\\s'"])${f.replace(/[.]/g, '\\.')}`).test(part) || new RegExp(`(^|[\\s'"])${base.replace(/[.]/g, '\\.')}`).test(part)) out.push({ file: f, how: `shell: ${one(part, 100)}` })
     }
@@ -496,6 +499,15 @@ async function splitCase(k: 'one' | 'three' | 'deck', conn: Conn): Promise<boole
   // (never a version Marver kept before the run, `<scene>-v<N>/`: Marver's, not the run's)
   const changed = files.filter((f) => before.get(f) !== readScene(f) && !/^[^/]+-v\d+\//.test(f))
   const firstAgent = agentUses[0]?.i ?? Infinity
+  // a file made before the lead started its first worker is the lead's, whatever command made it (a loop that builds
+  // its names, `cat > $d/0$n-$f.tsx`): only the lead runs then - read from the file's birth time
+  const firstAgentAt = agentUses[0]?.ts || Infinity
+  for (const f of changed.filter((x) => !before.has(x))) {
+    let born = Infinity
+    try { born = statSync(join(root, 'design', 'scenes', f)).birthtimeMs } catch { /* gone */ }
+    const ws = writers.get(f) ?? []
+    if (born < firstAgentAt && !ws.some((w) => w.who === 'lead')) writers.set(f, [{ who: 'lead', how: 'made before the first worker started (its birth time)', i: -1 }, ...ws.filter((w) => !w.how.startsWith('shell (inferred'))])
+  }
 
   // what the lead did
   say(`transcripts: lead + ${subs.length} subagent(s) (${dir || 'not found'}); run handle(s): ${handles.join(', ') || 'none seen'}`)
