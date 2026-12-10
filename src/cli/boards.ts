@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { NAME } from './name.ts'
-import { addFolders, checkBoardsDir, checkRealDirs, boardFields, frameNodes, freeFrames, isRegularFile, listBoardFiles, parseAt, parseBoard, pinFrames, placeFrame, placeFramesAt, readMembership, readRegistry, runAtRefusal, unpinFrames, EXCLUSIVE_HOLD, type Freed, type Pinned, type PlaceGeo, type Placed, type PlacedAt, type UnpinRun } from '../server/boards.ts'
+import { addFolders, checkBoardsDir, checkRealDirs, boardFields, frameNodes, freeFrames, isRegularFile, listBoardFiles, parseAt, parseBoard, pinFrames, placeFrame, placeFramesAt, putBack, readMembership, readRegistry, runAtRefusal, unpinFrames, EXCLUSIVE_HOLD, type Freed, type Pinned, type PlaceGeo, type Placed, type PlacedAt, type UnpinRun } from '../server/boards.ts'
 import { annotateBoards } from '../server/board-status.ts'
 import { scanFrames, type Manifest } from '../server/manifest.ts'
 import { resolveTargets } from './link.ts'
@@ -338,20 +338,7 @@ const boardNow = (root: string, board: string): unknown => {
   return isBoardName(board) && isRegularFile(file) ? parseBoard(readFileSync(file, 'utf8')).json : null
 }
 
-/** The line that puts frames back on a board: a scene by its name when every frame of it came off, else each frame.
- *  Null when none of them is on disk any more. */
-function undoLine(board: string, removed: readonly string[], live: readonly string[]): string | null {
-  const back = removed.filter((f) => live.includes(f))
-  if (!back.length) return null
-  const sceneOf = (f: string) => f.split('/')[0]
-  const names = [...new Set(back.map(sceneOf))].flatMap((s) => {
-    const mine = back.filter((f) => sceneOf(f) === s)
-    return live.filter((f) => sceneOf(f) === s).every((f) => mine.includes(f)) ? [s] : mine
-  })
-  return `npx ${NAME} boards pin ${board} ${names.join(' ')}`
-}
-
-export interface UnpinReport { board: string; removed: string[]; unplaced: string[]; undo: string | null }
+export interface UnpinReport { board: string; removed: string[]; unplaced: string[]; putBack: string[] }
 
 /** `marver boards unpin <board> <scene/frame | scene ...> [--run <handle>]` (spec 46 D3): frames off a board - their
  *  nodes and their names in its recipe - and never their files. A scene names its frames on that board. Refused, nothing
@@ -374,22 +361,23 @@ export async function boardsUnpin(root: string, board: string, targets: string[]
   const run = await runGuard(root, opts, pick(boardNow(root, board)))
   const groups = new Map(manifest.frames.map((f) => [f.id, f.variantGroup]))
   const r = await unpinFrames(root, board, pick, { run, groupOf: (f) => groups.get(f) })
-  return { board, removed: r.removed, unplaced: readMembership(root, r.removed.filter((f) => live.includes(f))).unplaced, undo: undoLine(board, r.removed, live) }
+  const { viewports, heights } = await writeContext(root, manifest)
+  return { board, removed: r.removed, unplaced: readMembership(root, r.removed.filter((f) => live.includes(f))).unplaced, putBack: putBack(board, r.was, r.removed, manifest.frames, viewports, heights) }
 }
 
 /** `marver boards archive <board> <scene ...> [--run <handle>]` (spec 46 D3): each whole scene moved from a live board to
  *  its archive board as a band of its own (server/versions.ts `archiveScenes`); files never move. A run may not archive
  *  a scene that holds a frame it was given to edit. */
-export async function boardsArchive(root: string, board: string, scenes: string[], opts: { run?: unknown; as?: unknown } = {}): Promise<{ archived: ArchivedScene[]; undo: string | null }> {
+export async function boardsArchive(root: string, board: string, scenes: string[], opts: { run?: unknown; as?: unknown } = {}): Promise<{ archived: ArchivedScene[]; putBack: string[] }> {
   if (!scenes.length) throw new Error('name the scenes: boards archive <board> <scene ...>')
   const names = scenes.map((s) => s.replace(/^design\/scenes\//, '').replace(/\/+$/, ''))
   const manifest = scanFrames(root)
-  const live = manifest.frames.map((f) => f.id)
   const run = await runGuard(root, opts, frameNodes(boardNow(root, board)).map((n) => n.frame).filter((f) => names.includes(f.split('/')[0])), names)
   const groups = new Map(manifest.frames.map((f) => [f.id, f.variantGroup]))
   const { archiveScenes } = await import('../server/versions.ts')
-  const archived = await archiveScenes(root, board, names, { run, groupOf: (f) => groups.get(f) })
-  return { archived, undo: undoLine(board, archived.flatMap((a) => a.frames), live) }
+  const { archived, was } = await archiveScenes(root, board, names, { run, groupOf: (f) => groups.get(f) })
+  const { viewports, heights } = await writeContext(root, manifest)
+  return { archived, putBack: putBack(board, was, archived.flatMap((a) => a.frames), manifest.frames, viewports, heights) }
 }
 
 /** `marver folders add <module...>` - the shared sidebar's typed folders (spec 20): start, features,

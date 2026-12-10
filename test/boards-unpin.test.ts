@@ -4,11 +4,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { boardsArchive, boardsPin, boardsUnpin } from '../src/cli/boards.ts'
+import { boardsArchive, boardsPin, boardsPlace, boardsPlaceAt, boardsUnpin } from '../src/cli/boards.ts'
 import { BoardChanged, unpinFrames } from '../src/server/boards.ts'
 import { archiveDestination, archiveScenes } from '../src/server/versions.ts'
 import { appendEvents } from '../src/server/comments.ts'
-import { composedBoard } from '../src/shared/board-geometry.ts'
+import { composedBoard, layoutBoard } from '../src/shared/board-geometry.ts'
 import { loadGeoContext, readGeoBoard } from '../src/server/board-geometry.ts'
 import { lintBoard } from '../src/shared/board-lint.ts'
 import { boardsCheck } from '../src/cli/boards-layout.ts'
@@ -68,7 +68,7 @@ describe('boards unpin: the nodes, and every shape of recipe', () => {
   it('a frame: its node and its name go, a lane left empty goes with the spacer that led into it; no other node moves, the author fields stay', async () => {
     const before = board('home')
     const r = await boardsUnpin(root, 'home', ['demo/outro'])
-    expect(r).toEqual({ board: 'home', removed: ['demo/outro'], unplaced: ['demo/outro'], undo: 'npx marver boards pin home demo/outro' })
+    expect(r).toEqual({ board: 'home', removed: ['demo/outro'], unplaced: ['demo/outro'], putBack: ['npx marver boards pin home demo/outro'] })
     const b = board('home')
     expect(b.nodes).toEqual(before.nodes.filter((n: { frame: string }) => n.frame !== 'demo/outro'))
     expect(b.layout.scenes.demo).toEqual({ rows: [['intro', { space: 1 }, 'hero']] })
@@ -86,7 +86,7 @@ describe('boards unpin: the nodes, and every shape of recipe', () => {
   it('a whole scene: its atom leaves the board\'s lane (with the spacer after it, at a lane\'s start), its recipe and legacy sceneRows; a scene alone in its lane takes the lane and its spacer', async () => {
     const r = await boardsUnpin(root, 'home', ['old'])
     expect(r.removed).toEqual(['old/01', 'old/02'])
-    expect(r.undo).toBe('npx marver boards pin home old')
+    expect(r.putBack).toEqual(['npx marver boards place home old/01 --before other/x', 'npx marver boards place home old/02 --before old/01'])
     let b = board('home')
     expect(b.layout.rows).toEqual([['demo'], { space: 3 }, ['other'], { space: 4 }, ['solo']])
     expect(b.layout.scenes.old).toBeUndefined()
@@ -130,8 +130,78 @@ describe('boards unpin: the nodes, and every shape of recipe', () => {
     put('design/boards/side.json', { version: 1, name: 'side', nodes: [{ frame: 'demo/intro' }] })
     rmSync(join(root, 'design/scenes/other/x.tsx'))
     const r = await boardsUnpin(root, 'home', ['demo/intro', 'other/x'])
-    expect(r).toMatchObject({ removed: ['demo/intro', 'other/x'], unplaced: [], undo: 'npx marver boards pin home demo/intro' })
+    expect(r).toMatchObject({ removed: ['demo/intro', 'other/x'], unplaced: [], putBack: ['npx marver boards place home demo/intro --before demo/hero-a'] })
     expect(board('home').layout.rows[2]).toEqual(['old'])
+  })
+})
+
+describe('boards unpin: the put-back lines put the frames back where they were', () => {
+  // shaped like an owner's overview (RC, glass-overview): a story row, then one row of scenes, no scene recipe
+  const GLASS = () => ({ version: 1, name: 'glass', title: 'Overview', laidOut: true,
+    layout: { rows: [['story'], { space: 3 }, ['today', 'feed', 'chat', 'signin']] },
+    nodes: [G('story/01', 0), G('story/02', 500), G('today/phone', 0, 1700), G('today/tablet', 500, 1700), G('feed/phone', 1000, 1700), G('chat/tablet', 1500, 1700), G('signin/phone', 2000, 1700)] })
+  // each node its frame's own size (a phone), as the canvas saves it
+  const G = (f: string, x: number, y = 0) => ({ ...N(f, x, y), w: 390, h: 844 })
+  const glass = (b: object = GLASS()) => {
+    for (const f of ['story/01', 'story/02', 'today/phone', 'today/tablet', 'feed/phone', 'chat/tablet', 'signin/phone']) frame(f)
+    put('design/boards/glass.json', b)
+  }
+  /** where the board's layout puts each frame */
+  const laid = async (name = 'glass') => {
+    const g = readGeoBoard(await loadGeoContext(root), name)
+    const at = layoutBoard(g.input).positions
+    return Object.fromEntries(g.input.nodes.map((n) => [n.frame, at.get(n.key)]))
+  }
+  /** a printed line, run */
+  const play = async (line: string) => {
+    const [npx, name, boards, verb, b, ...rest] = line.split(' ')
+    expect([npx, name, boards]).toEqual(['npx', 'marver', 'boards'])
+    const opt = (k: string) => { const i = rest.indexOf(`--${k}`); return i < 0 ? undefined : rest.splice(i, 2)[1] }
+    const after = opt('after'), before = opt('before'), at = opt('at')
+    if (at) return boardsPlaceAt(root, b, rest, { at }, verb === 'pin')
+    return verb === 'place' ? boardsPlace(root, b, rest, { after, before }) : boardsPin(root, b, rest)
+  }
+
+  it('the last frame of the row, a scene of its own: placed after the frame before it, its scene back in the lane', async () => {
+    glass()
+    const r = await boardsUnpin(root, 'glass', ['signin/phone'])
+    expect(r.putBack).toEqual(['npx marver boards place glass signin/phone --after chat/tablet'])
+  })
+
+  it.each([[['signin/phone']], [['feed/phone']], [['today/phone']], [['today/tablet']], [['today']], [['feed/phone', 'chat/tablet']], [['today/tablet', 'feed/phone']]])('%j off, the lines run: nodes, recipe and layout as before', async (targets) => {
+    glass()
+    const before = board('glass'), was = await laid()
+    const r = await boardsUnpin(root, 'glass', targets)
+    expect(r.putBack.every((l) => l.includes(' place '))).toBe(true)
+    for (const l of r.putBack) await play(l)
+    const b = board('glass')
+    expect(b.layout).toEqual(before.layout)
+    expect(b.nodes.map((n: { frame: string }) => n.frame)).toEqual(before.nodes.map((n: { frame: string }) => n.frame))
+    expect(await laid()).toEqual(was)
+  })
+
+  it.each([['demo/hero-a'], ['demo/hero-b'], ['old/01'], ['old/02']])('a recipe\'s frame %s - a variant group\'s, a scene recipe\'s - goes back into its place in it', async (target) => {
+    put('design/boards/home.json', { ...HOME(), nodes: HOME().nodes.map((n) => ({ ...n, w: 390, h: 844 })) })
+    const before = board('home'), was = await laid('home')
+    for (const l of (await boardsUnpin(root, 'home', [target])).putBack) await play(l)
+    expect(board('home').layout).toEqual(before.layout)
+    expect(await laid('home')).toEqual(was)
+  })
+
+  it('a spacer that left with a frame does not come back: the frames do, in their order', async () => {
+    const r = await boardsUnpin(root, 'home', ['demo/intro', 'demo/hero-a'])
+    expect(r.putBack).toEqual(['npx marver boards place home demo/hero-a --before demo/hero-b', 'npx marver boards place home demo/intro --before demo/hero-a'])
+    for (const l of r.putBack) await play(l)
+    expect(board('home').layout.scenes.demo.rows[0]).toEqual(['intro', 'hero'])
+  })
+
+  it('a board laid out by hand, and a frame held where it was put: back to their points', async () => {
+    glass({ ...GLASS(), layout: undefined, nodes: [...GLASS().nodes.slice(0, 4), { ...G('feed/phone', 3333, 1777), placed: true }] })
+    const r = await boardsUnpin(root, 'glass', ['today/phone', 'feed/phone'])
+    expect(r.putBack).toEqual(['npx marver boards pin glass today/phone --at 0,1700', 'npx marver boards pin glass feed/phone --at 3333,1777'])
+    for (const l of r.putBack) await play(l)
+    expect(board('glass').nodes.map((n: { frame: string; x: number; y: number }) => [n.frame, n.x, n.y]))
+      .toEqual(expect.arrayContaining([['today/phone', 0, 1700], ['feed/phone', 3333, 1777]]))
   })
 })
 
@@ -223,7 +293,7 @@ describe('boards archive: three steps, each under its own lock', () => {
     // a live board before it in the sidebar with another recipe for the scene: never taken
     put('design/boards/side.json', { version: 1, name: 'side', order: 0, layout: { rows: [['old']], scenes: { old: { rows: [['01'], ['02']] } } }, nodes: [] })
     const r = await boardsArchive(root, 'home', ['old'])
-    expect(r).toEqual({ archived: [{ scene: 'old', archive: 'archive', frames: ['old/01', 'old/02'] }], undo: 'npx marver boards pin home old' })
+    expect(r).toEqual({ archived: [{ scene: 'old', archive: 'archive', frames: ['old/01', 'old/02'] }], putBack: ['npx marver boards place home old/01 --before other/x', 'npx marver boards place home old/02 --before old/01'] })
     const a = board('archive')
     expect(a).toMatchObject({ type: 'archive', layout: { rows: [['old']], scenes: { old: { rows: [['02', '01']] } } }, nodes: [{ frame: 'old/01' }, { frame: 'old/02' }] })
     const h = board('home')
@@ -280,7 +350,7 @@ describe('boards archive: three steps, each under its own lock', () => {
     const drop = () => { const h = board('home'); h.nodes = h.nodes.filter((n: { frame: string }) => n.frame !== 'old/02'); put('design/boards/home.json', h) }
     await expect(archiveScenes(root, 'home', ['old'], {}, { afterPin: drop })).rejects.toThrow('archived on archive; home changed meanwhile, nothing was taken off it - run the command again')
     expect(board('home').nodes.map((n: { frame: string }) => n.frame)).toContain('old/01')
-    expect(await archiveScenes(root, 'home', ['old'])).toEqual([{ scene: 'old', archive: 'archive', frames: ['old/01'] }])
+    expect((await archiveScenes(root, 'home', ['old'])).archived).toEqual([{ scene: 'old', archive: 'archive', frames: ['old/01'] }])
     expect(board('home').nodes.map((n: { frame: string }) => n.frame)).not.toContain('old/01')
     expect(board('archive').layout.rows).toEqual([['old']])
   })
@@ -333,17 +403,17 @@ describe('the CLI: unpin and archive', () => {
     execFile(process.execPath, [CLI, 'boards', ...args, '--root', root], { env: e }, (err, out, errOut) => res({ code: err ? (err as { code?: number }).code ?? 1 : 0, out, err: errOut }))
   })
 
-  it('prints each frame taken off, the frames now on no board and the undo; a refusal exits 1; archive prints each scene', async () => {
+  it('prints each frame taken off, the frames now on no board and the lines that put them back; a refusal exits 1; archive prints each scene', async () => {
     const u = await run(['unpin', 'home', 'demo/outro'])
     expect(u.code).toBe(0)
-    expect(u.out).toBe('  - demo/outro off home\n  now on no board: demo/outro - their files stay (npx marver boards lists them)\n  undo: npx marver boards pin home demo/outro\n')
+    expect(u.out).toBe('  - demo/outro off home\n  now on no board: demo/outro - their files stay (npx marver boards lists them)\n  put back: npx marver boards pin home demo/outro\n')
     const id = thread('home', 'demo/intro')
     const no = await run(['unpin', 'home', 'demo/intro'])
     expect(no.code).toBe(1)
     expect(no.err).toContain(`an open thread on home: demo/intro (${id}) - resolve them first: the thread would vanish with the frame`)
     const a = await run(['archive', 'home', 'old'])
     expect(a.code).toBe(0)
-    expect(a.out).toBe('  > old (2 frames) on archive, off home\n  undo: npx marver boards pin home old\n')
+    expect(a.out).toBe('  > old (2 frames) on archive, off home\n  put back: npx marver boards place home old/01 --before other/x\n  put back: npx marver boards place home old/02 --before old/01\n')
     expect((await run(['archive', 'home', 'old'])).out).toBe('  = old is on archive already, and no longer on home\n')
   }, 30_000)
 })

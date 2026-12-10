@@ -481,9 +481,10 @@ export function boardLayoutOf(b: { layout?: unknown; sceneRows?: unknown; auto?:
 }
 
 /** A scene's own recipe (`layout.scenes[scene]`) names its frames: the frame's name goes right next to the anchor's
- *  there, out of wherever it was (with the spacer that led into it, as the canvas drops a name it cannot show). An
- *  anchor the recipe does not name leaves the frame unnamed too: both follow the recipe in list order. */
-function placeInRecipe(layout: unknown, scene: string, frame: string, anchor: string, rel: 'after' | 'before'): void {
+ *  there - or its variant group's, when the recipe names the group - out of wherever it was (with the spacer that led
+ *  into it, as the canvas drops a name it cannot show). An anchor the recipe does not name leaves the frame unnamed too:
+ *  both follow the recipe in list order; a frame whose group the recipe names stays in its group (spec 46). */
+function placeInRecipe(layout: unknown, scene: string, frame: string, anchor: string, rel: 'after' | 'before', groupOf: (id: string) => string | undefined): void {
   if (!layout || typeof layout !== 'object' || Array.isArray(layout)) return
   const scenes = (layout as { scenes?: unknown }).scenes
   const flow = scenes && typeof scenes === 'object' && !Array.isArray(scenes) ? (scenes as Record<string, unknown>)[scene] as Record<string, unknown> | undefined : undefined
@@ -492,12 +493,15 @@ function placeInRecipe(layout: unknown, scene: string, frame: string, anchor: st
   const axis = Array.isArray(flow.rows) && !Array.isArray(flow.columns) ? 'rows' : Array.isArray(flow.columns) && !Array.isArray(flow.rows) ? 'columns' : null
   if (!axis) return
   const name = (id: string) => (id.startsWith(`${scene}/`) ? id.slice(scene.length + 1) : id)
-  const f = name(frame), a = name(anchor)
+  const f = name(frame), fg = groupOf(frame), ag = groupOf(anchor)
   const isLane = (e: unknown): e is unknown[] => Array.isArray(e)
+  if (fg && (flow[axis] as unknown[]).some((e) => isLane(e) && e.includes(name(fg)))) return
   // out of its lane, with the spacer that led into it - and a lane it was alone in goes too
   const kept = dropAtoms(flow[axis] as unknown[], (x) => x === f)
-  const home = kept.find((e): e is unknown[] => isLane(e) && e.includes(a))
-  if (home) home.splice(home.indexOf(a) + (rel === 'after' ? 1 : 0), 0, f)
+  const home = kept.find((e): e is unknown[] => isLane(e) && e.includes(name(anchor)))
+  const a = home ? name(anchor) : ag ? name(ag) : undefined
+  const lane = home ?? (a === undefined ? undefined : kept.find((e): e is unknown[] => isLane(e) && e.includes(a)))
+  if (lane) lane.splice(lane.indexOf(a) + (rel === 'after' ? 1 : 0), 0, f)
   flow[axis] = kept
 }
 
@@ -606,7 +610,14 @@ export function placeFrame(root: string, board: string, frame: string, rel: 'aft
     const rest = all.filter((n) => n !== M)
     rest.splice(rest.indexOf(A) + (rel === 'after' ? 1 : 0), 0, node)
     b.nodes = rest
-    if (sceneOf(frame) === sceneOf(anchor)) placeInRecipe(b.layout, sceneOf(anchor), frame, anchor, rel)
+    if (sceneOf(frame) === sceneOf(anchor)) placeInRecipe(b.layout, sceneOf(anchor), frame, anchor, rel, (id) => info(id)?.variantGroup)
+    // spec 46: a frame whose scene is no longer on a board laid out in rows (taken off it: what `boards unpin` prints to
+    // put it back) brings its scene back into the anchor's lane, beside the anchor's scene
+    else if (!nodes.some((n) => n !== M && sceneOf(n.frame) === sceneOf(frame))) {
+      const lanes = rowLanes(b)
+      const lane = lanes && !lanes.some((l) => l.includes(sceneOf(frame))) ? lanes.find((l) => l.includes(sceneOf(anchor))) : undefined
+      if (lane) lane.splice(lane.indexOf(sceneOf(anchor)) + (rel === 'after' ? 1 : 0), 0, sceneOf(frame))
+    }
     // a board the canvas lays out (itself, or when it opens one not laid out yet): its layout must keep it there
     const { composed, flow } = boardLayoutOf(b)
     if (!held && (composed || !laidOut)) {
@@ -633,6 +644,69 @@ export function placeFrame(root: string, board: string, frame: string, rel: 'aft
   })
   if (!out) throw new Error(`design/boards/${board}.json is being written by another writer - try again`)
   return out
+}
+
+/** A board's own lanes when it is laid out in rows - its recipe's `rows`, else its legacy scene rows - or null. */
+function rowLanes(b: { layout?: unknown; sceneRows?: unknown }): unknown[][] | null {
+  const l = b.layout && typeof b.layout === 'object' && !Array.isArray(b.layout) ? b.layout as Record<string, unknown> : null
+  const lanes = l ? (Array.isArray(l.rows) && !Array.isArray(l.columns) ? l.rows : null) : Array.isArray(b.sceneRows) ? b.sceneRows : null
+  return lanes ? lanes.filter((e): e is unknown[] => Array.isArray(e)) : null
+}
+
+/** Spec 46: the commands that put frames taken off a board back where they were, in the order to run them - read on the
+ *  board as it was before (`was`). On a board the canvas lays out itself, each frame goes beside a neighbour it had in
+ *  its row (`boards place --after|--before`, one already back counts); a frame held where it was put, or on a board
+ *  laid out by hand, goes back to its point (`boards pin --at`). One with neither (a row taken off whole) is pinned:
+ *  the board gives it a place of its own. A frame no longer on disk is not named. A spacer that left with a frame, a
+ *  node's key and a scene recipe that went with its scene do not come back: "put back", never "undo". */
+export function putBack(board: string, was: unknown, removed: readonly string[], frames: readonly PlaceFrameInfo[],
+  viewports: Record<string, { width: number; height: number }> = {}, heights: Record<string, number> = {}): string[] {
+  const b = (was && typeof was === 'object' && !Array.isArray(was) ? was : {}) as Record<string, unknown>
+  const info = (id: string) => frames.find((f) => f.id === id)
+  const sceneOf = (id: string) => info(id)?.scene ?? id.split('/')[0]
+  const nodes = frameNodes(b).filter((n) => !!info(n.frame))
+  const gone = new Set(removed)
+  const { composed, flow } = boardLayoutOf(b)
+  const byHand = !composed || readArranged(b.arranged)
+  const cmd = `npx marver boards`
+  const lines: string[] = [], rest: string[] = []
+  for (const n of nodes) {
+    if (!gone.has(n.frame) || !(byHand || n.placed === true)) continue
+    if (isNum(n.x) && isNum(n.y)) lines.push(`${cmd} pin ${board} ${n.frame} --at ${n.x},${n.y}`)
+    else rest.push(n.frame)
+  }
+  if (!byHand) {
+    const laid = nodes.filter((n) => n.placed !== true)
+    const tn = laid.map((n, i) => {
+      const fi = info(n.frame), d = sizeOf(fi, viewports, heights)
+      return { key: String(i), frame: n.frame, scene: sceneOf(n.frame), group: fi?.variantGroup, variant: fi?.variant, w: isNum(n.w) ? n.w : d.w, h: isNum(n.h) ? n.h : d.h }
+    })
+    // its rows as the canvas lays it out: the frames at one height, left to right
+    const rows = new Map<number, { frame: string; x: number }[]>()
+    for (const p of tidy(tn, flow)) rows.set(p.y, [...rows.get(p.y) ?? [], { frame: laid[Number(p.key)].frame, x: p.x }])
+    // a frame goes beside one of its own scene; beside another scene only while its own is off a board laid out in rows
+    const on = new Set(nodes.filter((n) => !gone.has(n.frame)).map((n) => sceneOf(n.frame)))
+    const across = !!rowLanes(b)
+    for (const y of [...rows.keys()].sort((p, q) => p - q)) {
+      const row = rows.get(y)!.sort((p, q) => p.x - q.x).map((r) => r.frame)
+      const back = row.map((f) => !gone.has(f))
+      const ok = (f: string, a: string) => sceneOf(f) === sceneOf(a) || (across && !on.has(sceneOf(f)))
+      for (let more = true; more;) {
+        more = false
+        row.forEach((f, i) => {
+          if (back[i]) return
+          const rel = i > 0 && back[i - 1] && ok(f, row[i - 1]) ? 'after' : i + 1 < row.length && back[i + 1] && ok(f, row[i + 1]) ? 'before' : null
+          if (!rel) return
+          lines.push(`${cmd} place ${board} ${f} --${rel} ${row[rel === 'after' ? i - 1 : i + 1]}`)
+          back[i] = more = true
+          on.add(sceneOf(f))
+        })
+      }
+      rest.push(...row.filter((_, i) => !back[i]))
+    }
+  }
+  if (rest.length) lines.push(`${cmd} pin ${board} ${rest.join(' ')}`)
+  return lines
 }
 
 // ---- boards place / pin --at (spec 40 10.16): a frame at a point of the canvas ----------------------------------------
@@ -820,8 +894,9 @@ export interface UnpinOpts {
   /** a last guard under the lock (`boards archive`: the archive board still shows them) */
   still?: (frames: readonly string[]) => string | null
 }
-/** What `boards unpin` took off (or, `dry`, would), the rev it read the board at, and the board as read. */
-export interface Unpinned { board: string; removed: string[]; rev: string; json: Record<string, unknown> }
+/** What `boards unpin` took off (or, `dry`, would), the rev it read the board at, the board written (`dry`: as read),
+ *  and the board as read. */
+export interface Unpinned { board: string; removed: string[]; rev: string; json: Record<string, unknown>; was: Record<string, unknown> }
 
 type FrameNode = { frame: string; [k: string]: unknown }
 /** A board's frame nodes (any JSON: none when it is not a board). */
@@ -858,7 +933,8 @@ export async function unpinFrames(root: string, board: string, frames: readonly 
     // asked again after the run's guard: a thread opened or an archive changed while it waited changes no byte of the board
     if (!why && o.run) why = refusal()
     if (why) throw new Error(why)
-    if (o.dry || !fs.length) return { board, removed: fs, rev, json: b }
+    if (o.dry || !fs.length) return { board, removed: fs, rev, json: b, was: b }
+    const was = structuredClone(b)
     const gone = new Set(fs)
     if (Array.isArray(b.nodes)) b.nodes = b.nodes.filter((n) => !(n && typeof n === 'object' && gone.has((n as { frame?: unknown }).frame as string)))
     unpinRecipe(b, fs, o.groupOf ?? (() => undefined))
@@ -867,7 +943,7 @@ export async function unpinFrames(root: string, board: string, frames: readonly 
     writeFileSync(tmp, text, { flag: 'wx' })
     if (readFileSync(file, 'utf8') !== content) { rmSync(tmp, { force: true }); throw new BoardChanged(`design/boards/${board}.json changed while unpinning - try again`) }
     renameSync(tmp, file)
-    return { board, removed: fs, rev: boardRev(text), json: b }
+    return { board, removed: fs, rev: boardRev(text), json: b, was }
   } finally { release() }
 }
 
