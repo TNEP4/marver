@@ -188,6 +188,14 @@ describe('boards unpin: the put-back lines put the frames back where they were',
     expect(await laid('home')).toEqual(was)
   })
 
+  it('a variant placed after its original, the group named as the original: its name joins the recipe beside it', async () => {
+    frame('checkout/cart', ", of: 'checkout/cart', variant: 'a'")
+    frame('checkout/cart-drawer', ", of: 'checkout/cart', variant: 'b'")
+    put('design/boards/home.json', { version: 1, name: 'home', layout: { rows: [['checkout']], scenes: { checkout: { rows: [['cart']] } } }, nodes: [G('checkout/cart', 0)] })
+    await boardsPlace(root, 'home', ['checkout/cart-drawer'], { after: 'checkout/cart' })
+    expect(board('home').layout.scenes.checkout).toEqual({ rows: [['cart', 'cart-drawer']] })
+  })
+
   it('a spacer that left with a frame does not come back: the frames do, in their order', async () => {
     const r = await boardsUnpin(root, 'home', ['demo/intro', 'demo/hero-a'])
     expect(r.putBack).toEqual(['npx marver boards place home demo/hero-a --before demo/hero-b', 'npx marver boards place home demo/intro --before demo/hero-a'])

@@ -483,7 +483,8 @@ export function boardLayoutOf(b: { layout?: unknown; sceneRows?: unknown; auto?:
 /** A scene's own recipe (`layout.scenes[scene]`) names its frames: the frame's name goes right next to the anchor's
  *  there - or its variant group's, when the recipe names the group - out of wherever it was (with the spacer that led
  *  into it, as the canvas drops a name it cannot show). An anchor the recipe does not name leaves the frame unnamed too:
- *  both follow the recipe in list order; a frame whose group the recipe names stays in its group (spec 46). */
+ *  both follow the recipe in list order; a frame whose group the recipe names stays in its group (spec 46). `groupOf`:
+ *  a frame's variant group, only when no frame has that name. */
 function placeInRecipe(layout: unknown, scene: string, frame: string, anchor: string, rel: 'after' | 'before', groupOf: (id: string) => string | undefined): void {
   if (!layout || typeof layout !== 'object' || Array.isArray(layout)) return
   const scenes = (layout as { scenes?: unknown }).scenes
@@ -610,7 +611,9 @@ export function placeFrame(root: string, board: string, frame: string, rel: 'aft
     const rest = all.filter((n) => n !== M)
     rest.splice(rest.indexOf(A) + (rel === 'after' ? 1 : 0), 0, node)
     b.nodes = rest
-    if (sceneOf(frame) === sceneOf(anchor)) placeInRecipe(b.layout, sceneOf(anchor), frame, anchor, rel, (id) => info(id)?.variantGroup)
+    // a variant group named as its original (`of: 'checkout/cart'` on checkout/cart itself): a recipe's name for it is the frame's
+    const groupOf = (id: string) => { const g = info(id)?.variantGroup; return g && !info(g) ? g : undefined }
+    if (sceneOf(frame) === sceneOf(anchor)) placeInRecipe(b.layout, sceneOf(anchor), frame, anchor, rel, groupOf)
     // spec 46: a frame whose scene is no longer on a board laid out in rows (taken off it: what `boards unpin` prints to
     // put it back) brings its scene back into the anchor's lane, beside the anchor's scene
     else if (!nodes.some((n) => n !== M && sceneOf(n.frame) === sceneOf(frame))) {
