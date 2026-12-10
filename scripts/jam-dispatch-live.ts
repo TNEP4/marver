@@ -359,7 +359,7 @@ function transcripts(session: string): { dir: string; lead: Step[]; subs: Sub[] 
 const one = (s: string, n = 220) => s.replace(/\s+/g, ' ').trim().slice(0, n)
 const cmdOf = (s: Step) => (s.kind === 'use' && s.name === 'Bash' ? String(s.input.command ?? '') : '')
 /** A `marver jam <op>` command's handle, for each one a Bash call runs */
-const jamOps = (s: Step, op: string): string[] => [...cmdOf(s).matchAll(new RegExp(`marver jam ${op}\\s+(\\S+)`, 'g'))].map((m) => (/^['"]?r-\\w{8}\\.\\d+['"]?$/.test(m[1]) ? m[1].replace(/['"]/g, '') : `? (${m[1]})`))
+const jamOps = (s: Step, op: string): string[] => [...cmdOf(s).matchAll(new RegExp(`marver jam ${op}\\s+(\\S+)`, 'g'))].map((m) => (/^['"]?r-\w{8}\.\d+['"]?$/.test(m[1]) ? m[1].replace(/['"]/g, '') : `? (${m[1]})`))
 const resultOf = (steps: Step[], use: Step) => steps.find((r): r is Extract<Step, { kind: 'result' }> => r.kind === 'result' && use.kind === 'use' && r.id === use.id)
 
 /** The files under design/scenes a step writes: an Edit / Write / MultiEdit, or a shell command (a redirect, tee,
@@ -379,7 +379,8 @@ function writesOf(s: Step, known: string[]): { file: string; how: string }[] {
     if (!writes.test(part)) continue
     for (const f of known) {
       const base = f.split('/').pop()!
-      if (part.includes(f) || new RegExp(`(^|[\\s/'"])${base.replace(/[.]/g, '\\.')}`).test(part)) out.push({ file: f, how: `shell: ${one(part, 100)}` })
+      // its path from scenes/ (any prefix), or its bare name - a command run in its folder; never another folder's file of that name
+      if (part.includes(`scenes/${f}`) || part.startsWith(f) || new RegExp(`(^|[\\s'"])${f.replace(/[.]/g, '\\.')}`).test(part) || new RegExp(`(^|[\\s'"])${base.replace(/[.]/g, '\\.')}`).test(part)) out.push({ file: f, how: `shell: ${one(part, 100)}` })
     }
   }
   return out
@@ -447,7 +448,8 @@ async function splitCase(k: 'one' | 'three' | 'deck', conn: Conn): Promise<boole
   const files = sceneFiles()
   const writers = new Map<string, { who: string; how: string; i: number }[]>()
   for (const s of all) for (const w of writesOf(s, files)) (writers.get(w.file) ?? writers.set(w.file, []).get(w.file)!).push({ who: s.who, how: w.how, i: s.i })
-  const changed = files.filter((f) => before.get(f) !== readScene(f))
+  // (never a version Marver kept before the run, `<scene>-v<N>/`: Marver's, not the run's)
+  const changed = files.filter((f) => before.get(f) !== readScene(f) && !/^[^/]+-v\d+\//.test(f))
   const firstAgent = agentUses[0]?.i ?? Infinity
 
   // what the lead did
