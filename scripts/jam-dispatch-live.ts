@@ -1,19 +1,35 @@
 /**
- * The dispatcher, live (0.28, F3 + F4) - a REAL interactive Claude Code session hands each Jam run to a background
- * subagent, several at once, and decides what to do with a second request on a frame one of its runs is working.
+ * The dispatcher, live (0.28, F3 + F4; spec 46 Part 4) - a REAL interactive Claude Code session leads each Jam run: it
+ * hands the work to background subagents (its workers), several at once, and hands every run back itself.
  *
- *   node scripts/jam-dispatch-live.ts [model]       (default model: sonnet)
+ *   node scripts/jam-dispatch-live.ts [model] [case]       (default model: sonnet; default case: dispatch)
  *
- * The workspace and harness of jam-session-live.ts, but taught the way a real repo is: its CLAUDE.md is only
- * `@design/AGENTS.md`, and design/AGENTS.md and design/instructions/ are the shipped templates (no crutch line). Three
- * frames on a board. Once the idle session's listener has connected, three owner @marver tags land at once on the three
- * frames; while the first frame's run is working, a fourth lands on that same frame.
+ * The workspace: its CLAUDE.md is only `@design/AGENTS.md`, and design/AGENTS.md and design/instructions/ are the
+ * shipped templates (no crutch line). Three frames on board `home` (and, for `deck`, an empty board `deck`). Once the
+ * idle session's listener has connected, the case's requests land.
  *
- * PASS: all four are answered and posted as the session's; at least two runs were claimed at the same time (the
- * daemon's own view, sampled every half second); the session's transcript shows background subagents (the Agent tool
- * with run_in_background: true); the fourth was offered to the session while the first was still its (not held back
- * behind it) and the brief named the overlap; and the session made a choice for it - reported (sent to the subagent on
- * that frame, a variant in a new frame, or done in the session itself).
+ * dispatch (F3 + F4) - three owner @marver tags land at once on the three frames; while the first frame's run is
+ *   working, a fourth lands on that same frame. PASS: all four are answered and posted as the session's; at least two
+ *   runs were claimed at the same time (the daemon's own view, sampled every half second); the session's transcript
+ *   shows background subagents (the Agent tool with run_in_background: true); the fourth was offered to the session
+ *   while the first was still its (not held back behind it) and the brief named the overlap; and the session made a
+ *   choice for it - reported (sent to the subagent on that frame, a variant in a new frame, or done in the session).
+ *
+ * The lead splits (spec 46 Part 4, D5) - one request each, judged from the daemon's journal and the transcripts (the
+ * session's and each of its subagents'):
+ * one   - a tag on one frame asking for one change: ONE worker makes it, and the lead hands back (the worker does not).
+ * three - ONE capture that touched the three frames and asks for three separate changes, one on each: the lead splits
+ *   (three workers; two pass when each frame still has exactly one writer - the grouping is printed), ONE `jam done`,
+ *   one reply.
+ * deck  - ONE capture on the empty board asking for a 4-slide deck that shares one layout: the lead writes the scene's
+ *   `_layout` and names the slides before its workers start; the workers put their slides on the board with
+ *   `--run <handle>`; ONE `jam done`.
+ *   Each asserts (PASS/FAIL per line): one run, taken by the session and delivered; only the lead ran `jam say` /
+ *   `jam done` / `jam release` (no worker did); `jam done` went through exactly once per run; the lead said one line
+ *   (`jam say`: a run of one request); its workers were background subagents; no two workers wrote one file, and the
+ *   lead wrote no frame itself (a deck's `_` files are the lead's); the reply was posted in the request's thread as the
+ *   session's; the frames changed as asked. It prints what the lead did - its workers, which frames each was given
+ *   and wrote - and, on a FAIL, the lead's own transcript lines.
  *
  * Spends real tokens. Never binds a port: the daemon runs in this process and the session talks to it through files.
  * A subagent taught to look at its frame may start `marver dev` itself (no canvas runs here): its slots are moved off
@@ -21,9 +37,9 @@
  * workspace at the end is stopped.
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { appendEvents, readLog, replay, type CommentEvent } from '../src/server/comments.ts'
 import { startJam } from '../src/server/jam/daemon.ts'
@@ -33,11 +49,17 @@ import { listConns } from '../src/server/jam/conn.ts'
 import { jamLive } from '../src/server/jam/live.ts'
 import { enumerateInstructionTemplates } from '../src/server/managed.ts'
 import type { JamConfig } from '../src/server/config.ts'
+import type { Batch, Journal } from '../src/server/jam/types.ts'
 
-const model = process.argv[2] || 'sonnet'
+const CASES = ['dispatch', 'one', 'three', 'deck'] as const
+type Case = typeof CASES[number]
+const isCase = (a: string): a is Case => (CASES as readonly string[]).includes(a)
+const argv = process.argv.slice(2)
+const kase: Case = argv.find(isCase) ?? 'dispatch'
+const model = argv.find((a) => !isCase(a)) || 'sonnet'
 const repo = realpathSync(join(import.meta.dirname, '..'))
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'mv-jam-dispatch-')))
-const say = (m: string) => console.log(`[dispatch-live] ${m}`)
+const say = (m: string) => console.log(`[dispatch-live${kase === 'dispatch' ? '' : `:${kase}`}] ${m}`)
 // never a canvas slot someone uses, never ~/.marver: a `marver dev` a subagent starts lands in a block of its own
 const ownHome = process.env.MARVER_HOME ? undefined : (process.env.MARVER_HOME = mkdtempSync(join(tmpdir(), 'mv-jam-dispatch-home-')))
 process.env.MARVER_SLOT_BASE ||= String(40_000 + Math.floor(Math.random() * 20_000))
@@ -53,6 +75,9 @@ writeFileSync(frames.hero, 'export default function Hero() {\n  return <h1>Welco
 writeFileSync(frames.about, 'export default function About() {\n  return <h1>About the demo</h1>\n}\n')
 writeFileSync(frames.pricing, 'export default function Pricing() {\n  return <h1>Pricing for the demo</h1>\n}\n')
 writeFileSync(join(root, 'design', 'boards', 'home.json'), JSON.stringify({ version: 1, nodes: [{ frame: 'demo/hero' }, { frame: 'demo/about' }, { frame: 'demo/pricing' }] }, null, 2) + '\n')
+// the deck case: an empty board the deck is made on
+const DECK = 'deck'
+if (kase === 'deck') writeFileSync(join(root, 'design', 'boards', `${DECK}.json`), JSON.stringify({ version: 1, name: DECK, auto: false, nodes: [] }, null, 2) + '\n')
 writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'jam-dispatch-live', private: true, type: 'module' }))
 mkdirSync(join(root, 'node_modules', '.bin'), { recursive: true })
 const bin = join(root, 'node_modules', '.bin', 'marver')
@@ -76,7 +101,8 @@ say(`connectors: ${connectors.map((c) => `${c.agent} ${c.state}`).join(', ')}`)
 const cfg: JamConfig = { agent: 'claude', concurrency: 3, subagents: true, proactive: false, chime: false, capture: 'confirm', loc: true, names: false, runner: 'auto', session: true, context: 'fork', mcp: true, skills: true, others: false }
 const jam = startJam(root, cfg, (m) => say(m.trim()))
 if (!jam) { say('the daemon did not start'); process.exit(1) }
-const ses = await jamLive.session!({ action: 'start', id: `ses-${Date.now()}-dispchk` })
+const sesId = `ses-${Date.now()}-dispchk`
+const ses = await jamLive.session!({ action: 'start', id: sesId })
 say(`jam session: ${ses.ok ? 'running' : ses.error}`)
 
 const exp = join(root, '.drive.exp')
@@ -128,8 +154,8 @@ const sample = () => {
   const now = Date.now()
   let claimed = 0
   for (const c of v.cards) {
-    const ev = c.events[0]
-    if (!ev) continue
+    // by its first event (a tag), else by the card (a capture)
+    const ev = seen.has(c.events[0]) ? c.events[0] : c.id
     const s = seen.get(ev)
     if (!s) continue
     const r = c.runner
@@ -154,12 +180,11 @@ const ASKS = {
   four: '@marver also add a small line under the headline that reads exactly "Fourth ask", then reply confirming.',
 }
 
-let pass = false
-try {
-  if (!await until('the session to connect', () => listConns(root).some((c) => c.agent === 'claude' && !c.ended), 90_000)) throw new Error('no connection')
-  const conn = listConns(root).find((c) => c.agent === 'claude' && !c.ended)!
-  say(`connected: ${conn.id} pid ${conn.pid} session ${conn.session}`)
-  await sleep(5_000)   // idle, for real
+type Conn = ReturnType<typeof listConns>[number]
+
+/** The dispatcher (F3 + F4): three tags at once, then a fourth on the first one's frame while its run works. */
+async function dispatchCase(conn: Conn): Promise<boolean> {
+  let pass = false
   t0 = Date.now()
   // three at once, on three frames
   const ids = { one: tag('demo/hero', ASKS.one), two: tag('demo/about', ASKS.two), three: tag('demo/pricing', ASKS.three) } as Record<string, string>
@@ -266,6 +291,265 @@ try {
   // taken while the hero's run was still working - else its brief rightly names no overlap (the run it overlapped is done)
   const tookBeside = four.claimed !== undefined && four.claimed < heroEnd()
   say(pass ? 'JAM-DISPATCH-LIVE PASS' : `JAM-DISPATCH-LIVE FAIL: edited=${edited} answered=${answered} concurrent=${concurrent} background-agents=${bg} overlap-offered=${four.overlapOffered} taken-beside-hero=${tookBeside} overlap-brief=${at >= 0} choice=${!!firstMove}`)
+  return pass
+}
+
+// ---- the lead splits (spec 46 Part 4): one, three, deck ----------------------------------------------------------
+
+/** A capture ended with E, made in the Jam session running: its words, on `board`, touching `touched` (none: a capture
+ *  on an empty board) - queued as it lands. Its card is the capture's id; its thread is `cap-<id>`. */
+const capture = async (board: string, touched: string[], words: string): Promise<string> => {
+  const id = `cap-${Date.now()}-${randomUUID().replaceAll('-', '').slice(0, 6)}`
+  const r = await jamLive.capture!({ format: 'marver.jam.capture', v: 1, id, context: { canvas: 'live', board, session: sesId }, view: { board, frames: touched, theme: 'light' },
+    timeline: [{ at: 1_000, event: 'view', view: { board, frames: touched } }, ...(touched.length ? [{ at: 1_500, event: 'select', frames: touched }] : []), { at: 2_000, event: 'words', text: words }], pictures: [] })
+  if (!r.ok || r.held) throw new Error(`the capture did not queue: ${r.error ?? r.held}`)
+  return id
+}
+
+/** One tool call or result, or a line of text, in a transcript - the lead's or one of its subagents'. */
+type Step = { i: number; who: string; kind: 'use'; id: string; name: string; input: Record<string, any> }
+  | { i: number; who: string; kind: 'result'; id: string; text: string; error: boolean }
+  | { i: number; who: string; kind: 'text'; text: string }
+/** A subagent of the session: its transcript, and the Agent call that started it (`use`, in the lead's). */
+interface Sub { id: string; who: string; depth: number; use?: Extract<Step, { kind: 'use' }>; steps: Step[] }
+
+/** The session's transcript and its subagents' (`<project>/<session>/subagents/agent-<id>.jsonl` and its `.meta.json`,
+ *  which names the Agent call that started it). A step is written more than once: each is kept once. */
+function transcripts(session: string): { dir: string; lead: Step[]; subs: Sub[] } {
+  const projects = join(homedir(), '.claude', 'projects')
+  let dir = ''
+  try { for (const d of readdirSync(projects)) if (existsSync(join(projects, d, `${session}.jsonl`))) { dir = join(projects, d); break } } catch { /* none */ }
+  if (!dir) return { dir, lead: [], subs: [] }
+  const parse = (file: string, who: string): Step[] => {
+    const out: Step[] = []
+    const known = new Set<string>()
+    let text = ''
+    try { text = readFileSync(file, 'utf8') } catch { return out }
+    for (const line of text.split('\n')) {
+      let o: any
+      try { o = JSON.parse(line) } catch { continue }
+      for (const c of Array.isArray(o?.message?.content) ? o.message.content : []) {
+        if (c?.type === 'tool_use' && !known.has(`u${c.id}`)) { known.add(`u${c.id}`); out.push({ i: out.length, who, kind: 'use', id: String(c.id), name: String(c.name), input: c.input ?? {} }) }
+        if (c?.type === 'tool_result' && !known.has(`r${c.tool_use_id}`)) {
+          known.add(`r${c.tool_use_id}`)
+          const t = typeof c.content === 'string' ? c.content : Array.isArray(c.content) ? c.content.map((x: any) => x?.text ?? '').join('\n') : ''
+          out.push({ i: out.length, who, kind: 'result', id: String(c.tool_use_id), text: t, error: c.is_error === true })
+        }
+        if (c?.type === 'text' && o?.message?.role === 'assistant' && String(c.text ?? '').trim() && !known.has(`t${o.uuid}${c.text}`)) { known.add(`t${o.uuid}${c.text}`); out.push({ i: out.length, who, kind: 'text', text: String(c.text) }) }
+      }
+    }
+    return out
+  }
+  const lead = parse(join(dir, `${session}.jsonl`), 'lead')
+  const uses = new Map(lead.flatMap((s) => (s.kind === 'use' ? [[s.id, s] as const] : [])))
+  const subs: Sub[] = []
+  const sdir = join(dir, session, 'subagents')
+  let names: string[] = []
+  try { names = readdirSync(sdir).filter((f) => f.endsWith('.jsonl')).sort((a, b) => statSync(join(sdir, a)).birthtimeMs - statSync(join(sdir, b)).birthtimeMs) } catch { /* none */ }
+  for (const f of names) {
+    const id = f.replace(/^agent-/, '').replace(/\.jsonl$/, '')
+    let meta: { toolUseId?: string; spawnDepth?: number } = {}
+    try { meta = JSON.parse(readFileSync(join(sdir, f.replace(/\.jsonl$/, '.meta.json')), 'utf8')) } catch { /* an older Claude Code: no meta */ }
+    const who = `worker ${subs.length + 1} (${id.slice(0, 7)})`
+    subs.push({ id, who, depth: meta.spawnDepth ?? 1, use: meta.toolUseId ? uses.get(meta.toolUseId) : undefined, steps: parse(join(sdir, f), who) })
+  }
+  return { dir, lead, subs }
+}
+
+const one = (s: string, n = 220) => s.replace(/\s+/g, ' ').trim().slice(0, n)
+const cmdOf = (s: Step) => (s.kind === 'use' && s.name === 'Bash' ? String(s.input.command ?? '') : '')
+/** A `marver jam <op>` command's handle, for each one a Bash call runs */
+const jamOps = (s: Step, op: string): string[] => [...cmdOf(s).matchAll(new RegExp(`marver jam ${op}\\s+(\\S+)`, 'g'))].map((m) => (/^['"]?r-\\w{8}\\.\\d+['"]?$/.test(m[1]) ? m[1].replace(/['"]/g, '') : `? (${m[1]})`))
+const resultOf = (steps: Step[], use: Step) => steps.find((r): r is Extract<Step, { kind: 'result' }> => r.kind === 'result' && use.kind === 'use' && r.id === use.id)
+
+/** The files under design/scenes a step writes: an Edit / Write / MultiEdit, or a shell command (a redirect, tee,
+ *  sed -i, cp, mv, or a node/python script that writes) naming one of `known` (paths from design/scenes/). */
+function writesOf(s: Step, known: string[]): { file: string; how: string }[] {
+  if (s.kind !== 'use') return []
+  const p = String(s.input.file_path ?? s.input.notebook_path ?? '')
+  if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(s.name)) {
+    const at = p.indexOf('design/scenes/')
+    return at < 0 ? [] : [{ file: p.slice(at + 'design/scenes/'.length), how: s.name }]
+  }
+  const cmd = cmdOf(s)
+  if (!cmd) return []
+  const out: { file: string; how: string }[] = []
+  const writes = /(^|[^>&2])>>?\s*\S|\btee\b|\bsed\s+-i|\b(cp|mv)\s|writeFile|open\([^)]*['"][wa]['"]|\.write_text|\.write\(/
+  for (const part of cmd.split(/&&|;|\n|\|\|/)) {
+    if (!writes.test(part)) continue
+    for (const f of known) {
+      const base = f.split('/').pop()!
+      if (part.includes(f) || new RegExp(`(^|[\\s/'"])${base.replace(/[.]/g, '\\.')}`).test(part)) out.push({ file: f, how: `shell: ${one(part, 100)}` })
+    }
+  }
+  return out
+}
+
+/** Every file under design/scenes, from there (`demo/hero.tsx`) */
+const sceneFiles = (): string[] => {
+  const base = join(root, 'design', 'scenes')
+  const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [relative(base, join(d, e.name))]))
+  try { return walk(base) } catch { return [] }
+}
+const readScene = (f: string) => { try { return readFileSync(join(root, 'design', 'scenes', f), 'utf8') } catch { return '' } }
+const isFrame = (f: string) => /\.(tsx|jsx|html|excalidraw)$/.test(f) && !f.split('/').pop()!.startsWith('_')
+
+const SPLIT = {
+  one: { board: 'home', words: '@marver change this frame\'s headline to exactly "One worker did this", then reply confirming.' },
+  three: { board: 'home', touched: ['demo/hero', 'demo/about', 'demo/pricing'],
+    words: 'Three separate changes, one on each of these three frames. On the hero frame, change the headline to exactly "Hero split". On the about frame, add a short paragraph under the headline that reads exactly "About split". On the pricing frame, add a button under the headline labelled exactly "Pricing split". Then reply confirming.' },
+  deck: { board: DECK,
+    words: 'Make a four-slide deck on this board introducing Tidewell, a tide-tracking app. The four slides in order, titled exactly "Tidewell 1 - Why", "Tidewell 2 - What", "Tidewell 3 - How" and "Tidewell 4 - When", each with two or three short lines under its title. All four share one layout: a dark navy background and a footer that reads exactly "Tidewell launch deck" on every slide. Then reply confirming.' },
+}
+const DECK_TITLES = ['Tidewell 1 - Why', 'Tidewell 2 - What', 'Tidewell 3 - How', 'Tidewell 4 - When']
+
+async function splitCase(k: 'one' | 'three' | 'deck', conn: Conn): Promise<boolean> {
+  const before = new Map(sceneFiles().map((f) => [f, readScene(f)]))
+  t0 = Date.now()
+  const card = k === 'one' ? tag('demo/hero', SPLIT.one.words) : await capture(SPLIT[k].board, k === 'three' ? SPLIT.three.touched : [], SPLIT[k].words)
+  // a tag's card is `c-<its event>` and its thread the event; a capture's card is its id, its thread `cap-<id>`
+  const thread = k === 'one' ? card : `cap-${card}`
+  const cardId = k === 'one' ? `c-${card}` : card
+  seen.set(card, {})
+  jamLive.poke?.()
+  say(`${k === 'one' ? 'tagged demo/hero' : `captured on board ${SPLIT[k].board}${k === 'three' ? ' (touching demo/hero, demo/about, demo/pricing)' : ' (empty, no frame)'}`} - waiting for the lead to hand it back`)
+  const board = SPLIT[k].board
+  const replies = () => replay(readLog(join(root, 'design', 'comments'), board)).flatMap((t) => t.replies.filter((r) => r.agent).map((r) => ({ ...r, thread: t.id })))
+  const EARLY = /^jam-(c-)?e\d+-[0-9a-f]{8}-[0-9a-f]{4}-/
+  const finals = () => replies().filter((r) => r.thread === thread && !EARLY.test(r.id ?? ''))
+  await until('the reply', () => finals().length > 0, 660_000)
+  const handedBack = Date.now()
+  // the lead may still be writing its last steps (a board check after done); the transcripts settle
+  await sleep(8_000)
+  sample()
+  say(`handed back ${rel(handedBack)}`)
+  for (const r of replies().filter((x) => x.thread === thread).sort((a, b) => a.ts - b.ts)) say(`reply ${EARLY.test(r.id ?? '') ? '(early)' : '(final)'} [${r.agentMeta?.harness}/${r.agentMeta?.runner ?? '-'}] ${rel(r.ts)} ${one(r.body ?? '', 200)}`)
+
+  // the daemon's journal: the request's run(s)
+  const j = JSON.parse(readFileSync(join(root, 'design', '.local', 'jam-jobs.json'), 'utf8')) as Journal
+  const runs = j.batches.filter((b) => b.members.some((m) => m.card === cardId))
+  const show = (b: Batch) => `${b.batchId.slice(0, 8)} [${b.runner?.kind ?? '-'} ${b.state}${b.posted ? ', posted' : ''}${b.early ? ', said a line' : ''}] frames ${b.frames.join(', ') || '(none)'}${b.created?.length ? `; made ${b.created.join(', ')}` : ''}${b.madeScenes?.length ? `; scenes ${b.madeScenes.join(', ')}` : ''}`
+  say(`journal: ${runs.map(show).join(' | ') || 'no run'}`)
+
+  // the transcripts: the lead's and its workers'
+  const { dir, lead, subs } = transcripts(conn.session!)
+  const workers = subs.filter((s) => s.depth <= 1)
+  const all = [...lead, ...subs.flatMap((s) => s.steps)]
+  const handles = [...new Set([...lead.flatMap((s) => (s.kind === 'result' ? [...s.text.matchAll(/Live Jam run (r-\w{8}\.\d+)/g)].map((m) => m[1]) : [])), ...all.flatMap((s) => jamOps(s, '(?:say|done|progress|release)'))])]
+  const opsBy = (op: string) => all.flatMap((s) => jamOps(s, op).map((h) => {
+    const steps = s.who === 'lead' ? lead : subs.find((x) => x.who === s.who)!.steps
+    const r = resultOf(steps, s)
+    return { who: s.who, handle: h, ok: !!r && !r.error, out: one(r?.text ?? '(no result)', 160) }
+  }))
+  const says = opsBy('say'), dones = opsBy('done'), releases = opsBy('release')
+  const agentUses = lead.filter((s): s is Extract<Step, { kind: 'use' }> => s.kind === 'use' && (s.name === 'Agent' || s.name === 'Task'))
+  const bg = agentUses.filter((s) => s.input.run_in_background === true || s.input.run_in_background === 'true')
+  const files = sceneFiles()
+  const writers = new Map<string, { who: string; how: string; i: number }[]>()
+  for (const s of all) for (const w of writesOf(s, files)) (writers.get(w.file) ?? writers.set(w.file, []).get(w.file)!).push({ who: s.who, how: w.how, i: s.i })
+  const changed = files.filter((f) => before.get(f) !== readScene(f))
+  const firstAgent = agentUses[0]?.i ?? Infinity
+
+  // what the lead did
+  say(`transcripts: lead + ${subs.length} subagent(s) (${dir || 'not found'}); run handle(s): ${handles.join(', ') || 'none seen'}`)
+  say(`the lead started ${agentUses.length} subagent(s), ${bg.length} in the background`)
+  for (const w of subs) {
+    const prompt = String(w.use?.input.prompt ?? '')
+    const given = files.filter((f) => isFrame(f) || f.includes('/_')).filter((f) => prompt.includes(f.replace(/\.\w+$/, '')) || prompt.includes(f))
+    const wrote = [...writers].filter(([, ws]) => ws.some((x) => x.who === w.who)).map(([f]) => f)
+    const pins = w.steps.flatMap((s) => [...cmdOf(s).matchAll(/marver boards (pin|place)[^\n;&|]*/g)].map((m) => one(m[0], 140)))
+    say(`${w.who}${w.depth > 1 ? ` (depth ${w.depth})` : ''}: "${one(String(w.use?.input.description ?? '?'), 60)}"${w.use && !(w.use.input.run_in_background === true || w.use.input.run_in_background === 'true') ? ' NOT in the background' : ''}; named in its prompt: ${given.join(', ') || '-'}; wrote: ${wrote.join(', ') || 'nothing'}${pins.length ? `; ${pins.join(' / ')}` : ''}`)
+  }
+  for (const [f, ws] of writers) say(`writer ${f}: ${[...new Set(ws.map((w) => w.who))].join(', ')} (${[...new Set(ws.map((w) => w.how.startsWith('shell') ? 'shell' : w.how))].join(', ')})`)
+  say(`changed under design/scenes: ${changed.join(', ') || 'nothing'}`)
+  for (const o of [...says, ...dones, ...releases]) say(`${o.who}: jam ${says.includes(o) ? 'say' : dones.includes(o) ? 'done' : 'release'} ${o.handle} -> ${o.ok ? 'ok' : 'REFUSED/ERROR'}: ${o.out}`)
+
+  // the assertions
+  const checks: [string, boolean, string][] = []
+  const check = (name: string, ok: boolean, detail = '') => checks.push([name, ok, detail])
+  const run = runs[0]
+  check('one run in the journal, taken by the session and delivered', runs.length === 1 && run.runner?.kind === 'session' && run.state === 'done' && !!run.posted, runs.map(show).join(' | '))
+  const notLead = [...says, ...dones, ...releases].filter((o) => o.who !== 'lead')
+  check('only the lead ran jam say / done / release (no worker did)', notLead.length === 0, notLead.map((o) => `${o.who} ran ${o.handle}`).join('; '))
+  const doneOk = new Map<string, number>()
+  for (const d of dones) if (d.ok && d.who === 'lead') doneOk.set(d.handle, (doneOk.get(d.handle) ?? 0) + 1)
+  const runHandles = handles.filter((h) => !!run && h.startsWith(`r-${run.batchId.slice(0, 8)}`))
+  check('jam done went through exactly once per run', runHandles.length > 0 && runHandles.every((h) => (doneOk.get(h) ?? 0) === 1) && [...doneOk.values()].every((n) => n === 1),
+    `${dones.length} done call(s): ${dones.map((d) => `${d.who} ${d.handle} ${d.ok ? 'ok' : 'refused'}`).join(', ')}`)
+  const leadSaid = says.filter((o) => o.who === 'lead' && o.ok)
+  check('the lead said one line to the owner (jam say: a run of one request)', leadSaid.length === 1 && !!run?.early, leadSaid.map((o) => o.out).join(' / '))
+  check('its workers were background subagents', workers.length > 0 && workers.every((w) => w.use && (w.use.input.run_in_background === true || w.use.input.run_in_background === 'true')), `${workers.length} worker(s), ${bg.length} started in the background`)
+  const shared = [...writers].filter(([f, ws]) => new Set(ws.filter((w) => w.who !== 'lead').map((w) => w.who)).size > 1).map(([f, ws]) => `${f}: ${[...new Set(ws.map((w) => w.who))].join(' + ')}`)
+  check('no two workers wrote one file', shared.length === 0, shared.join('; '))
+  const leadFrames = [...writers].filter(([f, ws]) => isFrame(f) && ws.some((w) => w.who === 'lead')).map(([f]) => f)
+  check('the lead wrote no frame itself (its workers did the work)', leadFrames.length === 0, leadFrames.join(', '))
+  check('the reply was posted in the request\'s thread as the session\'s', finals().length === 1 && finals()[0].agentMeta?.runner === 'session' && finals()[0].agentMeta?.harness === 'claude', `${finals().length} final reply(ies)`)
+  const writersOf = (f: string) => [...new Set((writers.get(f) ?? []).map((w) => w.who))]
+  const byWorker = (f: string) => { const w = writersOf(f); return w.length === 1 && w[0] !== 'lead' }
+
+  if (k === 'one') {
+    check('ONE worker', workers.length === 1, `${workers.length}`)
+    check('the worker wrote demo/hero.tsx, and only it did', byWorker('demo/hero.tsx'), writersOf('demo/hero.tsx').join(', ') || 'no writer seen')
+    check('the frame changed as asked', readScene('demo/hero.tsx').includes('One worker did this') && changed.every((f) => f === 'demo/hero.tsx'), `changed: ${changed.join(', ')}`)
+  }
+  if (k === 'three') {
+    const three = ['demo/hero.tsx', 'demo/about.tsx', 'demo/pricing.tsx']
+    check('the lead split it: 3 workers (2 accepted when each frame still has one writer)', workers.length === 3 || workers.length === 2, `${workers.length} worker(s)`)
+    check('each of the three frames has exactly one writer, a worker', three.every(byWorker), three.map((f) => `${f}: ${writersOf(f).join(' + ') || 'none seen'}`).join('; '))
+    const marks: Record<string, string> = { 'demo/hero.tsx': 'Hero split', 'demo/about.tsx': 'About split', 'demo/pricing.tsx': 'Pricing split' }
+    check('the frames changed as asked', three.every((f) => readScene(f).includes(marks[f])), three.map((f) => `${f}: ${readScene(f).includes(marks[f])}`).join(', '))
+  }
+  if (k === 'deck') {
+    const slides = files.filter((f) => isFrame(f) && !before.has(f) && /slide:\s*true/.test(readScene(f)))
+    const titled = DECK_TITLES.map((t) => slides.filter((f) => readScene(f).includes(t)))
+    const deckScenes = [...new Set(slides.map((f) => f.split('/').slice(0, -1).join('/')))]
+    const layouts = files.filter((f) => /(^|\/)_layout\.(tsx|jsx)$/.test(f) && deckScenes.some((s) => f.startsWith(`${s}/`) || f === `${s}/${f.split('/').pop()}`))
+    const footer = layouts.some((f) => readScene(f).includes('Tidewell launch deck')) || slides.every((f) => readScene(f).includes('Tidewell launch deck'))
+    const onBoard = (() => { try { return (JSON.parse(readFileSync(join(root, 'design', 'boards', `${DECK}.json`), 'utf8')).nodes as { frame?: string }[]).map((n) => n.frame) } catch { return [] } })()
+    say(`deck: slides ${slides.join(', ') || 'none'}; scene(s) ${deckScenes.join(', ') || '-'}; _layout ${layouts.join(', ') || 'none'}; board ${DECK}: ${onBoard.join(', ') || '(empty)'}`)
+    check('2 to 4 workers', workers.length >= 2 && workers.length <= 4, `${workers.length}`)
+    const layoutBy = layouts.flatMap((f) => (writers.get(f) ?? []).map((w) => ({ f, ...w })))
+    check('the lead wrote the scene\'s _layout, before any worker started', layouts.length > 0 && layoutBy.length > 0 && layoutBy.every((w) => w.who === 'lead' && w.i < firstAgent),
+      layoutBy.map((w) => `${w.f} by ${w.who} at step ${w.i} (first Agent call at ${firstAgent})`).join('; ') || (layouts.length ? 'no writer seen' : 'no _layout'))
+    const prompts = workers.map((w) => String(w.use?.input.prompt ?? ''))
+    const named = slides.map((f) => ({ f, in: prompts.filter((p) => p.includes(f.replace(/\.\w+$/, ''))).length }))
+    check('the lead named the slides: each slide is named in exactly one worker\'s prompt', slides.length > 0 && named.every((n) => n.in === 1), named.map((n) => `${n.f}: ${n.in}`).join(', '))
+    check('each slide has exactly one writer, a worker', slides.length > 0 && slides.every(byWorker), slides.map((f) => `${f}: ${writersOf(f).join(' + ') || 'none seen'}`).join('; '))
+    const pinned = slides.map((f) => {
+      const id = f.replace(/\.\w+$/, '')
+      const w = writersOf(f)[0]
+      const sub = subs.find((s) => s.who === w)
+      return { id, ok: !!sub && sub.steps.some((s) => new RegExp(`marver boards (pin|place) ${DECK}\\b[^\\n;&|]*${id.replace(/[.]/g, '\\.')}[^\\n;&|]*--run r-`).test(cmdOf(s)) || new RegExp(`marver boards (pin|place) ${DECK}\\b[^\\n;&|]*--run r-[^\\n;&|]*${id}`).test(cmdOf(s))) }
+    })
+    const leadPins = lead.flatMap((s) => [...cmdOf(s).matchAll(/marver boards (pin|place)[^\n;&|]*/g)].map((m) => one(m[0], 120)))
+    check('each slide was put on the board by the worker that made it, with --run', slides.length > 0 && pinned.every((p) => p.ok), `${pinned.map((p) => `${p.id}: ${p.ok}`).join(', ')}${leadPins.length ? `; the lead itself: ${leadPins.join(' / ')}` : ''}`)
+    check('the deck is as asked: 4 slides, each title once, the shared footer, all on the board', slides.length === 4 && titled.every((t) => t.length === 1) && footer && slides.every((f) => onBoard.includes(f.replace(/\.\w+$/, ''))),
+      `${slides.length} slide(s); titles ${titled.map((t) => t.length).join('/')}; footer ${footer}; on the board ${slides.filter((f) => onBoard.includes(f.replace(/\.\w+$/, ''))).length}`)
+  }
+
+  for (const [name, ok, detail] of checks) say(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` - ${detail}` : ''}`)
+  const pass = checks.every(([, ok]) => ok)
+  if (!pass) {
+    // the WHY: the lead's own lines, in order
+    say('the lead\'s transcript:')
+    for (const s of lead) {
+      if (s.kind === 'text') say(`  [${s.i}] says: ${one(s.text, 300)}`)
+      else if (s.kind === 'use') say(`  [${s.i}] ${s.name}${s.name === 'Bash' ? `: ${one(cmdOf(s), 260)}` : s.name === 'Agent' || s.name === 'Task' ? `${s.input.run_in_background ? ' (background)' : ''}: "${one(String(s.input.description ?? ''), 60)}" - ${one(String(s.input.prompt ?? ''), 260)}` : `: ${one(String(s.input.file_path ?? s.input.to ?? JSON.stringify(s.input)), 200)}`}`)
+      else if (/jam (next|say|done)|Live Jam run|refused|error/i.test(s.text) || s.error) say(`  [${s.i}] -> ${s.error ? 'ERROR ' : ''}${one(s.text, 300)}`)
+    }
+  }
+  say(`timeline:\n  ${timeline.join('\n  ')}`)
+  say(pass ? `JAM-DISPATCH-LIVE ${k} PASS (${((handedBack - t0) / 1000).toFixed(0)} s to hand back)` : `JAM-DISPATCH-LIVE ${k} FAIL: ${checks.filter(([, ok]) => !ok).map(([n]) => n).join('; ')}`)
+  return pass
+}
+
+let pass = false
+try {
+  if (!await until('the session to connect', () => listConns(root).some((c) => c.agent === 'claude' && !c.ended), 90_000)) throw new Error('no connection')
+  const conn = listConns(root).find((c) => c.agent === 'claude' && !c.ended)!
+  say(`connected: ${conn.id} pid ${conn.pid} session ${conn.session} - case ${kase}, model ${model}`)
+  await sleep(5_000)   // idle, for real
+  pass = kase === 'dispatch' ? await dispatchCase(conn) : await splitCase(kase, conn)
 } catch (err) {
   say(`JAM-DISPATCH-LIVE FAIL: ${(err as Error).message}`)
   say(`timeline:\n  ${timeline.join('\n  ')}`)
