@@ -457,10 +457,12 @@ async function splitCase(k: 'one' | 'three' | 'deck', conn: Conn): Promise<boole
   say(`the lead started ${agentUses.length} subagent(s), ${bg.length} in the background`)
   for (const w of subs) {
     const prompt = String(w.use?.input.prompt ?? '')
-    const given = files.filter((f) => isFrame(f) || f.includes('/_')).filter((f) => prompt.includes(f.replace(/\.\w+$/, '')) || prompt.includes(f))
+    // its frames as the lead wrote them (the brief's "Frames you may edit" line), else every frame its prompt names
+    const mayEdit = /Frames? you (?:may )?(?:edit|make|own)[^\n]*/i.exec(prompt)?.[0]
+    const given = mayEdit ? [one(mayEdit, 160)] : files.filter((f) => isFrame(f) || f.includes('/_')).filter((f) => prompt.includes(f.replace(/\.\w+$/, '')) || prompt.includes(f))
     const wrote = [...writers].filter(([, ws]) => ws.some((x) => x.who === w.who)).map(([f]) => f)
     const pins = w.steps.flatMap((s) => [...cmdOf(s).matchAll(/marver boards (pin|place)[^\n;&|]*/g)].map((m) => one(m[0], 140)))
-    say(`${w.who}${w.depth > 1 ? ` (depth ${w.depth})` : ''}: "${one(String(w.use?.input.description ?? '?'), 60)}"${w.use && !(w.use.input.run_in_background === true || w.use.input.run_in_background === 'true') ? ' NOT in the background' : ''}; named in its prompt: ${given.join(', ') || '-'}; wrote: ${wrote.join(', ') || 'nothing'}${pins.length ? `; ${pins.join(' / ')}` : ''}`)
+    say(`${w.who}${w.depth > 1 ? ` (depth ${w.depth})` : ''}: "${one(String(w.use?.input.description ?? '?'), 60)}"${w.use && !(w.use.input.run_in_background === true || w.use.input.run_in_background === 'true') ? ' NOT in the background' : ''}; given: ${given.join(', ') || '-'}; wrote: ${wrote.join(', ') || 'nothing'}${pins.length ? `; ${pins.join(' / ')}` : ''}`)
   }
   for (const [f, ws] of writers) say(`writer ${f}: ${[...new Set(ws.map((w) => w.who))].join(', ')} (${[...new Set(ws.map((w) => w.how.startsWith('shell') ? 'shell' : w.how))].join(', ')})`)
   say(`changed under design/scenes: ${changed.join(', ') || 'nothing'}`)
@@ -514,8 +516,10 @@ async function splitCase(k: 'one' | 'three' | 'deck', conn: Conn): Promise<boole
     check('the lead wrote the scene\'s _layout, before any worker started', layouts.length > 0 && layoutBy.length > 0 && layoutBy.every((w) => w.who === 'lead' && w.i < firstAgent),
       layoutBy.map((w) => `${w.f} by ${w.who} at step ${w.i} (first Agent call at ${firstAgent})`).join('; ') || (layouts.length ? 'no writer seen' : 'no _layout'))
     const prompts = workers.map((w) => String(w.use?.input.prompt ?? ''))
-    const named = slides.map((f) => ({ f, in: prompts.filter((p) => p.includes(f.replace(/\.\w+$/, ''))).length }))
-    check('the lead named the slides: each slide is named in exactly one worker\'s prompt', slides.length > 0 && named.every((n) => n.in === 1), named.map((n) => `${n.f}: ${n.in}`).join(', '))
+    // named before the workers started: the worker that wrote a slide had its name in its prompt (a prompt may also
+    // name the slides other workers make, to keep off them)
+    const named = slides.map((f) => ({ f, ok: workers.some((w) => writersOf(f).includes(w.who) && String(w.use?.input.prompt ?? '').includes(f.replace(/\.\w+$/, ''))), in: prompts.filter((p) => p.includes(f.replace(/\.\w+$/, ''))).length }))
+    check('the lead named the slides: each slide is named in the prompt of the worker that made it', slides.length > 0 && named.every((n) => n.ok), named.map((n) => `${n.f}: ${n.ok} (in ${n.in} prompt(s))`).join(', '))
     check('each slide has exactly one writer, a worker', slides.length > 0 && slides.every(byWorker), slides.map((f) => `${f}: ${writersOf(f).join(' + ') || 'none seen'}`).join('; '))
     const pinned = slides.map((f) => {
       const id = f.replace(/\.\w+$/, '')
