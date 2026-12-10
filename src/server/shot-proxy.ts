@@ -83,7 +83,8 @@ export async function startProxy(iso: Isolation): Promise<{ flags: string[]; clo
       r.pipe(res)
     })
     up.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end() })
-    req.on('close', () => { if (!res.writableFinished) up.destroy() })
+    // the browser gone before the answer (a shot that ended): its upstream request goes too
+    res.on('close', () => { if (!res.writableFinished) up.destroy() })
     up.end()
   })
   // every socket and tunnel, whoever it is to
