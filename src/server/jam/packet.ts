@@ -138,7 +138,7 @@ export interface Runner {
  *  `subagents` (jam.subagents, and the tool has them) has to be SAID here: the spawned agent reads no config, so a
  *  setting the prompt never mentions is a setting that does not exist. `layout` (spec 45): Live Jam's layout is on
  *  (layout-state.ts layoutOn). */
-export function goalText(packet: JobPacket, subagents = true, runner?: Runner, layout = false): string {
+export function goalText(packet: JobPacket, subagents = true, runner?: Runner, layout = false, rulesFile = true): string {
   const many = packet.members.length > 1
   const ids = packet.members.map((m) => m.id).join(', ')
   const wrapup = packet.members.some((m) => m.brief.wrapup)
@@ -193,7 +193,7 @@ export function goalText(packet: JobPacket, subagents = true, runner?: Runner, l
       : 'TO LOOK AT A FRAME: write design/.local/shots/<scene>--<frame>.request.json holding {"frame":"<scene/frame>","theme":"light"} ({"scene":"<scene>"} for a whole scene); the canvas writes <same name>.result.json beside it, naming the PNG or the error - read it, then the PNG.',
     ...(noShell ? ['NO SHELL HERE: the `npx marver` commands in the rules (boards, show) do not run in this run - say in your reply what should go on, or come off, which board.'] : []),
     subagents
-      ? 'YOU LEAD THIS RUN, and you are its one worker unless the split rules (7) say to split: then your subagents are its workers. You hand it back, never a worker: your final message.'
+      ? `YOU LEAD THIS RUN, and you are its one worker unless the split rules (7) say to split: then your subagents are its workers. You hand it back, never a worker: your final message.${rulesFile ? '' : ` ${RULES_PATH} could not be written: give each worker the rules below in its prompt, not the path.`}`
       // no reason given on purpose: this branch is reached BOTH by `jam.subagents: false` and by
       // an adapter with no subagents at all, and naming the wrong one would be a lie
       : 'ONE AGENT: do this run yourself, on a single agent - start no subagent (the split rules, 7, do not apply).',

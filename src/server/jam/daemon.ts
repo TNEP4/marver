@@ -1003,7 +1003,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     // (`boards pin --run`) is its own, so the run spawned once your session let it go is told to finish it, never that the
     // job reserves no frame (Codex's review: the packet stayed as it first ran; a session's brief reads them in goal())
     // (the rules of every run beside it, written when they changed - spec 46 D2: the prompt inlines the same bytes)
-    const writePacket = () => { packet.frames = [...b.frames]; writeFileSync(join(root, packetPath(b.batchId)), JSON.stringify(packet, null, 1), { mode: 0o600 }); writeRules(root, jamLayoutOn(cfg)) }
+    const writePacket = () => { packet.frames = [...b.frames]; writeFileSync(join(root, packetPath(b.batchId)), JSON.stringify(packet, null, 1), { mode: 0o600 }); return writeRules(root, jamLayoutOn(cfg)) }
     writePacket()
     const cards = () => b.members.map((m) => q.j.cards.find((c) => c.id === m.card)).filter((c): c is Card => !!c)
     // Presence glow that FOLLOWS the work. Jam agents have no shell to run `marver work`, so the
@@ -1229,7 +1229,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
             if (!c || !w || !wrapupIntact(q.ctx(), c) || recordPathProblem(root, w.wrapup.file)) throw new Error('the session record changed after it was written - write it again')
             m.brief = { ...m.brief, wrapup: { content: wrapupWithoutDeleted(w.wrapup, goneOf, goneWords, capsNow), hash: w.hash } }
           }
-          writePacket()
+          const rulesFile = writePacket()
           const beat = setInterval(followWork, 2_000)
           beat.unref?.()
           const tAgent = performance.now()
@@ -1238,7 +1238,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
             // a copy that fails is tried once more fresh (the session it copied may be gone, or too long since)
             // (from the saved runner, a restart included; it turns fresh only after a copy was tried and failed, below)
             const forked = b.runner?.kind === 'fork' ? b.runner.session : undefined
-            const goal = goalText(packet, cfg.subagents && ad.supportsSubagents, full ? { kind: forked ? 'fork' : 'fresh', shell: true, mcp: s.mcp, skills: s.skills, sandbox: SANDBOX_SAYS[agent], ...(CANVAS_UNREACHABLE.has(agent) ? { canvas: false } : {}), ...(LOOK_TOOL.has(agent) ? { look: 'tool' as const } : {}) } : undefined, jamLayoutOn(cfg))
+            const goal = goalText(packet, cfg.subagents && ad.supportsSubagents, full ? { kind: forked ? 'fork' : 'fresh', shell: true, mcp: s.mcp, skills: s.skills, sandbox: SANDBOX_SAYS[agent], ...(CANVAS_UNREACHABLE.has(agent) ? { canvas: false } : {}), ...(LOOK_TOOL.has(agent) ? { look: 'tool' as const } : {}) } : undefined, jamLayoutOn(cfg), rulesFile)
             run = await runAgent(ad, opts && { ...opts, fork: forked }, goal, handleOf(b, b.gen ?? 0), (pid) => { b.pgid = pid; q.persist() },
               one?.thread && !b.early ? (text, asks, model) => {
                 if (stopped) return   // output buffered past stop(): a successor owns the log

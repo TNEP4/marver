@@ -81,7 +81,9 @@ describe('the capability and role matrix', () => {
         expect(lead).toContain('never release a run whose frames were changed')
         expect(lead).toContain('`npx marver jam status` lists the runs you still hold')
         // a deck that shares one look is split: the lead writes its `_` files first, its workers never do (the live deck case)
-        expect(lead).toContain('three or more new frames - write their `_` files and name them yourself, then 2 to 4 workers;')
+        expect(lead).toContain('a new scene of three or more frames (a deck, a flow) is always split - write its `_` files and name the frames first.')
+        expect(lead).toContain('One line to the owner now, when the ask is clear:')
+        expect(lead).toContain('lists the runs you still hold and their frames')
         expect(worker).toContain('A `_` file the lead wrote is its: use it, never edit it.')
         expect(worker).toContain(LOOK_LINE)
         expect(worker).toContain('Report to the session that started you as a worker reports (rules, 7)')
@@ -148,20 +150,28 @@ describe('the rules file', () => {
       // a folder where the file goes: it cannot be written
       rmSync(join(root, RULES_PATH)); mkdirSync(join(root, RULES_PATH)); writeFileSync(join(root, RULES_PATH, 'x'), '')
       expect(writeRules(root, true)).toBe(false)
+      // the temp file it wrote first is gone
+      expect(readdirSync(join(root, 'design/.local/jam'))).toEqual(['rules.md'])
     } finally { rmSync(root, { recursive: true, force: true }) }
     for (const agent of ['claude', 'codex'] as const) {
       const t = sessionBrief(pkt(), 'r-1a2b3c4d.1', undefined, { agent, layout: true, rules: jamRules({ layout: true }) })
       expect(t).not.toContain(RULES_LINE)
       expect(t).toContain('The rules of every run are at the end of this brief')
       expect(t.endsWith(jamRules({ layout: true }))).toBe(true)
+      if (agent === 'claude') expect(t).toContain('Plan it by the split rules (the rules below, 7; the reply by 8)')
     }
+    // a spawned lead whose rules file could not be written hands its workers the text, not the path
+    const g = goalText(pkt(), true, undefined, true, false)
+    expect(briefOf(g)).toContain(`${RULES_PATH} could not be written: give each worker the rules below in its prompt, not the path.`)
+    expect(briefOf(goalText(pkt(), true, undefined, true))).not.toContain('could not be written')
   })
   it('a worker reports what the reply needs, once: in rule 7', () => {
     const r = jamRules({ layout: true })
     expect(r).toContain('A worker reports its run (the handle, when it has one) and, per request (m1, m2 ...)')
     expect(r).toContain("your brief's way to look")
     expect(r).not.toContain('frame link')
-    expect(r).toContain('- Three or more new frames (a deck, a flow): always split them.')
+    expect(r).toContain('- Three or more new frames (a deck, a flow), or separate changes on separate frames: always split')
+    expect(r).toContain('New frames in a scene that exists use its `_` files as they are, or answer `shared`.')
   })
 })
 

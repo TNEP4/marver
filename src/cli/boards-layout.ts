@@ -30,6 +30,18 @@ export interface LayoutTransport {
 
 /** A Live Jam run's handle, as `jam next` prints it: the batch id's first 8 hex digits, and its generation. */
 export const HANDLE = /^r-([0-9a-f]{8})\.(\d+)$/
+/** The string items of a journal field (frames, created). */
+export const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((f): f is string => typeof f === 'string') : [])
+/** The journal's batches on disk and the one a handle names - for a command that cannot ask the daemon (no `marver dev`,
+ *  or a spawned run's sandbox). Null: no journal, or not a handle. */
+export function journalBatch<B extends { batchId?: unknown }>(root: string, handle: string): { batches: B[]; me: B | undefined; gen: number } | null {
+  const m = HANDLE.exec(handle)
+  if (!m) return null
+  try {
+    const batches = (JSON.parse(readFileSync(join(root, 'design', '.local', 'jam-jobs.json'), 'utf8')) as { batches?: B[] }).batches ?? []
+    return { batches, me: batches.find((b) => typeof b.batchId === 'string' && b.batchId.startsWith(m[1])), gen: Number(m[2]) }
+  } catch { return null }
+}
 
 export const DOWN_LINE = `Marver is not running here - start \`npx ${NAME} dev\``
 const UNCONNECTED = (why: string) => `Not connected to Live Jam (${why}) - the state and the note need a session the canvas knows`
@@ -64,15 +76,8 @@ export interface CheckReport {
 
 /** A run's frames from the journal on disk, when the daemon cannot say (no `marver dev`). */
 function journalFrames(root: string, handle: string): string[] | undefined {
-  const m = HANDLE.exec(handle)
-  if (!m) return undefined
-  try {
-    const j = JSON.parse(readFileSync(join(root, 'design', '.local', 'jam-jobs.json'), 'utf8')) as { batches?: { batchId?: unknown; frames?: unknown; created?: unknown }[] }
-    const b = j.batches?.find((x) => typeof x.batchId === 'string' && x.batchId.startsWith(m[1]))
-    if (!b) return undefined
-    const list = (v: unknown) => (Array.isArray(v) ? v.filter((f): f is string => typeof f === 'string') : [])
-    return [...new Set([...list(b.frames), ...list(b.created)])]
-  } catch { return undefined }
+  const b = journalBatch<{ batchId?: unknown; frames?: unknown; created?: unknown }>(root, handle)?.me
+  return b && [...new Set([...strings(b.frames), ...strings(b.created)])]
 }
 
 export async function boardsCheck(root: string, board: string, opts: { shot?: unknown; run?: unknown; as?: unknown } = {}, t?: LayoutTransport): Promise<CheckReport> {

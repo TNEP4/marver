@@ -11,7 +11,7 @@ import { addFolders, checkBoardsDir, checkRealDirs, boardFields, frameNodes, fre
 import { annotateBoards } from '../server/board-status.ts'
 import { scanFrames, type Manifest } from '../server/manifest.ts'
 import { resolveTargets } from './link.ts'
-import { HANDLE } from './boards-layout.ts'
+import { HANDLE, journalBatch, strings } from './boards-layout.ts'
 import { ALL_SCENES, buildTree, flatten, folderMap, humanize, isBoardName, type Folder, type TreeItem } from '../shared/board-tree.ts'
 import { BOARD_TYPES, FOLDER_MODULES, knownType, readCapability, resolveType, type BoardType } from '../shared/board-types.ts'
 import { PHASE_LABEL, STATUS_LABEL } from '../shared/status.ts'
@@ -276,7 +276,6 @@ export function boardsFree(root: string, board: string, scene?: string): Freed {
 
 /** How long a guard under a board lock waits for the daemon's `holds` answer: well under the lock's 10 s takeover. */
 const HOLDS_MS = 3_000
-const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((f): f is string => typeof f === 'string') : [])
 
 /** A spawned run (MARVER_JAM_RUN, no channel to the daemon from its sandbox): the journal and the work holds, read once -
  *  its batch must be working now (not handed back, not taken by a session, this generation), and no frame another
@@ -284,15 +283,13 @@ const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((f): f is
  *  compare-and-swap protect the file. The frames the run was given, or why not. */
 function journalHold(root: string, handle: string, frames: readonly string[]): { why: string } | { mine: string[] } {
   const over = { why: `run ${handle} is not working now - it is over, or another runner has it: nothing was taken off` }
-  const m = HANDLE.exec(handle)
-  if (!m) return over
   type B = { batchId?: unknown; frames?: unknown; created?: unknown; state?: unknown; results?: unknown; claim?: unknown; posted?: unknown; gen?: unknown; exclusive?: unknown; dropped?: unknown; offer?: unknown }
-  let batches: B[]
-  try { batches = (JSON.parse(readFileSync(join(root, 'design', '.local', 'jam-jobs.json'), 'utf8')) as { batches?: B[] }).batches ?? [] } catch { return over }
-  const me = batches.find((b) => typeof b.batchId === 'string' && b.batchId.startsWith(m[1]))
+  const j = journalBatch<B>(root, handle)
+  if (!j) return over
+  const { batches, me } = j
   // working now: formed, no results yet, run by no session (no claim, not offered to one), not dropped, this generation
   if (!me || me.state !== 'claimed' || me.results !== undefined || me.claim !== undefined || me.offer !== undefined || me.dropped === true
-    || (typeof me.gen === 'number' ? me.gen : 0) !== Number(m[2])) return over
+    || (typeof me.gen === 'number' ? me.gen : 0) !== j.gen) return over
   const others = batches.filter((b) => b !== me && b.state === 'claimed' && b.posted !== true)
   if (others.some((b) => b.exclusive === true)) return { why: EXCLUSIVE_HOLD }
   let holds: Record<string, unknown> = {}

@@ -54,10 +54,10 @@ export interface BriefOpts {
 }
 
 /** What the session does when it has handed a run back (spec 45, Part 6): its lead's line. */
-export const CHECK_LINE = 'When you have handed a run back and it was your last run on its board: `npx marver boards check <board> --shot`, then tidy if it needs it (design/instructions/jam.md, "When you hand back a run").'
+export const CHECK_LINE = 'When you have handed a run back and it was your last run on its board: `npx marver boards check <board> --shot` - read all of it - then tidy if "Yours" lists anything or the pictures show it (design/instructions/jam.md, "When you hand back a run").'
 /** The same for Codex and Cursor, which do their runs themselves: once `jam next` says nothing waits (`as`: the
  *  connection a Cursor command names). */
-export const checkLineSelf = (as?: string) => { const a = as ? ` --as ${as}` : ''; return `When \`npx marver jam next${a}\` says nothing waits: \`npx marver boards check <board> --shot${a}\` for each board your runs finished on, then tidy once if it needs it (design/instructions/jam.md, "When you hand back a run").` }
+export const checkLineSelf = (as?: string) => { const a = as ? ` --as ${as}` : ''; return `When \`npx marver jam next${a}\` says nothing waits: \`npx marver boards check <board> --shot${a}\` for each board your runs finished on - read all of it - then tidy once if "Yours" lists anything or the pictures show it (design/instructions/jam.md, "When you hand back a run").` }
 /** Every run is pointed at the rules of every run (spec 46 D2). */
 export const RULES_LINE = `Read ${RULES_PATH} first: the rules of every run.`
 /** How a session's run looks at a frame (rules, 6). */
@@ -101,6 +101,8 @@ export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: 
   const none = !packet.frames.length && !packet.exclusive?.files.length
   const board = packet.members[0]?.board ?? '<board>'
   const run = ` --run ${handle}${as ? ` --as ${as}` : ''}`
+  // N4: "On it" only once the ask is clear - an unclear one is answered with a question, in the reply
+  const sayNow = `One line to the owner now, when the ask is clear: ${jam('say', ' "On it - ..."')} (unclear: go straight to the reply, an \`asks\` block).`
   // the pointer to the rules file, or - when it could not be written - the rules themselves, at the end
   const rulesLine = o.rules ? 'The rules of every run are at the end of this brief: read them first.' : RULES_LINE
   const rulesText = o.rules ? ['', o.rules] : []
@@ -136,15 +138,15 @@ export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: 
     const n = (i: number) => `${one ? i : i - 1}.`
     return [
       `Live Jam run ${handle} from the owner's canvas. You lead it: plan it, start its workers in the background, and hand it back yourself - so you stay free for the next request.`,
-      ...(one ? [`1. One line to the owner now: ${jam('say', ' "On it - ..."')}`] : []),
-      `${n(2)} Plan it by the split rules (${RULES_PATH}, 7; the reply by 8): three or more new frames - write their \`_\` files and name them yourself, then 2 to 4 workers; separate changes on separate frames - a worker per group of frames no two share; one change, or edits that must agree - one worker.`,
+      ...(one ? [`1. ${sayNow}`] : []),
+      `${n(2)} Plan it by the split rules (${o.rules ? 'the rules below' : RULES_PATH}, 7; the reply by 8): a new scene of three or more frames (a deck, a flow) is always split - write its \`_\` files and name the frames first.`,
       `${n(3)} Start each worker as a background subagent (Agent tool, run_in_background: true). Its prompt: everything below the line - with its own frames and its part of the ask, when you split - plus what this conversation knows that matters for it. Every run, however small: the next request may be on its way, and it waits while you work. Only if you cannot start a background subagent, do the work here by the rules below the line, then hand back as step ${one ? 5 : 4}.`,
       `${n(4)} Run \`npx marver jam next\` again until nothing waits - with 8 workers out, take no new run until one reports - and end your turn.`,
       `${n(5)} When the last worker of this run reports: ${reply[0][0].toLowerCase()}${reply[0].slice(1)}`, ...reply.slice(1),
       `   Then ${jam('done', ' --file <that file>')} - the canvas posts it and frees the frames. Hand back before anything else you are doing.`,
       ...(o.layout ? [CHECK_LINE] : []),
       `Cannot take it: ${jam('release')}. The owner moved it elsewhere: stop every worker of it first, then release it.`,
-      `A worker that died or reported nothing: do its part yourself or start another - never release a run whose frames were changed. After a compaction: \`npx marver jam status${as ? ` --as ${as}` : ''}\` lists the runs you still hold.`,
+      `A worker that died or reported nothing: do its part yourself or start another - never release a run whose frames were changed. After a compaction: \`npx marver jam status${as ? ` --as ${as}` : ''}\` lists the runs you still hold and their frames.`,
       ...(overlapping ? [`${overlapping.slice(0, -1)} - a worker of yours may be editing ${ov.length === 1 ? 'it' : 'them'}. Your call, for speed and quality:`,
         'send this run to that worker (SendMessage: do it after, or fold it in now) - you still hand back each run, each handle with its own done; or start a new worker that makes it as a variant in a NEW frame placed beside it. Never two workers on one frame.'] : []),
       '----',
@@ -167,7 +169,7 @@ export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: 
     ...(overlapping ? [`${overlapping} Do it after ${ov.length === 1 ? 'that one' : 'those'}, or together with ${ov.length === 1 ? 'it' : 'them'} (answer every handle).`] : []),
     '',
     tool ? `Do it in this session (Marver gives ${tool} runs to it one at a time), then:` : 'Do it in this session, then:',
-    ...(one ? [`1. One line to the owner now: ${jam('say', ' "On it - ..."')}`] : []),
+    ...(one ? [`1. ${sayNow}`] : []),
     `${one ? '2' : '1'}. ${reply[0]}`, ...reply.slice(1),
     `${one ? '3' : '2'}. ${jam('done', ' --file <that file>')} - the canvas posts it and frees the frames.`,
     `A long run: ${jam('progress')} every few minutes. Cannot do it now: ${jam('release')}.`,

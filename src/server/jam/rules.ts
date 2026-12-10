@@ -7,7 +7,7 @@
  * stay in the brief (packet.ts `goalText`, session-brief.ts `sessionBrief`). `layout` (spec 45, layout-state.ts
  * layoutOn) is the one switch.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 /** Where the daemon writes the rules - one file, overwritten; never a copy per batch. */
@@ -70,9 +70,8 @@ export function jamRules(o: { layout: boolean }): string {
     '- Before you hand back, look at what you built: source that reads right can still render blank. How you look is in your brief. A picture that fails names its error: fix it and look again. Never claim to have looked when you did not: if you could not, say so in your reply.',
     '',
     '7. SPLITTING THE WORK (when your brief makes you a run\'s lead)',
-    '- Read the owner\'s words and the frames. One change on one frame, or changes that must agree across frames: one worker. Separate changes on separate frames, or several new things to make: groups of frames no two workers share - at most 4 workers a run, and at most 8 at once across all the runs you lead (past that, a run waits).',
-    '- Three or more new frames (a deck, a flow): always split them. First write their shared `_` files yourself (`_layout`, `_kit`) and name every frame, then give each worker its frames - 2 to 4 workers. One worker only for a single frame or for edits to existing frames that must agree.',
-    '- Before workers start: write the shared `_` files of a scene this run makes (`_layout`, `_kit`, `_brief.md`) and name the new frames, so no two workers make one file. This grants nothing new: a shared file of a scene that exists is still answered `shared`.',
+    '- Three or more new frames (a deck, a flow), or separate changes on separate frames: always split - 2 to 4 workers on groups of frames no two share, at most 8 at once across all the runs you lead (past that, a run waits). One worker only for a single frame, or for edits that must agree.',
+    '- Before workers start, for a scene this run makes: write its shared `_` files yourself (`_layout`, `_kit`, `_brief.md`) and name every frame, so no two workers make one file. New frames in a scene that exists use its `_` files as they are, or answer `shared`.',
     '- Each worker gets its frames, its part of the ask in the owner\'s words, what you know that matters, your brief\'s way to look, and: read design/.local/jam/rules.md first. A worker edits only its frames and never splits again.',
     '- A worker reports its run (the handle, when it has one) and, per request (m1, m2 ...): what it changed in a sentence or two, anything it could not do, a question for the owner (an `asks` block), a shared file it needed by exact path (`shared`), and an element it renamed or moved (the `marver-reanchor` block) - all the lead needs for the reply.',
     '- The lead hands back, always: one line to the owner as it starts (a run of one request only), and one reply when the last worker has reported, a block per request (8). A worker never runs `jam say`, `jam done` or `jam release`.',
@@ -112,12 +111,12 @@ export function jamRules(o: { layout: boolean }): string {
 export function writeRules(root: string, layout: boolean): boolean {
   const file = join(root, RULES_PATH)
   const text = jamRules({ layout })
+  const tmp = `${file}.${process.pid}.tmp`
   try {
     if (existsSync(file) && readFileSync(file, 'utf8') === text) return true
     mkdirSync(dirname(file), { recursive: true })
-    const tmp = `${file}.${process.pid}.tmp`
     writeFileSync(tmp, text)
     renameSync(tmp, file)
     return true
-  } catch { return false }
+  } catch { rmSync(tmp, { force: true, recursive: true }); return false }
 }
