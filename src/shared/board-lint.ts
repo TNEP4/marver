@@ -98,7 +98,8 @@ export function lintBoard(g: GeoInput, ctx: LintContext): LayoutFinding[] {
   const boardLanes = rowsRaw ?? colsRaw
   if (boardLanes && !(rowsRaw && colsRaw)) {
     const named = new Set(boardLanes.flatMap((e) => (Array.isArray(e) ? e.filter((a): a is string => typeof a === 'string') : [])))
-    const missing = scenesHere.filter((s) => !named.has(s))
+    // an empty board flow (`rows: []`) is the implicit one: every scene in a lane of its own, none missing
+    const missing = boardLanes.length ? scenesHere.filter((s) => !named.has(s)) : []
     if (missing.length) out.push({ check: 'recipe', who: 'session', text: `scenes missing from the board's recipe: ${list(missing)}` })
     const known = new Set(g.scenes.map((s) => s.name))
     const unknown = [...named].filter((s) => !known.has(s))

@@ -11,6 +11,7 @@ import { appendEvents } from '../src/server/comments.ts'
 import { composedBoard } from '../src/shared/board-geometry.ts'
 import { loadGeoContext, readGeoBoard } from '../src/server/board-geometry.ts'
 import { lintBoard } from '../src/shared/board-lint.ts'
+import { boardsCheck } from '../src/cli/boards-layout.ts'
 
 /**
  * Spec 46 Part 3: `boards unpin` and `boards archive` - the recipe clean-up for every shape, each refusal writing nothing,
@@ -118,6 +119,11 @@ describe('boards unpin: the nodes, and every shape of recipe', () => {
     await boardsUnpin(root, 'home', ['old'])
     expect(board('home').layout).toEqual({ rows: [] })
     expect(composedBoard(board('home'))).toBe(true)
+    // `rows: []` is the implicit flow: no scene is missing from it - the lint and boards check say nothing of the recipe
+    const h = readGeoBoard(await loadGeoContext(root), 'home')
+    expect(lintBoard(h.input, h.lint).filter((f) => f.check === 'recipe')).toEqual([])
+    const rep = await boardsCheck(root, 'home')
+    expect([...rep.session, ...rep.owner].filter((f) => f.check === 'recipe')).toEqual([])
   })
 
   it('a frame still on another board is not "on no board"; a node whose file is gone can be taken off too', async () => {
@@ -164,6 +170,15 @@ describe('boards unpin: refused, nothing written', () => {
     const writer = { check: () => { writeFileSync(join(root, 'design/boards/home.json'), theirs); return null } }
     await expect(unpinFrames(root, 'home', ['demo/intro'], { run: writer })).rejects.toThrow('design/boards/home.json changed while unpinning - try again')
     expect(raw('home')).toBe(theirs)
+  })
+
+  it('a thread opened while a run\'s guard is asked under the lock: the guards are asked again after it, and nothing is taken off', async () => {
+    const was = raw('home')
+    let id = ''
+    const slow = { check: async () => { await new Promise((r) => setTimeout(r, 20)); id = thread('home', 'demo/intro'); return null } }
+    await expect(unpinFrames(root, 'home', ['demo/intro'], { run: slow })).rejects.toThrow(/^an open thread on home: demo\/intro \(.+\) - resolve them first/)
+    expect(id).not.toBe('')
+    expect(raw('home')).toBe(was)
   })
 
   it('the board\'s own refusal comes before "not on": a missing board, an auto board, named by a scene', async () => {
