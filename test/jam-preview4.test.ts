@@ -170,7 +170,7 @@ describe('F3: the brief splits the dispatcher\'s lines from the subagent\'s own 
     const t = sessionBrief(tag('@marver put this variant next to slide 01'), 'r-1a2b3c4d.1', undefined, { agent: 'claude', conn: 'claude-0123456789ab' })
     const [lead, worker] = t.split('\n----\n')
     expect(lead).toContain('1. One line to the owner now: npx marver jam say r-1a2b3c4d.1 "On it - ..."')
-    expect(lead).toContain('Plan it by the split rules (design/.local/jam/rules.md, 7; you write the reply by 8)')
+    expect(lead).toContain('Plan it by the split rules (design/.local/jam/rules.md, 7; the reply by 8)')
     expect(lead).toContain('Start each worker as a background subagent (Agent tool, run_in_background: true).')
     expect(lead).toContain('Run `npx marver jam next` again until nothing waits - with 8 workers out, take no new run until one reports - and end your turn.')
     expect(lead).toContain('When the last worker of this run reports: write the reply to a file')
