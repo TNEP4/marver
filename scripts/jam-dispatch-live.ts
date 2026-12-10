@@ -470,7 +470,10 @@ async function splitCase(k: 'one' | 'three' | 'deck', conn: Conn): Promise<boole
   const opsBy = (op: string) => all.flatMap((s) => jamOps(s, op).map((h) => {
     const steps = s.who === 'lead' ? lead : subs.find((x) => x.who === s.who)!.steps
     const r = resultOf(steps, s)
-    return { who: s.who, handle: h, ok: !!r && !r.error, out: one(r?.text ?? '(no result)', 160) }
+    // went through: what the command prints when it does ("Posted." for say, "Delivered" for done) - a command chained
+    // after it in the same call can fail the call's exit code; a release has no such line, its call's exit code decides
+    const said = op === 'say' ? /\bPosted\b/ : op === 'done' ? /\bDelivered\b/ : undefined
+    return { who: s.who, handle: h, ok: !!r && (said ? said.test(r.text) : !r.error), out: one(r?.text ?? '(no result)', 160) }
   }))
   const says = opsBy('say'), dones = opsBy('done'), releases = opsBy('release')
   const agentUses = lead.filter((s): s is Extract<Step, { kind: 'use' }> => s.kind === 'use' && (s.name === 'Agent' || s.name === 'Task'))
