@@ -148,7 +148,7 @@ captures · 6 frames changed" - so the lane keeps its room for what still needs 
 (or `⏎` on it) to open them in place, behind a round button (**Fold done**) that folds them back.
 
 Your agent works on up to `jam.concurrency` captures at once (6 by default), each in its own
-run - your Claude Code session up to 8 more, each in a background subagent of its own - but
+run - your Claude Code session up to 8 more, which it splits among background subagents - but
 never two runners on the same frame: a capture about a frame another runner holds waits for it,
 and its tile says so ("Waits for 01-slide", the run holding it in its tooltip). One on a frame
 your own session's run is working goes to that session at once, which decides how the two meet
@@ -259,8 +259,10 @@ first capture at once.
 **Who works** (0.28): while the session runs, your tags and captures go to the coding-agent
 session you already have open in the repo - "Your Claude Code session", with everything it
 has. With several open, the newest takes the work; click the row for the next one. Claude Code
-hands each run to a background subagent and is free again in seconds, so your captures run side
-by side; Marver gives Codex and Cursor their runs one at a time.
+leads each run: it splits the work among background subagents (one for one change, several for
+separate frames or a deck to make), is free again in seconds, and hands the run back itself when
+the last one reports - so your captures run side by side. Marver gives Codex and Cursor their
+runs one at a time.
 
 A session takes the work only when it is connected: the terminal CLI (`claude` or `codex`), or
 Cursor's agent, opened in this canvas folder. Its hooks connect it as it starts; Claude Desktop
@@ -298,8 +300,9 @@ While a session runs, your agent's runs put new frames beside the frames they be
 layout alone. When the last run on a board reports back, your session checks the board (`npx marver boards check
 <board> --shot`), looks at two pictures of it, and tidies it once if it needs it. A tidy waits while you record a
 capture: it is refused until the capture lands. Each window keeps what you were looking at in place as the board
-reloads, and says "Your session tidied <Board>: <why>". A board where you dragged a frame stays as you left it until
-you press Tidy (`U`). What only you can decide (held frames, alternatives, numbering) comes as one Layout check note
+reloads, and says "Your session tidied <Board>: <why>", with an **Undo** button. A board where you dragged a frame
+stays as you left it until you press Tidy (`U`). With no session connected, Marver tidies the board itself when the
+last run it started there ends ([board layout](live-jam.md#board-layout-045)). What only you can decide (held frames, alternatives, numbering) comes as one Layout check note
 on the board, and your session says it too ([board layout](live-jam.md#board-layout-045)).
 
 ## Words, on this Mac

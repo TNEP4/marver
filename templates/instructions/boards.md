@@ -2,6 +2,8 @@
 
 A board is a saved canvas: `design/boards/<name>.json` (name: `^[a-z0-9][a-z0-9-]*$`).
 The human switches boards in the sidebar; YOU create and manage them by writing files.
+In a Live Jam run, the run's rules (`design/.local/jam/rules.md`) win where they differ
+from this file: a run changes a board only through the `boards` commands below.
 
 ## The file
 
@@ -37,8 +39,9 @@ is safe to resolve either way.
 - The same frame may appear on many boards, or twice on one (add `"w"`/`"h"` on a
   node to pin a size, `"x"`/`"y"` to place it - e.g. a comparison row: same `y`,
   increasing `x`).
-- The human's tidy (`u`) and device views re-layout in frame-id order, so id
-  ordering is the durable arrangement; explicit coordinates are one-off setups.
+- The human's tidy (`U`) and device views re-apply the board's `layout` recipe (below);
+  what the recipe does not name follows frame-id order. Explicit coordinates are one-off
+  setups.
 - **`"order": <n>` ranks the board in the switcher, and the LOWEST-ordered board is
   the LANDING board the canvas opens on.** Rank them so the first is a tight, fast,
   orienting board (an overview or the primary flow) - never a giant one. Boards
@@ -58,28 +61,42 @@ is safe to resolve either way.
   it at a canvas point (world px - what a Target click on the empty canvas copies,
   `[board] canvas (2800, 120) · between …`); `boards pin <board> <frames...> --at x,y` lines several
   up from there. A frame put `--at` is placed by hand: the canvas's layout leaves it where it is
-  (`--after|--before` puts it back in the layout). Both wait for the canvas's own save, and an edit you are
+  (`--after|--before` puts it back in the layout; `npx marver boards free <board> [scene]` hands
+  held frames back to it). A Live Jam run's `--at` on a board with a recipe is refused: it places
+  `--after` the nearest frame. Both wait for the canvas's own save, and an edit you are
   making on that board in the same second may be undone ("board changed on disk"). No board holds
   everything: a frame on no board is listed apart - `npx marver boards`, the dev log, the
   sidebar's Not on a board - and `work done` and `marver link` say where it belongs.
   `all-scenes` is a reserved name, never a board.
+- **Taking frames off a board**: `npx marver boards unpin <board> <scene/frame | scene ...>`
+  takes their nodes off and their names out of its recipe; no other frame moves, and the
+  files stay. It prints the frames now on no board and the line that puts them back
+  (`npx marver boards pin ...`). **Moving whole scenes to history**:
+  `npx marver boards archive <board> <scene ...>` pins each scene on its archive board as a
+  band of its own, with the recipe it had on `<board>`, then takes it off `<board>`. Files
+  never move. Both refuse a frame with an open thread on that board (resolve it first: the
+  thread would vanish with the frame), a device view and an auto board; nothing is written.
+  If `<board>` changed between archive's two steps, the scene is left on both boards and the
+  command says to run it again. A Live Jam run may use both on its own frames' boards, never
+  on an archive board and never on another run's frames (`--run <handle>` from a session's
+  worker).
 - `auto: false` boards show exactly their list; `"auto": true` makes a board hold every frame
   (a heavy board - keep it for a canvas of a few frames).
 - Do not edit board files while the canvas is open unless asked; the shell owns
   their layout fields (`x`/`y`/`w`/`h`, node keys). What is always yours, canvas
   open or not: creating a board, appending nodes, and writing the `layout` recipe
-  of a board you curate (the `archive` board above all).
+  of a board you curate - never the `archive` board's: Marver writes it.
 - Use boards for comparisons: version A vs B vs C of a flow, side by side. Variant
   groups (letter-prefixed siblings) stay contiguous through every relayout
   automatically.
 - Content frames (specs, diagrams, mood boards - instructions/shape.md) are ordinary
   atoms in every layout scope: a feature-story board mixes them freely with UI frames.
 - The `archive` board (instructions/iterate.md) is the one board of history:
-  retired explorations (design/scenes/archive/, every frame relabeled with what
-  it was and why it retired) and **scene versions** (`<scene>-v1`, `<scene>-v2`
-  … - the whole flow as it stood before each round of feedback), one band per
-  version, oldest at the top. Winners live on the feature boards; the archive
-  answers "what did we try?" and "what did it look like before?".
+  **scene versions** (`<scene>-v1`, `<scene>-v2` … - the whole flow as it stood
+  before each round of feedback) and scenes moved there with `boards archive`,
+  one band each, oldest at the top. Marver writes it; never edit it by hand.
+  Winners live on the feature boards; the archive answers "what did we try?" and
+  "what did it look like before?".
 
 ## Folders - organising the sidebar
 
@@ -285,8 +302,9 @@ ordered list of atoms and `{ "space": n }` tokens.
   frames follow) the group's atom in that scene's recipe - explorations should
   read as their own cluster, not blend into the flow:
   `"scenes": { "checkout": { "rows": [["cart", "payment", { "space": 3 }, "directions"]] } }`
-- Tidy, device switches, and frame resizes re-apply the recipe; dragging stays
-  free until sizes change. Scenes/frames not listed append after, in default
+- Tidy, device switches, and frame resizes re-apply the recipe. A frame the human
+  drags makes the board `arranged`: its layout is theirs, automatic tidies leave it,
+  and Tidy (`U`) hands it back. Scenes/frames not listed append after, in default
   order. Unknown names warn and skip - check the name against the sidebar.
 - Legacy `"sceneRows": [["landing","docs"]]` still works (= a plain `rows`
   layout); prefer `layout` for anything new.

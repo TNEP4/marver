@@ -123,7 +123,7 @@ run can reach the canvas:
 - **A Codex run** spawned by the canvas: the same - its reviewer lets the commands through.
 - **A Claude Code run** spawned by the canvas: its sandbox has no network and keeps it out of `design/.local`, so
   neither `draw` nor `shot` works there. It edits the `.excalidraw` file directly - the canvas merges the edit, the
-  element ids kept - and says in its reply that it could not look at the result.
+  element ids kept - and looks at the result through the look tool Marver gives it (0.46).
 
 (See [jam-session.md](jam-session.md#the-laser-in-a-capture).)
 

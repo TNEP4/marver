@@ -2,10 +2,10 @@
  * Frame screenshots without a dependency - the system's own Chrome, driven over CDP through
  * its debugging pipe (cdp.ts has the transport and the lifetime story).
  *
- * This exists for Live Jam's verify loop: a jam agent has no shell (deliberately - the job
- * packet carries untrusted text), so "look at what you built" must be a capability the dev
- * server provides, not a command the agent runs. The /api/shot and /api/shots endpoints call
- * this; the `marver shot` CLI and the file-drop inbox both reach those.
+ * This exists for Live Jam's verify loop: "look at what you built" is a capability the dev
+ * server provides, whatever the run can reach. The /api/shot and /api/shots endpoints call
+ * this; the `marver shot` CLI, the file-drop inbox and a spawned Claude run's look tool (an
+ * isolated render, spec 46 Part 5) all reach those.
  *
  * Readiness is DETERMINISTIC, not a sleep: poll until #root (or body, for html frames) has
  * children, then wait for fonts. A frame that never mounts fails with the page's own

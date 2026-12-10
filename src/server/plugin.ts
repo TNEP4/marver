@@ -760,12 +760,12 @@ export function marverPlugin(ctx: PluginCtx): Plugin[] {
         onClose(() => { watcher.close(); clearTimeout(listTimer); for (const t of timers.values()) clearTimeout(t) })
       } catch { /* watch unsupported here - sync degrades to the 409 path */ }
 
-      // The shot inbox: the file-drop transport for the Live Jam verify loop. A no-shell
-      // agent (Claude Code) cannot run `marver shot` and its WebFetch refuses localhost, so
-      // "look at my frame" has to be Write-then-Read. The agent drops a `<name>.request.json`
+      // The shot inbox: the file-drop transport for the Live Jam verify loop. A run with no
+      // shell (droid, opencode, grok, pi) cannot run `marver shot`, and a sandbox may refuse
+      // localhost, so "look at my frame" is Write-then-Read (a spawned Claude run, whose sandbox
+      // closes design/.local, looks through the look tool instead). The agent drops a `<name>.request.json`
       // ({frame, theme}) here; we render and write `<name>.result.json` ({ok, path|error})
-      // next to it, then remove the request. Every jam CLI can Write, so this works for all
-      // seven. The dir is under design/.local, outside Vite's HMR watch, so requests never
+      // next to it, then remove the request. The dir is under design/.local, outside Vite's HMR watch, so requests never
       // reload the canvas.
       try {
         const inbox = join(root, 'design', '.local', 'shots')

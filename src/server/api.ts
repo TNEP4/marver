@@ -1034,9 +1034,9 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
       }
 
       // ---- shot: render one frame headless and hand back a PNG path. Exists for the
-      // Live Jam verify loop: shell-ful agents and humans reach the renderer here; no-shell
-      // jam agents use the file-drop inbox (plugin.ts) instead, so this endpoint is never
-      // their path. Owner-gated like `work`: it SPAWNS a browser and writes a file, so a
+      // Live Jam verify loop: shell-ful agents and humans reach the renderer here (`marver shot`), and so does a
+      // spawned Claude run, through the look tool of `marver jam permit` (isolated=1, outside its sandbox); a run
+      // with no shell uses the file-drop inbox (plugin.ts). Owner-gated like `work`: it SPAWNS a browser and writes a file, so a
       // cross-origin drive-by must not be able to trigger it - the owner cookie (shell) or
       // the dev-session token (CLI) is required, both unreachable cross-origin.
       if (path === 'shot' && req.method === 'GET') {

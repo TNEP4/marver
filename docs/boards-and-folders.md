@@ -40,6 +40,16 @@ goes on both.** A board shows the frames its nodes hold, or every frame when it 
   **placed by hand**: Tidy (`U`), a scene recipe and the auto board lay the rest out around it and
   leave it where it is, in every device view, after a reload too; `boards place --after|--before`
   puts it back in the layout. `--at` takes the place of `--after`/`--before`; `--run` works with it.
+- `npx marver boards unpin <board> <scene/frame | scene ...>` (0.46) takes frames off a board: their
+  nodes go, and their names leave the board's recipe; nothing else moves, and the files stay. It
+  prints the frames now on no board and the `boards pin` line that puts them back.
+- `npx marver boards archive <board> <scene ...>` (0.46) moves whole scenes to their archive board -
+  the one that holds their versions, else `archive` - as a band each, with the recipe they had on
+  `<board>`, then takes them off `<board>`. Files never move. If `<board>` changed in between, the
+  scene stays on both and the command says to run it again; run again, it finishes.
+- Neither takes a frame with an open thread off a board (the thread would vanish with it): they
+  name the threads to resolve first, and write nothing. Both refuse a device view and an auto board.
+  A Live Jam run uses them too, never on an archive board and never on another run's frames.
 - A frame on no board is never lost: the sidebar shows **Not on a board** when there are some - a
   temporary view of just those frames, never saved, where right-click a frame's row, **Add to
   board…**, puts it on one. Comments need a board to live on, so new ones are off there. The dev log
