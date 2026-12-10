@@ -550,16 +550,17 @@ async function splitCase(k: 'one' | 'three' | 'deck', conn: Conn): Promise<boole
     const slides = files.filter((f) => isFrame(f) && !before.has(f) && /slide:\s*true/.test(readScene(f)))
     const titled = DECK_TITLES.map((t) => slides.filter((f) => readScene(f).includes(t)))
     const deckScenes = [...new Set(slides.map((f) => f.split('/').slice(0, -1).join('/')))]
-    const layouts = files.filter((f) => /(^|\/)_layout\.(tsx|jsx)$/.test(f) && deckScenes.some((s) => f.startsWith(`${s}/`) || f === `${s}/${f.split('/').pop()}`))
+    // the scene's shared look: its `_layout` or its `_kit` (rule 7 names both)
+    const layouts = files.filter((f) => /(^|\/)_(layout|kit)\.(tsx|jsx)$/.test(f) && deckScenes.some((s) => f.startsWith(`${s}/`) || f === `${s}/${f.split('/').pop()}`))
     // the footer once in the scene's shared files (its _layout, or a `_` module the slides import), else on every slide
     const sceneShared = files.filter((f) => deckScenes.some((sc) => f.startsWith(`${sc}/_`)))
     const footer = sceneShared.some((f) => readScene(f).includes('Tidewell launch deck')) || slides.every((f) => readScene(f).includes('Tidewell launch deck'))
     const onBoard = (() => { try { return (JSON.parse(readFileSync(join(root, 'design', 'boards', `${DECK}.json`), 'utf8')).nodes as { frame?: string }[]).map((n) => n.frame) } catch { return [] } })()
-    say(`deck: slides ${slides.join(', ') || 'none'}; scene(s) ${deckScenes.join(', ') || '-'}; _layout ${layouts.join(', ') || 'none'}; board ${DECK}: ${onBoard.join(', ') || '(empty)'}`)
+    say(`deck: slides ${slides.join(', ') || 'none'}; scene(s) ${deckScenes.join(', ') || '-'}; _layout/_kit ${layouts.join(', ') || 'none'}; board ${DECK}: ${onBoard.join(', ') || '(empty)'}`)
     check('2 to 4 workers', workers.length >= 2 && workers.length <= 4, `${workers.length}`)
     const layoutBy = layouts.flatMap((f) => (writers.get(f) ?? []).map((w) => ({ f, ...w })))
-    check('the lead wrote the scene\'s _layout, before any worker started', layouts.length > 0 && layoutBy.length > 0 && layoutBy.every((w) => w.who === 'lead' && w.i < firstAgent),
-      layoutBy.map((w) => `${w.f} by ${w.who} at step ${w.i} (first Agent call at ${firstAgent})`).join('; ') || (layouts.length ? 'no writer seen' : 'no _layout'))
+    check('the lead wrote the scene\'s shared _ file(s) (_layout or _kit), before any worker started, and no worker wrote them', layouts.length > 0 && layoutBy.length > 0 && layoutBy.every((w) => w.who === 'lead' && w.i < firstAgent),
+      layoutBy.map((w) => `${w.f} by ${w.who} at step ${w.i} (first Agent call at ${firstAgent})`).join('; ') || (layouts.length ? 'no writer seen' : 'no _layout or _kit'))
     const prompts = workers.map((w) => String(w.use?.input.prompt ?? ''))
     // named before the workers started: the worker that wrote a slide had its name in its prompt (a prompt may also
     // name the slides other workers make, to keep off them)
