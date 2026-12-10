@@ -456,8 +456,14 @@ async function splitCase(k: 'one' | 'three' | 'deck', conn: Conn): Promise<boole
   const finals = () => replies().filter((r) => r.thread === thread && !EARLY.test(r.id ?? ''))
   await until('the reply', () => finals().length > 0, 660_000)
   const handedBack = Date.now()
-  // the lead may still be writing its last steps (a board check after done); the transcripts settle
+  // the lead may still be writing its last steps (a board check after done); the transcripts settle - and a `jam done`
+  // chained with a `boards check --shot` returns (its result in the transcript) well after the reply is posted
   await sleep(8_000)
+  await until('the lead\'s jam done to return', () => {
+    const { lead } = transcripts(conn.session!)
+    const ds = lead.filter((s) => jamOps(s, 'done').length > 0)
+    return ds.length > 0 && ds.every((d) => !!resultOf(lead, d))
+  }, 120_000)
   sample()
   say(`handed back ${rel(handedBack)}`)
   for (const r of replies().filter((x) => x.thread === thread).sort((a, b) => a.ts - b.ts)) say(`reply ${EARLY.test(r.id ?? '') ? '(early)' : '(final)'} [${r.agentMeta?.harness}/${r.agentMeta?.runner ?? '-'}] ${rel(r.ts)} ${one(r.body ?? '', 200)}`)
