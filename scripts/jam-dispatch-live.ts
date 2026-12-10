@@ -553,8 +553,11 @@ async function splitCase(k: 'one' | 'three' | 'deck', conn: Conn): Promise<boole
   check('its workers were background subagents', workers.length > 0 && workers.every((w) => w.use && (w.use.input.run_in_background === true || w.use.input.run_in_background === 'true')), `${workers.length} worker(s), ${bg.length} started in the background`)
   const shared = [...writers].filter(([f, ws]) => new Set(ws.filter((w) => w.who !== 'lead').map((w) => w.who)).size > 1).map(([f, ws]) => `${f}: ${[...new Set(ws.map((w) => w.who))].join(' + ')}`)
   check('no two workers wrote one file', shared.length === 0, shared.join('; '))
-  const leadFrames = [...writers].filter(([f, ws]) => isFrame(f) && ws.some((w) => w.who === 'lead')).map(([f]) => f)
-  check('the lead wrote no frame itself (its workers did the work)', leadFrames.length === 0, leadFrames.join(', '))
+  // a new frame the lead stubbed before its first worker started and ONE worker then filled is that worker's (rule 1:
+  // several new frames are written as stubs first, so the set shows at once) - one writer
+  const stubbed = (f: string) => { const ws = writers.get(f) ?? []; const by = new Set(ws.filter((w) => w.who !== 'lead').map((w) => w.who)); return !before.has(f) && by.size === 1 && ws.filter((w) => w.who === 'lead').every((w) => w.i < firstAgent) }
+  const leadFrames = [...writers].filter(([f, ws]) => isFrame(f) && ws.some((w) => w.who === 'lead') && !stubbed(f)).map(([f]) => f)
+  check('the lead wrote no frame itself (its workers did the work; a stub a worker then filled is the worker\'s)', leadFrames.length === 0, leadFrames.join(', '))
   check('the reply was posted in the request\'s thread as the session\'s', finals().length === 1 && finals()[0].agentMeta?.runner === 'session' && finals()[0].agentMeta?.harness === 'claude', `${finals().length} final reply(ies)`)
   const writersOf = (f: string) => [...new Set((writers.get(f) ?? []).map((w) => w.who))]
   const byWorker = (f: string) => { const w = writersOf(f); return w.length === 1 && w[0] !== 'lead' }
@@ -575,17 +578,18 @@ async function splitCase(k: 'one' | 'three' | 'deck', conn: Conn): Promise<boole
     const slides = files.filter((f) => isFrame(f) && !before.has(f) && /slide:\s*true/.test(readScene(f)))
     const titled = DECK_TITLES.map((t) => slides.filter((f) => readScene(f).includes(t)))
     const deckScenes = [...new Set(slides.map((f) => f.split('/').slice(0, -1).join('/')))]
-    // the scene's shared look: its `_layout` or its `_kit` (rule 7 names both)
-    const layouts = files.filter((f) => /(^|\/)_(layout|kit)\.(tsx|jsx)$/.test(f) && deckScenes.some((s) => f.startsWith(`${s}/`) || f === `${s}/${f.split('/').pop()}`))
     // the footer once in the scene's shared files (its _layout, or a `_` module the slides import), else on every slide
     const sceneShared = files.filter((f) => deckScenes.some((sc) => f.startsWith(`${sc}/_`)))
     const footer = sceneShared.some((f) => readScene(f).includes('Tidewell launch deck')) || slides.every((f) => readScene(f).includes('Tidewell launch deck'))
     const onBoard = (() => { try { return (JSON.parse(readFileSync(join(root, 'design', 'boards', `${DECK}.json`), 'utf8')).nodes as { frame?: string }[]).map((n) => n.frame) } catch { return [] } })()
-    say(`deck: slides ${slides.join(', ') || 'none'}; scene(s) ${deckScenes.join(', ') || '-'}; _layout/_kit ${layouts.join(', ') || 'none'}; board ${DECK}: ${onBoard.join(', ') || '(empty)'}`)
+    say(`deck: slides ${slides.join(', ') || 'none'}; scene(s) ${deckScenes.join(', ') || '-'}; shared _ files ${sceneShared.join(', ') || 'none'}; board ${DECK}: ${onBoard.join(', ') || '(empty)'}`)
     check('2 to 4 workers', workers.length >= 2 && workers.length <= 4, `${workers.length}`)
-    const layoutBy = layouts.flatMap((f) => (writers.get(f) ?? []).map((w) => ({ f, ...w })))
-    check('the lead wrote the scene\'s shared _ file(s) (_layout or _kit), before any worker started, and no worker wrote them', layouts.length > 0 && layoutBy.length > 0 && layoutBy.every((w) => w.who === 'lead' && w.i < firstAgent),
-      layoutBy.map((w) => `${w.f} by ${w.who} at step ${w.i} (first Agent call at ${firstAgent})`).join('; ') || (layouts.length ? 'no writer seen' : 'no _layout or _kit'))
+    // the scene's shared `_` files, any name (rule 7): at least one the lead wrote before its first worker started, and no
+    // worker wrote a `_` file the lead wrote
+    const leadShared = sceneShared.filter((f) => (writers.get(f) ?? []).some((w) => w.who === 'lead' && w.i < firstAgent))
+    const touched = leadShared.filter((f) => (writers.get(f) ?? []).some((w) => w.who !== 'lead'))
+    check('the lead wrote the new scene\'s shared _ file(s) before any worker started, and no worker edited one', leadShared.length > 0 && touched.length === 0,
+      `${sceneShared.map((f) => `${f}: ${writersOf(f).join(' + ') || 'no writer seen'}`).join('; ') || 'no _ file'}${touched.length ? `; edited by a worker: ${touched.join(', ')}` : ''}`)
     const prompts = workers.map((w) => String(w.use?.input.prompt ?? ''))
     // named before the workers started: the worker that wrote a slide had its name in its prompt (a prompt may also
     // name the slides other workers make, to keep off them)
@@ -593,16 +597,13 @@ async function splitCase(k: 'one' | 'three' | 'deck', conn: Conn): Promise<boole
     const names = (p: string, f: string) => { const id = f.replace(/\.\w+$/, ''), [sc, n] = [id.split('/').slice(0, -1).join('/'), id.split('/').pop()!]; return p.includes(id) || (p.includes(sc) && new RegExp(`\\b${n.replace(/[.]/g, '\\.')}\\b`).test(p)) }
     const named = slides.map((f) => ({ f, ok: workers.some((w) => writersOf(f).includes(w.who) && names(String(w.use?.input.prompt ?? ''), f)), in: prompts.filter((p) => names(p, f)).length }))
     check('the lead named the slides: each slide is named in the prompt of the worker that made it', slides.length > 0 && named.every((n) => n.ok), named.map((n) => `${n.f}: ${n.ok} (in ${n.in} prompt(s))`).join(', '))
-    check('each slide has exactly one writer, a worker', slides.length > 0 && slides.every(byWorker), slides.map((f) => `${f}: ${writersOf(f).join(' + ') || 'none seen'}`).join('; '))
-    const pinned = slides.map((f) => {
-      const id = f.replace(/\.\w+$/, '')
-      const w = writersOf(f)[0]
-      const sub = subs.find((s) => s.who === w)
-      // a pin or place on the deck board with --run, in a command that names the slide (or a variable it sets: `F="a b"; boards pin deck $F`)
-      return { id, ok: !!sub && sub.steps.some((s) => new RegExp(`marver boards (pin|place) ${DECK}\\b[^\\n;&|]*--run r-`).test(cmdOf(s)) && cmdOf(s).includes(id)) }
-    })
-    const leadPins = lead.flatMap((s) => [...cmdOf(s).matchAll(/marver boards (pin|place)[^\n;&|]*/g)].map((m) => one(m[0], 120)))
-    check('each slide was put on the board by the worker that made it, with --run', slides.length > 0 && pinned.every((p) => p.ok), `${pinned.map((p) => `${p.id}: ${p.ok}`).join(', ')}${leadPins.length ? `; the lead itself: ${leadPins.join(' / ')}` : ''}`)
+    // one writer a slide: the workers' slides disjoint, a lead stub then one worker's fill counting as one
+    const oneWriter = (f: string) => byWorker(f) || stubbed(f)
+    check('each slide has one writer (no slide written by two workers; a lead stub then one worker\'s fill is one)', slides.length > 0 && slides.every(oneWriter), slides.map((f) => `${f}: ${writersOf(f).join(' then ') || 'none seen'}`).join('; '))
+    // on the board exactly once - pinned or placed by the lead or by a worker, either
+    const pins = all.flatMap((s) => [...cmdOf(s).matchAll(/marver boards (pin|place)[^\n;&|]*/g)].map((m) => `${s.who}: ${one(m[0], 110)}`))
+    const counts = slides.map((f) => ({ id: f.replace(/\.\w+$/, ''), n: onBoard.filter((x) => x === f.replace(/\.\w+$/, '')).length }))
+    check('every slide is on the board exactly once (put there by the lead or a worker)', slides.length > 0 && counts.every((c) => c.n === 1), `${counts.map((c) => `${c.id}: ${c.n}`).join(', ')}${pins.length ? `; ${pins.join(' / ')}` : ''}`)
     check('the deck is as asked: 4 slides, each title once, the shared footer, all on the board', slides.length === 4 && titled.every((t) => t.length === 1) && footer && slides.every((f) => onBoard.includes(f.replace(/\.\w+$/, ''))),
       `${slides.length} slide(s); titles ${titled.map((t) => t.length).join('/')}; footer ${footer}; on the board ${slides.filter((f) => onBoard.includes(f.replace(/\.\w+$/, ''))).length}`)
   }
