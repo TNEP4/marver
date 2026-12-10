@@ -130,10 +130,13 @@ export interface Runner {
   as?: string
   /** what the sandbox around a spawned run's shell holds (said as it is, per tool) */
   sandbox?: string
-  /** false: a spawned run that cannot reach \`marver dev\` at all (Claude Code's sandbox: no network, localhost too, and
+  /** false: a spawned run whose shell cannot reach \`marver dev\` (Claude Code's sandbox: no network, localhost too, and
    *  design/.local - the shot inbox - closed to it), so neither \`npx marver shot\` nor \`npx marver draw\` works in it, and
    *  its prompt never promises them. Absent: as the tool's sandbox allows. */
   canvas?: boolean
+  /** 'tool': the run looks through the look tool of Marver's own MCP server (spec 46 Part 5) - a spawned Claude run,
+   *  which can look but still cannot draw. */
+  look?: 'tool'
 }
 
 /** spec 45 (Part 6): a run's own frames, before it hands back - what a spawned run is told, and what `jam done` checks. */
@@ -260,7 +263,7 @@ export function goalText(packet: JobPacket, subagents = true, runner?: Runner, l
     '- Use REAL brand logos and icons, never approximations: fetch the official SVG and inline its',
     '  paths directly in the frame. Never invent a lookalike mark.',
     ...(runner && (session || runner.shell || runner.mcp || runner.skills) ? [
-      `USE WHAT YOU HAVE: ${[session || runner.shell ? `the shell${session ? '' : ` (inside a sandbox: ${runner.sandbox ?? 'the repo is writable'})`} - run the project's checks${!session && runner.canvas === false ? ' (it cannot reach marver dev: npx marver shot and npx marver draw do not work in this run, so you cannot look at a frame - say in your reply that you did not)' : ', \`npx marver shot <scene/frame>\` to see a frame'}` : '', session || runner.mcp ? 'your MCP servers (design files, brand assets, docs)' : '', session || runner.skills ? 'your skills' : ''].filter(Boolean).join('; ')}.`,
+      `USE WHAT YOU HAVE: ${[session || runner.shell ? `the shell${session ? '' : ` (inside a sandbox: ${runner.sandbox ?? 'the repo is writable'})`} - run the project's checks${!session && runner.canvas === false ? (runner.look === 'tool' ? ' (it cannot reach marver dev: npx marver shot and npx marver draw do not work in this run) - look at your frames with the look tool before you hand back' : ' (it cannot reach marver dev: npx marver shot and npx marver draw do not work in this run, so you cannot look at a frame - say in your reply that you did not)') : ', \`npx marver shot <scene/frame>\` to see a frame'}` : '', session || runner.mcp ? 'your MCP servers (design files, brand assets, docs)' : '', session || runner.skills ? 'your skills' : ''].filter(Boolean).join('; ')}.`,
     ] : []),
     '',
     subagents

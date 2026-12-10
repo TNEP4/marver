@@ -11,9 +11,14 @@
  * Edits inside the repo and Bash inside the sandbox never get here (acceptEdits and
  * autoAllowBashIfSandboxed answer them first). What does: MCP tools, skills, web, subagents - and
  * anything outside those lines, which is refused.
+ *
+ * Its second tool is the run's eyes (spec 46 Part 5, D6): `look` asks the dev server for pictures of frames and
+ * answers them inline. This server runs outside the run's sandbox, so it reaches `marver dev`; the run never does,
+ * and the render is isolated at the network (shot-proxy.ts), so a frame the run wrote cannot read anything back.
  */
-import { realpathSync } from 'node:fs'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { createInterface } from 'node:readline'
+import { CHROME_OWN } from '../shot-proxy.ts'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 export interface PermitPolicy { root: string; mcp: boolean; skills: boolean }
@@ -53,9 +58,13 @@ export const PROTECTED_GLOBS = ['.git/**', '.claude/**', '.codex/**', '.cursor/*
 const PROTECTED = [/^\.git(\/|$)/i, /^\.(claude|codex|cursor|grok|opencode|vscode|idea|husky)(\/|$)/i, /^\.mcp\.json$/i, /(^|\/)node_modules(\/|$)/i,
   /^design\/\.local(\/|$)/i, /^\.envrc$/i, /^\.env(\.|$)/i]
 
+/** This server's own look tool, as Claude Code names it: allowed whatever the owner's MCP servers are set to. */
+export const LOOK_TOOL = 'mcp__marver-jam__look'
+
 export function decide(p: PermitPolicy, tool: string, input: Record<string, unknown>): { behavior: 'allow'; updatedInput: Record<string, unknown> } | { behavior: 'deny'; message: string } {
   const allow = () => ({ behavior: 'allow' as const, updatedInput: input })
   const deny = (message: string) => ({ behavior: 'deny' as const, message })
+  if (tool === LOOK_TOOL) return allow()
   if (tool.startsWith('mcp__')) return p.mcp ? allow() : deny('MCP servers are turned off for Jam runs on this canvas')
   if (tool === 'Skill') return p.skills ? allow() : deny('skills are turned off for Jam runs on this canvas')
   if (ALWAYS.has(tool)) return allow()
@@ -64,21 +73,98 @@ export function decide(p: PermitPolicy, tool: string, input: Record<string, unkn
   return deny(`a Jam run cannot use ${tool}`)
 }
 
-/** The stdio MCP server: initialize, tools/list (one tool, `decide`), tools/call. */
+/** What one look may cost (spec 46 Part 5): frames per call and per run, counted before any wait; one at a time; the
+ *  deadline of a call, its wait for the canvas's shot lane included; the biggest picture answered inline. */
+export const LOOK_LIMITS = { perCall: 4, perRun: 30, ms: 60_000, inline: 4 * 1024 * 1024 }
+export const NOT_RUNNING = 'the canvas is not running - you cannot look in this run'
+
+type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: 'image/png' }
+export type LookAnswer = { content: Content[]; isError?: true }
+
+/** The look tool of one run (this server lives as long as its run): `look({frames, theme})` through the dev server's
+ *  shot API with the dev token and `isolated: true`, at scale 1. Every failure is an answer, never a throw. */
+export function createLook(root: string, o: { fetch?: typeof fetch; limits?: Partial<typeof LOOK_LIMITS> } = {}) {
+  const lim = { ...LOOK_LIMITS, ...o.limits }
+  const get = o.fetch ?? fetch
+  let used = 0
+  let busy = false
+  const say = (text: string): LookAnswer => ({ content: [{ type: 'text', text }], isError: true })
+  return async (args: Record<string, unknown>): Promise<LookAnswer> => {
+    const frames = args.frames, theme = args.theme ?? 'light'
+    if (!Array.isArray(frames) || !frames.length || !frames.every((f) => typeof f === 'string' && f)) return say('frames must list frame ids (scene/frame, as in design/manifest.json)')
+    if (new Set(frames).size !== frames.length) return say('frames lists the same id twice')
+    if (frames.length > lim.perCall) return say(`at most ${lim.perCall} frames per look`)
+    if (theme !== 'light' && theme !== 'dark') return say('theme is light or dark')
+    if (busy) return say('one look at a time - wait for the one under way')
+    if (used + frames.length > lim.perRun) return say(`this run has looked at ${used} frames - ${lim.perRun} is the most a run may`)
+    // taken before any wait: a second call meanwhile meets `busy`, and the quota is spent whatever comes of this one
+    used += frames.length
+    busy = true
+    try {
+      const { readDevInfo } = await import('../work.ts')
+      const info = readDevInfo(root)
+      if (!info) return say(NOT_RUNNING)
+      let data: { results?: ({ frame: string; ok: true; path: string; width: number; height: number } | { frame: string; ok: false; error: string })[]; refused?: string[]; error?: string }
+      try {
+        const res = await get(`http://localhost:${info.port}/__mv/api/shots`, {
+          method: 'POST', headers: { 'x-mv-work': info.token, 'content-type': 'application/json' },
+          body: JSON.stringify({ frames, theme, scale: 1, isolated: true }), signal: AbortSignal.timeout(lim.ms),
+        })
+        data = await res.json()
+        if (!res.ok) return say(`the canvas could not look: ${data?.error ?? res.status}`)
+      } catch (e) {
+        const name = (e as Error)?.name
+        return say(name === 'TimeoutError' || name === 'AbortError' ? `the look took more than ${Math.round(lim.ms / 1000)} s - try fewer frames` : NOT_RUNNING)
+      }
+      // not said: the canvas's own live-update socket, which every frame opens and no picture needs, and the browser's
+      // own preconnects at its start (shot-proxy.ts) - neither is the frame's
+      const said = (Array.isArray(data.refused) ? data.refused : []).filter((x) => !CHROME_OWN.includes(x) && x !== `CONNECT localhost:${info.port}` && !new RegExp(`^CONNECT (127\\.0\\.0\\.1|\\[::1\\]):${info.port}$`).test(x))
+      const refused = said.length ? ` Refused while rendering (the picture lacks them): ${said.join(', ')}.` : ''
+      const content: Content[] = []
+      for (const r of data.results ?? []) {
+        if (!r.ok) { content.push({ type: 'text', text: `${r.frame}: ${r.error}` }); continue }
+        const file = join(root, r.path)
+        let size = 0
+        try { size = statSync(file).size } catch { content.push({ type: 'text', text: `${r.frame}: the picture is gone (${r.path})` }); continue }
+        if (size > lim.inline) { content.push({ type: 'text', text: `${r.frame}: ${r.path} (${r.width}x${r.height}) is ${(size / 1048576).toFixed(1)} MB - too big to show here; Read it.${refused}` }); continue }
+        content.push({ type: 'text', text: `${r.frame}: ${r.path} (${r.width}x${r.height}).${refused}` })
+        content.push({ type: 'image', data: readFileSync(file).toString('base64'), mimeType: 'image/png' })
+      }
+      return content.length ? { content } : say('the canvas answered nothing')
+    } finally { busy = false }
+  }
+}
+
+const LOOK_SCHEMA = {
+  name: 'look',
+  description: 'See your frames as the canvas renders them: a picture of each (at most 4 a call, 30 a run). frames are frame ids from design/manifest.json (scene/frame). The render reaches only the canvas itself: anything else a frame loads is refused and named.',
+  inputSchema: { type: 'object', properties: { frames: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: LOOK_LIMITS.perCall }, theme: { type: 'string', enum: ['light', 'dark'] } }, required: ['frames'] },
+}
+
+/** The stdio MCP server: initialize, tools/list (`decide`, `look`), tools/call - each tool named, its handler awaited
+ *  apart from the others (a look rendering never holds a permission answer) and guarded (a throw is an answer: this
+ *  process is the run's permission tool, and must outlive any look). */
 export function permitCommand(): void {
   let p: PermitPolicy
   try { p = JSON.parse(process.env.MARVER_JAM_PERMIT ?? '') } catch { process.exit(1) }
   if (!p || typeof p.root !== 'string') process.exit(1)
-  const send = (o: unknown) => process.stdout.write(JSON.stringify(o) + '\n')
+  const look = createLook(p.root)
+  const send = (o: unknown) => { try { process.stdout.write(JSON.stringify(o) + '\n') } catch { /* the run is gone */ } }
+  const call = async (name: string, a: Record<string, any>): Promise<LookAnswer> => {
+    if (name === 'decide') return { content: [{ type: 'text', text: JSON.stringify(decide(p, String(a.tool_name ?? ''), a.input && typeof a.input === 'object' ? a.input : {})) }] }
+    if (name === 'look') return look(a)
+    return { content: [{ type: 'text', text: `no tool ${name}` }], isError: true }
+  }
   createInterface({ input: process.stdin }).on('line', (line) => {
     let m: any
     try { m = JSON.parse(line) } catch { return }
     if (m?.method === 'initialize') send({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: m.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'marver-jam', version: '1' } } })
-    else if (m?.method === 'tools/list') send({ jsonrpc: '2.0', id: m.id, result: { tools: [{ name: 'decide', description: 'Marver Jam answers the permission questions of a background run. Not for use by the agent.', inputSchema: { type: 'object', properties: { tool_name: { type: 'string' }, input: { type: 'object' } }, required: ['tool_name', 'input'] } }] } })
+    else if (m?.method === 'tools/list') send({ jsonrpc: '2.0', id: m.id, result: { tools: [{ name: 'decide', description: 'Marver Jam answers the permission questions of a background run. Not for use by the agent.', inputSchema: { type: 'object', properties: { tool_name: { type: 'string' }, input: { type: 'object' } }, required: ['tool_name', 'input'] } }, LOOK_SCHEMA] } })
     else if (m?.method === 'tools/call') {
-      const a = m.params?.arguments ?? {}
-      const out = decide(p, String(a.tool_name ?? ''), a.input && typeof a.input === 'object' ? a.input : {})
-      send({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: JSON.stringify(out) }] } })
+      const a = m.params?.arguments && typeof m.params.arguments === 'object' ? m.params.arguments : {}
+      void call(String(m.params?.name ?? ''), a)
+        .catch((e) => ({ content: [{ type: 'text' as const, text: `the tool failed: ${(e as Error)?.message ?? e}` }], isError: true as const }))
+        .then((result) => send({ jsonrpc: '2.0', id: m.id, result }))
     } else if (m?.id !== undefined) send({ jsonrpc: '2.0', id: m.id, result: {} })
   })
 }

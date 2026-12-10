@@ -130,11 +130,14 @@ export interface JamHooks {
   anchor?(frame: string, target: AnchorTarget, others: { key: string; anchor: unknown }[], look?: AnchorLook): Promise<AnchorCheck>
 }
 
-/** The tools whose spawned runs cannot reach `marver dev` at all (the 0.40 real-agent trial): Claude Code's sandbox has no
- *  network (localhost too), and its settings close design/.local - the shot inbox - to its writes as to its Write tool,
- *  so neither `npx marver shot` nor `npx marver draw` works there; its prompt never promises them. (Codex's reviewer
- *  lets its runs reach the canvas.) */
+/** The tools whose spawned runs cannot reach `marver dev` from their shell (the 0.40 real-agent trial): Claude Code's
+ *  sandbox has no network (localhost too), and its settings close design/.local - the shot inbox - to its writes as to
+ *  its Write tool, so neither `npx marver shot` nor `npx marver draw` works there; its prompt never promises them.
+ *  (Codex's reviewer lets its runs reach the canvas.) */
 const CANVAS_UNREACHABLE = new Set(['claude'])
+/** ...and those whose runs look all the same, through the look tool of Marver's own MCP server (`marver jam permit`,
+ *  which runs outside the sandbox - spec 46 Part 5): they can look, still not draw. */
+const LOOK_TOOL = new Set(['claude'])
 /** What each tool's sandbox holds, as a spawned run is told it - only what it really does (spec 29b v2, 24). */
 const SANDBOX_SAYS: Partial<Record<string, string>> = {
   claude: 'the repo is writable, keys are not readable, no network',
@@ -1220,7 +1223,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
             // a copy that fails is tried once more fresh (the session it copied may be gone, or too long since)
             // (from the saved runner, a restart included; it turns fresh only after a copy was tried and failed, below)
             const forked = b.runner?.kind === 'fork' ? b.runner.session : undefined
-            const goal = goalText(packet, cfg.subagents && ad.supportsSubagents, full ? { kind: forked ? 'fork' : 'fresh', shell: true, mcp: s.mcp, skills: s.skills, sandbox: SANDBOX_SAYS[agent], ...(CANVAS_UNREACHABLE.has(agent) ? { canvas: false } : {}) } : undefined, jamLayoutOn(cfg))
+            const goal = goalText(packet, cfg.subagents && ad.supportsSubagents, full ? { kind: forked ? 'fork' : 'fresh', shell: true, mcp: s.mcp, skills: s.skills, sandbox: SANDBOX_SAYS[agent], ...(CANVAS_UNREACHABLE.has(agent) ? { canvas: false } : {}), ...(LOOK_TOOL.has(agent) ? { look: 'tool' as const } : {}) } : undefined, jamLayoutOn(cfg))
             run = await runAgent(ad, opts && { ...opts, fork: forked }, goal, handleOf(b, b.gen ?? 0), (pid) => { b.pgid = pid; q.persist() },
               one?.thread && !b.early ? (text, asks, model) => {
                 if (stopped) return   // output buffered past stop(): a successor owns the log

@@ -241,6 +241,9 @@ describe('the permission tool of a background Claude Code run', () => {
     expect(decide(on, 'Write', { file_path: join(root, '.git', 'config') }).behavior).toBe('deny')
     expect(decide(on, 'Bash', { command: 'rm -rf /' }).behavior).toBe('deny')
     expect(decide(on, 'SomethingNew', {}).behavior).toBe('deny')
+    // its own look tool, whatever the owner's MCP servers are set to (spec 46 Part 5)
+    expect(decide({ ...on, mcp: false }, 'mcp__marver-jam__look', { frames: ['a/b'] })).toEqual({ behavior: 'allow', updatedInput: { frames: ['a/b'] } })
+    expect(decide({ ...on, mcp: false }, 'mcp__marver-jam__decide', {}).behavior).toBe('deny')
     done()
   })
 })
@@ -1492,8 +1495,9 @@ describe('F5: a request with no frame runs beside the others for your session - 
     // it is told the frame it holds is its own to finish, never that the job reserves no frame
     expect(packet!.frames).toEqual(['menu/first'])
     expect([goal.includes('EDIT ONLY THE FRAMES THE PACKET RESERVES'), goal.includes('RESERVES NO FRAME')]).toEqual([true, false])
-    // a spawned Claude Code run is never promised marver shot (its sandbox cannot reach marver dev - the 0.40 trial)
-    expect([goal.includes('it cannot reach marver dev'), goal.includes('to see a frame')]).toEqual([true, false])
+    // a spawned Claude Code run is never promised marver shot (its sandbox cannot reach marver dev - the 0.40 trial); it
+    // looks through the look tool (spec 46 Part 5)
+    expect([goal.includes('it cannot reach marver dev'), goal.includes('to see a frame'), goal.includes('look at your frames with the look tool')]).toEqual([true, false, true])
     expect((await s.ask('done', { handle: h1, text: REPLY('Labels done.') })).ok).toBe(true)
     await Promise.all([t, t2])
     s.jam.stop(); s.done()
@@ -1784,6 +1788,8 @@ describe('review 3', { timeout: 30_000 }, () => {
     const settings = JSON.parse(args[args.indexOf('--settings') + 1])
     expect(settings.sandbox).toMatchObject({ enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false })
     for (const g of ['design/.local/**', '.claude/**', '.codex/**', 'node_modules/**', '**/node_modules/**', '.git/**']) expect(settings.permissions.deny).toContain(`Edit(//r/repo/${g})`)
+    // the dev token and the sessions' keys are never read (spec 46 Part 5), in the form the other rules use
+    expect(settings.permissions.deny).toEqual(expect.arrayContaining(['Read(//r/repo/design/.local/dev.json)', 'Read(//r/repo/design/.local/jam/conn/**)']))
     // the rules and the permission tool protect the same paths (a nested package included)
     for (const f of ['packages/ui/node_modules/x/index.js', 'design/.local/jam/conn/a.json', '.claude/settings.json', '.env.local'])
       expect(decide({ root: '/r/repo', mcp: true, skills: true }, 'Write', { file_path: `/r/repo/${f}` }).behavior, f).toBe('deny')

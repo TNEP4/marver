@@ -1052,14 +1052,16 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
         const dim = (k: string) => { const v = Math.round(Number(url.searchParams.get(k))); return url.searchParams.has(k) && Number.isFinite(v) ? v : undefined }   // CDP wants integers
         const size = { w: dim('w'), h: dim('h') }
         const asPng = url.searchParams.get('format') === 'png'
+        // isolated=1 (spec 46 Part 5, the look tool's): behind the render proxy, a file of its own, what it refused said
+        const isolated = url.searchParams.get('isolated') === '1' ? { refused: [] as string[] } : undefined
         // Origin from the ACTUAL listening socket, never the client-controlled Host header - so a
         // spoofed Host can't point the headless render at another server. Falls back to Host only
         // if the socket address is unavailable (the request already passed the owner/token gate).
         const origin = opts.origin?.() ?? `http://${req.headers.host ?? 'localhost'}`
         const { shootFrame } = await import('./shot.ts')
-        const r = await shootFrame({ root, viewports: opts.viewports ?? {}, frameId, theme, origin, scale, size })
-        if (!r.ok) return json(res, r.error.startsWith('unknown frame') ? 404 : r.error.startsWith('invalid ') ? 400 : 503, { error: r.error })
-        const summary = { path: r.path, frame: frameId, theme, width: r.width, height: r.height, scale: r.scale, ...(r.truncated ? { truncated: true } : {}), ...(r.unsettled ? { unsettled: true } : {}), ...(r.note ? { note: r.note } : {}), recaptures: r.recaptures }
+        const r = await shootFrame({ root, viewports: opts.viewports ?? {}, frameId, theme, origin, scale, size, ...(isolated ? { isolated } : {}) })
+        if (!r.ok) return json(res, r.error.startsWith('unknown frame') ? 404 : r.error.startsWith('invalid ') ? 400 : 503, { error: r.error, ...(isolated ? { refused: isolated.refused } : {}) })
+        const summary = { path: r.path, frame: frameId, theme, width: r.width, height: r.height, scale: r.scale, ...(r.truncated ? { truncated: true } : {}), ...(r.unsettled ? { unsettled: true } : {}), ...(r.note ? { note: r.note } : {}), recaptures: r.recaptures, ...(isolated ? { refused: isolated.refused } : {}) }
         if (!asPng) return json(res, 200, summary)
         const png = readFileSync(join(root, r.path))
         // base64url: a header must be ASCII, a frame id or note need not be
@@ -1144,13 +1146,16 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
         if (typeof theme !== 'string' || !/^[a-z0-9-]+$/i.test(theme)) return json(res, 400, { error: 'invalid theme' })
         const scale = body.scale === undefined ? undefined : body.scale
         if (scale !== undefined && !(Number.isInteger(scale) && (scale as number) >= 1 && (scale as number) <= 4)) return json(res, 400, { error: 'invalid scale' })
+        if (body.isolated !== undefined && typeof body.isolated !== 'boolean') return json(res, 400, { error: 'invalid isolated' })
+        // isolated (spec 46 Part 5, the look tool's): the batch behind the render proxy; what it refused, for the batch
+        const isolated = body.isolated ? { refused: [] as string[] } : undefined
         const { resolveFrames, shootBatch } = await import('./shot.ts')
         const sel = resolveFrames(root, body)
         if (!sel.ok) return json(res, sel.status, { error: sel.error })
         const origin = opts.origin?.() ?? `http://${req.headers.host ?? 'localhost'}`
         try {
-          const results = await shootBatch({ root, viewports: opts.viewports ?? {}, frames: sel.frames, theme, origin, scale: scale as number | undefined })
-          return json(res, 200, { results })
+          const results = await shootBatch({ root, viewports: opts.viewports ?? {}, frames: sel.frames, theme, origin, scale: scale as number | undefined, ...(isolated ? { isolated } : {}) })
+          return json(res, 200, { results, ...(isolated ? { refused: isolated.refused } : {}) })
         } catch (err) {
           return json(res, 503, { error: (err as Error).message })
         }

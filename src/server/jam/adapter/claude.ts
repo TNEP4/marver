@@ -20,6 +20,8 @@ export const sandboxReady = (platform = process.platform, env: NodeJS.ProcessEnv
 
 /** What no Jam run reads, whoever asks: keys and credentials. */
 export const SECRETS = ['~/.ssh/**', '~/.aws/**', '~/.gnupg/**', '~/.config/gcloud/**', '~/.netrc', '~/.npmrc', '~/Library/Keychains/**']
+/** In the repo, what a Claude run never reads: the dev server's token and the Live Jam sessions' keys. */
+export const RUN_UNREADABLE = ['design/.local/dev.json', 'design/.local/jam/conn/**']
 
 const cleanModel = (raw: unknown): string | undefined =>
   typeof raw === 'string' ? raw.replace(/\[[^\]]*\]$/, '') || undefined : undefined   // drop the [1m] variant tag
@@ -46,7 +48,9 @@ export const claudeAdapter: JamAdapter = {
     const settings = {
       // (no sandbox here: none is started - it would stop Claude Code at once - and Bash is denied instead)
       sandbox: sandboxed ? { enabled: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false, failIfUnavailable: true, excludedCommands: [] } : { enabled: false },
-      permissions: { deny: [...SECRETS.map((p) => `Read(${p})`), ...PROTECTED_GLOBS.map((g) => `Edit(/${root}/${g})`), ...(o.skills ? [] : ['Skill']), ...(sandboxed ? [] : ['Bash'])] },
+      // the dev token and the sessions' keys stay with Marver's bridge (spec 46 Part 5): no Read of either, in the sandbox
+      // as in the Read tool - a run looks through the look tool, which reads dev.json outside the sandbox
+      permissions: { deny: [...SECRETS.map((p) => `Read(${p})`), ...RUN_UNREADABLE.map((g) => `Read(/${root}/${g})`), ...PROTECTED_GLOBS.map((g) => `Edit(/${root}/${g})`), ...(o.skills ? [] : ['Skill']), ...(sandboxed ? [] : ['Bash'])] },
     }
     const permit = { mcpServers: { 'marver-jam': { command: o.marver?.cmd ?? 'npx', args: [...(o.marver?.args ?? ['marver']), 'jam', 'permit'], env: { MARVER_JAM_PERMIT: JSON.stringify({ root: o.root, mcp: o.mcp, skills: o.skills }) } } } }
     return {

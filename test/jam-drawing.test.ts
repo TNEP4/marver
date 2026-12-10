@@ -71,6 +71,11 @@ describe('drawing packets and re-pins', () => {
     expect(claude).not.toContain('Check with npx marver shot')
     expect(claude).not.toContain('to see a frame')
     expect(claude).not.toContain('use npx marver draw when')
+    // spec 46 Part 5: a spawned Claude run looks through the look tool - it still cannot draw
+    const looks = goalText(packet, false, { kind: 'fresh', shell: true, sandbox: 'no network', canvas: false, look: 'tool' })
+    expect(looks).toContain('look at your frames with the look tool before you hand back')
+    expect(looks).not.toContain('you cannot look at a frame')
+    expect(looks).toContain('edit the .excalidraw file directly - this run cannot reach marver dev')
     const codex = goalText(packet, false, { kind: 'fresh', shell: true, sandbox: 'no network' })
     expect(codex).toContain('Check with npx marver shot'); expect(codex).toContain('`npx marver shot <scene/frame>` to see a frame')
     const j = fresh(); const ctx = ctxFor(root); ingest(j, ctx)
