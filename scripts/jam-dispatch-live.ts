@@ -409,6 +409,9 @@ function writesOf(s: Step, known: string[]): { file: string; how: string }[] {
     if (!writes.test(part)) continue
     for (const f of known) {
       const base = f.split('/').pop()!
+      // through a variable the command sets to its folder: `D=design/scenes/tidewell; cat > $D/01-why.tsx`
+      const folder = `scenes/${f.split('/').slice(0, -1).join('/')}`.replace(/[.]/g, '\\.')
+      if (new RegExp(`\\$\\{?\\w+\\}?/${base.replace(/[.]/g, '\\.')}(?![\\w.-])`).test(part) && new RegExp(`${folder}(?=[/\\s'"]|$)`, 'm').test(cmd)) { out.push({ file: f, how: `shell: ${one(part, 100)}` }); continue }
       // its path from scenes/ (any prefix), or its bare name - a command run in its folder; never another folder's file of that name
       if (part.includes(`scenes/${f}`) || part.startsWith(f) || new RegExp(`(^|[\\s'"])${f.replace(/[.]/g, '\\.')}`).test(part) || new RegExp(`(^|[\\s'"])${base.replace(/[.]/g, '\\.')}`).test(part)) out.push({ file: f, how: `shell: ${one(part, 100)}` })
     }
