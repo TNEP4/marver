@@ -31,8 +31,9 @@ ever asks for `next`, `progress` or `release`; the request itself is what `next`
    (`r-1a2b3c4d.1`), the request in the owner's words, the frames, the packet file and the
    steps. It is short: read it as printed - never save it to a file or parse it.
 2. **Claude Code: you lead the run.** The brief opens with your lines, then a line `----` and
-   the worker's prompt. For a run of one request, say one line to the owner at once
-   (`npx marver jam say <handle> "On it - ..."`; a run of several has none). Plan the split
+   the worker's prompt. For a run of one request with a clear ask, say one line to the owner
+   at once (`npx marver jam say <handle> "On it - ..."`; a run of several has none; an
+   unclear ask goes straight to the reply, an `asks` block). Plan the split
    (below), and start each worker as a background subagent (the Agent tool,
    `run_in_background: true`) whose prompt is everything below the line - its own frames and
    its part of the ask when you split - plus what this conversation knows that matters: a
@@ -102,7 +103,8 @@ to fix, what to tell the owner, and two pictures: the board at fit, and its firs
 about 25%.
 
 - "A run is still working on <board>": wait for that run to be handed back, then check again.
-- Look at both pictures. If the board needs it, tidy it once:
+- Read all of the check - never cut it short - and look at both pictures. If "Yours" lists
+  anything or the pictures show it, tidy it once:
   `npx marver boards tidy <board> --base <rev> --why "<one line>"`. When the bands are wrong (a
   scene missing from the recipe, a break that reads as "next", a variant run with no space round
   it), write the board's new recipe to a JSON file and add `--recipe <file>`: the recipe and the

@@ -24,8 +24,8 @@ differ from this file.
 - **Successive iterations are variants too.** "v2 of the hero" is just another
   letter: `variant: 'c'`. Simultaneous alternatives and successive versions use
   the same mechanism - letters carry the order, names carry the idea.
-- **Polish in place** for small refinements (spacing, copy, states): git holds
-  the fine-grained history; letters are for DIRECTIONS, not typo fixes.
+- **Polish in place** for a typo or a spacing polish: git holds the history;
+  letters are for DIRECTIONS, and any other change is a round (next section).
 - Name a variant's file for the idea, never the sequence alone:
   `cart-editorial.tsx` beats `cart-v2.tsx` - three weeks later, "editorial" still
   means something.
@@ -35,8 +35,9 @@ differ from this file.
 Letters version one frame. A **round** versions the whole scene. A round is any
 of: two or more open threads on one scene; one request that changes more than
 one frame of a scene; the human saying "iterate", "push this further", "next
-version", or asking for a change that is not a typo or a spacing polish. One
-substantial comment on one frame is NOT a round - that is a letter (above).
+version". A new direction for one frame is a letter (above), not a round. Any
+other change beyond a typo or spacing polish, even on one frame (a colour, copy),
+is a round.
 
 A Live Jam run never snapshots: Marver keeps the version before it runs, one
 per round. A round you start in chat is versioned the
