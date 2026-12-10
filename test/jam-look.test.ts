@@ -1,0 +1,180 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { createServer } from 'node:http'
+import { connect } from 'node:net'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createLook, decide, LOOK_LIMITS, NOT_RUNNING } from '../src/server/jam/permit.ts'
+import { admits, startProxy, type Isolation } from '../src/server/shot-proxy.ts'
+
+/**
+ * Spec 46 Part 5 (D6), the parts without a browser: the look tool's bounds and answers (a fake shot API), the
+ * permission it is given, and the isolation proxy's rule table. The browser test is look-isolated-browser.test.ts.
+ */
+
+const roots: string[] = []
+afterEach(() => { for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true }) })
+/** A canvas whose dev.json names this process (so it counts as running), with one picture on disk. */
+const canvas = (running = true, png = Buffer.from('PNGBYTES')) => {
+  const root = mkdtempSync(join(tmpdir(), 'mv-look-'))
+  roots.push(root)
+  mkdirSync(join(root, 'design', '.local', 'shots'), { recursive: true })
+  if (running) writeFileSync(join(root, 'design', '.local', 'dev.json'), JSON.stringify({ port: 4999, token: 'tok', pid: process.pid }))
+  writeFileSync(join(root, 'design', '.local', 'shots', 'a--b--light.isolated-1.png'), png)
+  return root
+}
+type Call = { url: string; body: any; headers: Record<string, string> }
+/** A shot API that answers every frame from `answer` (default: the one picture), after `wait` ms or never. */
+const api = (calls: Call[], o: { wait?: number | 'never'; answer?: (f: string) => unknown; refused?: string[]; status?: number } = {}) =>
+  (async (url: string, init: any) => {
+    const body = JSON.parse(init.body)
+    calls.push({ url, body, headers: init.headers })
+    if (o.wait === 'never' || o.wait) await new Promise((resolve, reject) => {
+      if (o.wait !== 'never') setTimeout(resolve, o.wait as number)
+      init.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'TimeoutError' })))
+    })
+    const results = body.frames.map((f: string) => o.answer?.(f) ?? { frame: f, ok: true, path: 'design/.local/shots/a--b--light.isolated-1.png', width: 390, height: 844 })
+    return new Response(JSON.stringify({ results, refused: o.refused ?? [] }), { status: o.status ?? 200 })
+  }) as unknown as typeof fetch
+
+describe('the look tool (spec 46 Part 5)', () => {
+  it('is allowed by the permission tool always, also with the owner\'s MCP servers off', () => {
+    const root = canvas()
+    expect(decide({ root, mcp: false, skills: false }, 'mcp__marver-jam__look', {}).behavior).toBe('allow')
+    expect(decide({ root, mcp: false, skills: false }, 'mcp__other__look', {}).behavior).toBe('deny')
+  })
+
+  it('asks the shot API with the dev token, isolated, at scale 1, and answers each picture inline with its line', async () => {
+    const root = canvas(), calls: Call[] = []
+    const look = createLook(root, { fetch: api(calls, { refused: ['CONNECT www.google.com:443', 'GET example.com/x.png', 'CONNECT localhost:4999', 'CONNECT [::1]:4999', 'CONNECT 127.0.0.1:4998'] }) })
+    const r = await look({ frames: ['a/b'], theme: 'dark' })
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toBe('http://localhost:4999/__mv/api/shots')
+    expect(calls[0].headers['x-mv-work']).toBe('tok')
+    expect(calls[0].body).toEqual({ frames: ['a/b'], theme: 'dark', scale: 1, isolated: true })
+    expect(r.isError).toBeUndefined()
+    expect(r.content[0]).toEqual({ type: 'text', text: expect.stringContaining('a/b: design/.local/shots/a--b--light.isolated-1.png (390x844)') })
+    // what was refused is said - but the canvas's own live-update socket, which no picture needs, and Chrome's own start
+    expect((r.content[0] as { text: string }).text).toContain('Refused while rendering (the picture lacks them): GET example.com/x.png, CONNECT 127.0.0.1:4998.')
+    expect(r.content[1]).toEqual({ type: 'image', data: Buffer.from('PNGBYTES').toString('base64'), mimeType: 'image/png' })
+  })
+
+  it('bounds: 4 frames a call, 30 a run counted before any wait, one look at a time, a deadline, the inline size', async () => {
+    const root = canvas(), calls: Call[] = []
+    const look = createLook(root, { fetch: api(calls) })
+    expect((await look({ frames: ['1', '2', '3', '4', '5'] })).content[0]).toMatchObject({ text: 'at most 4 frames per look' })
+    expect(calls).toHaveLength(0)
+    for (let i = 0; i < 7; i++) expect((await look({ frames: [`a${i}`, `b${i}`, `c${i}`, `d${i}`] })).isError).toBeUndefined()
+    expect((await look({ frames: ['x', 'y', 'z'] })).content[0]).toMatchObject({ text: expect.stringContaining('28 frames - 30 is the most') })
+    expect((await look({ frames: ['x', 'y'] })).isError).toBeUndefined()
+    expect((await look({ frames: ['x'] })).content[0]).toMatchObject({ text: expect.stringContaining('30 is the most') })
+    expect(LOOK_LIMITS).toMatchObject({ perCall: 4, perRun: 30, ms: 60_000, inline: 4 * 1024 * 1024 })
+
+    // one at a time: a second call while one renders is answered at once; the first one's frames were counted already
+    const slow: Call[] = []
+    const one = createLook(root, { fetch: api(slow, { wait: 200 }), limits: { perRun: 2 } })
+    const first = one({ frames: ['a/b'] })
+    expect((await one({ frames: ['a/c'] })).content[0]).toMatchObject({ text: 'one look at a time - wait for the one under way' })
+    expect((await first).isError).toBeUndefined()
+    expect((await one({ frames: ['a/c', 'a/d'] })).content[0]).toMatchObject({ text: expect.stringContaining('1 frames - 2 is the most') })
+
+    // the deadline holds the whole call (a shot lane busy with other work included); the next look may go
+    const stuck = createLook(root, { fetch: api([], { wait: 'never' }), limits: { ms: 150 } })
+    const t0 = Date.now()
+    expect((await stuck({ frames: ['a/b'] })).content[0]).toMatchObject({ text: 'the look took more than 0 s - try fewer frames' })
+    expect(Date.now() - t0).toBeLessThan(2000)
+    expect((await stuck({ frames: ['a/b'] })).content[0]).not.toMatchObject({ text: 'one look at a time - wait for the one under way' })
+
+    // a picture over the inline size: its path and size as text, no image
+    const big = createLook(canvas(true, Buffer.alloc(2048)), { fetch: api([]), limits: { inline: 1024 } })
+    const r = await big({ frames: ['a/b'] })
+    expect(r.content).toHaveLength(1)
+    expect(r.content[0]).toMatchObject({ type: 'text', text: expect.stringContaining('too big to show here') })
+  })
+
+  it('an unknown frame answers its error as text; bad arguments are refused before anything is asked', async () => {
+    const root = canvas(), calls: Call[] = []
+    const look = createLook(root, { fetch: api(calls, { answer: (f) => f === 'no/such' ? { frame: f, ok: false, error: 'unknown frame "no/such" - ids are in design/manifest.json' } : undefined }) })
+    const r = await look({ frames: ['no/such', 'a/b'] })
+    expect(r.content[0]).toEqual({ type: 'text', text: 'no/such: unknown frame "no/such" - ids are in design/manifest.json' })
+    expect(r.content.map((c) => c.type)).toEqual(['text', 'text', 'image'])
+    for (const bad of [{}, { frames: [] }, { frames: 'a/b' }, { frames: ['a/b', 'a/b'] }, { frames: ['a/b'], theme: 'sepia' }]) expect((await look(bad)).isError).toBe(true)
+    expect(calls).toHaveLength(1)
+  })
+
+  it('with no dev server: "the canvas is not running", whether dev.json is missing or the port answers nothing', async () => {
+    const off = createLook(canvas(false), { fetch: api([]) })
+    expect((await off({ frames: ['a/b'] })).content).toEqual([{ type: 'text', text: NOT_RUNNING }])
+    const refused = createLook(canvas(), { fetch: (async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }) }) as unknown as typeof fetch })
+    expect((await refused({ frames: ['a/b'] })).content).toEqual([{ type: 'text', text: NOT_RUNNING }])
+  })
+})
+
+describe('the isolation proxy\'s rule table (spec 46 Part 5)', () => {
+  const iso = (): Isolation => ({ origin: 'http://127.0.0.1:5173', pages: ['/__mv/frame/?id=app%2Fa&theme=light&export=1', '/page.html?theme=light&export=1'], drawings: ['sk/flow'], refused: [] })
+  const ok = (url: string, dest: string, method = 'GET') => admits(iso(), { method, url, dest })
+
+  it('passes the shot pages\' documents and render resources of the dev origin, exactly', () => {
+    expect(ok('http://127.0.0.1:5173/__mv/frame/?id=app%2Fa&theme=light&export=1', 'document')).toBe(true)
+    expect(ok('http://127.0.0.1:5173/page.html?theme=light&export=1', 'document')).toBe(true)
+    for (const dest of ['script', 'style', 'image', 'font', 'worker']) expect(ok('http://127.0.0.1:5173/@fs/x/main.tsx', dest), dest).toBe(true)
+    expect(ok('http://127.0.0.1:5173/@id/__x00__react', 'script')).toBe(true)
+    expect(ok('http://127.0.0.1:5173/design/assets/a.png', 'image')).toBe(true)
+    expect(ok('http://127.0.0.1:5173/__mv/api/draw/sk%2Fflow', 'empty')).toBe(true)
+    expect(ok('http://127.0.0.1:5173/__mv/draw-assets/fonts/Excalifont/a.woff2', 'font')).toBe(true)
+  })
+
+  it('refuses another host, port or spelling of the origin, another method, and any page but the shot\'s', () => {
+    expect(ok('http://localhost:5173/@fs/x/main.tsx', 'script')).toBe(false)
+    expect(ok('http://127.0.0.1:5174/@fs/x/main.tsx', 'script')).toBe(false)
+    expect(ok('https://127.0.0.1:5173/@fs/x/main.tsx', 'script')).toBe(false)
+    expect(ok('http://user@127.0.0.1:5173/@fs/x/main.tsx', 'script')).toBe(false)
+    expect(ok('http://example.com/x.png', 'image')).toBe(false)
+    expect(ok('/@fs/x/main.tsx', 'script')).toBe(false)   // not a proxy request at all
+    for (const m of ['POST', 'PUT', 'DELETE', 'HEAD', 'OPTIONS', 'CONNECT']) expect(ok('http://127.0.0.1:5173/design/assets/a.png', 'image', m), m).toBe(false)
+    expect(ok('http://127.0.0.1:5173/__mv/frame/?id=app%2Fb&theme=light&export=1', 'document')).toBe(false)
+    expect(ok('http://127.0.0.1:5173/__mv/frame/?id=app%2Fa&theme=light&export=1', 'iframe')).toBe(false)
+    expect(ok('http://127.0.0.1:5173/', 'document')).toBe(false)
+  })
+
+  it('refuses `/__` paths but the listed reads, and every destination a picture is not made of', () => {
+    expect(ok('http://127.0.0.1:5173/__mv/api/comments', 'empty')).toBe(false)
+    expect(ok('http://127.0.0.1:5173/__mv/api/comments', 'script')).toBe(false)
+    expect(ok('http://127.0.0.1:5173/__open-in-editor?file=a.tsx', 'image')).toBe(false)
+    expect(ok('http://127.0.0.1:5173/%5F%5Fopen-in-editor?file=a.tsx', 'image')).toBe(false)
+    expect(ok('http://127.0.0.1:5173//__mv/api/x', 'script')).toBe(false)
+    expect(ok('http://127.0.0.1:5173/__vite_ping', 'empty')).toBe(false)
+    expect(ok('http://127.0.0.1:5173/__mv/api/draw/sk%2Fother', 'empty')).toBe(false)
+    expect(ok('http://127.0.0.1:5173/__mv/api/draw/sk%2Fflow?describe=1', 'empty')).toBe(false)
+    expect(ok('http://127.0.0.1:5173/__mv/api/draw/sk%2Fflow?since=3', 'empty')).toBe(true)
+    expect(ok('http://127.0.0.1:5173/__mv/api/draw/sk%2Fflow?since=3&describe=1', 'empty')).toBe(false)
+    expect(ok('http://127.0.0.1:5173/__mv/api/draw/sk%2Fflow', 'script')).toBe(false)
+    expect(ok('http://127.0.0.1:5173/__mv/draw-assets/fonts/a.woff2', 'empty')).toBe(false)
+    for (const dest of ['document', 'iframe', 'frame', 'embed', 'object', 'empty', 'audio', 'video', 'sharedworker', 'serviceworker', 'manifest', ''])
+      expect(ok('http://127.0.0.1:5173/api/data', dest), dest).toBe(false)
+  })
+
+  it('as a server: forwards what passes, refuses and records the rest, CONNECT included', async () => {
+    const hits: string[] = []
+    const dev = createServer((q, s) => { hits.push(`${q.method} ${q.url}`); s.end('ok') })
+    await new Promise<void>((r) => dev.listen(0, '127.0.0.1', () => r()))
+    const port = (dev.address() as { port: number }).port
+    const i: Isolation = { origin: `http://127.0.0.1:${port}`, pages: [], drawings: [], refused: [] }
+    const p = await startProxy(i)
+    const at = Number(/127\.0\.0\.1:(\d+)/.exec(p.flags[0])![1])
+    expect(p.flags.slice(0, 3)).toEqual([`--proxy-server=127.0.0.1:${at}`, '--proxy-bypass-list=<-loopback>', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'])
+    const raw = (text: string) => new Promise<string>((resolve) => {
+      const c = connect(at, '127.0.0.1', () => c.write(text))
+      let got = ''
+      c.on('data', (d) => { got += d }); c.on('end', () => resolve(got)); c.on('error', () => resolve(got)); c.on('close', () => resolve(got))
+    })
+    expect(await raw(`GET http://127.0.0.1:${port}/a.js HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nSec-Fetch-Dest: script\r\nConnection: close\r\n\r\n`)).toMatch(/^HTTP\/1\.1 200[\s\S]*ok$/)
+    expect(await raw(`GET http://127.0.0.1:${port}/a.js HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nSec-Fetch-Dest: empty\r\nConnection: close\r\n\r\n`)).toMatch(/^HTTP\/1\.1 403/)
+    expect(await raw(`POST http://127.0.0.1:${port}/a.js HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nSec-Fetch-Dest: script\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)).toMatch(/^HTTP\/1\.1 403/)
+    expect(await raw(`CONNECT 127.0.0.1:${port} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`)).toMatch(/^HTTP\/1\.1 403/)
+    expect(hits).toEqual(['GET /a.js'])
+    expect(i.refused).toEqual([`GET 127.0.0.1:${port}/a.js`, `POST 127.0.0.1:${port}/a.js`, `CONNECT 127.0.0.1:${port}`])
+    await p.close()
+    dev.close()
+  })
+})
