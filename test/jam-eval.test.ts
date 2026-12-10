@@ -17,9 +17,10 @@ import { record } from '../src/server/jam/ledger.ts'
 import { readConn, readOffers, upsertConn } from '../src/server/jam/conn.ts'
 import { request } from '../src/server/jam/transport.ts'
 import { writeNoteRecord } from '../src/server/layout-state.ts'
-import { scanFrames } from '../src/server/manifest.ts'
+import { scanFrames, writeManifest } from '../src/server/manifest.ts'
 import { geoContext, readGeoBoard } from '../src/server/board-geometry.ts'
 import { layoutBoard } from '../src/shared/board-geometry.ts'
+import { lintBoard } from '../src/shared/board-lint.ts'
 import { ASKS, checkOutcome, seedCanvas, snapshot, type Ask, type Mode, type Outcome, type Snapshot } from './eval/jam-outcome.ts'
 import { CLI } from './dev-server.ts'
 import type { JamAdapter } from '../src/server/jam/types.ts'
@@ -93,6 +94,26 @@ async function archivedByHand(root: string, tidy: boolean) {
   const laid = layoutBoard(g.input)
   g.input.nodes.forEach((n, i) => Object.assign(home.nodes[g.index[i]], laid.positions.get(n.key)))
   writeBoard(root, 'home', home)
+}
+
+/** What a session's `boards check` asks of a recipe (jam.md, "When a subagent reports back"): `{space:2}` on each side
+ *  of a variant run that has none - home's recipe with them, or null when no variant run needs it. */
+function spaced(root: string): unknown | null {
+  const g = readGeoBoard(geoContext(root, scanFrames(root), { mobile: { width: 390, height: 844 } }), 'home')
+  const runs = lintBoard(g.input, g.lint).filter((f) => f.check === 'variant-space')
+  if (!runs.length) return null
+  const layout = structuredClone(readBoard(root, 'home').layout)
+  for (const f of runs) {
+    const scene = f.frames![0].split('/')[0]
+    const names = new Set(f.frames!.map((x) => x.slice(scene.length + 1)))
+    layout.scenes[scene].rows = layout.scenes[scene].rows.map((lane: unknown[]) => {
+      const at = lane.map((a, i) => (typeof a === 'string' && names.has(a) ? i : -1)).filter((i) => i >= 0)
+      if (!at.length) return lane
+      const first = Math.min(...at), last = Math.max(...at)
+      return [...lane.slice(0, first), ...(first > 0 ? [{ space: 2 }] : []), ...lane.slice(first, last + 1), ...(last < lane.length - 1 ? [{ space: 2 }] : []), ...lane.slice(last + 1)]
+    })
+  }
+  return layout
 }
 
 describe('the checker: good end states pass', () => {
@@ -176,31 +197,47 @@ describe('the checker: each negative fixture fails with its finding', () => {
 })
 
 describe('the competent agent, in each mode, converges', () => {
-  it('chat: marver version, the edit, boards place', async () => {
+  it('chat: marver version, the edit, boards place; A3 with boards archive home checkout-old', async () => {
     const { root, out } = await chatRound()
     expect(failed(out.A1)).toEqual([])
     expect(failed(out.A2)).toEqual([])
     expect(readBoard(root, 'archive').layout.rows).toEqual([['checkout-v1']])
+    // A3: the scene's band goes to the archive with its recipe; chat has no tidy, so any drift is said, not failed
+    const before = snapshot(root)
+    await competent('A3', { root, cli: CLI, chat: true })
+    const o = await checkOutcome(root, 'A3', 'chat', before)
+    expect(failed(o), JSON.stringify(o.findings)).toEqual([])
+    expect(readBoard(root, 'archive').layout.rows.some((l: unknown) => Array.isArray(l) && l.length === 1 && l[0] === 'checkout-old')).toBe(true)
   }, SLOW)
 
-  it('spawn: the daemon keeps the version, the run edits and places, the reply posts', async () => {
+  it('spawn: the daemon keeps the version, the run edits, places and (A3) archives, the reply posts, Marver tidies after it', async () => {
     const root = seed()
     const jam = createJam(root, CFG, spawned)
     try {
-      for (const ask of ['A1', 'A2'] as const) {
+      for (const [i, ask] of (['A1', 'A2', 'A3'] as const).entries()) {
+        // the manifest as the dev server's watcher keeps it (no dev server here): the tail tidy reads it
+        writeManifest(root, scanFrames(root))
         const before = snapshot(root)
         tag(root, ask)
         await jam.poke()
         await jam.tick()
-        expect(await until(() => finals(root).length === (ask === 'A1' ? 1 : 2))).toBe(true)
-        const o = await checkOutcome(root, ask, 'spawn', before)
+        expect(await until(() => finals(root).length === i + 1)).toBe(true)
+        // A3: the run archives with boards archive (MARVER_JAM_RUN); when it leaves, Marver tidies home (the tail tidy,
+        // spec 46 Part 1) - detached after the pump, so the board settles a moment after the reply posts
+        let o = await checkOutcome(root, ask, 'spawn', before)
+        if (ask === 'A3') { const end = Date.now() + 10_000; while (failed(o).length && Date.now() < end) { await new Promise((r) => setTimeout(r, 50)); o = await checkOutcome(root, ask, 'spawn', before) } }
+        if (ask === 'A3') {
+          expect(readBoard(root, 'home').tidied?.by).toBe('marver')
+          // the tail tidy never changes a recipe: the variant run's missing space is the note's to say
+          expect(o.findings.filter((f) => f.ok && f.check.startsWith('spawn-')).map((f) => f.check)).toEqual(['spawn-variant-space'])
+        }
         expect(failed(o), `${ask}: ${finals(root).at(-1)?.body}`).toEqual([])
       }
-      expect(finals(root).map((r) => r.body)).toEqual(['Done - the checkout button is green now.', 'Done - a variant of the cart with a summary drawer sits next to it.'])
+      expect(finals(root).map((r) => r.body)).toEqual(['Done - the checkout button is green now.', 'Done - a variant of the cart with a summary drawer sits next to it.', 'Done - the old checkout is on the archive board.'])
     } finally { jam.stop() }
   }, SLOW)
 
-  it('session: next, say, the edits and boards place --run, done, then check and tidy', async () => {
+  it('session: next, say, the edits, boards place --run and (A3) boards archive --run, done, then check and tidy', async () => {
     const root = seed()
     const jam = createJam(root, SESSION_CFG, spawned)
     const conn = upsertConn(root, 'claude', randomUUID(), { pid: process.pid, cwd: root }, Date.now(), true)
@@ -213,7 +250,7 @@ describe('the competent agent, in each mode, converges', () => {
       return out!
     }
     try {
-      for (const ask of ['A1', 'A2'] as const) {
+      for (const ask of ['A1', 'A2', 'A3'] as const) {
         const before = snapshot(root)
         const was = readOffers(root, conn.id)?.latest?.id
         tag(root, ask)
@@ -228,9 +265,12 @@ describe('the competent agent, in each mode, converges', () => {
         await pump
         expect((await op('done', { handle, text: `\`\`\`marver-reply m1\n${reply}\n\`\`\`` })).ok).toBe(true)
         await t
-        // the session checks the board, and tidies it when it is ready
+        // the session checks the board, and tidies it when it is ready (on the manifest the dev server's watcher keeps)
+        writeManifest(root, scanFrames(root))
         const c = await op('layout', { board: 'home', mode: 'check' })
-        if (c.state === 'ready') expect((await op('layout', { board: 'home', mode: 'tidy', base: c.rev, why: 'after the run' })).ok).toBe(true)
+        // a variant run with no space round it is a recipe change: the session gives the tidy the board's new recipe
+        const recipe = spaced(root)
+        if (c.state === 'ready') expect((await op('layout', { board: 'home', mode: 'tidy', base: c.rev, why: 'after the run', ...(recipe ? { recipe } : {}) })).ok).toBe(true)
         const o = await checkOutcome(root, ask, 'session', before)
         expect(failed(o), ask).toEqual([])
       }
@@ -238,11 +278,5 @@ describe('the competent agent, in each mode, converges', () => {
     } finally { jam.stop() }
   }, SLOW)
 
-  // A3 needs spec 46 Part 3's verbs, not on 0.45: `npx marver boards archive home checkout-old` (and `boards unpin`),
-  // which the scripted agent already calls. Fill these in once they land: chat as above; spawn expects Marver's tail
-  // tidy or the Layout check note (Part 1); session tidies after it.
-  it.todo('chat: A3 with boards archive home checkout-old')
-  it.todo('spawn: A3 with boards archive home checkout-old --run, then the tail tidy or the Layout check note')
-  it.todo('session: A3 with boards archive home checkout-old --run, then check and tidy')
 })
 

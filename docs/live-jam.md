@@ -336,7 +336,7 @@ last run it started there ends (0.46).
   - Best effort. If the last try is refused (a capture open, the board locked, a run that must run alone, a board
     you arranged, an archive board, a device view), nothing tries again: the note says so, and `U` tidies.
   - It re-applies the board's recipe. It never changes the recipe and never looks at pictures: a scene missing from
-    the recipe, or a band gap, stays for your session to judge, and is listed on the note.
+    the recipe, a band gap or a variant run with no space round it stays for your session to judge, and is listed on the note.
   - A board can be tidied more than once in a round of runs that follow one another; a tidy that would move nothing
     writes nothing. Undo covers the newest.
   - A board that reloads while you pan is not held in place, as for any tidy.

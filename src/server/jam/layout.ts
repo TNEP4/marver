@@ -369,7 +369,8 @@ export function createLayout(d: LayoutDeps): Layout {
           writeNote(board, [
             ...(why ? [why] : []),
             ...found.filter((f) => f.who === 'owner').map((f) => f.text),
-            ...found.filter((f) => f.who === 'session' && (f.check === 'recipe' || f.check === 'band-gap')).map((f) => `A tidy would still leave this: ${f.text}`),
+            // (the recipe gaps a tidy never fills: a scene or frame it does not name, a band break, a variant run's space)
+            ...found.filter((f) => f.who === 'session' && (f.check === 'recipe' || f.check === 'band-gap' || f.check === 'variant-space')).map((f) => `A tidy would still leave this: ${f.text}`),
           ])
         } catch (e) { d.log(`  jam: the Layout check note on ${board} could not be written - ${(e as Error).message}`) }
       }
