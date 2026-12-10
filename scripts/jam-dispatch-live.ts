@@ -359,7 +359,7 @@ function transcripts(session: string): { dir: string; lead: Step[]; subs: Sub[] 
 const one = (s: string, n = 220) => s.replace(/\s+/g, ' ').trim().slice(0, n)
 const cmdOf = (s: Step) => (s.kind === 'use' && s.name === 'Bash' ? String(s.input.command ?? '') : '')
 /** A `marver jam <op>` command's handle, for each one a Bash call runs */
-const jamOps = (s: Step, op: string): string[] => [...cmdOf(s).matchAll(new RegExp(`marver jam ${op}\\s+(\\S+)`, 'g'))].map((m) => (/^['"]?r-\w{8}\.\d+['"]?$/.test(m[1]) ? m[1].replace(/['"]/g, '') : `? (${m[1]})`))
+const jamOps = (s: Step, op: string): string[] => [...cmdOf(s).matchAll(new RegExp(`marver jam ${op}\\s+(\\S+)`, 'g'))].map((m) => (/^['"]?r-\w{8}\.\d+\b/.test(m[1]) ? /r-\w{8}\.\d+/.exec(m[1])![0] : `? (${m[1]})`))
 const resultOf = (steps: Step[], use: Step) => steps.find((r): r is Extract<Step, { kind: 'result' }> => r.kind === 'result' && use.kind === 'use' && r.id === use.id)
 
 /** The files under design/scenes a step writes: an Edit / Write / MultiEdit, or a shell command (a redirect, tee,
