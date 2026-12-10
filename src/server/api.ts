@@ -969,7 +969,7 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
         if (!validName(board)) return json(res, 400, { error: 'invalid board name' })
         { const de = dirError(); if (de) return json(res, 400, { error: de }) }
         const { undoTidy } = await import('./layout-state.ts')
-        const r = undoTidy(root, board)
+        const r = undoTidy(root, board, 0)   // never waits: the lock's holder may be this process, on this event loop
         if (!r.ok) return json(res, 409, { error: r.line })
         try { wroteBoard(req, board, readFileSync(join(boardsDir, `${board}.json`), 'utf8')) } catch { /* attribution only */ }
         return json(res, 200, { ok: true, line: r.line })

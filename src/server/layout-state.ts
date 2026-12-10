@@ -71,13 +71,14 @@ export const writeTidyRecord = (root: string, board: string, rec: TidyRecord): v
 export const removeTidyRecord = (root: string, board: string): void => rmSync(tidyRecordFile(root, board), { force: true })
 
 /** Undo the board's last tidy (L6): the file as it was before, only while the board is still exactly what the tidy
- *  wrote. One for `boards tidy --undo` and the canvas's toast (spec 46 D1). */
-export function undoTidy(root: string, board: string): { ok: boolean; line: string } {
+ *  wrote. One for `boards tidy --undo` and the canvas's toast (spec 46 D1). `wait`: how long to wait for the board's
+ *  lock - the dev server passes 0, since a wait blocks its event loop, and with it a writer of its own holding the lock. */
+export function undoTidy(root: string, board: string, wait = 5_000): { ok: boolean; line: string } {
   if (!isBoardName(board)) throw new Error(`"${board}" is not a board name - lowercase letters, numbers and dashes`)
   const rec = readTidyRecord(root, board)
   if (!rec) return { ok: false, line: `No tidy of ${board} to undo.` }
   const dir = join(root, 'design', 'boards'), file = join(dir, `${board}.json`)
-  const out = withFileLock(boardLock(dir, board), 5_000, () => {
+  const out = withFileLock(boardLock(dir, board), wait, () => {
     let content: string
     try { content = readFileSync(file, 'utf8') } catch { return { ok: false, line: undoRefusedLine(board) } }
     if (hash(content) !== rec.wrote) return { ok: false, line: undoRefusedLine(board) }
@@ -207,11 +208,11 @@ export function tidyRefusalLine(why: TidyRefusal, board: string, extra: { base?:
   }
 }
 /** Why the daemon's own tidy after a Live Jam run did not happen, as the Layout check note says it to the owner (spec 46
- *  D1); null when the note says nothing about it: a run still at work there settles the board again when it leaves, and
- *  a board with no layout of its own is the owner's to place. */
+ *  D1); null when the note says nothing about it: a board with no layout of its own is the owner's to place. (`busy` is
+ *  not said either when a run at work on the board settles it again as it leaves: layout.ts `settled`.) */
 export function settledRefusalLine(why: string): string | null {
   const reason = ({
-    capture: 'a capture was being recorded', chat: 'your agent in chat was working on it', changed: 'it changed while Marver tidied it',
+    busy: 'another run was at work', capture: 'a capture was being recorded', chat: 'your agent in chat was working on it', changed: 'it changed while Marver tidied it',
     arranged: 'you arranged it by hand', archive: 'it is an archive board', device: 'it is in a device view',
     held: 'it would overlap frames held where they were dropped', locked: 'it was being written',
   } as Partial<Record<string, string>>)[why]

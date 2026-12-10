@@ -40,7 +40,7 @@ export const NOTE_CLEAN = 'Layout looks right.'
 export const SETTLED_WHY = 'after a Live Jam run'
 
 /** Test seams: a fault between the undo record and the board's rename (S3); the tidy's one await just ended. */
-export const layoutSeams: { beforeRename?: () => void; afterCtx?: () => void } = {}
+export const layoutSeams: { beforeRename?: () => void; afterCtx?: () => void; beforeNote?: () => void } = {}
 
 export interface LayoutDeps {
   root: string
@@ -124,6 +124,13 @@ export function createLayout(d: LayoutDeps): Layout {
       if (b.members.some((m) => m.board === board)) return true
       if ([...b.frames, ...(b.created ?? [])].some(on)) return true
     }
+    return false
+  }
+  /** A run at work that will settle this board as it leaves: a member on it, or a frame it holds or made listed there
+   *  (the boards `boardsOf` gives it). */
+  const settlesLater = (board: string, g: GeoBoard): boolean => {
+    const listed = new Set(g.input.nodes.map((n) => n.frame))
+    for (const b of d.active()) if (b.members.some((m) => m.board === board) || [...b.frames, ...(b.created ?? [])].some((f) => listed.has(f))) return true
     return false
   }
   /** Whether a frame is on the board: one of its nodes - or, on an auto board, any frame at all: it shows every frame of
@@ -363,9 +370,14 @@ export function createLayout(d: LayoutDeps): Layout {
           // (a board with no layout of its own is the owner's to place: nothing to say)
           if (r && r.ok === false && refused !== 'hand') d.log(`  jam: Marver ${refused ? 'did not' : 'could not'} tidy ${board} - ${String(r.error)}`)
           // the note from the board as it is now: why it was not tidied, the owner findings, what a tidy would still leave
-          const g = readGeoBoard(await ctx(), board)
+          const c = await ctx()
+          layoutSeams.beforeNote?.()
+          if (d.live && !d.live()) return
+          const g = readGeoBoard(c, board)
           const found = lintBoard(g.input, g.lint)
-          const why = refused ? settledRefusalLine(refused) : null
+          // busy: said, unless the run at work is on this board - it settles it again as it leaves (an exclusive run
+          // elsewhere never does)
+          const why = refused && !(refused === 'busy' && settlesLater(board, g)) ? settledRefusalLine(refused) : null
           writeNote(board, [
             ...(why ? [why] : []),
             ...found.filter((f) => f.who === 'owner').map((f) => f.text),

@@ -18,7 +18,7 @@ import { layoutSeams, SETTLED_WHY } from '../src/server/jam/layout.ts'
 import { read as readJournal, write as writeJournal } from '../src/server/jam/journal.ts'
 import { boardRev } from '../src/shared/board-geometry.ts'
 import { hash } from '../src/server/hash.ts'
-import { noteRecordFile, readTidyRecord, tidyRecordFile } from '../src/server/layout-state.ts'
+import { noteRecordFile, readTidyRecord, tidyRecordFile, undoTidy } from '../src/server/layout-state.ts'
 import { boardsCheck, boardsTidy, boardsTidyUndo, formatCheck, rawOption, type LayoutTransport } from '../src/cli/boards-layout.ts'
 import type { JamAdapter, JobPacket } from '../src/server/jam/types.ts'
 import { goalText } from '../src/server/jam/packet.ts'
@@ -76,7 +76,7 @@ const tag = (root: string, board: string, frame: string, body = '@marver make it
 }
 
 let cleanup: (() => void)[] = []
-afterEach(() => { for (const f of cleanup.splice(0)) f(); delete layoutSeams.beforeRename; delete layoutSeams.afterCtx })
+afterEach(() => { for (const f of cleanup.splice(0)) f(); delete layoutSeams.beforeRename; delete layoutSeams.afterCtx; delete layoutSeams.beforeNote })
 
 async function setup(o: { cfg?: Partial<JamConfig>; adapter?: JamAdapter; hooks?: JamHooks; before?: (root: string) => void } = {}) {
   const root = workspace()
@@ -244,6 +244,20 @@ describe('S3 Undo', () => {
     expect(text(root, 'deck')).toBe(dragged)
   })
 
+  it('the canvas\'s Undo never waits for the board\'s lock (it would block the event loop of the lock\'s holder): refused at once', async () => {
+    const { root, tidy } = await setup()
+    expect((await tidy('deck')).ok).toBe(true)
+    const tidied = text(root, 'deck')
+    const lock = join(root, 'design', 'boards', '.deck.lock')
+    writeFileSync(lock, `${process.pid} ${Date.now()}\n`)
+    const t0 = Date.now()
+    expect(undoTidy(root, 'deck', 0)).toEqual({ ok: false, line: 'being written - try again' })
+    expect(Date.now() - t0).toBeLessThan(500)
+    rmSync(lock)
+    expect(text(root, 'deck')).toBe(tidied)
+    expect(undoTidy(root, 'deck', 0).ok).toBe(true)
+  })
+
   it('a crash between the record and the rename: the board is unchanged and Undo refuses', async () => {
     const { root, tidy } = await setup()
     const before = text(root, 'deck')
@@ -343,10 +357,32 @@ describe('spec 46 D1: the tail tidy - a spawned run leaves, Marver tidies its bo
     await s.jam.poke()
     expect(await until(() => said(s.logs, /Marver did not tidy deck - a run is still working on deck/) === 1, 12_000)).toBe(true)
     expect(text(s.root, 'deck')).toBe(before)
+    // the run at work settles the board as it leaves: the note does not say this refusal
+    expect(await until(() => existsSync(noteRecordFile(s.root, 'deck')), 8_000)).toBe(true)
+    expect(thread(s.root, 'deck').body).not.toContain('did not tidy')
     expect(await until(() => said(s.logs, NO_TIDY) === 1, 12_000, () => s.jam.tick())).toBe(true)
     await settle()
     expect(said(s.logs, NO_TIDY)).toBe(1)
     expect(JSON.parse(text(s.root, 'deck')).tidied.by).toBe('marver')
+  }, SLOW)
+
+  it('an exclusive run on another board starts as the run leaves: refused, and the note says so - that run never settles this board', async () => {
+    const s = await setup({ adapter: agent({ delay: 1500 }) })
+    drifted(s.root)
+    const before = text(s.root, 'deck')
+    tag(s.root, 'deck', 'deck/01-a')
+    await s.jam.poke(); void s.jam.tick()
+    expect(await until(() => s.jam.snapshot().batches.some((b) => b.state === 'claimed'), 8_000)).toBe(true)
+    // a request on home with no frame runs alone (exclusive): it waits for the deck run, and starts as it leaves
+    const id = randomUUID()
+    appendEvents(join(s.root, 'design', 'comments'), 'home', [{ id, ts: Date.now(), type: 'create', commentId: id, board: 'home', author: OWNER, body: '@marver tidy up the copy' }])
+    record(s.root, 'home', id)
+    await s.jam.poke()
+    expect(await until(() => said(s.logs, /Marver did not tidy deck - a run is still working on deck/) === 1, 12_000)).toBe(true)
+    expect(s.jam.snapshot().batches.some((b) => b.exclusive && b.state === 'claimed')).toBe(true)
+    expect(await until(() => existsSync(noteRecordFile(s.root, 'deck')), 8_000)).toBe(true)
+    expect(thread(s.root, 'deck').body).toMatch(/^Layout check\n1\. Marver did not tidy this board: another run was at work\. Press U to tidy\.\n2\. 1 frame on this board is held/)
+    expect(text(s.root, 'deck')).toBe(before)
   }, SLOW)
 
   it('a chat agent\'s hold on a frame of the board: check says so, every tidy is refused, and the note says why', async () => {
@@ -422,6 +458,32 @@ describe('spec 46 D1: the tail tidy - a spawned run leaves, Marver tidies its bo
     expect(text(s.root, 'deck')).toBe(before)
     expect(existsSync(tidyRecordFile(s.root, 'deck'))).toBe(false)
     expect(existsSync(noteRecordFile(s.root, 'deck'))).toBe(false)
+  }, SLOW)
+
+  it('the daemon stopped during the note\'s await, after the tidy: no note, no comment event', async () => {
+    const s = await setup({ adapter: agent() })
+    drifted(s.root)
+    let stopped = false
+    layoutSeams.beforeNote = () => { s.jam.stop(); stopped = true }
+    await runOn(s)
+    expect(await until(() => stopped, 8_000)).toBe(true)
+    await settle()
+    expect(JSON.parse(text(s.root, 'deck')).tidied.by).toBe('marver')   // the tidy before it ran
+    expect(existsSync(noteRecordFile(s.root, 'deck'))).toBe(false)
+    expect(readLog(join(s.root, 'design', 'comments'), 'deck').filter((e) => e.id.startsWith('layout-'))).toEqual([])
+  }, SLOW)
+
+  it('a spawned wrap-up posts no reply (it has no thread): no tidy', async () => {
+    const s = await setup({ adapter: agent() })
+    drifted(s.root)
+    const before = text(s.root, 'deck')
+    await s.jam.session({ action: 'start', id: SES })
+    const w = await s.jam.session({ action: 'wrapup', id: SES, instructions: 'x', includeTalk: false, tags: 0, board: 'deck' })
+    expect([w.ok, w.error]).toEqual([true, undefined])
+    expect(await until(() => s.jam.snapshot().batches.some((b) => b.posted), 12_000, () => s.jam.tick())).toBe(true)
+    await settle()
+    expect(text(s.root, 'deck')).toBe(before)
+    expect(said(s.logs, /Marver/)).toBe(0)
   }, SLOW)
 
   it('a batch whose first post failed is tidied once, when its redelivery posts (settleDelivery)', async () => {

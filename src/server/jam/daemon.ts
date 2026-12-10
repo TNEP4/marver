@@ -769,6 +769,9 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
    *  runs the agent: a batch with results is reconciled, not rerun. Everything it needs is in the
    *  journal (results, re-pins, the early ack), so a resumed delivery does exactly what the first
    *  one would have. */
+  /** Batches whose delivery posted at least one reply (spec 46 D1: only those settle their boards). In memory: a wrap-up,
+   *  which has no thread, posts nothing though its batch is `posted`. */
+  const replied = new WeakSet<Batch>()
   const deliver = async (b: Batch) => {
     if (stopped) return
     // a session's early line is journaled before it is posted: it must be in the thread before the final reply is
@@ -831,6 +834,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     })
     queueChanged()
     const replies = Object.keys(posted).length
+    if (replies) replied.add(b)
     log(`  jam: replied ${replies} of ${b.members.length}${b.model ? ` (${b.model})` : ''}${repinned ? ` · re-pinned ${repinned}` : ''}`)
     // spec 45: a session run's boards for its session to check (a spawned run's are settled when it leaves: `leave`)
     try { layout.delivered(b) } catch { /* advisory */ }
@@ -1573,11 +1577,11 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
   const settleDelivery = (b: Batch) => { delivering.delete(b.batchId); runningBatches.delete(b.batchId); letGo(b); reserve(); queueChanged(); void leave(b) }
   /** A batch has left `runningBatches`: start what waited on it, then (spec 46 D1) settle its boards, detached - a
    *  successor on a board is active by then, so the tidy there is refused and the board is tidied when its last run
-   *  leaves. Not for a session's run (its session checks) nor one that posted nothing (it failed, or its redelivery gave
-   *  up). Nothing here can fail or retry a delivery. */
+   *  leaves. Not for a session's run (its session checks) nor one that posted no reply (it failed, its redelivery
+   *  gave up, or it was a wrap-up, which has no thread). Nothing here can fail or retry a delivery. */
   const leave = async (b: Batch) => {
     try { await pump() } catch (err) { log(`  jam: pump error - ${(err as Error).message}`) }
-    if (stopped || !b.posted || b.runner?.kind === 'session' || !Object.values(b.results ?? {}).some((r) => 'body' in r)) return
+    if (stopped || !replied.has(b) || b.runner?.kind === 'session') return
     void layout.settled(b).catch(() => {})
   }
   /** Post a batch's results again after a failed delivery - a few times, further apart. If it never
@@ -1744,7 +1748,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       }
       runningBatches.delete(b.batchId)
       // its boards' Layout check note, never a tidy: nothing has started yet, and a recovered run is no run that just ended
-      if (b.posted && b.runner?.kind !== 'session') void layout.settled(b, false).catch(() => {})
+      if (replied.has(b) && b.runner?.kind !== 'session') void layout.settled(b, false).catch(() => {})
     }
     ready = true
     reserve()
