@@ -135,9 +135,10 @@ export function createLayout(d: LayoutDeps): Layout {
     const listed = new Set(g.input.nodes.map((n) => n.frame))
     for (const b of d.active()) {
       if (!b.members.some((m) => m.board === board) && ![...b.frames, ...(b.created ?? [])].some((f) => listed.has(f))) continue
-      // a session's run: its session checks the board when it reports (spec 45); a spawned one only if it will post a
-      // reply - a threadless wrap-up never settles the board, so the note says why it was not tidied
-      if (b.runner?.kind === 'session' || d.replies?.(b) !== false) return true
+      // only a run that posts a reply - a thread's: a spawned one settles the board as it leaves, a session's is checked
+      // by its session (spec 45). A wrap-up, spawned or the session's, has no thread and no check line: it never settles
+      // the board, so the note says why it was not tidied
+      if (d.replies?.(b) !== false) return true
     }
     return false
   }

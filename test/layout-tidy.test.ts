@@ -530,6 +530,27 @@ describe('spec 46 D1: the tail tidy - a spawned run leaves, Marver tidies its bo
     expect(text(s.root, 'deck')).toBe(before)
   }, SLOW)
 
+  it('a session\'s wrap-up at work on the board never checks it: a spawned run\'s refused tidy is said on the note', async () => {
+    const s = await setup({ cfg: { session: true, runner: 'auto', context: 'fork', sessionMax: 1 }, adapter: agent() })
+    drifted(s.root)
+    const before = text(s.root, 'deck')
+    await s.jam.session({ action: 'start', id: SES })
+    // the session takes its record of deck, and holds it (no done)
+    const w = await s.jam.session({ action: 'wrapup', id: SES, instructions: 'x', includeTalk: false, tags: 0, board: 'deck' })
+    expect([w.ok, w.error]).toEqual([true, undefined])
+    void s.jam.tick()
+    expect(await until(() => s.jam.snapshot().batches.some((b) => !!b.offer), 8_000, () => s.jam.runs.tick())).toBe(true)
+    expect(String((await s.op('next', {})).handle)).toMatch(/^r-/)
+    expect(await until(() => s.jam.snapshot().batches.some((b) => b.runner?.kind === 'session'), 8_000, () => s.jam.runs.tick())).toBe(true)
+    // the session is full: a tag on deck runs spawned, beside it
+    tag(s.root, 'deck', 'deck/01-a')
+    await s.jam.poke(); void s.jam.tick()
+    expect(await until(() => said(s.logs, /Marver did not tidy deck - a run is still working on deck/) === 1, 15_000, () => s.jam.runs.tick())).toBe(true)
+    expect(await until(() => existsSync(noteRecordFile(s.root, 'deck')), 8_000)).toBe(true)
+    expect(thread(s.root, 'deck').body).toMatch(/^Layout check\n1\. Marver did not tidy this board: another run was at work\. Press U to tidy\./)
+    expect(text(s.root, 'deck')).toBe(before)
+  }, SLOW)
+
   it('a spawned wrap-up posts no reply (it has no thread): no tidy', async () => {
     const s = await setup({ adapter: agent() })
     drifted(s.root)
