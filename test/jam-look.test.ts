@@ -105,6 +105,23 @@ describe('the look tool (spec 46 Part 5)', () => {
     expect((await q({ frames: ['a/d'] })).isError).toBeUndefined()
     expect(held).toEqual(['a/held', 'a/d'])
 
+    // its turn come past its deadline before the timer fired (the clock carried past it by synchronous work): never begun,
+    // nothing counted - the next look still has the run's whole quota (Codex r4)
+    const sync: string[] = []
+    const z = createLook(root, { limits: { ms: 30, perRun: 2 }, fetch: (async (url: string, init: any) => {
+      const f = JSON.parse(init.body).frames[0]
+      sync.push(f)
+      // the one ahead answers after a synchronous stretch past the waiter's deadline: its timer cannot fire meanwhile, and
+      // the waiter's turn comes (microtasks) before it does
+      if (f === 'a/b') for (const end = Date.now() + 60; Date.now() < end;) { /* busy */ }
+      return api([])(url, init)
+    }) as unknown as typeof fetch })
+    const ahead = z({ frames: ['a/b'] }), behind = z({ frames: ['a/c'] })
+    expect((await behind).content[0]).toMatchObject({ text: 'the look took more than 0 s - try fewer frames' })
+    expect((await ahead).isError).toBeUndefined()
+    expect(sync).toEqual(['a/b'])
+    expect((await z({ frames: ['a/d'] })).isError).toBeUndefined()
+
     // the deadline holds the whole call (a shot lane busy with other work included); the next look may go
     const stuck = createLook(root, { fetch: api([], { wait: 'never' }), limits: { ms: 150 } })
     const t0 = Date.now()

@@ -105,7 +105,8 @@ export function createLook(root: string, o: { fetch?: typeof fetch; limits?: Par
       let t: ReturnType<typeof setTimeout> | undefined
       const turn = await Promise.race([prev.then(() => true), new Promise<false>((r) => { t = setTimeout(() => r(false), Math.max(0, by - Date.now())) })])
       clearTimeout(t)
-      return turn ? once(frames as string[], theme, by) : late()
+      // its turn may come past its deadline (work carried the clock past it before the timer could fire): never begun then
+      return turn && Date.now() < by ? once(frames as string[], theme, by) : late()
     })()
     // the next waits for this one AND the one before it: a call that gave up waiting renders nothing, the one it waited for still may
     tail = prev.then(() => mine).catch(() => {})
