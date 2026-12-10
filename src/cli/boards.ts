@@ -362,7 +362,7 @@ export async function boardsUnpin(root: string, board: string, targets: string[]
   const groups = new Map(manifest.frames.map((f) => [f.id, f.variantGroup]))
   const r = await unpinFrames(root, board, pick, { run, groupOf: (f) => groups.get(f) })
   const { viewports, heights } = await writeContext(root, manifest)
-  return { board, removed: r.removed, unplaced: readMembership(root, r.removed.filter((f) => live.includes(f))).unplaced, putBack: putBack(board, r.was, r.removed, manifest.frames, viewports, heights) }
+  return { board, removed: r.removed, unplaced: readMembership(root, r.removed.filter((f) => live.includes(f))).unplaced, putBack: putBack(board, r.was, r.json, r.removed, manifest.frames, viewports, heights) }
 }
 
 /** `marver boards archive <board> <scene ...> [--run <handle>]` (spec 46 D3): each whole scene moved from a live board to
@@ -375,9 +375,9 @@ export async function boardsArchive(root: string, board: string, scenes: string[
   const run = await runGuard(root, opts, frameNodes(boardNow(root, board)).map((n) => n.frame).filter((f) => names.includes(f.split('/')[0])), names)
   const groups = new Map(manifest.frames.map((f) => [f.id, f.variantGroup]))
   const { archiveScenes } = await import('../server/versions.ts')
-  const { archived, was } = await archiveScenes(root, board, names, { run, groupOf: (f) => groups.get(f) })
+  const { archived, was, now } = await archiveScenes(root, board, names, { run, groupOf: (f) => groups.get(f) })
   const { viewports, heights } = await writeContext(root, manifest)
-  return { archived, putBack: putBack(board, was, archived.flatMap((a) => a.frames), manifest.frames, viewports, heights) }
+  return { archived, putBack: putBack(board, was, now, archived.flatMap((a) => a.frames), manifest.frames, viewports, heights) }
 }
 
 /** `marver folders add <module...>` - the shared sidebar's typed folders (spec 20): start, features,
