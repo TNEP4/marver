@@ -35,6 +35,19 @@ export function dropGone<T>(items: T[], isGone: (x: T) => boolean): T[] {
   }
   return out
 }
+/** Lanes without the atoms `gone` names, each with the spacer that led into it; a lane left with no name goes too, with
+ *  its own spacer. A lane that lost nothing is kept as it is. (Tidy, `boards place` and `boards unpin` all prune so.) */
+export function dropAtoms<T>(entries: T[], gone: (atom: string) => boolean): T[] {
+  const hit = (x: unknown) => typeof x === 'string' && gone(x)
+  const emptied = new Set<unknown>()
+  const lanes = entries.map((e) => {
+    if (!Array.isArray(e) || !e.some(hit)) return e
+    const kept = dropGone(e as unknown[], hit)
+    if (!kept.some((x) => typeof x === 'string')) emptied.add(kept)
+    return kept as T
+  })
+  return dropGone(lanes, (e) => emptied.has(e))
+}
 const units = (s: Space, warn: Warn): number =>
   Number.isInteger(s.space) && s.space > 0 ? s.space : (warn(`invalid space ${JSON.stringify(s.space)} - using 1`), 1)
 
@@ -319,18 +332,7 @@ export function tidy(nodes: TidyNode[], layout?: BoardLayout, warn: Warn = () =>
   else if (layout && (layout.rows || layout.columns)) {
     // #18: a known scene with nothing on this board (an empty phase scene) leaves the recipe
     // with the spacer that went with it, so the rest lays out as if it was never named - quietly
-    const gone = (a: unknown) => typeof a === 'string' && !!known?.has(a) && !sceneBoxes.has(a)
-    const prune = (flow?: Array<Lane | Space>) => {
-      if (!flow || !known) return flow
-      const emptied = new Set<unknown>()
-      const lanes = flow.map((e) => {
-        if (!Array.isArray(e) || !e.some(gone)) return e
-        const kept = dropGone(e, gone)
-        if (kept.every(isSpace)) emptied.add(kept)
-        return kept
-      })
-      return dropGone(lanes, (e) => emptied.has(e))
-    }
+    const prune = (flow?: Array<Lane | Space>) => (!flow || !known ? flow : dropAtoms(flow, (a) => known.has(a) && !sceneBoxes.has(a)))
     boardFlow = { rows: prune(layout.rows), columns: prune(layout.columns) }
   }
   else boardFlow = { rows: [] }      // default: every scene its own trailing lane (alphabetical)
