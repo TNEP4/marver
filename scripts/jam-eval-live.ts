@@ -19,7 +19,7 @@
  * writes it as markdown with each agent's final reply. Spends real tokens; run it by hand, once.
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -29,6 +29,7 @@ import { adapters } from '../src/server/jam/adapter/index.ts'
 import { record } from '../src/server/jam/ledger.ts'
 import { ensureConnectors } from '../src/server/jam/connectors.ts'
 import { listConns } from '../src/server/jam/conn.ts'
+import { acquireLock, releaseLock } from '../src/server/jam/journal.ts'
 import { jamLive } from '../src/server/jam/live.ts'
 import type { JamConfig } from '../src/server/config.ts'
 import { ASKS, checkOutcome, seedCanvas, snapshot, writesOutside, type Ask, type Finding, type Mode } from '../test/eval/jam-outcome.ts'
@@ -85,6 +86,20 @@ async function stopLeftovers(root: string) {
   for (const p of pids()) { try { process.kill(p, 'SIGTERM') } catch { /* gone */ } }
   await sleep(1_000)
   for (const p of pids()) { try { process.kill(p, 'SIGKILL') } catch { /* gone */ } }
+}
+
+/** The canvas, so an agent's `npx marver shot` and `boards check --shot` work: `marver dev` on the seed with the built CLI,
+ *  on the private slots, without its daemon - this process holds the repo lock (startJam's, or taken here where no
+ *  daemon runs), so the dev server never runs a tag the harness drives. Its log in design/.local/harness-dev.log. */
+async function startDev(root: string) {
+  const log = openSync(join(root, 'design', '.local', 'harness-dev.log'), 'a')
+  const dev = spawn(process.execPath, [CLI, 'dev'], { cwd: root, stdio: ['ignore', log, log], env: cleanEnv() })
+  const info = join(root, 'design', '.local', 'dev.json')
+  for (let i = 0; i < 180 && !existsSync(info) && dev.exitCode === null; i++) await sleep(500)
+  let port = '?'
+  try { port = String(JSON.parse(readFileSync(info, 'utf8')).port ?? '?') } catch { /* not up */ }
+  say(existsSync(info) ? `canvas up on port ${port}: ${root}` : `the canvas did not start (see ${log}): ${root}`)
+  return dev
 }
 
 /** One ask in one mode: the before, the agent's work (`run`), the checker. Never throws. */
@@ -150,6 +165,7 @@ async function session(root: string) {
   const jam = startJam(root, cfg, (m) => say(`  session ${m.trim()}`))
   if (!jam) { for (const ask of ORDER) cells.push({ mode: 'session', ask, pass: false, findings: [], provenance: [], ms: 0, reply: '', error: 'the daemon did not start' }); return }
   await jamLive.session!({ action: 'start', id: `ses-${Date.now()}-evallv` })
+  const dev = await startDev(root)
   const exp = join(root, '.drive.exp')
   writeFileSync(exp, `set timeout 3000
 log_file -noappend ${join(root, '.drive.log')}
@@ -199,6 +215,7 @@ expect {
     })
   } finally {
     try { tty.kill('SIGTERM') } catch { /* gone */ }
+    try { dev.kill('SIGTERM') } catch { /* gone */ }
     jam.stop()
   }
 }
@@ -210,9 +227,16 @@ const runMode = async (mode: Mode) => {
   const root = seedCanvas({ prefix: `mv-eval-${mode}-`, cli: CLI, render: true })
   roots[mode] = root
   say(`${mode}: canvas ${root}`)
+  // the session's daemon takes the lock and starts the canvas itself; elsewhere no daemon runs, the lock is held here
+  const held = mode !== 'session' && acquireLock(root)
+  const dev = mode !== 'session' ? await startDev(root) : undefined
   try { await (mode === 'chat' ? chat : mode === 'spawn' ? spawned : session)(root) }
   catch (e) { say(`${mode}: ${(e as Error).message}`) }
-  finally { await stopLeftovers(root) }
+  finally {
+    try { dev?.kill('SIGTERM') } catch { /* gone */ }
+    await stopLeftovers(root)
+    if (held) releaseLock(root)
+  }
 }
 const t0 = Date.now()
 // chat and spawn side by side (two agents at most), then the session
