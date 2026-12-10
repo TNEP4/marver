@@ -222,6 +222,52 @@ describe('boards unpin: the put-back lines put the frames back where they were',
     expect(board('home').layout.scenes.demo.rows[0]).toEqual(['intro', 'hero'])
   })
 
+  // RC2: the order came back, the positions did not - place pushed the row over the gap the frame had left. The geometry is
+  // that board's own file (names changed): a row of documents, ten scenes of mixed sizes, a third band
+  const RC = (): object => {
+    const at = (f: string, x: number, y: number, w: number, h: number, key = true) => ({ ...(key ? { key: f.replace('/', '-') } : {}), frame: f, x, y, w, h })
+    return { version: 1, name: 'glass', auto: false,
+      layout: { rows: [['story'], { space: 3 }, ['today', 'feed', 'inbox', 'mail', 'thread', 'reader', 'read', 'week', 'chat', 'signin'], { space: 3 }, ['cards']] },
+      nodes: [at('story/01', 0, 0, 760, 729), at('story/02', 914, 0, 1280, 1072), at('story/03', 2347, 0, 760, 569),
+        at('today/phone', 0, 1694, 402, 874), at('today/wide', 547, 1694, 1210, 834), at('feed/phone', 2037, 1694, 402, 874), at('inbox/phone', 2719, 1694, 402, 874),
+        at('mail/wide', 3401, 1694, 1210, 834), at('thread/phone', 4891, 1694, 402, 874), at('reader/tablet', 5573, 1694, 834, 1210), at('read/wide', 6687, 1694, 1210, 834),
+        at('week/wide', 8177, 1694, 1210, 834), at('chat/wide', 9667, 1694, 1210, 834), at('signin/phone', 11157, 1694, 402, 874),
+        at('cards/a', 0, 3526, 402, 874, false), at('cards/b', 542, 3526, 402, 874, false), at('cards/c', 1084, 3526, 402, 874, false)] }
+  }
+  const spots = () => Object.fromEntries(board('glass').nodes.map((n: { frame: string; x: number; y: number }) => [n.frame, [n.x, n.y]]))
+  const drift = async () => { const c = await boardsCheck(root, 'glass'); return [...c.session, ...c.owner].filter((f) => f.check === 'drift') }
+  const rc = () => {
+    const sized = (w: number, h: number) => `, viewport: 'v${w}x${h}'`
+    const b = RC() as { nodes: { frame: string; w: number; h: number }[] }
+    put('design/config.ts', `export default { viewports: { ${[...new Set(b.nodes.map((n) => `v${n.w}x${n.h}: { width: ${n.w}, height: ${n.h} }`))].join(', ')} } }\n`)
+    for (const n of b.nodes) frame(n.frame, sized(n.w, n.h))
+    put('design/boards/glass.json', b)
+  }
+
+  it.each([[['inbox/phone']], [['reader/tablet']], [['today/phone']], [['today']], [['signin/phone']], [['mail', 'thread']], [['cards/b']], [['story/02']]])('%j off and put back: every frame is where it was, and boards check has nothing to move', async (targets) => {
+    rc()
+    expect(await drift()).toEqual([])
+    const was = spots()
+    const r = await boardsUnpin(root, 'glass', targets)
+    for (const l of r.putBack) expect(await play(l)).toMatchObject({ added: true, shifted: 0 })
+    expect(spots()).toEqual(was)
+    expect(await drift()).toEqual([])
+  })
+
+  it('a gap too narrow: the frames after it move by what is missing, no more', async () => {
+    rc()
+    await boardsUnpin(root, 'glass', ['inbox/phone'])
+    const b = board('glass')
+    for (const n of b.nodes) if (n.y === 1694 && n.x > 3000) n.x -= 100
+    put('design/boards/glass.json', b)
+    expect(await boardsPlace(root, 'glass', ['inbox/phone'], { after: 'feed/phone' })).toMatchObject({ shifted: 7 })
+    expect(spots()).toMatchObject({ 'inbox/phone': [2719, 1694], 'mail/wide': [3401, 1694], 'signin/phone': [11157, 1694] })
+    // by hand: the same, with the board's gutter
+    put('design/boards/glass.json', { version: 1, name: 'glass', nodes: [G('feed/phone', 0), G('mail/wide', 2000)] })
+    expect(await boardsPlace(root, 'glass', ['inbox/phone'], { after: 'feed/phone' })).toMatchObject({ shifted: 0 })
+    expect(spots()).toEqual({ 'feed/phone': [0, 0], 'inbox/phone': [530, 0], 'mail/wide': [2000, 0] })
+  })
+
   it('a board laid out by hand, and a frame held where it was put: back to their points', async () => {
     glass({ ...GLASS(), layout: undefined, nodes: [...GLASS().nodes.slice(0, 4), { ...G('feed/phone', 3333, 1777), placed: true }] })
     const r = await boardsUnpin(root, 'glass', ['today/phone', 'feed/phone'])

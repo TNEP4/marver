@@ -706,7 +706,8 @@ describe('boards place (F1): a frame next to another, through Marver - "put this
     const at = (f: string) => b.nodes.find((n: any) => n.frame === f)
     // the shell's sibling gap: max(140, 12% of the width) - a slide is 1280 wide
     expect(at('deck/01b-variant')).toEqual({ frame: 'deck/01b-variant', x: 1434, y: 0, w: 1280, h: 720 })
-    expect([at('deck/01-slide').x, at('deck/02-slide').x, at('deck/03-slide').x]).toEqual([0, 2934, 4434])
+    // only by what is missing: the gap after slide 01 was wider than the gutter
+    expect([at('deck/01-slide').x, at('deck/02-slide').x, at('deck/03-slide').x]).toEqual([0, 2867, 4367])
     expect(at('deck/09-later')).toEqual(S(0, 'deck/09-later', 2000))
     expect(b.layout).toEqual({ rows: [['deck']] })
     expect(b.laidOut).toEqual({ k: '1x1' })
@@ -722,8 +723,9 @@ describe('boards place (F1): a frame next to another, through Marver - "put this
   it('before, and a move: a frame already on the board keeps its node (key, size) and only moves', async () => {
     expect(await place('deck', 'deck/03-slide', { before: 'deck/02-slide' })).toMatchObject({ added: false, shifted: 1 })
     const at = (f: string) => read('deck').nodes.find((n: any) => n.frame === f)
-    expect(at('deck/03-slide')).toEqual(S(1500, 'deck/03-slide'))
-    expect(at('deck/02-slide').x).toBe(1500 + 1434)
+    // where the layout puts it, in the free room before slide 02, which moves by what is missing
+    expect(at('deck/03-slide')).toEqual(S(1434, 'deck/03-slide'))
+    expect(at('deck/02-slide').x).toBe(2867)
     expect(read('deck').nodes.length).toBe(4)
   })
 
@@ -734,8 +736,8 @@ describe('boards place (F1): a frame next to another, through Marver - "put this
     // a document Doc is 760 wide: the slide goes 760 + 153.6 (its gap, from the wider of the two) to the right
     expect(n.find((x: any) => x.frame === 'deck/01b-variant')).toMatchObject({ x: 914, y: 0 })
     await place('mix', 'notes/idea', { after: 'deck/02-slide' })
-    // (02 moved right to 3434 to make room for the slide above): the Doc keeps its node and its no-size, and moves
-    expect(read('mix').nodes.find((x: any) => x.frame === 'notes/idea')).toEqual({ key: 'n1', frame: 'notes/idea', x: 3434 + 1434, y: 0 })
+    // (02 moved right to 2347, the room missing for the slide above): the Doc keeps its node and its no-size, and moves
+    expect(read('mix').nodes.find((x: any) => x.frame === 'notes/idea')).toEqual({ key: 'n1', frame: 'notes/idea', x: 2347 + 1434, y: 0 })
     w('mix2', { version: 1, nodes: [S(0, 'deck/02-slide')] })
     await place('mix2', 'notes/idea', { after: 'deck/02-slide' })
     expect(read('mix2').nodes.find((x: any) => x.frame === 'notes/idea')).toEqual({ frame: 'notes/idea', x: 1434, y: 0 })
