@@ -485,11 +485,14 @@ function scanBoards(root: string): Pick<Manifest, 'folders' | 'boards'> {
 export const statusBoards = (root: string): string[] =>
   (scanBoards(root).boards ?? []).filter((b) => b.type === 'feature' || b.type === 'project').map((b) => b.name)
 
+/** The folders of design/ whose files are frames (an isolated shot renders an HTML frame only from these). */
+export const FRAME_ROOTS = ['scenes', 'components'] as const
+
 export function scanFrames(root: string, project?: ProjectInfo): Manifest {
   const design = join(root, 'design')
   const frames: FrameEntry[] = []
   const layoutDocs = new Map<string, string | null>()
-  for (const base of ['scenes', 'components']) {
+  for (const base of FRAME_ROOTS) {
     for (const abs of walk(join(design, base))) {
       const name = abs.split(sep).pop()!
       const rel = relative(design, abs).split(sep).join('/')

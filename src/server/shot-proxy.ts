@@ -43,15 +43,15 @@ export function admits(iso: Isolation, req: { method?: string; url?: string; des
   // absolute form only, the dev origin exactly: `localhost` and `127.0.0.1` are different hosts here
   if (!/^https?:\/\//i.test(req.url) || u.protocol !== o.protocol || u.hostname !== o.hostname || u.port !== o.port || u.username || u.password) return false
   const dest = req.dest ?? ''
+  // a shot page's own document, compared EXACTLY as it was built (shot.ts isolationFor: the frame host, the draw host,
+  // or an HTML frame's real file of design/, each path segment encoded - so a name may hold a space or a `%`): never
+  // another document, and never a `/__` route but the two hosts, whatever the list holds
+  if (dest === 'document') return iso.pages.includes(u.pathname + u.search) && (HOSTS.has(u.pathname) || u.pathname.startsWith('/design/'))
   // every rule below reads this one path, decoded once. One a server could read another way - a `.` or `..` segment,
-  // an escape still there after the decode (`%255f`), `//`, a backslash, a control character - is refused whole,
-  // documents included
+  // an escape still there after the decode (`%255f`), `//`, a backslash, a control character - is refused whole
   let path: string
   try { path = decodeURIComponent(u.pathname) } catch { return false }
   if (path.split('/').some((seg) => seg === '.' || seg === '..') || /%[0-9a-f]{2}/i.test(path) || path.includes('//') || path.includes('\\') || /[\x00-\x1f]/.test(path)) return false
-  // a shot page's own document: the frame host, the draw host, or an HTML frame's own file - never another `/__` route,
-  // whatever the list holds (the pages come from the manifest, which a run can write)
-  if (dest === 'document') return iso.pages.includes(u.pathname + u.search) && (HOSTS.has(path) || !path.startsWith('/__'))
   // the `/__mv/` reads a shot page needs besides its document: a drawing's host reads the drawing it shows with fetch()
   // (only the drawings this operation shoots; no query, or `?since=<rev>`), and Excalidraw's own fonts, self-hosted
   if (dest === 'empty') return /^(\?since=\d+)?$/.test(u.search) && iso.drawings.some((d) => path === `${ROUTE}/api/draw/${d}`)
