@@ -137,7 +137,7 @@ export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: 
     return [
       `Live Jam run ${handle} from the owner's canvas. You lead it: plan it, start its workers in the background, and hand it back yourself - so you stay free for the next request.`,
       ...(one ? [`1. One line to the owner now: ${jam('say', ' "On it - ..."')}`] : []),
-      `${n(2)} Plan it by the split rules (${RULES_PATH}, 7; you write the reply by 8): one worker, or up to 4 on groups of frames no two share; new frames that share a look: write their \`_\` files first, then split.`,
+      `${n(2)} Plan it by the split rules (${RULES_PATH}, 7; the reply by 8): three or more new frames - write their \`_\` files and name them yourself, then 2 to 4 workers; separate changes on separate frames - a worker per group of frames no two share; one change, or edits that must agree - one worker.`,
       `${n(3)} Start each worker as a background subagent (Agent tool, run_in_background: true). Its prompt: everything below the line - with its own frames and its part of the ask, when you split - plus what this conversation knows that matters for it. Every run, however small: the next request may be on its way, and it waits while you work. Only if you cannot start a background subagent, do the work here by the rules below the line, then hand back as step ${one ? 5 : 4}.`,
       `${n(4)} Run \`npx marver jam next\` again until nothing waits - with 8 workers out, take no new run until one reports - and end your turn.`,
       `${n(5)} When the last worker of this run reports: ${reply[0][0].toLowerCase()}${reply[0].slice(1)}`, ...reply.slice(1),
@@ -151,7 +151,7 @@ export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: 
       `You are a worker of Live Jam run ${handle} - the owner's request from their Marver canvas; the session that started you leads it. ${rulesLine}`,
       ...what,
       LOOK_LINE,
-      `- ${edit} When the lead split the run, a new scene's \`_\` files are its: use them, never write them.`,
+      `- ${edit} A \`_\` file the lead wrote is its: use it, never edit it.`,
       `- ${boards}`,
       `- Report to the session that started you as a worker reports (rules, 7). Never run jam say, jam done or jam release, and never take another run.`,
       `${jam('progress')} every few minutes. A command that answers "the owner moved this run elsewhere": stop editing at once and tell the session that started you.`,
