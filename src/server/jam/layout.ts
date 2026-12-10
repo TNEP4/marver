@@ -374,10 +374,12 @@ export function createLayout(d: LayoutDeps): Layout {
           layoutSeams.beforeNote?.()
           if (d.live && !d.live()) return
           const g = readGeoBoard(c, board)
+          // busy with a run on this board (a successor the pump started): nothing now, not even the note - that run is
+          // changing the board, and settles it as it leaves. Busy for another reason (an exclusive run elsewhere, which
+          // never settles this board): the note says so
+          if (refused === 'busy' && settlesLater(board, g)) continue
           const found = lintBoard(g.input, g.lint)
-          // busy: said, unless the run at work is on this board - it settles it again as it leaves (an exclusive run
-          // elsewhere never does)
-          const why = refused && !(refused === 'busy' && settlesLater(board, g)) ? settledRefusalLine(refused) : null
+          const why = refused ? settledRefusalLine(refused) : null
           writeNote(board, [
             ...(why ? [why] : []),
             ...found.filter((f) => f.who === 'owner').map((f) => f.text),

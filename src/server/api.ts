@@ -961,17 +961,18 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
 
       // The tidied toast's Undo (spec 46 D1): the board as it was before its last tidy - a session's or Marver's own -
       // only while it is still exactly what that tidy wrote, as `boards tidy --undo`. Refused (409) with the sentence the
-      // owner reads. Owner-gated (a mutation).
+      // owner reads, and while Live Jam's layout is off. Owner-gated (a mutation); never the reserved name or a symlink.
       const undoMatch = /^boards\/([^/]+)\/tidy-undo$/.exec(path)
       if (undoMatch && req.method === 'POST') {
         if (!ownerGated(req)) return json(res, 403, { error: 'forbidden' })
         const board = undoMatch[1]
-        if (!validName(board)) return json(res, 400, { error: 'invalid board name' })
+        if (!validName(board) || board === ALL_SCENES) return json(res, 400, { error: 'invalid board name' })
+        const { tidyRefusalLine, undoTidy } = await import('./layout-state.ts')
+        if (!opts.layout) return json(res, 409, { error: tidyRefusalLine('off', board) })   // a layout write, as every other
         { const de = dirError(); if (de) return json(res, 400, { error: de }) }
-        const { undoTidy } = await import('./layout-state.ts')
         const r = undoTidy(root, board, 0)   // never waits: the lock's holder may be this process, on this event loop
         if (!r.ok) return json(res, 409, { error: r.line })
-        try { wroteBoard(req, board, readFileSync(join(boardsDir, `${board}.json`), 'utf8')) } catch { /* attribution only */ }
+        wroteBoard(req, board, r.wrote!)
         return json(res, 200, { ok: true, line: r.line })
       }
 

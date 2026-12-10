@@ -17,7 +17,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from 'node:path'
 import { isBoardName } from '../shared/board-tree.ts'
 import { jamLayoutOn, type Tidied } from '../shared/layout-fields.ts'
-import { boardLock, withFileLock } from './boards.ts'
+import { boardLock, isRegularFile, withFileLock } from './boards.ts'
 import { hash } from './hash.ts'
 import type { ShConfig } from './config.ts'
 
@@ -73,21 +73,25 @@ export const removeTidyRecord = (root: string, board: string): void => rmSync(ti
 /** Undo the board's last tidy (L6): the file as it was before, only while the board is still exactly what the tidy
  *  wrote. One for `boards tidy --undo` and the canvas's toast (spec 46 D1). `wait`: how long to wait for the board's
  *  lock - the dev server passes 0, since a wait blocks its event loop, and with it a writer of its own holding the lock. */
-export function undoTidy(root: string, board: string, wait = 5_000): { ok: boolean; line: string } {
+export function undoTidy(root: string, board: string, wait = 5_000): { ok: boolean; line: string; wrote?: string } {
   if (!isBoardName(board)) throw new Error(`"${board}" is not a board name - lowercase letters, numbers and dashes`)
-  const rec = readTidyRecord(root, board)
-  if (!rec) return { ok: false, line: `No tidy of ${board} to undo.` }
   const dir = join(root, 'design', 'boards'), file = join(dir, `${board}.json`)
   const out = withFileLock(boardLock(dir, board), wait, () => {
-    let content: string
-    try { content = readFileSync(file, 'utf8') } catch { return { ok: false, line: undoRefusedLine(board) } }
+    // the record under the lock: a tidy that committed while this waited is the one undone
+    const rec = readTidyRecord(root, board)
+    if (!rec) return { ok: false, line: `No tidy of ${board} to undo.` }
+    // a symlinked board file is never followed
+    if (!isRegularFile(file)) return { ok: false, line: undoRefusedLine(board) }
+    const content = readFileSync(file, 'utf8')
     if (hash(content) !== rec.wrote) return { ok: false, line: undoRefusedLine(board) }
     const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
-    writeFileSync(tmp, rec.before, { flag: 'wx' })
-    if (readFileSync(file, 'utf8') !== content) { rmSync(tmp, { force: true }); return { ok: false, line: undoRefusedLine(board) } }
-    renameSync(tmp, file)
+    try {
+      writeFileSync(tmp, rec.before, { flag: 'wx' })
+      if (readFileSync(file, 'utf8') !== content) { rmSync(tmp, { force: true }); return { ok: false, line: undoRefusedLine(board) } }
+      renameSync(tmp, file)
+    } catch (e) { rmSync(tmp, { force: true }); throw e }
     removeTidyRecord(root, board)
-    return { ok: true, line: `Put ${board} back as it was before the tidy.` }
+    return { ok: true, line: `Put ${board} back as it was before the tidy.`, wrote: rec.before }
   })
   return out ?? { ok: false, line: tidyRefusalLine('locked', board) }
 }
@@ -208,8 +212,8 @@ export function tidyRefusalLine(why: TidyRefusal, board: string, extra: { base?:
   }
 }
 /** Why the daemon's own tidy after a Live Jam run did not happen, as the Layout check note says it to the owner (spec 46
- *  D1); null when the note says nothing about it: a board with no layout of its own is the owner's to place. (`busy` is
- *  not said either when a run at work on the board settles it again as it leaves: layout.ts `settled`.) */
+ *  D1); null when the note says nothing about it: a board with no layout of its own is the owner's to place. (When a run at
+ *  work on the board settles it again as it leaves, layout.ts `settled` writes no note at all.) */
 export function settledRefusalLine(why: string): string | null {
   const reason = ({
     busy: 'another run was at work', capture: 'a capture was being recorded', chat: 'your agent in chat was working on it', changed: 'it changed while Marver tidied it',

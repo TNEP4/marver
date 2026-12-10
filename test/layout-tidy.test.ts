@@ -3,12 +3,15 @@
 // over it (C1, C2). Spec 46 Part 1 (D1): the tail tidy a spawned run's leaving does, with no session. A "session" is a connection whose process is this test; its commands go through the same files a
 // real session's do.
 import { afterEach, describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { createJam, type JamCore, type JamHooks } from '../src/server/jam/daemon.ts'
+import { createJam, daemonSeams, type JamCore, type JamHooks } from '../src/server/jam/daemon.ts'
+import { apiMiddleware } from '../src/server/api.ts'
+import { ROUTE } from '../src/cli/name.ts'
+import { ALL_SCENES } from '../src/shared/board-tree.ts'
 import { appendEvents, readLog, replay, type CommentEvent } from '../src/server/comments.ts'
 import { record } from '../src/server/jam/ledger.ts'
 import { claudeAdapter } from '../src/server/jam/adapter/claude.ts'
@@ -76,7 +79,7 @@ const tag = (root: string, board: string, frame: string, body = '@marver make it
 }
 
 let cleanup: (() => void)[] = []
-afterEach(() => { for (const f of cleanup.splice(0)) f(); delete layoutSeams.beforeRename; delete layoutSeams.afterCtx; delete layoutSeams.beforeNote })
+afterEach(() => { for (const f of cleanup.splice(0)) f(); delete layoutSeams.beforeRename; delete layoutSeams.afterCtx; delete layoutSeams.beforeNote; delete daemonSeams.redeliverMs })
 
 async function setup(o: { cfg?: Partial<JamConfig>; adapter?: JamAdapter; hooks?: JamHooks; before?: (root: string) => void } = {}) {
   const root = workspace()
@@ -357,9 +360,9 @@ describe('spec 46 D1: the tail tidy - a spawned run leaves, Marver tidies its bo
     await s.jam.poke()
     expect(await until(() => said(s.logs, /Marver did not tidy deck - a run is still working on deck/) === 1, 12_000)).toBe(true)
     expect(text(s.root, 'deck')).toBe(before)
-    // the run at work settles the board as it leaves: the note does not say this refusal
-    expect(await until(() => existsSync(noteRecordFile(s.root, 'deck')), 8_000)).toBe(true)
-    expect(thread(s.root, 'deck').body).not.toContain('did not tidy')
+    // the run at work changes the board and settles it as it leaves: nothing now, not even the note
+    await new Promise((r) => setTimeout(r, 300))
+    expect(existsSync(noteRecordFile(s.root, 'deck'))).toBe(false)
     expect(await until(() => said(s.logs, NO_TIDY) === 1, 12_000, () => s.jam.tick())).toBe(true)
     await settle()
     expect(said(s.logs, NO_TIDY)).toBe(1)
@@ -473,6 +476,30 @@ describe('spec 46 D1: the tail tidy - a spawned run leaves, Marver tidies its bo
     expect(readLog(join(s.root, 'design', 'comments'), 'deck').filter((e) => e.id.startsWith('layout-'))).toEqual([])
   }, SLOW)
 
+  it('a redelivery that gave up posts nothing: no tidy, no note (the retry step shortened through daemonSeams)', async () => {
+    daemonSeams.redeliverMs = 20
+    const s = await setup({ adapter: agent(), hooks: { changed: () => { throw new Error('push failed') } } })
+    drifted(s.root)
+    const before = text(s.root, 'deck')
+    tag(s.root, 'deck', 'deck/01-a')
+    await s.jam.poke()
+    expect(await until(() => s.jam.snapshot().cards.some((c) => c.note === 'its replies could not be posted - Retry posts them'), 12_000, () => s.jam.tick())).toBe(true)
+    await settle()
+    expect(said(s.logs, /posting failed again/)).toBe(5)
+    expect(text(s.root, 'deck')).toBe(before)
+    expect(said(s.logs, /Marver/)).toBe(0)
+    expect(existsSync(noteRecordFile(s.root, 'deck'))).toBe(false)
+  }, SLOW)
+
+  it('what a tidy would still leave goes on the note: a scene missing from the recipe', async () => {
+    const s = await setup({ adapter: agent() })
+    const b = JSON.parse(text(s.root, 'deck')); b.nodes.push({ key: 'n4', frame: 'demo/hero', x: 0, y: 3000 })
+    writeBoard(s.root, 'deck', b)
+    await runOn(s)
+    expect(await until(() => existsSync(noteRecordFile(s.root, 'deck')), 8_000)).toBe(true)
+    expect(thread(s.root, 'deck').body).toContain("A tidy would still leave this: scenes missing from the board's recipe: demo")
+  }, SLOW)
+
   it('a spawned wrap-up posts no reply (it has no thread): no tidy', async () => {
     const s = await setup({ adapter: agent() })
     drifted(s.root)
@@ -547,6 +574,42 @@ describe('spec 46 D1: the tail tidy - a spawned run leaves, Marver tidies its bo
     expect(said(s.logs, /Marver/)).toBe(0)
     expect(existsSync(tidyRecordFile(s.root, 'deck'))).toBe(false)
   }, SLOW)
+})
+
+describe('spec 46 D1: POST boards/<board>/tidy-undo, the toast\'s Undo', () => {
+  const OWNER_H = { cookie: 'mv_c=tok', 'x-mv-c': 'tok', origin: 'http://localhost:5200' }
+  /** apiMiddleware driven directly (boards.test.ts's harness) */
+  const post = (root: string, board: string, o: { layout?: boolean; headers?: Record<string, string> } = {}) => {
+    const mw = apiMiddleware(root, { layout: o.layout ?? true })
+    const req: any = { method: 'POST', url: `${ROUTE}/api/boards/${board}/tidy-undo`, headers: { host: 'localhost:5200', ...(o.headers ?? OWNER_H) }, _cbs: {} as Record<string, (a?: unknown) => void>, on(ev: string, cb: (a?: unknown) => void) { this._cbs[ev] = cb; return this }, destroy() {} }
+    const res: any = { statusCode: 0, headers: {}, body: '', setHeader(k: string, v: string) { this.headers[k] = v }, end(t?: string) { this.body = t ?? ''; this._done?.() } }
+    const done = new Promise<{ status: number; json: any }>((resolve) => {
+      res._done = () => resolve({ status: res.statusCode, json: JSON.parse(res.body || 'null') })
+      void mw(req, res, () => resolve({ status: 404, json: null }))
+    })
+    queueMicrotask(() => { req._cbs.data?.(Buffer.from('{}')); req._cbs.end?.() })
+    return done
+  }
+  it('owner only, refused while the layout is off, never the reserved name or a symlinked board; puts the board back', async () => {
+    const { root, tidy } = await setup()
+    const before = text(root, 'deck')
+    expect((await tidy('deck')).ok).toBe(true)
+    const tidied = text(root, 'deck')
+    expect((await post(root, 'deck', { headers: {} })).status).toBe(403)
+    expect(await post(root, 'deck', { layout: false })).toEqual({ status: 409, json: { error: "Live Jam's layout is off" } })
+    expect((await post(root, ALL_SCENES)).status).toBe(400)
+    // a symlinked board file with the very bytes the tidy wrote: never followed
+    const real = join(root, 'deck-real.json')
+    writeFileSync(real, tidied)
+    rmSync(boardFile(root, 'deck'))
+    symlinkSync(real, boardFile(root, 'deck'))
+    expect(await post(root, 'deck')).toEqual({ status: 409, json: { error: 'deck changed since the tidy - nothing was put back.' } })
+    expect(readFileSync(real, 'utf8')).toBe(tidied)
+    rmSync(boardFile(root, 'deck'))
+    writeFileSync(boardFile(root, 'deck'), tidied)
+    expect(await post(root, 'deck')).toEqual({ status: 200, json: { ok: true, line: 'Put deck back as it was before the tidy.' } })
+    expect(text(root, 'deck')).toBe(before)
+  })
 })
 
 describe('the session: check states, jam next, jam done', () => {

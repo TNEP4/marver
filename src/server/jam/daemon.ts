@@ -68,6 +68,8 @@ const MAX_OUT = 2_000_000
 const RESCAN_MS = 5_000
 /** How often the queue looks again while a card waits in it - held by a chat agent's `work start`, or by anything else. */
 const HOLD_RECHECK_MS = 2_000
+/** Test seams: the step a failed post waits before it is posted again (5 s, 10 s, ... five times). */
+export const daemonSeams: { redeliverMs?: number } = {}
 
 export interface JamDaemon { stop(): void }
 export interface JamCore {
@@ -1579,9 +1581,9 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
    *  successor on a board is active by then, so the tidy there is refused and the board is tidied when its last run
    *  leaves. Not for a session's run (its session checks) nor one that posted no reply (it failed, its redelivery
    *  gave up, or it was a wrap-up, which has no thread). Nothing here can fail or retry a delivery. */
-  const leave = async (b: Batch) => {
+  const leave = async (b: Batch, left = true) => {
     try { await pump() } catch (err) { log(`  jam: pump error - ${(err as Error).message}`) }
-    if (stopped || !replied.has(b) || b.runner?.kind === 'session') return
+    if (!left || stopped || !replied.has(b) || b.runner?.kind === 'session') return
     void layout.settled(b).catch(() => {})
   }
   /** Post a batch's results again after a failed delivery - a few times, further apart. If it never
@@ -1595,7 +1597,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     const wake = () => { clearTimeout(t); timers.delete(t); done() }
     timers.add(t); naps.add(wake)
   })
-  const redeliver = (b: Batch, n: number, delay = 5_000 * n) => {
+  const redeliver = (b: Batch, n: number, delay = (daemonSeams.redeliverMs ?? 5_000) * n) => {
     if (stopped) return
     delivering.add(b.batchId); runningBatches.set(b.batchId, b); reserve()
     const t = setTimeout(() => {
@@ -1635,8 +1637,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
         reserve()
         // what this batch held is free: start what waited on it BEFORE this run counts as over, so
         // `tick()` (and an orderly stop) sees the next batch in `running`
-        if (left) await leave(b)
-        else try { await pump() } catch (err) { log(`  jam: pump error - ${(err as Error).message}`) }
+        await leave(b, left)   // (a delivery being retried has not left: it only pumps)
       }
     })()
     running.set(b.batchId, p)
