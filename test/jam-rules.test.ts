@@ -101,6 +101,16 @@ describe('the capability and role matrix', () => {
   }
 })
 
+describe('a spawned lead waits for its workers; a session lead does not', () => {
+  it('the spawned run ends with its lead\'s turn: workers in the foreground, the lead looks once; the session keeps them in the background', () => {
+    const brief = briefOf(goalText(pkt(), true, { kind: 'fresh', shell: true, mcp: true, skills: true, sandbox: 'no network', canvas: false, look: 'tool' }, true))
+    expect(brief).toContain('This run ends when you end your turn, so start its workers together in one message and wait for all of them - never in the background (Agent calls without run_in_background).')
+    expect(brief).toContain('Your workers do not look: once all have reported, look once at every frame they made (the look tool takes up to 4 frames a call), then write the reply.')
+    expect(briefOf(goalText(pkt(), false, undefined, true))).not.toContain('never in the background')
+    expect(sessionBrief(pkt(), 'r-1a2b3c4d.1', undefined, { agent: 'claude' })).toContain('run_in_background: true')
+  })
+})
+
 describe('the rules name no mode', () => {
   it('nothing in them says who runs the batch or what it can do', () => {
     for (const layout of [true, false]) expect(jamRules({ layout })).not.toMatch(/session|spawn|claude|codex|cursor|subagent|sandbox|look tool|shell|--run/i)
