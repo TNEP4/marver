@@ -323,7 +323,13 @@ function isGreen(c: string): boolean {
 export function writesOutside(text: string): string[] {
   const out: string[] = []
   const guarded = /design\/(boards|\.local)\//
-  const shellWrite = /(>>?\s*|sed\s+-i\s*(''|"")?\s+[^;&|]*?|\btee\s+(-a\s+)?|\b(rm|mv|cp)\s+(-\w+\s+)*[^;&|]*?)(\S*\/)?design\/(boards|\.local)\//
+  // a redirect, sed -i, tee, rm or mv onto a guarded path; a cp only when its target is one (a copy OUT is a read)
+  const shellWrite = /(>>?\s*|sed\s+-i\s*(''|"")?\s+[^;&|]*?|\btee\s+(-a\s+)?|\b(rm|mv)\s+(-\w+\s+)*[^;&|]*?)(\S*\/)?design\/(boards|\.local)\//
+  const cpInto = (part: string) => {
+    const m = part.match(/\bcp\s+([^;&|]+)/)
+    const args = m ? m[1].replace(/\s\d?>.*$/, '').trim().split(/\s+/).filter((a) => !a.startsWith('-')) : []
+    return args.length > 1 && guarded.test(args[args.length - 1].replace(/\)+$/, ''))
+  }
   for (const line of text.split('\n')) {
     let o: { message?: { content?: unknown } }
     try { o = JSON.parse(line) } catch { continue }
@@ -334,9 +340,9 @@ export function writesOutside(text: string): string[] {
       if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(String(c.name)) && guarded.test(path)) out.push(`${c.name} ${path.slice(path.indexOf('design/'))}`)
       if (c.name !== 'Bash') continue
       const cmd = String(input.command ?? '')
-      for (const part of cmd.split(/&&|;|\n|\|\|/)) if (shellWrite.test(part)) out.push(`shell: ${part.trim().replace(/\s+/g, ' ').slice(0, 120)}`)
+      for (const part of cmd.split(/&&|;|\n|\|\|/)) if (shellWrite.test(part) || cpInto(part)) out.push(`shell: ${part.trim().replace(/\s+/g, ' ').slice(0, 120)}`)
       // a script run from the shell (python, node) that names a guarded path and writes a file
-      if (/\b(python3?|node)\b/.test(cmd) && /(open\([^)]*['"][wa]['"]|writeFile|json\.dump|\.write_text|\.write\()/.test(cmd)) {
+      if (/\b(python3?|node)\b/.test(cmd) && /(open\([^)]*['"][wa]['"]|writeFile|json\.dump\(|\.write_text|\.write\()/.test(cmd)) {
         for (const p of new Set(cmd.match(/design\/(boards|\.local)\/[\w.\/*-]+/g) ?? [])) out.push(`script: writes ${p}`)
       }
     }
