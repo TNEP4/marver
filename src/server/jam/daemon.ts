@@ -1054,7 +1054,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       const others = new Set(q.j.batches.flatMap((x) => (x === b ? [] : [...x.frames, ...(x.created ?? [])])))
       const made = [...new Set([...leftBefore, ...[...now.keys()].filter((f) => !known.has(f))])]
         .filter((f) => now.has(f) && !others.has(f) && !kept.has(f.split('/')[0]))
-      return { made, changed: b.frames.filter((f) => !made.includes(f) && now.has(f) && now.get(f) !== startMtimes.get(f)), beside: !!resumed || !!b.crowded || crowded }
+      return { made, changed: b.frames.filter((f) => !made.includes(f) && now.has(f) && now.get(f) !== startMtimes.get(f)) }
     }
     // the frames there were before its FIRST attempt, kept with the batch: a rerun after a crash still knows which
     // frames its run made (and whether anything else could have)
