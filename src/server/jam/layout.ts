@@ -5,7 +5,8 @@
  *
  * Only the daemon answers the op (one per repo), so a tidy is one synchronous section: the quiet check, the board lock
  * taken now or never, the file read and compared with `--base`, the layout computed, the undo record written, and the
- * board renamed over the file as read. Nothing here lays out a board on its own initiative.
+ * board renamed over the file as read. The one tidy nobody asked for is the tail of a spawned run (spec 46 D1,
+ * `settled`): the same guarded tidy, once per board, when the run leaves - refused is dropped, never retried.
  */
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
@@ -23,7 +24,7 @@ import { laidOutOf, layoutBoard, type Viewports } from '../../shared/board-geome
 import { lintBoard, recipeProblems, type LayoutFinding } from '../../shared/board-lint.ts'
 import { jamLayoutOn, TIDY_WHY_MAX } from '../../shared/layout-fields.ts'
 import { isBoardName } from '../../shared/board-tree.ts'
-import { doneWarned, layoutStateLine, markDoneWarned, readNoteRecord, readTidyRecord, tidyRecordFile, tidyRefusalLine, writeNoteRecord, writeTidyRecord, writeWhole, type LayoutArgs, type LayoutState, type TidyRefusal } from '../layout-state.ts'
+import { doneWarned, layoutStateLine, markDoneWarned, readNoteRecord, readTidyRecord, settledRefusalLine, tidyRecordFile, tidyRefusalLine, writeNoteRecord, writeTidyRecord, writeWhole, type LayoutArgs, type LayoutState, type TidyRefusal } from '../layout-state.ts'
 
 type Out = Record<string, unknown>
 
@@ -35,9 +36,11 @@ export const NOTE_MAX = 5
 /** The note's title line, and what it says when the board is clean. */
 export const NOTE_TITLE = 'Layout check'
 export const NOTE_CLEAN = 'Layout looks right.'
+/** The `why` of the daemon's own tidy after a spawned run (spec 46 D1). */
+export const SETTLED_WHY = 'after a Live Jam run'
 
-/** Test seams: a fault between the undo record and the board's rename (S3). */
-export const layoutSeams: { beforeRename?: () => void } = {}
+/** Test seams: a fault between the undo record and the board's rename (S3); the tidy's one await just ended. */
+export const layoutSeams: { beforeRename?: () => void; afterCtx?: () => void } = {}
 
 export interface LayoutDeps {
   root: string
@@ -50,6 +53,12 @@ export interface LayoutDeps {
   batches(): readonly Batch[]
   /** the owner's profile: the note's author */
   who(): NonNullable<CommentEvent['author']>
+  /** a chat agent's `work start` hold on this frame (JamHooks.held) - a tidy waits for it as for a run */
+  held?(frame: string): boolean
+  /** any such hold at all (JamHooks.anyHold): an auto board shows every frame */
+  anyHold?(): boolean
+  /** the daemon still runs: a tidy that finds it stopped after its await writes nothing */
+  live?(): boolean
   /** the daemon wrote events to a board - nudge its pages */
   changed?(board: string): void
   log(m: string): void
@@ -60,9 +69,12 @@ export interface Layout {
   op(args: Record<string, unknown>, conn: Conn): Promise<Out>
   /** a capture registration arrived at the dev server (POST jam/capture-open): call the result once it is answered */
   captureSeen(): () => void
-  /** a batch's replies are posted: a session run's boards are remembered for `jam next`; any other run writes the
-   *  Layout check note of its boards from the file-only checks (spawn mode, Part 5). Best effort, never throws. */
+  /** a batch's replies are posted: a session run's boards are remembered for `jam next`. Never throws. */
   delivered(b: Batch): void
+  /** a spawned batch that posted has left the daemon (spec 46 D1): for each of its boards, the guarded tidy (`tidy`
+   *  false: none - boot recovery), then the Layout check note from the board as it now is, saying why a tidy was
+   *  refused and what a tidy would still leave. Best effort: one board's error never stops another; never throws. */
+  settled(b: Batch, tidy?: boolean): Promise<void>
   /** `jam done`, the first time the run's own frames have findings: what to say (exit 2), else null. Synchronous: the
    *  done that follows takes the queue's lock with nothing in between */
   doneCheck(b: Batch, handle: string): string | null
@@ -71,6 +83,7 @@ export interface Layout {
 }
 
 const HANDLE = /^r-([0-9a-f]{8})\.(\d+)$/
+const BASE_LINE = 'name the rev you checked: --base <rev> (boards check prints it)'
 
 export function createLayout(d: LayoutDeps): Layout {
   const { root } = d
@@ -121,6 +134,8 @@ export function createLayout(d: LayoutDeps): Layout {
     return (f) => listed.has(f)
   }
   const capturing = () => d.capturing() || registering()
+  /** A chat agent's `work start` hold on a frame of the board - on an auto board, any hold at all. */
+  const chatOn = (g: GeoBoard): boolean => g.json.auto === true ? !!d.anyHold?.() : g.input.nodes.some((n) => !!d.held?.(n.frame))
 
   // ---- the Layout check note (Part 5, r4-7) ----
 
@@ -197,13 +212,15 @@ export function createLayout(d: LayoutDeps): Layout {
     const rec = readTidyRecord(root, args.board)
     const state: LayoutState = !on() ? 'off'
       : busyOn(args.board, framesOn(g)) ? 'busy'
+      : chatOn(g) ? 'chat'
       : capturing() ? 'capture'
       : g.arranged ? 'arranged'
       : g.tidied && rec && rec.wrote === g.sha256 ? 'tidied'
       : 'ready'
-    if (state !== 'busy') finished.get(conn.id)?.delete(args.board)
+    const atWork = state === 'busy' || state === 'chat'
+    if (!atWork) finished.get(conn.id)?.delete(args.board)
     let noteWritten: boolean | undefined
-    if (state !== 'off' && state !== 'busy' && Array.isArray(args.notes) && !(args as { run?: unknown }).run) {
+    if (state !== 'off' && !atWork && Array.isArray(args.notes) && !(args as { run?: unknown }).run) {
       try { noteWritten = writeNote(args.board, args.notes.filter((x): x is string => typeof x === 'string')) } catch (e) { d.log(`  jam: the Layout check note on ${args.board} could not be written - ${(e as Error).message}`) }
     }
     const run = (args as { run?: unknown }).run
@@ -224,12 +241,14 @@ export function createLayout(d: LayoutDeps): Layout {
 
   const refuse = (why: TidyRefusal, board: string, extra: { base?: string; held?: number } = {}): Out => ({ ok: false, refused: why, error: tidyRefusalLine(why, board, extra) })
 
-  const tidy = async (args: LayoutArgs): Promise<Out> => {
+  /** One guarded tidy. `base` absent: the board as read under the lock (the daemon's own, spec 46 D1 - `op` requires it
+   *  of a session). `by`: who the owner is told tidied it. */
+  const tidy = async (args: LayoutArgs, by?: 'marver'): Promise<Out> => {
     const board = args.board
     if (typeof board !== 'string' || !isBoardName(board)) return { ok: false, error: 'name a board: boards tidy <board> --base <rev> --why "..."' }
     if (!on()) return refuse('off', board)
-    const base = typeof args.base === 'string' ? args.base.trim().toLowerCase() : ''
-    if (!/^[0-9a-f]{8}$/.test(base)) return { ok: false, error: 'name the rev you checked: --base <rev> (boards check prints it)' }
+    const base = args.base === undefined ? undefined : typeof args.base === 'string' ? args.base.trim().toLowerCase() : ''
+    if (base !== undefined && !/^[0-9a-f]{8}$/.test(base)) return { ok: false, error: BASE_LINE }
     const why = typeof args.why === 'string' ? args.why.replace(/\s+/g, ' ').trim() : ''
     if (!why) return { ok: false, error: 'say why in one line: --why "..." (the owner sees it)' }
     if (why.length > TIDY_WHY_MAX) return { ok: false, error: `--why is one line, at most ${TIDY_WHY_MAX} characters` }
@@ -241,6 +260,10 @@ export function createLayout(d: LayoutDeps): Layout {
       if (problems.length) return { ok: false, refused: 'recipe', error: `the recipe is refused: ${problems.join('; ')}` }
     }
 
+    layoutSeams.afterCtx?.()
+    // a daemon stopped during the await writes nothing (spec 46: a detached tidy must not outlive it)
+    if (d.live && !d.live()) return { ok: false, error: 'Marver is stopping' }
+
     // ---- one synchronous section from here: nothing below awaits ----
     if (capturing()) return refuse('capture', board)
     for (const b of d.active()) if (b.exclusive || b.members.some((m) => m.board === board)) return refuse('busy', board)
@@ -250,7 +273,8 @@ export function createLayout(d: LayoutDeps): Layout {
       let g: GeoBoard
       try { g = readGeoBoard(c, board, hasRecipe ? { recipe: args.recipe } : {}) } catch (e) { return { ok: false, error: (e as Error).message } }
       if (busyOn(board, framesOn(g))) return refuse('busy', board)
-      if (g.rev !== base) return refuse('changed', board, { base })
+      if (chatOn(g)) return refuse('chat', board)
+      if (base !== undefined && g.rev !== base) return refuse('changed', board, { base })
       if (g.arranged) return refuse('arranged', board)
       if (g.archive) return refuse('archive', board)
       if (g.deviceView) return refuse('device', board)
@@ -273,7 +297,7 @@ export function createLayout(d: LayoutDeps): Layout {
       if (hasRecipe) json.layout = args.recipe
       const lo = laidOutOf({ nodes: after, frames: g.input.frames, viewports: g.input.viewports, heights: g.input.heights })
       if (Object.keys(lo).length) json.laidOut = lo; else delete json.laidOut
-      const tidied = { at: new Date().toISOString(), why }
+      const tidied = { at: new Date().toISOString(), why, ...(by ? { by } : {}) }
       json.tidied = tidied
       const text = JSON.stringify(json, null, 2) + '\n'
       const wrote = hash(text)
@@ -288,13 +312,13 @@ export function createLayout(d: LayoutDeps): Layout {
         writeFileSync(tmp, text, { flag: 'wx' })
         layoutSeams.beforeRename?.()
         // a writer that takes no lock (git, an editor) wrote it meanwhile: never overwritten
-        if (readFileSync(g.file, 'utf8') !== g.content) { rmSync(tmp, { force: true }); restore(recFile, prev); return refuse('changed', board, { base }) }
+        if (readFileSync(g.file, 'utf8') !== g.content) { rmSync(tmp, { force: true }); restore(recFile, prev); return refuse('changed', board, { base: base ?? g.rev }) }
         renameSync(tmp, g.file)
       } catch (e) {
         rmSync(tmp, { force: true })
         throw e
       }
-      d.log(`  jam: your session tidied ${board} (${laid.moved} moved${recipeChanged ? ', new recipe' : ''}): ${why}`)
+      d.log(`  jam: ${by === 'marver' ? 'Marver' : 'your session'} tidied ${board} (${laid.moved} moved${recipeChanged ? ', new recipe' : ''}): ${why}`)
       return { ok: true, mode: 'tidy', sha: wrote, moved: laid.moved, ...(recipeChanged ? { recipe: true } : {}) }
     } finally { release() }
   }
@@ -308,7 +332,7 @@ export function createLayout(d: LayoutDeps): Layout {
     async op(raw, conn) {
       const args = raw as unknown as LayoutArgs
       if (args.mode === 'check') return check(args, conn)
-      if (args.mode === 'tidy') return tidy(args)
+      if (args.mode === 'tidy') return args.base === undefined ? { ok: false, error: BASE_LINE } : tidy(args)
       return { ok: false, error: 'the layout op is check or tidy' }
     },
     captureSeen() {
@@ -322,23 +346,33 @@ export function createLayout(d: LayoutDeps): Layout {
       try { boards = boardsOf(b) } catch { return }
       if (!boards.length) return
       const conn = b.runner?.kind === 'session' ? b.runner.conn : undefined
-      if (conn) {
-        const set = finished.get(conn) ?? new Set<string>()
-        for (const x of boards) set.add(x)
-        finished.set(conn, set)
-        return
+      if (!conn) return
+      const set = finished.get(conn) ?? new Set<string>()
+      for (const x of boards) set.add(x)
+      finished.set(conn, set)
+    },
+    async settled(b, tidyToo = true) {
+      if (!on()) return
+      let boards: string[]
+      try { boards = boardsOf(b) } catch { return }
+      for (const board of boards) {
+        try {
+          const r = tidyToo ? await tidy({ board, mode: 'tidy', why: SETTLED_WHY }, 'marver') : null
+          if (d.live && !d.live()) return
+          const refused = r && r.ok === false && typeof r.refused === 'string' ? r.refused as TidyRefusal : null
+          if (refused) d.log(`  jam: Marver did not tidy ${board} - ${String(r!.error)}`)
+          else if (r && r.ok === false) d.log(`  jam: Marver could not tidy ${board} - ${String(r.error)}`)
+          // the note from the board as it is now: why it was not tidied, the owner findings, what a tidy would still leave
+          const g = readGeoBoard(await ctx(), board)
+          const found = lintBoard(g.input, g.lint)
+          const why = refused ? settledRefusalLine(refused) : null
+          writeNote(board, [
+            ...(why ? [why] : []),
+            ...found.filter((f) => f.who === 'owner').map((f) => f.text),
+            ...found.filter((f) => f.who === 'session' && (f.check === 'recipe' || f.check === 'band-gap')).map((f) => `A tidy would still leave this: ${f.text}`),
+          ])
+        } catch (e) { d.log(`  jam: the Layout check note on ${board} could not be written - ${(e as Error).message}`) }
       }
-      // spawn mode: the note from the file-only checks; it never changes a layout
-      void (async () => {
-        let c: GeoCtx
-        try { c = await ctx() } catch { return }
-        for (const board of boards) {
-          try {
-            const g = readGeoBoard(c, board)
-            writeNote(board, lintBoard(g.input, g.lint).filter((f) => f.who === 'owner').map((f) => f.text))
-          } catch (e) { d.log(`  jam: the Layout check note on ${board} could not be written - ${(e as Error).message}`) }
-        }
-      })()
     },
     doneCheck(b, handle) {
       if (!on()) return null

@@ -444,6 +444,9 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     batches: () => q.j.batches,
     who: () => me(),
     changed: (board) => { try { hooks.changed?.(board) } catch { /* a nudge */ } },
+    held: (f) => !!hooks.held?.(f),
+    anyHold: () => !!hooks.anyHold?.(),
+    live: () => !stopped,
   })
   /** A frame a run made, given to it or found as its own, in a scene that was not there when it began and that no other run
    *  made first: the scene is this run's (F5) - its `_` files are no shared file it changed. Under the lock. */
@@ -819,7 +822,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     queueChanged()
     const replies = Object.keys(posted).length
     log(`  jam: replied ${replies} of ${b.members.length}${b.model ? ` (${b.model})` : ''}${repinned ? ` · re-pinned ${repinned}` : ''}`)
-    // spec 45: a session run's boards for its session to check; any other run's Layout check note (never a layout)
+    // spec 45: a session run's boards for its session to check (a spawned run's are settled when it leaves: `leave`)
     try { layout.delivered(b) } catch { /* advisory */ }
   }
 
@@ -1557,7 +1560,16 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
    *  keeps its frames, nothing new is dispatched and no new hold is taken: what it moves (a `shared`
    *  answer turns exclusive) must exist before anything else starts. */
   const delivering = new Set<string>()
-  const settleDelivery = (b: Batch) => { delivering.delete(b.batchId); runningBatches.delete(b.batchId); letGo(b); reserve(); queueChanged(); void pump() }
+  const settleDelivery = (b: Batch) => { delivering.delete(b.batchId); runningBatches.delete(b.batchId); letGo(b); reserve(); queueChanged(); void leave(b) }
+  /** A batch has left `runningBatches`: start what waited on it, then (spec 46 D1) settle its boards, detached - a
+   *  successor on a board is active by then, so the tidy there is refused and the board is tidied when its last run
+   *  leaves. Not for a session's run (its session checks) nor one that posted nothing (it failed, or its redelivery gave
+   *  up). Nothing here can fail or retry a delivery. */
+  const leave = async (b: Batch) => {
+    try { await pump() } catch (err) { log(`  jam: pump error - ${(err as Error).message}`) }
+    if (stopped || !b.posted || b.runner?.kind === 'session' || !Object.values(b.results ?? {}).some((r) => 'body' in r)) return
+    void layout.settled(b).catch(() => {})
+  }
   /** Post a batch's results again after a failed delivery - a few times, further apart. If it never
    *  posts, its cards fail with the results kept: Retry posts them (and a boot tries again) - the agent
    *  never runs twice for one result. */
@@ -1602,13 +1614,15 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
           queueChanged()
         }
       } finally {
-        if (!delivering.has(b.batchId)) { runningBatches.delete(b.batchId); letGo(b) }   // a delivery being retried keeps its frames
+        const left = !delivering.has(b.batchId)
+        if (left) { runningBatches.delete(b.batchId); letGo(b) }   // a delivery being retried keeps its frames
         preparing.delete(b.batchId)
         running.delete(b.batchId)
         reserve()
         // what this batch held is free: start what waited on it BEFORE this run counts as over, so
         // `tick()` (and an orderly stop) sees the next batch in `running`
-        try { await pump() } catch (err) { log(`  jam: pump error - ${(err as Error).message}`) }
+        if (left) await leave(b)
+        else try { await pump() } catch (err) { log(`  jam: pump error - ${(err as Error).message}`) }
       }
     })()
     running.set(b.batchId, p)
@@ -1719,6 +1733,8 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
         }
       }
       runningBatches.delete(b.batchId)
+      // its boards' Layout check note, never a tidy: nothing has started yet, and a recovered run is no run that just ended
+      if (b.posted && b.runner?.kind !== 'session') void layout.settled(b, false).catch(() => {})
     }
     ready = true
     reserve()

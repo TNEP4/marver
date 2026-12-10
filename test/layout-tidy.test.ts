@@ -1,6 +1,6 @@
 // Spec 45 Parts 2 and 5, the daemon's half: `boards tidy` refused unless it is safe and written once when it is
 // (S1, S2), Undo exact or refused (S3), the Layout check note (S4), the op answered by the daemon only (S5), and the CLI
-// over it (C1, C2). A "session" is a connection whose process is this test; its commands go through the same files a
+// over it (C1, C2). Spec 46 Part 1 (D1): the tail tidy a spawned run's leaving does, with no session. A "session" is a connection whose process is this test; its commands go through the same files a
 // real session's do.
 import { afterEach, describe, expect, it } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -8,13 +8,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { createJam, type JamCore } from '../src/server/jam/daemon.ts'
+import { createJam, type JamCore, type JamHooks } from '../src/server/jam/daemon.ts'
 import { appendEvents, readLog, replay, type CommentEvent } from '../src/server/comments.ts'
 import { record } from '../src/server/jam/ledger.ts'
 import { claudeAdapter } from '../src/server/jam/adapter/claude.ts'
 import { readConn, upsertConn, type Conn } from '../src/server/jam/conn.ts'
 import { request } from '../src/server/jam/transport.ts'
-import { layoutSeams } from '../src/server/jam/layout.ts'
+import { layoutSeams, SETTLED_WHY } from '../src/server/jam/layout.ts'
+import { read as readJournal, write as writeJournal } from '../src/server/jam/journal.ts'
 import { boardRev } from '../src/shared/board-geometry.ts'
 import { hash } from '../src/server/hash.ts'
 import { noteRecordFile, readTidyRecord, tidyRecordFile } from '../src/server/layout-state.ts'
@@ -71,14 +72,17 @@ const tag = (root: string, board: string, frame: string, body = '@marver make it
   const ev: CommentEvent = { id, ts: Date.now(), type: 'create', commentId: id, frame, nodeKey: frame, board, author: OWNER, body }
   appendEvents(join(root, 'design', 'comments'), board, [ev])
   record(root, board, id)
+  return ev
 }
 
 let cleanup: (() => void)[] = []
-afterEach(() => { for (const f of cleanup.splice(0)) f(); delete layoutSeams.beforeRename })
+afterEach(() => { for (const f of cleanup.splice(0)) f(); delete layoutSeams.beforeRename; delete layoutSeams.afterCtx })
 
-async function setup(o: { cfg?: Partial<JamConfig>; adapter?: JamAdapter } = {}) {
+async function setup(o: { cfg?: Partial<JamConfig>; adapter?: JamAdapter; hooks?: JamHooks; before?: (root: string) => void } = {}) {
   const root = workspace()
-  const jam = createJam(root, { ...CFG, ...o.cfg }, o.adapter ?? agent({ hang: true }))
+  o.before?.(root)
+  const logs: string[] = []
+  const jam = createJam(root, { ...CFG, ...o.cfg }, o.adapter ?? agent({ hang: true }), (m) => logs.push(m), o.hooks)
   cleanup.push(() => { jam.stop(); rmSync(root, { recursive: true, force: true }) })
   await jam.tick()
   const conn = upsertConn(root, 'claude', randomUUID(), { pid: process.pid, cwd: root }, Date.now(), true)
@@ -91,7 +95,7 @@ async function setup(o: { cfg?: Partial<JamConfig>; adapter?: JamAdapter } = {})
     return out!
   }
   const tidy = (board: string, extra: Record<string, unknown> = {}) => ask({ board, mode: 'tidy', base: rev(root, board), why: 'the runs are done', ...extra })
-  return { root, jam, conn, ask, op, tidy }
+  return { root, jam, conn, ask, op, tidy, logs }
 }
 /** a batch at work (the agent hangs) for a tag on `board`, about `frame` */
 const working = async (jam: JamCore, root: string, board: string, frame: string) => {
@@ -280,20 +284,207 @@ describe('S4 the Layout check note', () => {
     expect(jam.snapshot().cards.length).toBe(0)
     expect(text(root, 'deck')).toBe(before)
   })
+})
 
-  it('spawn mode: a delivered run writes the note on its board from the file-only checks, moving nothing', async () => {
-    const { root, jam } = await setup({ adapter: agent() })
-    // a held frame on the deck: an owner finding
-    const b = JSON.parse(text(root, 'deck')); b.nodes[2].placed = true
-    writeBoard(root, 'deck', b)
-    const before = text(root, 'deck')
-    tag(root, 'deck', 'deck/01-a')
-    await jam.poke()
-    expect(await until(() => existsSync(noteRecordFile(root, 'deck')), 12_000, () => jam.tick())).toBe(true)
-    expect(thread(root, 'deck').body).toMatch(/^Layout check\n1\. 1 frame on this board is held where it was dropped/)
-    expect(text(root, 'deck')).toBe(before)
-    expect(jam.snapshot().cards.filter((c) => c.thread === thread(root, 'deck').id)).toEqual([])
-  })
+describe('spec 46 D1: the tail tidy - a spawned run leaves, Marver tidies its boards once, guarded, then writes the note', () => {
+  const thread = (root: string, board: string) => {
+    const id = JSON.parse(readFileSync(noteRecordFile(root, board), 'utf8')).commentId
+    return replay(readLog(join(root, 'design', 'comments'), board)).find((t) => t.id === id)!
+  }
+  const said = (logs: string[], re: RegExp) => logs.filter((l) => re.test(l)).length
+  /** the deck with slide 2 off its place (a tidy moves it) and slide 3 held far away (an owner finding) */
+  const drifted = (root: string, over: Record<string, unknown> = {}) => {
+    const b = JSON.parse(text(root, 'deck'))
+    b.nodes[1] = { ...b.nodes[1], x: 5000, y: 3000 }
+    b.nodes[2].placed = true
+    writeBoard(root, 'deck', { ...b, ...over })
+  }
+  /** a tag on deck, run by the spawned agent; resolves once its replies are posted */
+  const runOn = async (s: Awaited<ReturnType<typeof setup>>, frame = 'deck/01-a') => {
+    const n = said(s.logs, /jam: replied/)
+    tag(s.root, 'deck', frame)
+    await s.jam.poke()
+    expect(await until(() => said(s.logs, /jam: replied/) > n, 12_000, () => s.jam.tick())).toBe(true)
+  }
+  const NO_TIDY = /Marver tidied/
+  /** what a refused or skipped tail would have done by now */
+  const settle = () => new Promise((r) => setTimeout(r, 600))
+
+  it('one write by Marver (`by: marver`, after a Live Jam run), then the note from the board as tidied; check says Tidied by Marver', async () => {
+    const s = await setup({ adapter: agent() })
+    drifted(s.root)
+    const home = text(s.root, 'home')
+    await runOn(s)
+    expect(await until(() => existsSync(noteRecordFile(s.root, 'deck')), 8_000)).toBe(true)
+    const after = text(s.root, 'deck'), b = JSON.parse(after)
+    expect(b.tidied).toMatchObject({ why: SETTLED_WHY, by: 'marver' })
+    expect([b.nodes[1].y, b.nodes[2].x]).toEqual([0, 9000])   // slide 2 back in the row; the held slide stays
+    expect(readTidyRecord(s.root, 'deck')!.wrote).toBe(hash(after))
+    expect(said(s.logs, /jam: Marver tidied deck \(1 moved\): after a Live Jam run/)).toBe(1)
+    // the note after the tidy, from the board as it now is: the owner finding, no refusal
+    const t = thread(s.root, 'deck')
+    expect(t.body).toMatch(/^Layout check\n1\. 1 frame on this board is held where it was dropped/)
+    expect(t.body).not.toContain('did not tidy')
+    expect(t.ts).toBeGreaterThanOrEqual(Date.parse(b.tidied.at))
+    expect(text(s.root, 'home')).toBe(home)
+    const r = await s.ask({ board: 'deck', mode: 'check' })
+    expect(String(r.line)).toMatch(/^Tidied by Marver at \d\d:\d\d \(after a Live Jam run\)$/)
+  }, SLOW)
+
+  it('a successor on the board, started by the pump that follows: refused while it works; the board is tidied when the last run leaves', async () => {
+    const s = await setup({ adapter: agent({ delay: 1500 }) })
+    drifted(s.root)
+    const before = text(s.root, 'deck')
+    tag(s.root, 'deck', 'deck/01-a')
+    await s.jam.poke(); void s.jam.tick()
+    expect(await until(() => s.jam.snapshot().batches.some((b) => b.state === 'claimed'), 8_000)).toBe(true)
+    // a second tag on the same frame waits for the first, and starts as it leaves
+    tag(s.root, 'deck', 'deck/01-a', '@marver and bigger')
+    await s.jam.poke()
+    expect(await until(() => said(s.logs, /Marver did not tidy deck - a run is still working on deck/) === 1, 12_000)).toBe(true)
+    expect(text(s.root, 'deck')).toBe(before)
+    expect(await until(() => said(s.logs, NO_TIDY) === 1, 12_000, () => s.jam.tick())).toBe(true)
+    await settle()
+    expect(said(s.logs, NO_TIDY)).toBe(1)
+    expect(JSON.parse(text(s.root, 'deck')).tidied.by).toBe('marver')
+  }, SLOW)
+
+  it('a chat agent\'s hold on a frame of the board: check says so, every tidy is refused, and the note says why', async () => {
+    const s = await setup({ adapter: agent(), hooks: { held: (f) => f === 'deck/03-c', anyHold: () => true } })
+    drifted(s.root)
+    const before = text(s.root, 'deck')
+    await runOn(s)
+    expect(await until(() => existsSync(noteRecordFile(s.root, 'deck')), 8_000)).toBe(true)
+    expect(text(s.root, 'deck')).toBe(before)
+    expect(thread(s.root, 'deck').body).toMatch(/^Layout check\n1\. Marver did not tidy this board: your agent in chat was working on it\. Press U to tidy\.\n2\. 1 frame on this board is held/)
+    expect(await s.ask({ board: 'deck', mode: 'check' })).toMatchObject({ state: 'chat', line: 'Your agent in chat is working on deck - check again when it is done' })
+    // a session's tidy too (spec 46: the guard is every tidy's)
+    expect(await s.tidy('deck')).toMatchObject({ ok: false, refused: 'chat', error: 'your agent in chat is working on deck' })
+    // an auto board: any hold at all
+    writeBoard(s.root, 'all', { version: 1, name: 'all', auto: true, nodes: [{ key: 'a1', frame: 'demo/hero', x: 9000, y: 9000 }] })
+    expect((await s.ask({ board: 'all', mode: 'check' })).state).toBe('chat')
+    expect(existsSync(tidyRecordFile(s.root, 'deck'))).toBe(false)
+  }, SLOW)
+
+  it('a capture open: refused, the note says why, and nothing retries once it closes', async () => {
+    const s = await setup({ adapter: agent() })
+    drifted(s.root)
+    const before = text(s.root, 'deck')
+    await s.jam.session({ action: 'start', id: SES })
+    const cap = `cap-${Date.now()}-abc123`
+    expect(s.jam.captureOpen(cap, SES, true)).toBe('ok')
+    await runOn(s)
+    expect(await until(() => said(s.logs, /Marver did not tidy deck - the owner is recording a capture/) === 1, 8_000)).toBe(true)
+    expect(await until(() => existsSync(noteRecordFile(s.root, 'deck')), 8_000)).toBe(true)
+    expect(thread(s.root, 'deck').body).toContain('1. Marver did not tidy this board: a capture was being recorded. Press U to tidy.')
+    s.jam.captureOpen(cap, SES, false)
+    await settle(); await s.jam.tick(); await settle()
+    expect(text(s.root, 'deck')).toBe(before)
+    expect(said(s.logs, NO_TIDY)).toBe(0)
+    expect(existsSync(tidyRecordFile(s.root, 'deck'))).toBe(false)
+  }, SLOW)
+
+  it('a board with only drift and no earlier note, its tidy refused: a note says so', async () => {
+    const s = await setup({ adapter: agent() })
+    const b = JSON.parse(text(s.root, 'deck')); b.arranged = true
+    writeBoard(s.root, 'deck', b)
+    const before = text(s.root, 'deck')
+    expect(existsSync(noteRecordFile(s.root, 'deck'))).toBe(false)
+    await runOn(s)
+    expect(await until(() => existsSync(noteRecordFile(s.root, 'deck')), 8_000)).toBe(true)
+    expect(thread(s.root, 'deck').body).toBe('Layout check\n1. Marver did not tidy this board: you arranged it by hand. Press U to tidy.')
+    expect(text(s.root, 'deck')).toBe(before)
+  }, SLOW)
+
+  it('a batch that posted nothing (its run failed): no tidy, no note', async () => {
+    const s = await setup({ adapter: agent({ fail: true }) })
+    drifted(s.root)
+    const before = text(s.root, 'deck')
+    tag(s.root, 'deck', 'deck/01-a')
+    await s.jam.poke()
+    expect(await until(() => s.jam.snapshot().cards.some((c) => c.state === 'failed'), 12_000, () => s.jam.tick())).toBe(true)
+    await settle()
+    expect(text(s.root, 'deck')).toBe(before)
+    expect(said(s.logs, /Marver/)).toBe(0)
+    expect(existsSync(noteRecordFile(s.root, 'deck'))).toBe(false)
+  }, SLOW)
+
+  it('the daemon stopped during the tidy\'s one await: nothing is written', async () => {
+    const s = await setup({ adapter: agent() })
+    drifted(s.root)
+    const before = text(s.root, 'deck')
+    let stopped = false
+    layoutSeams.afterCtx = () => { s.jam.stop(); stopped = true }
+    tag(s.root, 'deck', 'deck/01-a')
+    await s.jam.poke()
+    expect(await until(() => stopped, 12_000, () => s.jam.tick())).toBe(true)
+    await settle()
+    expect(text(s.root, 'deck')).toBe(before)
+    expect(existsSync(tidyRecordFile(s.root, 'deck'))).toBe(false)
+    expect(existsSync(noteRecordFile(s.root, 'deck'))).toBe(false)
+  }, SLOW)
+
+  it('a batch whose first post failed is tidied once, when its redelivery posts (settleDelivery)', async () => {
+    let failing = true
+    const s = await setup({ adapter: agent(), hooks: { changed: () => { if (failing) throw new Error('push failed') } } })
+    drifted(s.root)
+    tag(s.root, 'deck', 'deck/01-a')
+    await s.jam.poke()
+    expect(await until(() => said(s.logs, /jam: batch error/) === 1, 12_000, () => s.jam.tick())).toBe(true)
+    expect(said(s.logs, NO_TIDY)).toBe(0)
+    failing = false
+    // posted again after 5 s
+    expect(await until(() => said(s.logs, NO_TIDY) === 1, 15_000)).toBe(true)
+    await settle()
+    expect(said(s.logs, NO_TIDY)).toBe(1)
+    expect(JSON.parse(text(s.root, 'deck')).tidied.by).toBe('marver')
+  }, SLOW)
+
+  it('a session\'s run: no tidy (its session checks)', async () => {
+    const s = await setup({ cfg: { session: true, runner: 'auto', context: 'fork' }, adapter: agent() })
+    drifted(s.root)
+    const before = text(s.root, 'deck')
+    await s.jam.session({ action: 'start', id: SES })
+    tag(s.root, 'deck', 'deck/01-a')
+    await s.jam.poke()
+    const t = s.jam.tick()
+    expect(await until(() => s.jam.snapshot().batches.some((b) => !!b.offer), 8_000, () => s.jam.runs.tick())).toBe(true)
+    const n = await s.op('next', {})
+    const reply = '```marver-reply m1\nDone - blue.\n```'
+    let d = await s.op('done', { handle: String(n.handle), text: reply })
+    if (d.warn) d = await s.op('done', { handle: String(n.handle), text: reply })
+    expect(d.ok).toBe(true)
+    await t
+    expect(await until(() => said(s.logs, /jam: replied/) === 1, 8_000)).toBe(true)
+    await settle()
+    expect(text(s.root, 'deck')).toBe(before)
+    expect(said(s.logs, /Marver/)).toBe(0)
+  }, SLOW)
+
+  it('boot recovery: a recovered batch\'s replies are posted and its note written - never a tidy', async () => {
+    const B = '0e2bd1f4-6a4c-4c4e-9a59-2f0c6f1a7b3d'
+    const s = await setup({
+      adapter: agent(),
+      before: (root) => {
+        drifted(root)
+        const t = tag(root, 'deck', 'deck/01-a')
+        const j = readJournal(root)
+        j.baselined = true
+        j.seen = readLog(join(root, 'design', 'comments'), 'deck').map((e) => `deck|${e.id}`)
+        const now = Date.now()
+        j.cards.push({ id: `c-${t.id}`, kind: 'comment', board: 'deck', frames: ['deck/01-a'], thread: t.commentId, events: [t.id], state: 'working', batch: B, made: t.ts, order: t.ts, rev: 2, at: now })
+        j.batches.push({ batchId: B, members: [{ id: 'm1', card: `c-${t.id}`, board: 'deck' }], frames: ['deck/01-a'], state: 'claimed', leaseUntil: 0, attempts: 1, at: now, results: { m1: { body: 'Done, saved.', asks: false, reanchors: [] } } })
+        writeJournal(root, j)
+      },
+    })
+    const before = text(s.root, 'deck')
+    expect(await until(() => existsSync(noteRecordFile(s.root, 'deck')), 8_000)).toBe(true)
+    expect(thread(s.root, 'deck').body).toMatch(/^Layout check\n1\. 1 frame on this board is held/)
+    await settle()
+    expect(text(s.root, 'deck')).toBe(before)
+    expect(said(s.logs, /Marver/)).toBe(0)
+    expect(existsSync(tidyRecordFile(s.root, 'deck'))).toBe(false)
+  }, SLOW)
 })
 
 describe('the session: check states, jam next, jam done', () => {

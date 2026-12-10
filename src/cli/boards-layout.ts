@@ -11,16 +11,13 @@
  *   boards tidy --undo <board>
  *       the board as it was before the tidy, only while it is still exactly what the tidy wrote.
  */
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { NAME } from './name.ts'
-import { boardLock, withFileLock } from '../server/boards.ts'
 import { loadGeoContext, readGeoBoard, type GeoBoard } from '../server/board-geometry.ts'
 import { lintBoard, recipeProblems, type LayoutFinding } from '../shared/board-lint.ts'
 import { isBoardName } from '../shared/board-tree.ts'
-import { hash } from '../server/hash.ts'
-import { layoutOn, layoutStateLine, readTidyRecord, removeTidyRecord, tidyRefusalLine, undoRefusedLine, type LayoutState } from '../server/layout-state.ts'
+import { layoutOn, layoutStateLine, tidyRefusalLine, undoTidy, type LayoutState } from '../server/layout-state.ts'
 import type { Conn } from '../server/jam/conn.ts'
 
 /** The canvas's answer to an op, or why there is none. Injected by the tests. */
@@ -195,20 +192,6 @@ export async function boardsTidy(root: string, board: string, opts: { base?: unk
 /** `boards tidy --undo <board>`: the file as it was before the tidy, under the board lock, only while the board is
  *  exactly what the tidy wrote (L6). Undo does nothing else. */
 export function boardsTidyUndo(root: string, board: string): TidyResult {
-  if (!isBoardName(board)) throw new Error(`"${board}" is not a board name - lowercase letters, numbers and dashes`)
-  const rec = readTidyRecord(root, board)
-  if (!rec) return { exit: 1, line: `No tidy of ${board} to undo.` }
-  const dir = join(root, 'design', 'boards'), file = join(dir, `${board}.json`)
-  const out = withFileLock(boardLock(dir, board), 5_000, (): TidyResult => {
-    let content: string
-    try { content = readFileSync(file, 'utf8') } catch { return { exit: 1, line: undoRefusedLine(board) } }
-    if (hash(content) !== rec.wrote) return { exit: 1, line: undoRefusedLine(board) }
-    const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
-    writeFileSync(tmp, rec.before, { flag: 'wx' })
-    if (readFileSync(file, 'utf8') !== content) { rmSync(tmp, { force: true }); return { exit: 1, line: undoRefusedLine(board) } }
-    renameSync(tmp, file)
-    removeTidyRecord(root, board)
-    return { exit: 0, line: `Put ${board} back as it was before the tidy.` }
-  })
-  return out ?? { exit: 1, line: tidyRefusalLine('locked', board) }
+  const r = undoTidy(root, board)
+  return { exit: r.ok ? 0 : 1, line: r.line }
 }

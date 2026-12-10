@@ -3,8 +3,9 @@
  * `layout` transport op's argument and answer types. Local and disposable like the rest of design/.local: nothing here
  * is committed, and a missing or broken file reads as absent.
  *
- *   design/.local/layout/<board>.tidy.json     { at, why, wrote, before }  - `boards tidy`, before its board rename;
- *                                                                              removed by `boards tidy --undo`
+ *   design/.local/layout/<board>.tidy.json     { at, why, wrote, before }  - a tidy (`boards tidy`, or the daemon's
+ *                                                                              after a Live Jam run), before its board
+ *                                                                              rename; removed by its Undo
  *   design/.local/layout/<board>.note.json     { commentId, text }         - the Layout check note and its last text
  *   design/.local/note-heights.json            { "<noteColumnKey>": h }    - POST layout/note-heights (read, merge,
  *                                                                              tmp + rename)
@@ -16,6 +17,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from 'node:path'
 import { isBoardName } from '../shared/board-tree.ts'
 import { jamLayoutOn, type Tidied } from '../shared/layout-fields.ts'
+import { boardLock, withFileLock } from './boards.ts'
+import { hash } from './hash.ts'
 import type { ShConfig } from './config.ts'
 
 /** The switch (L12): Live Jam on, and `jam.layout` not false. Read by the CLI, the daemon and the dev server (which
@@ -66,6 +69,27 @@ export function readTidyRecord(root: string, board: string): TidyRecord | null {
 export const writeTidyRecord = (root: string, board: string, rec: TidyRecord): void =>
   writeWhole(tidyRecordFile(root, board), JSON.stringify(rec) + '\n')
 export const removeTidyRecord = (root: string, board: string): void => rmSync(tidyRecordFile(root, board), { force: true })
+
+/** Undo the board's last tidy (L6): the file as it was before, only while the board is still exactly what the tidy
+ *  wrote. One for `boards tidy --undo` and the canvas's toast (spec 46 D1). */
+export function undoTidy(root: string, board: string): { ok: boolean; line: string } {
+  if (!isBoardName(board)) throw new Error(`"${board}" is not a board name - lowercase letters, numbers and dashes`)
+  const rec = readTidyRecord(root, board)
+  if (!rec) return { ok: false, line: `No tidy of ${board} to undo.` }
+  const dir = join(root, 'design', 'boards'), file = join(dir, `${board}.json`)
+  const out = withFileLock(boardLock(dir, board), 5_000, () => {
+    let content: string
+    try { content = readFileSync(file, 'utf8') } catch { return { ok: false, line: undoRefusedLine(board) } }
+    if (hash(content) !== rec.wrote) return { ok: false, line: undoRefusedLine(board) }
+    const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
+    writeFileSync(tmp, rec.before, { flag: 'wx' })
+    if (readFileSync(file, 'utf8') !== content) { rmSync(tmp, { force: true }); return { ok: false, line: undoRefusedLine(board) } }
+    renameSync(tmp, file)
+    removeTidyRecord(root, board)
+    return { ok: true, line: `Put ${board} back as it was before the tidy.` }
+  })
+  return out ?? { ok: false, line: tidyRefusalLine('locked', board) }
+}
 
 // ---- the Layout check note (L9, Part 5) ---------------------------------------------------------------------------
 
@@ -142,7 +166,7 @@ export interface LayoutArgs {
 }
 
 /** The board's state, as `boards check` says it on its first line. */
-export type LayoutState = 'busy' | 'capture' | 'arranged' | 'tidied' | 'ready' | 'off'
+export type LayoutState = 'busy' | 'chat' | 'capture' | 'arranged' | 'tidied' | 'ready' | 'off'
 
 export type LayoutAnswer =
   | { ok: true; mode: 'check'; state: LayoutState; rev: string; tidied?: Tidied; noteWritten?: boolean }
@@ -153,12 +177,13 @@ export type LayoutAnswer =
 export function layoutStateLine(state: LayoutState, board: string, tidied?: Tidied): string {
   switch (state) {
     case 'busy': return `A run is still working on ${board} - check again when it reports`
+    case 'chat': return `Your agent in chat is working on ${board} - check again when it is done`
     case 'capture': return 'Waiting: the owner is recording a capture'
     case 'arranged': return 'Arranged by the owner - Marver leaves its layout alone'
     case 'tidied': {
       const t = tidied ? new Date(tidied.at) : null
       const hm = t && Number.isFinite(t.getTime()) ? `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}` : 'an earlier time'
-      return `Tidied by your session at ${hm}${tidied?.why ? ` (${tidied.why})` : ''}`
+      return `Tidied by ${tidied?.by === 'marver' ? 'Marver' : 'your session'} at ${hm}${tidied?.why ? ` (${tidied.why})` : ''}`
     }
     case 'ready': return 'Ready to tidy'
     case 'off': return "Live Jam's layout is off"
@@ -166,10 +191,11 @@ export function layoutStateLine(state: LayoutState, board: string, tidied?: Tidi
 }
 
 /** Why `boards tidy` is refused, one line each (exit 1). */
-export type TidyRefusal = 'busy' | 'capture' | 'changed' | 'arranged' | 'archive' | 'device' | 'held' | 'locked' | 'off'
+export type TidyRefusal = 'busy' | 'chat' | 'capture' | 'changed' | 'arranged' | 'archive' | 'device' | 'held' | 'locked' | 'off'
 export function tidyRefusalLine(why: TidyRefusal, board: string, extra: { base?: string; held?: number } = {}): string {
   switch (why) {
     case 'busy': return `a run is still working on ${board}`
+    case 'chat': return `your agent in chat is working on ${board}`
     case 'capture': return 'the owner is recording a capture - try after it lands'
     case 'changed': return `${board} changed since rev ${extra.base ?? '?'} - run boards check again`
     case 'arranged': return `${board} is arranged by hand - ask the owner first`
@@ -179,6 +205,16 @@ export function tidyRefusalLine(why: TidyRefusal, board: string, extra: { base?:
     case 'locked': return 'being written - try again'
     case 'off': return "Live Jam's layout is off"
   }
+}
+/** Why the daemon's own tidy after a Live Jam run did not happen, as the Layout check note says it to the owner (spec 46
+ *  D1); null when the note says nothing about it - a run still at work there settles the board again when it leaves. */
+export function settledRefusalLine(why: TidyRefusal): string | null {
+  const reason = ({
+    capture: 'a capture was being recorded', chat: 'your agent in chat was working on it', changed: 'it changed while Marver tidied it',
+    arranged: 'you arranged it by hand', archive: 'it is an archive board', device: 'it is in a device view',
+    held: 'it would overlap frames held where they were dropped', locked: 'it was being written',
+  } as Partial<Record<TidyRefusal, string>>)[why]
+  return reason ? `Marver did not tidy this board: ${reason}. Press U to tidy.` : null
 }
 /** Undo refused (L6). */
 export const undoRefusedLine = (board: string): string => `${board} changed since the tidy - nothing was put back.`
