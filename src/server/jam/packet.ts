@@ -131,14 +131,27 @@ export interface Runner {
   look?: 'tool'
 }
 
+/** What an earlier try of this run left: the frames that appeared since the run first started, the held ones it changed,
+ *  and whether other work ran beside it (then some of them may not be its own). */
+export interface Leftovers { made: string[]; changed: string[]; beside: boolean }
+
+/** A second try's one paragraph: continue, never start over (a deck's second try built a second deck, 0.46 RC). */
+const secondTry = ({ made, changed, beside }: Leftovers): string => [
+  'AN EARLIER TRY OF THIS RUN WAS STOPPED BEFORE IT FINISHED.',
+  ...(made.length ? [`These frames appeared since it started: ${made.join(', ')}.`] : []),
+  ...(changed.length ? [`It changed: ${changed.join(', ')}.`] : []),
+  `Open ${made.length || changed.length ? 'them' : 'what is there'} first, continue from there and fix what is half done (a file may be cut off mid-edit) - never make a second set.`,
+  ...(made.length && beside ? ["Some may be another run's: touch only those this request asked for."] : []),
+].join(' ')
+
 /** A spawned run's prompt (spec 46 D2): the brief - the packet file, this run's scope, versions and pictures, what the
  *  run has (shell, look, MCP, skills), whether it leads workers, and its hand-back by final message - then the rules of
  *  every run inlined, the same bytes as design/.local/jam/rules.md. Idempotent by construction: a re-run reconciles.
  *
  *  `subagents` (jam.subagents, and the tool has them) has to be SAID here: the spawned agent reads no config, so a
  *  setting the prompt never mentions is a setting that does not exist. `layout` (spec 45): Live Jam's layout is on
- *  (layout-state.ts layoutOn). */
-export function goalText(packet: JobPacket, subagents = true, runner?: Runner, layout = false, rulesFile = true): string {
+ *  (layout-state.ts layoutOn). `left`: a second try - what the first one left. */
+export function goalText(packet: JobPacket, subagents = true, runner?: Runner, layout = false, rulesFile = true, left?: Leftovers): string {
   const many = packet.members.length > 1
   const ids = packet.members.map((m) => m.id).join(', ')
   const wrapup = packet.members.some((m) => m.brief.wrapup)
@@ -166,6 +179,7 @@ export function goalText(packet: JobPacket, subagents = true, runner?: Runner, l
       : packet.exclusive?.files.length
       ? `THIS JOB RUNS ALONE. It may edit the frames in \`frames\` and these shared files, for this ask only: ${packet.exclusive.files.join(', ')}.`
       : `EDIT ONLY THE FRAMES THE PACKET RESERVES (\`frames\`): ${packet.frames.join(', ')}.`,
+    ...(left && !wrapup ? [secondTry(left)] : []),
     ...(wrapup ? [] : versionLines(packet)),
     ...(packet.members.some((m) => m.brief.capture) ? [...openFirst(packet), ...reviewedPictures(packet)] : []),
     ...(wrapup ? [

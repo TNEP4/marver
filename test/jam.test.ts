@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { mkdtempSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, utimesSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { appendEvents, readLog, replay, type CommentEvent } from '../src/server/comments.ts'
-import { createJam } from '../src/server/jam/daemon.ts'
+import { createJam, daemonSeams, JOB_TIMEOUT_MS } from '../src/server/jam/daemon.ts'
 import { claudeAdapter } from '../src/server/jam/adapter/claude.ts'
 import { codexAdapter } from '../src/server/jam/adapter/codex.ts'
 import { cursorAdapter } from '../src/server/jam/adapter/cursor.ts'
@@ -631,5 +631,73 @@ describe('Live Jam: the five new adapters (parse over REAL captured envelopes)',
     const { args } = piAdapter.spawnArgs('g')
     expect(args[args.indexOf('--tools') + 1].split(',')).not.toContain('bash')   // the allowlist IS the jail
     expect(args).toContain('--no-extensions')   // no arbitrary extension code in an unattended run
+  })
+})
+
+describe('spec 46 RC: a second try continues what the first one left', () => {
+  const LEFT = 'AN EARLIER TRY OF THIS RUN WAS STOPPED BEFORE IT FINISHED.'
+  const ACK = JSON.stringify({ type: 'assistant', message: { model: 'claude-opus-5', content: [{ type: 'text', text: 'On it - making the deck.' }] } })
+  const RESULT = JSON.stringify({ type: 'result', result: 'Done - the deck is in.' })
+  /** The first try says its line, makes demo/next and edits demo/hero, then `then`; the second says a line and finishes. */
+  const twoTries = (goals: string[], then: string): JamAdapter => ({
+    name: 'claude', supportsSubagents: true,
+    spawnArgs(goal) {
+      goals.push(goal)
+      const script = goals.length === 1
+        ? `const fs=require('fs');fs.writeFileSync('design/scenes/demo/next.tsx','export default () => <p>ha');fs.writeFileSync('design/scenes/demo/hero.tsx','half');process.stdout.write(${JSON.stringify(ACK)}+'\\n');${then}`
+        : `process.stdout.write(${JSON.stringify(ACK)}+'\\n'+${JSON.stringify(RESULT)}+'\\n')`
+      return { cmd: process.execPath, args: ['-e', script] }
+    },
+    parse: claudeAdapter.parse, earlyText: claudeAdapter.earlyText,
+  })
+  const scene = (root: string) => {
+    mkdirSync(join(root, 'design', 'scenes', 'demo'), { recursive: true })
+    writeFileSync(join(root, 'design', 'scenes', 'demo', 'hero.tsx'), 'export default () => <h1>x</h1>')
+    utimesSync(join(root, 'design', 'scenes', 'demo', 'hero.tsx'), 1_000, 1_000)
+  }
+  const bodies = (dir: string) => agentReplies(dir, 'home').map((r) => r.body)
+  const until = async (ok: () => boolean) => { for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); expect(ok()).toBe(true) }
+
+  for (const [how, then] of [['the timeout', 'setInterval(()=>{},1000)'], ['an agent failure', 'setTimeout(()=>process.exit(1),50)']] as const) {
+    it(`after ${how}: the prompt names the frames it made and changed, the first one's has no such words, and one early line is posted`, async () => {
+      const { root, dir, done } = setup()
+      scene(root)
+      const goals: string[] = []
+      if (how === 'the timeout') daemonSeams.jobTimeoutMs = 1_500
+      try {
+        const jam = createJam(root, CFG, twoTries(goals, then))
+        ownerMention(root, dir, 'home', '@marver make a deck')
+        await jam.tick(); jam.stop()
+      } finally { delete daemonSeams.jobTimeoutMs }
+      expect(goals.length).toBe(2)
+      expect(goals[0]).not.toContain(LEFT)
+      expect(goals[1]).toContain(`${LEFT} These frames appeared since it started: demo/next. It changed: demo/hero. Open them first, continue from there and fix what is half done (a file may be cut off mid-edit) - never make a second set.\n`)
+      expect(bodies(dir)).toEqual(['On it - making the deck.', 'Done - the deck is in.'])
+      done()
+    })
+  }
+
+  it('after a daemon restart: the frames are still named (some may be another\'s now), and no second early line; the lease outlives the timeout', async () => {
+    const { root, dir, done } = setup()
+    scene(root)
+    const goals: string[] = []
+    const adapter = twoTries(goals, 'setInterval(()=>{},1000)')
+    const first = createJam(root, CFG, adapter)
+    ownerMention(root, dir, 'home', '@marver make a deck')
+    void first.tick()
+    await until(() => bodies(dir).length === 1)
+    const b = first.snapshot().batches[0]
+    // set once as the try starts, never renewed: longer than the try may take
+    expect(b.leaseUntil - Date.now()).toBeGreaterThan(JOB_TIMEOUT_MS)
+    first.stop()
+    const second = createJam(root, CFG, adapter)
+    await second.tick()
+    await until(() => bodies(dir).length > 1)
+    second.stop()
+    expect(goals.length).toBe(2)
+    expect(goals[1]).toContain(`${LEFT} These frames appeared since it started: demo/next. Open them first`)
+    expect(goals[1]).toContain("never make a second set. Some may be another run's: touch only those this request asked for.")
+    expect(bodies(dir)).toEqual(['On it - making the deck.', 'Done - the deck is in.'])
+    done()
   })
 })

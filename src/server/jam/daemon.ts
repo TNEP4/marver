@@ -31,7 +31,7 @@ import { localProfile } from '../profile.ts'
 import { adapters } from './adapter/index.ts'
 import { workActivity } from '../work.ts'
 import { acquireLock, releaseLock } from './journal.ts'
-import { buildPacket, goalText, packetBrief, packetPath, parseAgentText, parseMembers, refusedAsk, sharedWhy } from './packet.ts'
+import { buildPacket, goalText, packetBrief, packetPath, parseAgentText, parseMembers, refusedAsk, sharedWhy, type Leftovers } from './packet.ts'
 import { isDrawAnchor, uncheckedAnchor, type AnchorCheck, type AnchorLook, type AnchorTarget } from '../../shared/anchor.ts'
 import { deletedEvents, dropDeleted, liveThreads, tombstonesOf, withdrawnCaptures, ownerOnly, act, addCapture, addWrapup, endSession, moreWrapup, startSession, textOf, wrapupIntact, wrapupOf, answeredSince, captureIntact, beginStep, captureComment, conflictStep, createQueue, ctxFor, endStep, looksGood, payloadKey, redelivering, requeue, joinAlone, runsAlone, sameComment, stillOwned, undelivered, fail, failCard, form, pending, prune, settle, type Queue, type Settled } from './queue.ts'
 import { jamReservations, restoreHolds } from './reserve.ts'
@@ -61,8 +61,12 @@ import type { SpawnOpts } from './types.ts'
 import { frameFileOf, keepVersion, pinPending, releaseVersion, versionScenes } from '../versions.ts'
 import type { KeptVersion } from '../../shared/events.ts'
 
-const LEASE_MS = 12 * 60_000
-const JOB_TIMEOUT_MS = 10 * 60_000   // high-fi rebuilds legitimately run 5-8 min; 5 min was fencing good work
+/** How long one try of a spawned run may take. A run that splits a deck between workers, then looks at it, passed 10
+ *  minutes doing good work (0.46 RC). */
+export const JOB_TIMEOUT_MS = 30 * 60_000
+/** A try's lease, set once as it starts and never renewed (the beat stops following the work when it ends): it must
+ *  outlive the timeout. */
+const LEASE_MS = JOB_TIMEOUT_MS + 2 * 60_000
 const MAX_ATTEMPTS = 2
 /** spec 41 (Quick fix): is this frame one of the run's - the card's own, or one its last run pictured? */
 const inRun = (j: Journal, c: Card, frame: string): boolean => c.frames.includes(frame) || !!(c.batch && j.batches.find((b) => b.batchId === c.batch)?.shots?.some((s) => s.frame === frame))
@@ -70,8 +74,9 @@ const MAX_OUT = 2_000_000
 const RESCAN_MS = 5_000
 /** How often the queue looks again while a card waits in it - held by a chat agent's `work start`, or by anything else. */
 const HOLD_RECHECK_MS = 2_000
-/** Test seams: the step a failed post waits before it is posted again (5 s, 10 s, ... five times). */
-export const daemonSeams: { redeliverMs?: number } = {}
+/** Test seams: the step a failed post waits before it is posted again (5 s, 10 s, ... five times); how long a try may
+ *  take. */
+export const daemonSeams: { redeliverMs?: number; jobTimeoutMs?: number } = {}
 
 export interface JamDaemon { stop(): void }
 export interface JamCore {
@@ -309,7 +314,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
         if (settled) return
         settled = true; clearTimeout(to); activeChildren.delete(child); resolve(r)
       }
-      const to = setTimeout(() => { fenceGroup(child.pid); settle({ reply: '', asks: false, ok: false, reanchors: [] }) }, JOB_TIMEOUT_MS)
+      const to = setTimeout(() => { fenceGroup(child.pid); settle({ reply: '', asks: false, ok: false, reanchors: [] }) }, daemonSeams.jobTimeoutMs ?? JOB_TIMEOUT_MS)
       child.stdout?.on('data', (chunk: Buffer) => {
         const d = decoder.write(chunk)
         out += d; if (out.length > MAX_OUT) out = out.slice(-MAX_OUT)
@@ -1039,6 +1044,18 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     })
     const sharedBefore = b.exclusive ? null : sharedMtimes(root)
     const sceneOf = (f: string) => /^design\/scenes\/([^/]+)\//.exec(f)?.[1]
+    // what a try before a restart left, read first: `before` takes it in just below
+    const resumed = b.attempts > 0 && b.before ? new Set(b.before) : undefined
+    const leftBefore = resumed ? [...startMtimes.keys()].filter((f) => !resumed.has(f)) : []
+    /** What the try before this one left, for its prompt: the frames that appeared since the run first started (never one
+     *  another run holds or made, nor a kept version's), and the held ones it changed. */
+    const leftovers = (): Leftovers => {
+      const now = sceneFrameMtimes(root), known = new Set(b.before ?? []), kept = versionScenes(root)
+      const others = new Set(q.j.batches.flatMap((x) => (x === b ? [] : [...x.frames, ...(x.created ?? [])])))
+      const made = [...new Set([...leftBefore, ...[...now.keys()].filter((f) => !known.has(f))])]
+        .filter((f) => now.has(f) && !others.has(f) && !kept.has(f.split('/')[0]))
+      return { made, changed: b.frames.filter((f) => !made.includes(f) && now.has(f) && now.get(f) !== startMtimes.get(f)), beside: !!resumed || !!b.crowded || crowded }
+    }
     // the frames there were before its FIRST attempt, kept with the batch: a rerun after a crash still knows which
     // frames its run made (and whether anything else could have)
     // A rerun after a restart: a frame that appeared while nothing was watching (the daemon down) is no one's -
@@ -1103,7 +1120,6 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       for (const id of touched) light(id)
       if (heartbeat) for (const f of lit) light(f, true)   // keep every lit frame's lease alive
     }
-    let early: { body: string; asks: boolean; commentId: string; ts: number } | undefined
     let run: Awaited<ReturnType<typeof runAgent>> = { reply: '', asks: false, ok: false, reanchors: [] }
     try {
       // The hand-off (spec 31 C.5): a message deleted since the claim - while the pictures were taken, say - never reaches
@@ -1238,14 +1254,15 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
             // a copy that fails is tried once more fresh (the session it copied may be gone, or too long since)
             // (from the saved runner, a restart included; it turns fresh only after a copy was tried and failed, below)
             const forked = b.runner?.kind === 'fork' ? b.runner.session : undefined
-            const goal = goalText(packet, cfg.subagents && ad.supportsSubagents, full ? { kind: forked ? 'fork' : 'fresh', shell: true, mcp: s.mcp, skills: s.skills, sandbox: SANDBOX_SAYS[agent], ...(CANVAS_UNREACHABLE.has(agent) ? { canvas: false } : {}), ...(LOOK_TOOL.has(agent) ? { look: 'tool' as const } : {}) } : undefined, jamLayoutOn(cfg), rulesFile)
+            const goal = goalText(packet, cfg.subagents && ad.supportsSubagents, full ? { kind: forked ? 'fork' : 'fresh', shell: true, mcp: s.mcp, skills: s.skills, sandbox: SANDBOX_SAYS[agent], ...(CANVAS_UNREACHABLE.has(agent) ? { canvas: false } : {}), ...(LOOK_TOOL.has(agent) ? { look: 'tool' as const } : {}) } : undefined, jamLayoutOn(cfg), rulesFile, b.attempts > 1 ? leftovers() : undefined)
             run = await runAgent(ad, opts && { ...opts, fork: forked }, goal, handleOf(b, b.gen ?? 0), (pid) => { b.pgid = pid; q.persist() },
               one?.thread && !b.early ? (text, asks, model) => {
                 if (stopped) return   // output buffered past stop(): a successor owns the log
                 // write FIRST, remember after: if the append throws, the final must not be suppressed
                 // as a "duplicate" of an ack that never actually posted
                 const p = postReply(b, one, 'm1', text, asks, model, 'early')
-                early = { body: text, asks, commentId: p.commentId, ts: p.ts }
+                // kept at once: a second try, after a restart too, posts no early line of its own
+                b.early = { body: text, asks, commentId: p.commentId, ts: p.ts }; q.persist()
                 hooks.changed?.(one.board)
               } : undefined)
             if (!run.ok && forked) await q.lock(() => { b.runner = { kind: 'fresh', agent, why: 'the copy of your session could not run - a fresh agent took it' }; q.persist() })
@@ -1311,7 +1328,6 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
         b.doneAt = Date.now()   // spec 41: the run's working time ends here (its review says "by <agent> · <time>")
         if (run.reanchors.length) b.reanchors = run.reanchors
         if (hosts.length) b.hosts = hosts
-        if (early) b.early = early
         if (run.model) b.model = run.model
         q.persist()
       })
