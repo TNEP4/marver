@@ -406,7 +406,11 @@ function writesOf(s: Step, known: string[]): { file: string; how: string }[] {
   const out: { file: string; how: string }[] = []
   // a script run from the shell (python, node) that writes files: every frame path it names is its
   if (/\b(python3?|node)\b/.test(cmd) && /(open\([^)]*['"][wa]['"]|writeFile|\.write_text|\.write\()/.test(cmd))
-    for (const f of known) if (cmd.includes(`scenes/${f}`)) out.push({ file: f, how: 'shell: a script that writes' })
+    for (const f of known) {
+      // its path, or its folder and its own name apart (`p = 'design/scenes/tidewell/' + f` over '01-why', '02-what')
+      const dir = `scenes/${f.split('/').slice(0, -1).join('/')}`, stem = f.split('/').pop()!.replace(/\.\w+$/, '')
+      if (cmd.includes(`scenes/${f}`) || (new RegExp(`${dir.replace(/[.]/g, '\\.')}(?![\\w.-])`).test(cmd) && new RegExp(`['"]${stem.replace(/[.]/g, '\\.')}(\\.\\w+)?['"]`).test(cmd))) out.push({ file: f, how: 'shell: a script that writes' })
+    }
   const writes = /(^|[^>&2])>>?\s*\S|\btee\b|\bsed\s+-i|\b(cp|mv)\s|writeFile|open\([^)]*['"][wa]['"]|\.write_text|\.write\(/
   for (const part of cmd.split(/&&|;|\n|\|\|/)) {
     if (!writes.test(part)) continue
