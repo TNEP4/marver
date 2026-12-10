@@ -33,7 +33,7 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 ### Added
 
 - `npx marver boards unpin <board> <scene/frame | scene ...>`: takes frames off a board, keeps their files, prints
-  a `put back:` line per frame that returns it to its place. Refused for a frame with an open thread (resolve it first), a frame another run or
+  the commands that put each frame back beside its neighbour (Tidy then closes up the spacing). Refused for a frame with an open thread (resolve it first), a frame another run or
   your agent in chat is working on, an auto board, an archive board, and a board in a device view. A board that lays
   itself out keeps its layout.
 - `npx marver boards archive <board> <scene ...>`: pins each scene as a band on the board's archive board, then takes
@@ -59,6 +59,10 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 - The dev server never serves a file from your home folder's key and credential folders (`~/.ssh`, `~/.aws`,
   `~/.gnupg`, `~/.config/gcloud`, `~/.netrc`, `~/.npmrc`, `~/Library/Keychains`), even when a frame imports it.
 - A spawned Claude run can no longer read `design/.local/dev.json` or the session keys in `design/.local/jam/conn/`.
+
+### Fixed
+
+- `boards place --before` a frame wider than the ones in its row no longer leaves the next frame under it.
 
 ### Upgrading
 

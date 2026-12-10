@@ -42,8 +42,9 @@ goes on both.** A board shows the frames its nodes hold, or every frame when it 
   puts it back in the layout. `--at` takes the place of `--after`/`--before`; `--run` works with it.
 - `npx marver boards unpin <board> <scene/frame | scene ...>` (0.46) takes frames off a board: their
   nodes go, and their names leave the board's recipe; nothing else moves, and the files stay. It
-  prints the frames now on no board and, per frame, the `put back:` line that returns it to its place (`boards
-  place --after|--before` beside the frame it stood next to, or `boards pin --at x,y` on a board you arranged).
+  prints the frames now on no board and the commands that put them back (`boards place --after|--before`
+  beside the frame each stood next to, or `boards pin --at x,y` on a board you arranged). A frame put back
+  opens its own room, so the frames after it move right: Tidy (`U`) closes it up.
 - `npx marver boards archive <board> <scene ...>` (0.46) moves whole scenes to their archive board -
   the one that holds their versions, else `archive` - as a band each, with the recipe they had on
   `<board>`, then takes them off `<board>`. Files never move. If `<board>` changed in between, the
