@@ -267,11 +267,12 @@ async function dispatchCase(conn: Conn): Promise<boolean> {
   const isAgent = (s: Step) => s.kind === 'use' && (s.name === 'Agent' || s.name === 'Task')
   const agentCalls = steps.filter(isAgent)
   const bg = agentCalls.filter((s) => s.kind === 'use' && (s.input.run_in_background === true || s.input.run_in_background === 'true')).length
-  // the jam next that printed the overlap, and what the session did right after it
+  // the jam next that printed the overlap, and what the session did right after it (its `jam say` is the brief's first
+  // step for every run of one request, never a choice)
   const at = steps.findIndex((s) => s.kind === 'result' && /It overlaps your run/.test(s.text))
   const after = at < 0 ? [] : steps.slice(at + 1).filter((s): s is Extract<Step, { kind: 'use' }> => s.kind === 'use')
   const firstMove = after.find((s) => s.name === 'SendMessage' || s.name === 'Agent' || s.name === 'Task' || s.name === 'Edit' || s.name === 'Write'
-    || (s.name === 'Bash' && /jam (say|done|release)|boards place/.test(String(s.input.command ?? ''))))
+    || (s.name === 'Bash' && /jam (done|release)|boards place/.test(String(s.input.command ?? ''))))
   const newFrames = allFrames.filter((f) => !['hero.tsx', 'about.tsx', 'pricing.tsx'].includes(f))
   const board = (() => { try { return JSON.parse(readFileSync(join(root, 'design', 'boards', 'home.json'), 'utf8')).nodes.map((n: { frame: string }) => n.frame) as string[] } catch { return [] } })()
   let choice = 'none found'
