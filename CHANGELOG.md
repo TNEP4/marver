@@ -48,6 +48,8 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 - A Claude Code session leads its runs (see Highlights). A worker never posts or hands back; the lead does, once.
   `jam say` is for a run of one request only.
 - After a run, up to 8 new frames are pictured for your review (was 3).
+- A run Marver spawned may take 30 minutes (was 10). If it is stopped or fails, the second try continues from the
+  frames the first one made instead of starting over, and posts no second "On it".
 - The Layout check note also names a variant pair with no space around it.
 - A variant pair written with `meta.of: '<frame>'` stays grouped after Marver keeps a version of its scene.
 - The agent guide's iterate playbook keeps a version first, promotes the winner over the original, then unpins every
