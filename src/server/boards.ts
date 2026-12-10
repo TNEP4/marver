@@ -11,7 +11,7 @@ import { join, sep } from 'node:path'
 import { hash } from './hash.ts'   // not manifest.ts: manifest imports this module
 import { ALL_SCENES, archiveLast, buildTree, flatten, folderMap, FOLDERS_FILE, framesOn, isBoardFile, isBoardName, parseFolders, readDescription, readTitle, REGISTRY_VERSION_FLAT, REGISTRY_VERSION_NESTED, type FolderRow } from '../shared/board-tree.ts'
 import { readCapability, readReason, readStatusWord, readType, resolveType } from '../shared/board-types.ts'
-import { dropAtoms, parseLayout, tidy, type BoardLayout } from '../client/shell/tidy.ts'   // pure: the canvas's own layout
+import { atomNodes, dropAtoms, parseLayout, tidy, type BoardLayout } from '../client/shell/tidy.ts'   // pure: the canvas's own layout
 import { boardNodeKeys, boardRev, composedBoard, frameSize, insertBand, layoutBoard, NODE_HEADER, nodeSize, noteColumnKey, hostsSceneNote, noteReserve, parkNode, sceneNoteHost, type GeoFrame, type GeoInput, type GeoNode } from '../shared/board-geometry.ts'
 import { readArranged, readTidied, type Tidied } from '../shared/layout-fields.ts'
 import type { GeoCtx } from './board-geometry.ts'   // a type only: the loader imports this module
@@ -532,121 +532,136 @@ export function placeFrame(root: string, board: string, frame: string, rel: 'aft
     const content = readFileSync(file, 'utf8')
     const { json, error } = parseBoard(content)
     if (error || !json || typeof json !== 'object' || Array.isArray(json)) throw new Error(`design/boards/${board}.json is not a board object - fix the file${error ? ` (${error})` : ''}`)
-    const b = json as { nodes?: unknown; deviceView?: unknown; auto?: unknown; layout?: unknown; sceneRows?: unknown }
-    if (typeof b.deviceView === 'string') throw new Error(`${board} is in a device view (${b.deviceView}) - switch it back to Default on the canvas, then place the frame`)
-    type N = { frame: string; key?: string; x?: number; y?: number; w?: number; h?: number; [k: string]: unknown }
-    const nodes: N[] = (Array.isArray(b.nodes) ? b.nodes : []).filter((n): n is N => !!n && typeof (n as N).frame === 'string')
-    const all: unknown[] = Array.isArray(b.nodes) ? b.nodes : []
-    const anchors = nodes.filter((n) => n.frame === anchor)
-    if (!anchors.length) throw new Error(`${anchor} is not on ${board} - put it there first: npx marver boards pin ${board} ${anchor}`)
-    if (anchors.length > 1) throw new Error(`${anchor} is on ${board} more than once - place ${frame} by hand on the canvas`)
-    const mine = nodes.filter((n) => n.frame === frame)
-    if (mine.length > 1) throw new Error(`${frame} is on ${board} more than once - move it by hand on the canvas`)
-    const A = anchors[0], M = mine[0] as N | undefined
-    const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
-    const info = (id: string) => frames.find((f) => f.id === id)
-    const sceneOf = (id: string) => info(id)?.scene ?? id.split('/')[0]
-    const was = JSON.stringify(b)
-    const size = (n: N) => { const d = sizeOf(info(n.frame), viewports, heights); return { w: num(n.w) ? n.w : d.w, h: num(n.h) ? n.h : d.h } }
-    const laidOut = num(A.x) && num(A.y)
-    const node: N = M ?? { frame }
-    // placed beside a frame, it is in the layout again: no longer where `--at` held it (spec 40 10.16) - unless that frame
-    // is itself held where `--at` put it: the board's layout (tidy, a recipe, the auto board) lays out every node but the
-    // user-placed ones, so a laid-out neighbour of a held frame would leave it on the next tidy. It is held beside it
-    // instead, and both stay where they are
-    const held = A.placed === true && num(A.x) && num(A.y)
-    if (held) node.placed = true
-    else delete node.placed
-    let shifted = 0, pushed = 0
-    if (laidOut) {
-      const a = size(A)
-      const f = M ? size(M) : sizeOf(info(frame), viewports, heights)
-      const gap = Math.max(140, Math.max(a.w, f.w) * 0.12)
-      // spec 45 (Live Jam's layout on): the canvas tidy's gap - room for the note in front of the frame on the right, its
-      // own and the scene's when it shows it (shared/board-geometry.ts laneGap, with the nodes' own widths)
-      const room4 = (n: N | null, id: string, at: { x: number; y: number }) => (notes ? noteRoom(notes, nodes, n, id, at, info, sceneOf) : { w: 0, col: 0 })
-      // its row: every placed node beside the anchor (overlapping it top to bottom)
-      const inRow = (n: N) => num(n.x) && num(n.y) && n.y < A.y! + a.h && n.y + size(n).h > A.y!
-      const row = nodes.filter((n) => n !== M && inRow(n))
-      // already the anchor's neighbour on that side, in its row: it stays where it is
-      const there = !!M && inRow(M) && (() => {
-        const order = [...row, M].sort((p, q) => p.x! - q.x!)
-        return order.indexOf(M) === order.indexOf(A) + (rel === 'after' ? 1 : -1)
-      })()
-      if (!there) {
-        let X: number, room: number
-        if (rel === 'after') {
-          const rf = room4(M ?? null, frame, { x: A.x! + a.w + gap, y: A.y! }).w
-          X = A.x! + a.w + gap + rf; room = f.w + gap + rf
-        } else {
-          // before: the frame takes the anchor's slot, its own note where the anchor's was; the anchor follows it, with
-          // the room its note needs once the frame shows the scene's note in its place
-          const ra = room4(A, A.frame, { x: A.x!, y: A.y! }).w
-          const rf = room4(M ?? null, frame, { x: A.x! - ra, y: A.y! }).w
-          X = A.x! - ra + rf
-          const raAfter = notes && sceneOf(frame) === sceneOf(A.frame) ? noteReserve(!!info(A.frame)?.note, false) : ra
-          room = X + f.w + gap + raAfter - A.x!
-        }
-        for (const n of row) if (rel === 'after' ? n.x! > A.x! : n.x! >= A.x!) { n.x = Math.round(n.x! + room); shifted++ }
-        node.x = Math.round(X); node.y = Math.round(A.y!)
-        // a content (Doc) node saves no size - the canvas measures it, as it saves one
-        if (!M) { const fi = sizeOf(info(frame), viewports, heights); if (!fi.auto) { node.w = Math.round(f.w); node.h = Math.round(f.h) } }
-        // spec 45: its note column (measured, else its card) taller than its band - every band below moves down by the
-        // difference, so the note never runs into the next band (the page's roomForNotes then has nothing to do)
-        if (notes) {
-          const now = M ? nodes : [...nodes, node]
-          const card = (n: N) => n.y! + size(n).h + NODE_HEADER
-          const ext = (n: N) => Math.max(card(n), n.y! + noteRoom(notes, now, n, n.frame, { x: n.x!, y: n.y! }, info, sceneOf).col)
-          const band = [A, ...row].filter((n, i, l) => n !== node && l.indexOf(n) === i)
-          const bottom = Math.max(...band.map(ext))
-          const mine = Math.max(node.y! + f.h + NODE_HEADER, node.y! + noteRoom(notes, now, node, frame, { x: node.x!, y: node.y! }, info, sceneOf).col)
-          if (mine > bottom) {
-            const by = Math.round(mine - bottom)
-            for (const n of nodes) if (n !== node && !band.includes(n) && num(n.x) && num(n.y) && n.y > A.y! && !inRow(n)) { n.y = n.y + by; pushed++ }
-          }
-        }
-      }
-    }
-    // next to the anchor in the list (the order the canvas lays a scene out in), and in the scene's recipe
-    const rest = all.filter((n) => n !== M)
-    rest.splice(rest.indexOf(A) + (rel === 'after' ? 1 : 0), 0, node)
-    b.nodes = rest
-    // a variant group named as its original (`of: 'checkout/cart'` on checkout/cart itself): a recipe's name for it is the frame's
-    const groupOf = (id: string) => { const g = info(id)?.variantGroup; return g && !info(g) ? g : undefined }
-    if (sceneOf(frame) === sceneOf(anchor)) placeInRecipe(b.layout, sceneOf(anchor), frame, anchor, rel, groupOf)
-    // spec 46: a frame whose scene is no longer on a board laid out in rows (taken off it: what `boards unpin` prints to
-    // put it back) brings its scene back into the anchor's lane, beside the anchor's scene
-    else if (!nodes.some((n) => n !== M && sceneOf(n.frame) === sceneOf(frame))) {
-      const lanes = rowLanes(b)
-      const lane = lanes && !lanes.some((l) => l.includes(sceneOf(frame))) ? lanes.find((l) => l.includes(sceneOf(anchor))) : undefined
-      if (lane) lane.splice(lane.indexOf(sceneOf(anchor)) + (rel === 'after' ? 1 : 0), 0, sceneOf(frame))
-    }
-    // a board the canvas lays out (itself, or when it opens one not laid out yet): its layout must keep it there
-    const { composed, flow } = boardLayoutOf(b)
-    if (!held && (composed || !laidOut)) {
-      const placed = rest.filter((n): n is N => !!n && typeof (n as N).frame === 'string' && (n === node || n === A || (n as N).placed !== true))
-      const tn = placed.map((n, i) => { const fi = info(n.frame); const s = size(n); return { key: String(i), frame: n.frame, scene: sceneOf(n.frame), group: fi?.variantGroup, variant: fi?.variant, w: s.w, h: s.h } })
-      const at = new Map(tidy(tn, flow).map((p) => [p.key, p]))
-      const pf = at.get(String(placed.indexOf(node))), pa = at.get(String(placed.indexOf(A)))
-      const beside = !!pf && !!pa && pf.y === pa.y && (rel === 'after' ? pf.x > pa.x : pf.x < pa.x)
-        && ![...at.values()].some((p) => p !== pf && p !== pa && p.y === pa.y && (p.x - pa.x) * (p.x - pf.x) < 0)
-      if (!beside) {
-        const how = composed ? `${board} lays its frames out itself` : `the canvas lays ${board} out when it opens it`
-        if (sceneOf(frame) !== sceneOf(anchor)) throw new Error(`${how}, scene by scene - ${frame} (scene ${sceneOf(frame)}) cannot stay ${rel} ${anchor} (scene ${sceneOf(anchor)}): make the frame in ${sceneOf(anchor)}/ and place that, or place it by hand on the canvas`)
-        throw new Error(`${how}, and its layout keeps ${sceneOf(anchor)} in an order of its own (a variant group, or the scene's recipe) - ${frame} cannot stay ${rel} ${anchor}: place it by hand on the canvas`)
-      }
-    }
-    const base = { board, frame, anchor, rel, ...(held ? { held: true } : {}), ...(pushed ? { pushed } : {}) }
-    if (JSON.stringify(b) === was) return { ...base, already: true, added: false, shifted: 0, laidOut }
+    const b = json as Record<string, unknown>
+    const r = placeOn(b, board, frame, rel, anchor, frames, viewports, heights, notes)
+    if (r.already) return r
     const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
     writeFileSync(tmp, JSON.stringify(b, null, 2) + '\n', { flag: 'wx' })
     // a writer that does not take the lock (git, an editor) wrote it meanwhile: never overwritten
     if (readFileSync(file, 'utf8') !== content) { rmSync(tmp, { force: true }); throw new Error(`design/boards/${board}.json changed while placing - try again`) }
     renameSync(tmp, file)
-    return { ...base, added: !M, shifted, laidOut }
+    return r
   })
   if (!out) throw new Error(`design/boards/${board}.json is being written by another writer - try again`)
   return out
+}
+
+/** `boards place`'s placement on a board as read (`placeFrame`, and `putBack`'s dry run on a copy): edits it, or says why
+ *  not; `already` when nothing changed. */
+function placeOn(json: Record<string, unknown>, board: string, frame: string, rel: 'after' | 'before', anchor: string,
+  frames: readonly PlaceFrameInfo[], viewports: Record<string, { width: number; height: number }>, heights: Record<string, number>,
+  notes?: PlaceNotes): Placed {
+  const b = json as { nodes?: unknown; deviceView?: unknown; auto?: unknown; layout?: unknown; sceneRows?: unknown }
+  if (typeof b.deviceView === 'string') throw new Error(`${board} is in a device view (${b.deviceView}) - switch it back to Default on the canvas, then place the frame`)
+  type N = { frame: string; key?: string; x?: number; y?: number; w?: number; h?: number; [k: string]: unknown }
+  const nodes: N[] = (Array.isArray(b.nodes) ? b.nodes : []).filter((n): n is N => !!n && typeof (n as N).frame === 'string')
+  const all: unknown[] = Array.isArray(b.nodes) ? b.nodes : []
+  const anchors = nodes.filter((n) => n.frame === anchor)
+  if (!anchors.length) throw new Error(`${anchor} is not on ${board} - put it there first: npx marver boards pin ${board} ${anchor}`)
+  if (anchors.length > 1) throw new Error(`${anchor} is on ${board} more than once - place ${frame} by hand on the canvas`)
+  const mine = nodes.filter((n) => n.frame === frame)
+  if (mine.length > 1) throw new Error(`${frame} is on ${board} more than once - move it by hand on the canvas`)
+  const A = anchors[0], M = mine[0] as N | undefined
+  const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+  const info = (id: string) => frames.find((f) => f.id === id)
+  const sceneOf = (id: string) => info(id)?.scene ?? id.split('/')[0]
+  const was = JSON.stringify(b)
+  const size = (n: N) => { const d = sizeOf(info(n.frame), viewports, heights); return { w: num(n.w) ? n.w : d.w, h: num(n.h) ? n.h : d.h } }
+  const laidOut = num(A.x) && num(A.y)
+  const node: N = M ?? { frame }
+  // placed beside a frame, it is in the layout again: no longer where `--at` held it (spec 40 10.16) - unless that frame
+  // is itself held where `--at` put it: the board's layout (tidy, a recipe, the auto board) lays out every node but the
+  // user-placed ones, so a laid-out neighbour of a held frame would leave it on the next tidy. It is held beside it
+  // instead, and both stay where they are
+  const held = A.placed === true && num(A.x) && num(A.y)
+  if (held) node.placed = true
+  else delete node.placed
+  let shifted = 0, pushed = 0
+  if (laidOut) {
+    const a = size(A)
+    const f = M ? size(M) : sizeOf(info(frame), viewports, heights)
+    const gap = Math.max(140, Math.max(a.w, f.w) * 0.12)
+    // spec 45 (Live Jam's layout on): the canvas tidy's gap - room for the note in front of the frame on the right, its
+    // own and the scene's when it shows it (shared/board-geometry.ts laneGap, with the nodes' own widths)
+    const room4 = (n: N | null, id: string, at: { x: number; y: number }) => (notes ? noteRoom(notes, nodes, n, id, at, info, sceneOf) : { w: 0, col: 0 })
+    // its row: every placed node beside the anchor (overlapping it top to bottom)
+    const inRow = (n: N) => num(n.x) && num(n.y) && n.y < A.y! + a.h && n.y + size(n).h > A.y!
+    const row = nodes.filter((n) => n !== M && inRow(n))
+    // already the anchor's neighbour on that side, in its row: it stays where it is
+    const there = !!M && inRow(M) && (() => {
+      const order = [...row, M].sort((p, q) => p.x! - q.x!)
+      return order.indexOf(M) === order.indexOf(A) + (rel === 'after' ? 1 : -1)
+    })()
+    if (!there) {
+      let X: number, room: number
+      if (rel === 'after') {
+        const rf = room4(M ?? null, frame, { x: A.x! + a.w + gap, y: A.y! }).w
+        X = A.x! + a.w + gap + rf; room = f.w + gap + rf
+      } else {
+        // before: the frame takes the anchor's slot, its own note where the anchor's was; the anchor follows it, with
+        // the room its note needs once the frame shows the scene's note in its place
+        const ra = room4(A, A.frame, { x: A.x!, y: A.y! }).w
+        const rf = room4(M ?? null, frame, { x: A.x! - ra, y: A.y! }).w
+        X = A.x! - ra + rf
+        const raAfter = notes && sceneOf(frame) === sceneOf(A.frame) ? noteReserve(!!info(A.frame)?.note, false) : ra
+        room = X + f.w + gap + raAfter - A.x!
+      }
+      for (const n of row) if (rel === 'after' ? n.x! > A.x! : n.x! >= A.x!) { n.x = Math.round(n.x! + room); shifted++ }
+      node.x = Math.round(X); node.y = Math.round(A.y!)
+      // a content (Doc) node saves no size - the canvas measures it, as it saves one
+      if (!M) { const fi = sizeOf(info(frame), viewports, heights); if (!fi.auto) { node.w = Math.round(f.w); node.h = Math.round(f.h) } }
+      // spec 45: its note column (measured, else its card) taller than its band - every band below moves down by the
+      // difference, so the note never runs into the next band (the page's roomForNotes then has nothing to do)
+      if (notes) {
+        const now = M ? nodes : [...nodes, node]
+        const card = (n: N) => n.y! + size(n).h + NODE_HEADER
+        const ext = (n: N) => Math.max(card(n), n.y! + noteRoom(notes, now, n, n.frame, { x: n.x!, y: n.y! }, info, sceneOf).col)
+        const band = [A, ...row].filter((n, i, l) => n !== node && l.indexOf(n) === i)
+        const bottom = Math.max(...band.map(ext))
+        const mine = Math.max(node.y! + f.h + NODE_HEADER, node.y! + noteRoom(notes, now, node, frame, { x: node.x!, y: node.y! }, info, sceneOf).col)
+        if (mine > bottom) {
+          const by = Math.round(mine - bottom)
+          for (const n of nodes) if (n !== node && !band.includes(n) && num(n.x) && num(n.y) && n.y > A.y! && !inRow(n)) { n.y = n.y + by; pushed++ }
+        }
+      }
+    }
+  }
+  // next to the anchor in the list (the order the canvas lays a scene out in), and in the scene's recipe
+  const rest = all.filter((n) => n !== M)
+  rest.splice(rest.indexOf(A) + (rel === 'after' ? 1 : 0), 0, node)
+  b.nodes = rest
+  // a recipe's name for a variant group is the group's only while no node on the board is a frame of that name, as tidy
+  // reads it (`atomNodes`: a group named as its original, `of: 'checkout/cart'` on checkout/cart itself, names the frame)
+  const groupOf = (id: string) => {
+    const g = info(id)?.variantGroup, s = sceneOf(id)
+    return g && !atomNodes(nodes, s, g.startsWith(`${s}/`) ? g.slice(s.length + 1) : g).frames.length ? g : undefined
+  }
+  if (sceneOf(frame) === sceneOf(anchor)) placeInRecipe(b.layout, sceneOf(anchor), frame, anchor, rel, groupOf)
+  // spec 46: a frame whose scene is no longer on a board laid out in rows (taken off it: what `boards unpin` prints to
+  // put it back) brings its scene back into the anchor's lane, beside the anchor's scene
+  else if (!nodes.some((n) => n !== M && sceneOf(n.frame) === sceneOf(frame))) {
+    const lanes = rowLanes(b)
+    const lane = lanes && !lanes.some((l) => l.includes(sceneOf(frame))) ? lanes.find((l) => l.includes(sceneOf(anchor))) : undefined
+    if (lane) lane.splice(lane.indexOf(sceneOf(anchor)) + (rel === 'after' ? 1 : 0), 0, sceneOf(frame))
+  }
+  // a board the canvas lays out (itself, or when it opens one not laid out yet): its layout must keep it there
+  const { composed, flow } = boardLayoutOf(b)
+  if (!held && (composed || !laidOut)) {
+    const placed = rest.filter((n): n is N => !!n && typeof (n as N).frame === 'string' && (n === node || n === A || (n as N).placed !== true))
+    const tn = placed.map((n, i) => { const fi = info(n.frame); const s = size(n); return { key: String(i), frame: n.frame, scene: sceneOf(n.frame), group: fi?.variantGroup, variant: fi?.variant, w: s.w, h: s.h } })
+    const at = new Map(tidy(tn, flow).map((p) => [p.key, p]))
+    const pf = at.get(String(placed.indexOf(node))), pa = at.get(String(placed.indexOf(A)))
+    const beside = !!pf && !!pa && pf.y === pa.y && (rel === 'after' ? pf.x > pa.x : pf.x < pa.x)
+      && ![...at.values()].some((p) => p !== pf && p !== pa && p.y === pa.y && (p.x - pa.x) * (p.x - pf.x) < 0)
+    if (!beside) {
+      const how = composed ? `${board} lays its frames out itself` : `the canvas lays ${board} out when it opens it`
+      if (sceneOf(frame) !== sceneOf(anchor)) throw new Error(`${how}, scene by scene - ${frame} (scene ${sceneOf(frame)}) cannot stay ${rel} ${anchor} (scene ${sceneOf(anchor)}): make the frame in ${sceneOf(anchor)}/ and place that, or place it by hand on the canvas`)
+      throw new Error(`${how}, and its layout keeps ${sceneOf(anchor)} in an order of its own (a variant group, or the scene's recipe) - ${frame} cannot stay ${rel} ${anchor}: place it by hand on the canvas`)
+    }
+  }
+  const base = { board, frame, anchor, rel, ...(held ? { held: true } : {}), ...(pushed ? { pushed } : {}) }
+  if (JSON.stringify(b) === was) return { ...base, already: true, added: false, shifted: 0, laidOut }
+  return { ...base, added: !M, shifted, laidOut }
 }
 
 /** A board's own lanes when it is laid out in rows - its recipe's `rows`, else its legacy scene rows - or null. */
@@ -657,14 +672,16 @@ function rowLanes(b: { layout?: unknown; sceneRows?: unknown }): unknown[][] | n
 }
 
 /** Spec 46: the commands that put frames taken off a board back where they were, in the order to run them - read on the
- *  board as it was before (`was`). On a board the canvas lays out itself, each frame goes beside a neighbour it had in
- *  its row (`boards place --after|--before`, one already back counts); a frame held where it was put, or on a board
- *  laid out by hand, goes back to its point (`boards pin --at`). One with neither (a row taken off whole) is pinned:
- *  the board gives it a place of its own. A frame no longer on disk is not named. A spacer that left with a frame, a
- *  node's key and a scene recipe that went with its scene do not come back: "put back", never "undo". */
-export function putBack(board: string, was: unknown, removed: readonly string[], frames: readonly PlaceFrameInfo[],
+ *  board as it was before (`was`) and checked on the board as it is now (`now`). On a board the canvas lays out itself,
+ *  each frame goes beside a neighbour it had in its row (`boards place --after|--before`, one already back counts), and
+ *  only when place's own check, run on a copy, keeps it there; a frame held where it was put, or on a board laid out by
+ *  hand, goes back to its point (`boards pin --at`). Any other is pinned, and said to come back at the end. A frame no
+ *  longer on disk is not named. A spacer that left with a frame, a node's key and a scene recipe that went with its
+ *  scene do not come back: "put back", never "undo". */
+export function putBack(board: string, was: unknown, now: unknown, removed: readonly string[], frames: readonly PlaceFrameInfo[],
   viewports: Record<string, { width: number; height: number }> = {}, heights: Record<string, number> = {}): string[] {
-  const b = (was && typeof was === 'object' && !Array.isArray(was) ? was : {}) as Record<string, unknown>
+  const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, unknown>
+  const b = obj(was)
   const info = (id: string) => frames.find((f) => f.id === id)
   const sceneOf = (id: string) => info(id)?.scene ?? id.split('/')[0]
   const nodes = frameNodes(b).filter((n) => !!info(n.frame))
@@ -687,28 +704,30 @@ export function putBack(board: string, was: unknown, removed: readonly string[],
     // its rows as the canvas lays it out: the frames at one height, left to right
     const rows = new Map<number, { frame: string; x: number }[]>()
     for (const p of tidy(tn, flow)) rows.set(p.y, [...rows.get(p.y) ?? [], { frame: laid[Number(p.key)].frame, x: p.x }])
-    // a frame goes beside one of its own scene; beside another scene only while its own is off a board laid out in rows
-    const on = new Set(nodes.filter((n) => !gone.has(n.frame)).map((n) => sceneOf(n.frame)))
-    const across = !!rowLanes(b)
+    // each line placed on a copy of the board as it is now, as `boards place` places it: a line it would refuse, or
+    // whose frame its layout would not keep there, is never printed
+    let sim = structuredClone(obj(now))
+    const tryPlace = (f: string, rel: 'after' | 'before', anchor: string): boolean => {
+      const t = structuredClone(sim)
+      try { placeOn(t, board, f, rel, anchor, frames, viewports, heights) } catch { return false }
+      sim = t
+      lines.push(`${cmd} place ${board} ${f} --${rel} ${anchor}`)
+      return true
+    }
     for (const y of [...rows.keys()].sort((p, q) => p - q)) {
       const row = rows.get(y)!.sort((p, q) => p.x - q.x).map((r) => r.frame)
       const back = row.map((f) => !gone.has(f))
-      const ok = (f: string, a: string) => sceneOf(f) === sceneOf(a) || (across && !on.has(sceneOf(f)))
       for (let more = true; more;) {
         more = false
         row.forEach((f, i) => {
           if (back[i]) return
-          const rel = i > 0 && back[i - 1] && ok(f, row[i - 1]) ? 'after' : i + 1 < row.length && back[i + 1] && ok(f, row[i + 1]) ? 'before' : null
-          if (!rel) return
-          lines.push(`${cmd} place ${board} ${f} --${rel} ${row[rel === 'after' ? i - 1 : i + 1]}`)
-          back[i] = more = true
-          on.add(sceneOf(f))
+          if ((i > 0 && back[i - 1] && tryPlace(f, 'after', row[i - 1])) || (i + 1 < row.length && back[i + 1] && tryPlace(f, 'before', row[i + 1]))) back[i] = more = true
         })
       }
       rest.push(...row.filter((_, i) => !back[i]))
     }
   }
-  if (rest.length) lines.push(`${cmd} pin ${board} ${rest.join(' ')}`)
+  for (const f of rest) lines.push(`${cmd} pin ${board} ${f}  (it comes back at the end - drag it or tidy)`)
   return lines
 }
 

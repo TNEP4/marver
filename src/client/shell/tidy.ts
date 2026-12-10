@@ -234,6 +234,12 @@ const rel = (id: string, scene: string) => (id.startsWith(scene + '/') ? id.slic
 
 /** Lay out ONE scene: recipe if present, else a single default lane. Returns member
  *  positions relative to the scene origin. */
+/** What a scene recipe's atom names among the scene's nodes: the frames of that name, else (none) the members of the
+ *  variant group of that name - a frame wins. */
+export function atomNodes<T extends { frame: string; group?: string }>(members: readonly T[], scene: string, atom: string): { frames: T[]; run: T[] } {
+  return { frames: members.filter((n) => rel(n.frame, scene) === atom), run: members.filter((n) => !!n.group && rel(n.group, scene) === atom) }
+}
+
 function layoutScene(scene: string, members: TidyNode[], flow: Flow | undefined, warn: Warn): Map<string, { x: number; y: number }> {
   // atoms CONSUME nodes: a later atom that names already-placed content is a
   // duplicate reference, not a second placement (P1: ["pay", "pay/a"] must not
@@ -241,8 +247,7 @@ function layoutScene(scene: string, members: TidyNode[], flow: Flow | undefined,
   const consumed = new Set<string>()
   const boxIndex = new Map<string, Box>()
   const resolve = (atom: string): Box | null => {
-    const frames = members.filter((n) => rel(n.frame, scene) === atom)
-    const run = members.filter((n) => n.group && rel(n.group, scene) === atom)
+    const { frames, run } = atomNodes(members, scene, atom)
     if (frames.length && run.length) warn(`scene "${scene}": "${atom}" names a frame AND a variant group - the frame wins`)
     const chosen = frames.length ? frames : run.sort((a, b) => (a.variant ?? '').localeCompare(b.variant ?? ''))
     if (!chosen.length) { warn(`unknown "${atom}" in scene "${scene}" layout - skipped`); return null }

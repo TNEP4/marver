@@ -68,7 +68,7 @@ describe('boards unpin: the nodes, and every shape of recipe', () => {
   it('a frame: its node and its name go, a lane left empty goes with the spacer that led into it; no other node moves, the author fields stay', async () => {
     const before = board('home')
     const r = await boardsUnpin(root, 'home', ['demo/outro'])
-    expect(r).toEqual({ board: 'home', removed: ['demo/outro'], unplaced: ['demo/outro'], putBack: ['npx marver boards pin home demo/outro'] })
+    expect(r).toEqual({ board: 'home', removed: ['demo/outro'], unplaced: ['demo/outro'], putBack: ['npx marver boards pin home demo/outro  (it comes back at the end - drag it or tidy)'] })
     const b = board('home')
     expect(b.nodes).toEqual(before.nodes.filter((n: { frame: string }) => n.frame !== 'demo/outro'))
     expect(b.layout.scenes.demo).toEqual({ rows: [['intro', { space: 1 }, 'hero']] })
@@ -194,6 +194,25 @@ describe('boards unpin: the put-back lines put the frames back where they were',
     put('design/boards/home.json', { version: 1, name: 'home', layout: { rows: [['checkout']], scenes: { checkout: { rows: [['cart']] } } }, nodes: [G('checkout/cart', 0)] })
     await boardsPlace(root, 'home', ['checkout/cart-drawer'], { after: 'checkout/cart' })
     expect(board('home').layout.scenes.checkout).toEqual({ rows: [['cart', 'cart-drawer']] })
+  })
+
+  it('a recipe naming a variant group whose original is on disk but not on the board: the group is the anchor\'s, as tidy reads it', async () => {
+    frame('demo/hero')
+    put('design/boards/home.json', { version: 1, name: 'home', layout: { rows: [['demo']], scenes: { demo: { rows: [['intro', 'hero', 'outro']] } } },
+      nodes: ['demo/intro', 'demo/hero-a', 'demo/hero-b', 'demo/outro'].map((f, i) => G(f, i * 500)) })
+    const before = board('home'), was = await laid('home')
+    const r = await boardsUnpin(root, 'home', ['demo/intro'])
+    expect(r.putBack).toEqual(['npx marver boards place home demo/intro --before demo/hero-a'])
+    for (const l of r.putBack) await play(l)
+    expect(board('home').layout).toEqual(before.layout)
+    expect(await laid('home')).toEqual(was)
+  })
+
+  it('columns - a scene\'s, or the board\'s: a place the layout would not keep is never printed; the frame is pinned, said to come back at the end', async () => {
+    put('design/boards/home.json', { version: 1, name: 'home', layout: { rows: [['old']], scenes: { old: { columns: [['01'], ['02']] } } }, nodes: [G('old/01', 0), G('old/02', 500)] })
+    expect((await boardsUnpin(root, 'home', ['old/01'])).putBack).toEqual(['npx marver boards pin home old/01  (it comes back at the end - drag it or tidy)'])
+    put('design/boards/home.json', { version: 1, name: 'home', layout: { columns: [['old'], ['other']] }, nodes: [G('old/01', 0), G('other/x', 500)] })
+    expect((await boardsUnpin(root, 'home', ['old'])).putBack).toEqual(['npx marver boards pin home old/01  (it comes back at the end - drag it or tidy)'])
   })
 
   it('a spacer that left with a frame does not come back: the frames do, in their order', async () => {
@@ -414,7 +433,7 @@ describe('the CLI: unpin and archive', () => {
   it('prints each frame taken off, the frames now on no board and the lines that put them back; a refusal exits 1; archive prints each scene', async () => {
     const u = await run(['unpin', 'home', 'demo/outro'])
     expect(u.code).toBe(0)
-    expect(u.out).toBe('  - demo/outro off home\n  now on no board: demo/outro - their files stay (npx marver boards lists them)\n  put back: npx marver boards pin home demo/outro\n')
+    expect(u.out).toBe('  - demo/outro off home\n  now on no board: demo/outro - their files stay (npx marver boards lists them)\n  put back: npx marver boards pin home demo/outro  (it comes back at the end - drag it or tidy)\n')
     const id = thread('home', 'demo/intro')
     const no = await run(['unpin', 'home', 'demo/intro'])
     expect(no.code).toBe(1)
