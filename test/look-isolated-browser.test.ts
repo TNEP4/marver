@@ -138,6 +138,9 @@ export default () => <main style={{ minHeight: '100vh', margin: 0, background: '
 </main>
 `,
       'design/scenes/look/page.html': `<!doctype html><html><body style="margin:0;background:rgb(0,170,0)"><h1>PAGE</h1><img src="/design/assets/blue.png" width="100" height="50"></body></html>\n`,
+      // HTML frames the scanner takes that a path check once refused (Codex r2): a space in the name, a component
+      'design/scenes/look/my page.html': `<!doctype html><html><body style="margin:0;background:rgb(0,170,0)"><h1>SPACE</h1></body></html>\n`,
+      'design/components/card.html': `<!doctype html><html><body style="margin:0;background:rgb(0,170,0)"><h1>CARD</h1></body></html>\n`,
       'design/scenes/look/sketch.excalidraw': JSON.stringify({ type: 'excalidraw', version: 2, source: 'marver', marver: { rev: 0, title: 'Sketch', size: { w: 960, h: 640 } }, elements: [el('box', 80, 200), { ...el('label', 100, 400), index: 'a1', type: 'text', width: 120, height: 25, text: 'Hello', originalText: 'Hello', fontSize: 20, fontFamily: 5, textAlign: 'left', verticalAlign: 'top', containerId: null, lineHeight: 1.25, autoResize: true, roundness: null }], appState: { viewBackgroundColor: '#ffffff', gridSize: null }, files: {} }),
     })
     mkdirSync(join(root, 'design', 'assets'), { recursive: true })
@@ -146,7 +149,7 @@ export default () => <main style={{ minHeight: '100vh', margin: 0, background: '
     // keychain keeps Chrome off the real one under it
     dev = await startDev(root, { env: { LAUNCH_EDITOR: join(home, 'editor.sh'), HOME: home, MV_CHROME_FLAGS: '--use-mock-keychain' } })
     for (const by = Date.now() + 30_000; Date.now() < by;) {
-      try { if (JSON.parse(readFileSync(join(root, 'design', 'manifest.json'), 'utf8')).frames.length >= 6) break } catch { /* not yet */ }
+      try { if (JSON.parse(readFileSync(join(root, 'design', 'manifest.json'), 'utf8')).frames.length >= 8) break } catch { /* not yet */ }
       await new Promise((r) => setTimeout(r, 200))
     }
     token = JSON.parse(readFileSync(join(root, 'design', '.local', 'dev.json'), 'utf8')).token
@@ -212,6 +215,22 @@ export default () => <main style={{ minHeight: '100vh', margin: 0, background: '
     expect(near(pixel(readFileSync(join(root, page.path)), 20, 100), [20, 60, 230])).toBe(true)
     // only sockets (Vite's HMR) are refused: everything the pages render from passed
     expect(r.body.refused.filter((x: string) => !x.startsWith('CONNECT ')), JSON.stringify(r.body.refused)).toEqual([])
+  }, 90_000)
+
+  it('an HTML frame with a space in its name, one of design/components, one a manifest names through `..`: each renders isolated', async () => {
+    const file = join(root, 'design', 'manifest.json'), before = readFileSync(file, 'utf8')
+    const m = JSON.parse(before)
+    m.frames.push({ id: 'look/hop', scene: 'look', kind: 'html', file: 'design/scenes/look/sub/../page.html' })
+    writeFileSync(file, JSON.stringify(m))
+    try {
+      const r = await shots({ frames: ['look/my page', 'components/card', 'look/hop'], isolated: true, scale: 1 })
+      expect(r.status).toBe(200)
+      for (const e of r.body.results) {
+        expect(e.ok, JSON.stringify(e)).toBe(true)
+        expect(near(pixel(readFileSync(join(root, e.path)), 5, 300), [0, 170, 0])).toBe(true)
+      }
+      expect(r.body.refused.filter((x: string) => !x.startsWith('CONNECT ')), JSON.stringify(r.body.refused)).toEqual([])
+    } finally { writeFileSync(file, before) }
   }, 90_000)
 
   it('the read line: design/.local/dev.json and a home\'s .ssh never reach the picture; a workspace file may', async () => {
@@ -289,14 +308,14 @@ export default () => <main style={{ minHeight: '100vh', margin: 0, background: '
     if (r.ok) expect(near(pixel(readFileSync(join(root, r.path)), 100, 60), [20, 60, 230])).toBe(true)
   }, 90_000)
 
-  it('a manifest a run wrote never makes a dev route the document: an HTML frame must be a scene\'s own file', async () => {
+  it('a manifest a run wrote never makes a dev route the document: an HTML frame must be a real file of a frame folder', async () => {
     const file = join(root, 'design', 'manifest.json'), before = readFileSync(file, 'utf8')
     const m = JSON.parse(before)
     m.frames.push({ id: 'look/evil', scene: 'look', kind: 'html', file: '__open-in-editor?file=design/scenes/look/hostile.tsx' }, { id: 'look/evil2', scene: 'look', kind: 'html', file: '__mv/api/health' })
     writeFileSync(file, JSON.stringify(m))
     try {
       const r = await shots({ frames: ['look/evil', 'look/evil2'], isolated: true, scale: 1 })
-      for (const e of r.body.results) expect(e).toMatchObject({ ok: false, error: expect.stringContaining('names no HTML file of design/scenes') })
+      for (const e of r.body.results) expect(e).toMatchObject({ ok: false, error: expect.stringContaining('names no HTML file of design/scenes or design/components') })
       expect(existsSync(editorMark)).toBe(false)
     } finally { writeFileSync(file, before) }
   }, 60_000)
