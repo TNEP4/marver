@@ -100,35 +100,43 @@ export function createLook(root: string, o: { fetch?: typeof fetch; limits?: Par
     // taken before any wait: a second call meanwhile meets `busy`, and the quota is spent whatever comes of this one
     used += frames.length
     busy = true
+    const by = Date.now() + lim.ms
     try {
       const { readDevInfo } = await import('../work.ts')
       const info = readDevInfo(root)
       if (!info) return say(NOT_RUNNING)
-      let data: { results?: ({ frame: string; ok: true; path: string; width: number; height: number } | { frame: string; ok: false; error: string })[]; refused?: string[]; error?: string }
+      let data: { results?: ({ frame: string; ok: true; path: string; width: number; height: number } | { frame: string; ok: false; error: string })[]; refused?: string[]; error?: string } | null
       try {
         const res = await get(`http://localhost:${info.port}/__mv/api/shots`, {
           method: 'POST', headers: { 'x-mv-work': info.token, 'content-type': 'application/json' },
-          body: JSON.stringify({ frames, theme, scale: 1, isolated: true }), signal: AbortSignal.timeout(lim.ms),
+          // the canvas skips the look once the deadline has passed (or this call has gone) and it has not begun
+          body: JSON.stringify({ frames, theme, scale: 1, isolated: true, deadline: Math.max(0, by - Date.now()) }), signal: AbortSignal.timeout(Math.max(1, by - Date.now())),
         })
-        data = await res.json()
-        if (!res.ok) return say(`the canvas could not look: ${data?.error ?? res.status}`)
+        // an answer that is not JSON (a proxy's error page) is said with its status, never taken for "not running"
+        data = await res.json().catch(() => null)
+        if (!res.ok || !data) return say(`the canvas could not look: ${data?.error ?? `HTTP ${res.status}`}`)
       } catch (e) {
         const name = (e as Error)?.name
         return say(name === 'TimeoutError' || name === 'AbortError' ? `the look took more than ${Math.round(lim.ms / 1000)} s - try fewer frames` : NOT_RUNNING)
       }
       // not said: the canvas's own live-update socket, which every frame opens and no picture needs, and the browser's
       // own preconnects at its start (shot-proxy.ts) - neither is the frame's
-      const said = (Array.isArray(data.refused) ? data.refused : []).filter((x) => !CHROME_OWN.includes(x) && x !== `CONNECT localhost:${info.port}` && !new RegExp(`^CONNECT (127\\.0\\.0\\.1|\\[::1\\]):${info.port}$`).test(x))
+      const unsaid = new Set([...CHROME_OWN, ...['localhost', '127.0.0.1', '[::1]'].map((h) => `CONNECT ${h}:${info.port}`)])
+      const said = (Array.isArray(data.refused) ? data.refused : []).filter((x) => !unsaid.has(x))
       const refused = said.length ? ` Refused while rendering (the picture lacks them): ${said.join(', ')}.` : ''
       const content: Content[] = []
       for (const r of data.results ?? []) {
         if (!r.ok) { content.push({ type: 'text', text: `${r.frame}: ${r.error}` }); continue }
         const file = join(root, r.path)
-        let size = 0
-        try { size = statSync(file).size } catch { content.push({ type: 'text', text: `${r.frame}: the picture is gone (${r.path})` }); continue }
-        if (size > lim.inline) { content.push({ type: 'text', text: `${r.frame}: ${r.path} (${r.width}x${r.height}) is ${(size / 1048576).toFixed(1)} MB - too big to show here; Read it.${refused}` }); continue }
+        // the picture read inside this frame's own guard: a file gone meanwhile is this frame's answer, never a throw
+        let png: Buffer
+        try {
+          const size = statSync(file).size
+          if (size > lim.inline) { content.push({ type: 'text', text: `${r.frame}: ${r.path} (${r.width}x${r.height}) is ${(size / 1048576).toFixed(1)} MB - too big to show here; Read it.${refused}` }); continue }
+          png = readFileSync(file)
+        } catch { content.push({ type: 'text', text: `${r.frame}: the picture is gone (${r.path})` }); continue }
         content.push({ type: 'text', text: `${r.frame}: ${r.path} (${r.width}x${r.height}).${refused}` })
-        content.push({ type: 'image', data: readFileSync(file).toString('base64'), mimeType: 'image/png' })
+        content.push({ type: 'image', data: png.toString('base64'), mimeType: 'image/png' })
       }
       return content.length ? { content } : say('the canvas answered nothing')
     } finally { busy = false }

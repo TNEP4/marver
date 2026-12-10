@@ -22,16 +22,13 @@ export interface Isolation { origin: string; pages: string[]; drawings: string[]
 /** The kinds of subresource a picture is made of. */
 export const RENDER_DESTS = new Set(['script', 'style', 'image', 'font', 'worker'])
 
-/** The `/__mv/` routes a shot page needs besides its own document - each a read, each said why:
- *  - `GET /__mv/api/draw/<id>` (exact; no query, or `?since=<rev>`, the revisions after one): a drawing's host reads
- *    the drawing it shows with fetch() (dest `empty`) - only the drawings this operation shoots;
- *  - `GET /__mv/draw-assets/fonts/...` as a font: Excalidraw's own fonts, which the draw host self-hosts. */
-const READS: { name: string; admits(path: string, search: string, dest: string, iso: Isolation): boolean }[] = [
-  { name: 'a drawing it shows', admits: (path, search, dest, iso) => dest === 'empty' && /^(\?since=\d+)?$/.test(search) && iso.drawings.some((d) => path === `${ROUTE}/api/draw/${encodeURIComponent(d)}`) },
-  { name: 'the drawing fonts', admits: (path, _s, dest) => dest === 'font' && path.startsWith(`${ROUTE}/draw-assets/fonts/`) && !path.includes('..') },
-]
-
 const MAX_REFUSED = 50
+/** No hostname resolves in the isolated browser (Codex r1 P1): WebRTC's hostname candidates and DNS prefetch use
+ *  Chrome's resolver directly, not the proxy. The proxy is a literal loopback address, and the dev origin's name, when
+ *  it has one, is resolved by the proxy - never by the browser. */
+export const NO_DNS = '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'
+/** The two `/__` documents a shot page can be: Marver's frame host and its draw host. */
+const HOSTS = new Set([`${ROUTE}/frame/`, `${ROUTE}/draw/`])
 /** Chrome's own traffic (updates, network time) kept home: refused anyway, it would only crowd what a frame asked for in
  *  the list a run reads. (Its start still preconnects to www.google.com, www.gstatic.com and accounts.google.com, which
  *  no flag turned off - refused and recorded like the rest.) */
@@ -46,12 +43,19 @@ export function admits(iso: Isolation, req: { method?: string; url?: string; des
   // absolute form only, the dev origin exactly: `localhost` and `127.0.0.1` are different hosts here
   if (!/^https?:\/\//i.test(req.url) || u.protocol !== o.protocol || u.hostname !== o.hostname || u.port !== o.port || u.username || u.password) return false
   const dest = req.dest ?? ''
-  if (dest === 'document' && iso.pages.some((p) => p === u.pathname + u.search)) return true
+  // every rule below reads this one path, decoded once. One a server could read another way - a `.` or `..` segment,
+  // an escape still there after the decode (`%255f`), `//`, a backslash, a control character - is refused whole,
+  // documents included
   let path: string
   try { path = decodeURIComponent(u.pathname) } catch { return false }
-  // a path a server could read another way is never a render resource: refused whole
-  if (path.includes('//') || path.includes('\\')) return false
-  if (READS.some((r) => r.admits(u.pathname, u.search, dest, iso))) return true
+  if (path.split('/').some((seg) => seg === '.' || seg === '..') || /%[0-9a-f]{2}/i.test(path) || path.includes('//') || path.includes('\\') || /[\x00-\x1f]/.test(path)) return false
+  // a shot page's own document: the frame host, the draw host, or an HTML frame's own file - never another `/__` route,
+  // whatever the list holds (the pages come from the manifest, which a run can write)
+  if (dest === 'document') return iso.pages.includes(u.pathname + u.search) && (HOSTS.has(path) || !path.startsWith('/__'))
+  // the `/__mv/` reads a shot page needs besides its document: a drawing's host reads the drawing it shows with fetch()
+  // (only the drawings this operation shoots; no query, or `?since=<rev>`), and Excalidraw's own fonts, self-hosted
+  if (dest === 'empty') return /^(\?since=\d+)?$/.test(u.search) && iso.drawings.some((d) => path === `${ROUTE}/api/draw/${d}`)
+  if (dest === 'font' && path.startsWith(`${ROUTE}/draw-assets/fonts/`)) return true
   return !path.startsWith('/__') && RENDER_DESTS.has(dest)
 }
 
@@ -100,7 +104,7 @@ export async function startProxy(iso: Isolation): Promise<{ flags: string[]; clo
     server.listen(0, '127.0.0.1', () => resolve((server.address() as { port: number }).port))
   })
   return {
-    flags: [`--proxy-server=127.0.0.1:${port}`, '--proxy-bypass-list=<-loopback>', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', ...QUIET],
+    flags: [`--proxy-server=127.0.0.1:${port}`, '--proxy-bypass-list=<-loopback>', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', NO_DNS, ...QUIET],
     close: () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()) }),
   }
 }
