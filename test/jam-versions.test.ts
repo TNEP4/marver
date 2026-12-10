@@ -438,6 +438,19 @@ describe('versions: pending bands in order (Codex r1 #6)', () => {
   })
 })
 
+describe('versions: archive.json made the first time (Codex r3)', () => {
+  it('an archive board that appears while it is made (git, an editor) is kept whole, and the band is pinned onto it', async () => {
+    const s = setup(); demo(s)
+    const theirs = { version: 1, name: 'archive', title: 'Theirs', type: 'archive', layout: { rows: [['old']] }, nodes: [{ frame: 'old/x' }] }
+    expect(await pinVersion(s.root, 'archive', 'demo', 'demo', ['demo/a', 'demo/b'], { beforeCreate: (f) => writeFileSync(f, JSON.stringify(theirs)) })).toBeNull()
+    const b = s.board('archive')
+    expect(b).toMatchObject({ title: 'Theirs', nodes: [{ frame: 'old/x' }, { frame: 'demo/a' }, { frame: 'demo/b' }] })
+    expect(b.layout.rows).toEqual([['old'], { space: 4 }, ['demo']])
+    expect(readdirSync(join(s.root, 'design', 'boards')).filter((f) => f.endsWith('.tmp'))).toEqual([])
+    s.done()
+  })
+})
+
 describe('versions: the band\'s compare-and-swap (R11)', () => {
   it('a writer that takes no lock writes the board between the read and the swap: the band is made again over what it wrote, which is kept', async () => {
     const s = setup(); demo(s)
