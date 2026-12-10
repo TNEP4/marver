@@ -23,6 +23,7 @@ import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ROUTE } from '../cli/name.ts'
 import { Browser, CHROMES, findChrome, PROFILE_PREFIXES } from './cdp.ts'
+import { startProxy, type Isolation } from './shot-proxy.ts'
 import { staleSurface } from './stale.ts'
 import { logJam } from './perf-jam.ts'
 import { fitStroke, MIN_CROP, strokeSvg, type StrokeOverlay } from '../shared/stroke.ts'
@@ -104,8 +105,11 @@ export async function shootFrame(opts: {
   browser?: Browser       // a batch's browser: the frame renders in it instead of starting its own
   lane?: 'shot' | 'picture'   // its own operation's lane (a capture's picture never waits behind bakes)
   stroke?: StrokeOverlay  // a laser stroke drawn on it and its crop (spec 40 10.14) - a file of its own each time
+  /** spec 46 Part 5: rendered behind the isolation proxy (shot-proxy.ts) - its refusals are pushed here - in the
+   *  `export=1` mode (images eager), to a file of its own. Absent: the plain shot, launched as it always was. */
+  isolated?: { refused: string[] }
 }): Promise<FrameShot> {
-  const { root, viewports, frameId, theme, origin, scale = 2, size, browser } = opts
+  const { root, viewports, frameId, theme, origin, scale = 2, size, browser, isolated } = opts
   if (!/^[a-z0-9-]+$/i.test(theme)) return { ok: false, error: 'invalid theme' }
   if (!Number.isInteger(scale) || scale < 1 || scale > 4) return { ok: false, error: 'invalid scale' }
   const frame = manifestFrame(root, frameId)
@@ -133,15 +137,16 @@ export async function shootFrame(opts: {
   // meanwhile would otherwise report its size over the picture's pixels.
   // a stroke's picture is that stroke's alone: two strokes on one frame at once never share a file (its caller keeps a
   // copy and removes this one)
-  const strokeTag = opts.stroke ? `.stroke-${randomBytes(6).toString('hex')}` : ''
+  // an isolated shot's picture too: two runs looking at one frame at once never write one file
+  const strokeTag = opts.stroke ? `.stroke-${randomBytes(6).toString('hex')}` : isolated ? `.isolated-${randomBytes(6).toString('hex')}` : ''
   const explicit = opts.scale !== undefined
   const relFor = (used: number) => {
     const tag = !explicit || (scale === 2 && used === 2) ? '' : used === scale ? `@${scale}x` : `@${scale}x-as-${used}x`
     return `design/.local/shots/${slug(frameId)}--${theme}${tag}${opts.lane === 'picture' ? '.picture' : ''}${strokeTag}.png`
   }
   const tmp = join(shotsDir, `.${slug(frameId)}--${theme}.${randomBytes(6).toString('hex')}.tmp.png`)
-  const req: ShotRequest = { url: frameUrl(origin, frame, theme), width: plan.width, height: plan.initialHeight, out: tmp, fullHeight: plan.fullHeight, scale, ...(opts.stroke ? { stroke: opts.stroke } : {}) }
-  const result = browser ? await captureIn(req, browser) : await capture(req, opts.lane ?? 'shot')
+  const req: ShotRequest = { url: frameUrl(origin, frame, theme, !!isolated), width: plan.width, height: plan.initialHeight, out: tmp, fullHeight: plan.fullHeight, scale, ...(opts.stroke ? { stroke: opts.stroke } : {}) }
+  const result = browser ? await captureIn(req, browser) : await capture(req, opts.lane ?? 'shot', isolated && isolationFor(origin, [frame], theme, isolated.refused))
   // its timing, as a code and numbers (spec 27a Part D)
   logJam(root, shotEvent(frameId, scale, result))
   if (!result.ok) { rmSync(tmp, { force: true }); return { ok: false, error: result.error } }
@@ -166,10 +171,17 @@ export function manifestFrame(root: string, frameId: string): ManifestFrame | nu
   return (manifest.frames ?? []).find((f) => f.id === frameId) ?? null
 }
 
-/** The URL a frame renders at on its own: an HTML frame is its file, a TSX frame the frame host. */
-export const frameUrl = (origin: string, frame: ManifestFrame, theme: string) => frame.kind === 'html'
+/** The URL a frame renders at on its own: an HTML frame is its file, a TSX frame the frame host. `exported`: the
+ *  deck PDF's `export=1` mode, where Img is a plain eager <img> - an isolated shot's (its fetch() loader is refused). */
+export const frameUrl = (origin: string, frame: ManifestFrame, theme: string, exported = false) => (frame.kind === 'html'
   ? `${origin}/${frame.file}?theme=${encodeURIComponent(theme)}`
-  : `${origin}${ROUTE}/${frame.kind === 'draw' ? 'draw' : 'frame'}/?id=${encodeURIComponent(frame.id)}&theme=${encodeURIComponent(theme)}`
+  : `${origin}${ROUTE}/${frame.kind === 'draw' ? 'draw' : 'frame'}/?id=${encodeURIComponent(frame.id)}&theme=${encodeURIComponent(theme)}`) + (exported ? '&export=1' : '')
+
+/** What an isolated operation over these frames may load (shot-proxy.ts): their own documents and drawings. */
+export function isolationFor(origin: string, frames: ManifestFrame[], theme: string, refused: string[]): Isolation {
+  const pages = frames.map((f) => { const u = new URL(frameUrl(origin, f, theme, true)); return u.pathname + u.search })
+  return { origin, pages, drawings: frames.filter((f) => f.kind === 'draw').map((f) => f.id), refused }
+}
 
 /** True once the frame has mounted: #root (or the body, for an HTML frame) has children. */
 export const MOUNTED = `(() => { const el = document.getElementById('root') ?? document.body; if ((location.pathname === '${ROUTE}/draw/' || location.pathname === '${ROUTE}/draw/index.html') && !window.__mvDrawReady) return false; return !!el && el.childElementCount > 0 && document.readyState !== 'loading' })()`
@@ -224,12 +236,15 @@ export async function shootBatch(opts: {
   theme: string
   origin: string
   scale?: number
+  /** as shootFrame's: the whole batch behind one proxy, its refusals (for every frame of it) pushed here */
+  isolated?: { refused: string[] }
 }): Promise<BatchEntry[]> {
-  const { root, viewports, frames, theme, origin, scale } = opts
+  const { root, viewports, frames, theme, origin, scale, isolated } = opts
+  const isolate = isolated && isolationFor(origin, frames.map((id) => manifestFrame(root, id)).filter((f): f is ManifestFrame => !!f), theme, isolated.refused)
   return withBrowser('shot', (b) => pool(shotConcurrency(), frames, async (frameId) => {
-    const r = await shootFrame({ root, viewports, frameId, theme, origin, scale, browser: b }).catch((e) => ({ ok: false as const, error: (e as Error).message }))
+    const r = await shootFrame({ root, viewports, frameId, theme, origin, scale, browser: b, ...(isolated ? { isolated } : {}) }).catch((e) => ({ ok: false as const, error: (e as Error).message }))
     return { frame: frameId, ...r }
-  }))
+  }), isolate ? { isolate } : {})
 }
 
 /** Kill the headless browsers earlier versions left behind (they outlived their server, and
@@ -296,16 +311,18 @@ export async function sweepGhosts(log: (line: string) => void = () => {}): Promi
 }
 
 /** A crashed process can leave a `.tmp.png` behind; sweep them (older than a minute, so an in-
- *  flight capture in this process is never touched) at the next shot. */
+ *  flight capture in this process is never touched) at the next shot - and isolated pictures past an hour. */
 const sweptAt = new Map<string, number>()
 function sweepTemps(dir: string) {
   if (Date.now() - (sweptAt.get(dir) ?? 0) < 60_000) return
   sweptAt.set(dir, Date.now())
   try {
     for (const f of readdirSync(dir)) {
-      if (!f.endsWith('.tmp.png')) continue
+      // an isolated shot's picture (a file of its own each time) is kept an hour: its run reads it by path meanwhile
+      const age = f.endsWith('.tmp.png') ? 60_000 : /\.isolated-[0-9a-f]+\.png$/.test(f) ? 3_600_000 : 0
+      if (!age) continue
       const p = join(dir, f)
-      try { if (Date.now() - statSync(p).mtimeMs > 60_000) rmSync(p, { force: true }) } catch { /* gone */ }
+      try { if (Date.now() - statSync(p).mtimeMs > age) rmSync(p, { force: true }) } catch { /* gone */ }
     }
   } catch { /* dir vanished */ }
 }
@@ -321,12 +338,20 @@ function sweepTemps(dir: string) {
  *  and a bake pass on the shot lane (a frame can take 20 s to settle) would outlast that. */
 const chains = new Map<string, Promise<unknown>>()
 
-export function withBrowser<T>(lane: 'shot' | 'poster' | 'check' | 'picture', fn: (b: Browser) => Promise<T>, o: { skip?: () => boolean; skipped?: T } = {}): Promise<T> {
+export function withBrowser<T>(lane: 'shot' | 'poster' | 'check' | 'picture', fn: (b: Browser) => Promise<T>, o: { skip?: () => boolean; skipped?: T; isolate?: Isolation } = {}): Promise<T> {
   const run = async () => {
     // asked once the lane is free: an operation nobody waits for any more (a perf run that ended) starts no browser
     if (o.skip?.()) return o.skipped as T
-    const b = await Browser.launch()
-    try { return await fn(b) } finally { await b.close() }
+    if (!o.isolate) {
+      const b = await Browser.launch()
+      try { return await fn(b) } finally { await b.close() }
+    }
+    // spec 46 Part 5: its browser behind a proxy of its own, which outlives the browser by nothing
+    const proxy = await startProxy(o.isolate)
+    try {
+      const b = await Browser.launch('mv-shot-', proxy.flags)
+      try { return await fn(b) } finally { await b.close() }
+    } finally { await proxy.close() }
   }
   const prev = chains.get(lane) ?? Promise.resolve()
   const next = prev.then(run, run)
@@ -335,8 +360,8 @@ export function withBrowser<T>(lane: 'shot' | 'poster' | 'check' | 'picture', fn
 }
 
 /** One frame as its own operation (a poster, the shell's copy-as-image, a single `shot`). */
-export function capture(req: ShotRequest, lane: 'shot' | 'poster' | 'picture' = 'shot'): Promise<ShotResult> {
-  return withBrowser(lane, (b) => captureIn(req, b)).catch((e) => ({ ok: false as const, error: (e as Error).message }))
+export function capture(req: ShotRequest, lane: 'shot' | 'poster' | 'picture' = 'shot', isolate?: Isolation | false): Promise<ShotResult> {
+  return withBrowser(lane, (b) => captureIn(req, b), isolate ? { isolate } : {}).catch((e) => ({ ok: false as const, error: (e as Error).message }))
 }
 
 /** How many frames a batch renders at once inside its browser. Six at most by default, fewer
