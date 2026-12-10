@@ -336,7 +336,7 @@ export function sharedWhy(raw: string): string | null {
   const f = raw.replace(/\\/g, '/').replace(/^\.\//, '')
   if (!/^design\/[\w./@+-]+$/.test(f) || f.split('/').some((p) => p === '..' || p === '.' || p === '')) return 'it is outside the design folder'
   const parts = f.split('/').slice(1)
-  if (parts[0] === 'boards') return 'the canvas lays out its boards itself - a run puts a frame on a board with npx marver boards place'
+  if (parts[0] === 'boards') return 'a run changes a board with npx marver boards place|pin|unpin|archive'
   if (parts[0] === 'comments') return 'the comment logs are the canvas\'s own'
   if (parts[0].startsWith('.')) return 'it is Marver\'s local state'
   if (f === 'design/manifest.json') return 'the canvas writes it'
@@ -355,12 +355,12 @@ export function sharedFile(raw: string): string | null {
 export function refusedAsk(refused: { file: string; why: string }[], said = ''): string {
   const files = [...new Set(refused.map((r) => r.file))]
   const why = [...new Set(refused.map((r) => r.why))].join('; ')
-  const board = refused.some((r) => /boards place/.test(r.why))
+  const board = refused.some((r) => /npx marver boards /.test(r.why))
   return [
     `I could not do this one as it is: it needs ${files.join(', ')}, and a Jam run is never given ${files.length === 1 ? 'that file' : 'those files'} - ${why}.`,
     ...(said.trim() ? ['', said.trim()] : []),
     '',
-    board ? 'Tag @marver here and I will try again, placing the frame through Marver - or tell me how to go on.' : 'Tag @marver here with how to go on.',
+    board ? 'Tag @marver here and I will try again, updating the board through Marver - or tell me how to go on.' : 'Tag @marver here with how to go on.',
   ].join('\n')
 }
 

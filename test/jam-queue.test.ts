@@ -772,8 +772,8 @@ describe('Jam V2: review round 1 fixes', () => {
   it('F1: a `shared` answer naming only files no run is ever given becomes a question - which file, and why, from the validator itself; mixed answers keep the files that may be given', () => {
     const board = parseMembers('```marver-reply m1 shared design/boards/test-deck.json\n```', ['m1']).m1 as { body: string; asks: boolean }
     expect(board.asks).toBe(true)
-    expect(board.body).toContain('it needs design/boards/test-deck.json, and a Jam run is never given that file - the canvas lays out its boards itself - a run puts a frame on a board with npx marver boards place.')
-    expect(board.body).toMatch(/Tag @marver here and I will try again, placing the frame through Marver/)
+    expect(board.body).toContain('it needs design/boards/test-deck.json, and a Jam run is never given that file - a run changes a board with npx marver boards place|pin|unpin|archive.')
+    expect(board.body).toMatch(/Tag @marver here and I will try again, updating the board through Marver/)
     expect(board.body).not.toMatch(/[—–`]/)
     const logs = parseMembers('```marver-reply m1 shared design/comments/home.jsonl design/scenes/x/hero.tsx\nI need these.\n```', ['m1']).m1 as { body: string; asks: boolean }
     expect(logs.body).toContain("the comment logs are the canvas's own; it is a frame outside this run - tag @marver on that frame.")
@@ -938,7 +938,7 @@ describe('Jam V2: review round 2 fixes', () => {
     expect(canonicalShared(root, 'design/scenes/demo/_link/jam-ledger')).toBeNull()
     expect(canonicalShared(root, 'design/_out/x.ts')).toBeNull()
     // and why, in the validator's own words (F1: the owner is told - a case alias is the board it names)
-    expect(canonicalSharedWhy(root, 'design/BOARDS/home.json')).toMatch(/lays out its boards/)
+    expect(canonicalSharedWhy(root, 'design/BOARDS/home.json')).toMatch(/a run changes a board with npx marver boards/)
     expect(canonicalSharedWhy(root, 'design/scenes/demo/_link/jam-ledger')).toBe("it is a link to design/.local/jam-ledger, and it is Marver's local state")
     expect(canonicalSharedWhy(root, 'design/_out/x.ts')).toBe('it is a link that leads outside the design folder')
     expect(canonicalSharedWhy(root, 'design/scenes/demo/_kit.tsx')).toBeNull()
