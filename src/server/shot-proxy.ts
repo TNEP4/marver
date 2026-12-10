@@ -47,6 +47,9 @@ export function admits(iso: Isolation, req: { method?: string; url?: string; des
   // or an HTML frame's real file of design/, each path segment encoded - so a name may hold a space or a `%`): never
   // another document, and never a `/__` route but the two hosts, whatever the list holds
   if (dest === 'document') return iso.pages.includes(u.pathname + u.search) && (HOSTS.has(u.pathname) || u.pathname.startsWith('/design/'))
+  // an admitted HTML frame's inline module, as Vite serves it: that document's own path, exactly, `?html-proxy&index=<n>.js`
+  // (so a `%` in the frame's name reaches its scripts too). Inline styles are inlined into the document, never fetched
+  if (dest === 'script' && /^\?html-proxy&index=\d+\.js$/.test(u.search) && u.pathname.startsWith('/design/') && iso.pages.some((p) => p.startsWith(`${u.pathname}?`))) return true
   // every rule below reads this one path, decoded once. One a server could read another way - a `.` or `..` segment,
   // an escape still there after the decode (`%255f`), `//`, a backslash, a control character - is refused whole
   let path: string

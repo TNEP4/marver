@@ -140,6 +140,8 @@ export default () => <main style={{ minHeight: '100vh', margin: 0, background: '
       'design/scenes/look/page.html': `<!doctype html><html><body style="margin:0;background:rgb(0,170,0)"><h1>PAGE</h1><img src="/design/assets/blue.png" width="100" height="50"></body></html>\n`,
       // HTML frames the scanner takes that a path check once refused (Codex r2): a space in the name, a component
       'design/scenes/look/my page.html': `<!doctype html><html><body style="margin:0;background:rgb(0,170,0)"><h1>SPACE</h1></body></html>\n`,
+      // a literal `%` in the name: the page is red until its inline module (served by Vite at the document's own path) runs
+      'design/scenes/look/a%20b.html': `<!doctype html><html><body style="margin:0;background:rgb(200,0,0)"><h1>PCT</h1><script type="module">document.body.style.background = 'rgb(0,170,0)'</script></body></html>\n`,
       'design/components/card.html': `<!doctype html><html><body style="margin:0;background:rgb(0,170,0)"><h1>CARD</h1></body></html>\n`,
       'design/scenes/look/sketch.excalidraw': JSON.stringify({ type: 'excalidraw', version: 2, source: 'marver', marver: { rev: 0, title: 'Sketch', size: { w: 960, h: 640 } }, elements: [el('box', 80, 200), { ...el('label', 100, 400), index: 'a1', type: 'text', width: 120, height: 25, text: 'Hello', originalText: 'Hello', fontSize: 20, fontFamily: 5, textAlign: 'left', verticalAlign: 'top', containerId: null, lineHeight: 1.25, autoResize: true, roundness: null }], appState: { viewBackgroundColor: '#ffffff', gridSize: null }, files: {} }),
     })
@@ -149,7 +151,7 @@ export default () => <main style={{ minHeight: '100vh', margin: 0, background: '
     // keychain keeps Chrome off the real one under it
     dev = await startDev(root, { env: { LAUNCH_EDITOR: join(home, 'editor.sh'), HOME: home, MV_CHROME_FLAGS: '--use-mock-keychain' } })
     for (const by = Date.now() + 30_000; Date.now() < by;) {
-      try { if (JSON.parse(readFileSync(join(root, 'design', 'manifest.json'), 'utf8')).frames.length >= 8) break } catch { /* not yet */ }
+      try { if (JSON.parse(readFileSync(join(root, 'design', 'manifest.json'), 'utf8')).frames.length >= 9) break } catch { /* not yet */ }
       await new Promise((r) => setTimeout(r, 200))
     }
     token = JSON.parse(readFileSync(join(root, 'design', '.local', 'dev.json'), 'utf8')).token
@@ -217,13 +219,13 @@ export default () => <main style={{ minHeight: '100vh', margin: 0, background: '
     expect(r.body.refused.filter((x: string) => !x.startsWith('CONNECT ')), JSON.stringify(r.body.refused)).toEqual([])
   }, 90_000)
 
-  it('an HTML frame with a space in its name, one of design/components, one a manifest names through `..`: each renders isolated', async () => {
+  it('an HTML frame with a space or a `%` in its name (its inline module runs), one of design/components, one a manifest names through `..`: each renders isolated', async () => {
     const file = join(root, 'design', 'manifest.json'), before = readFileSync(file, 'utf8')
     const m = JSON.parse(before)
     m.frames.push({ id: 'look/hop', scene: 'look', kind: 'html', file: 'design/scenes/look/sub/../page.html' })
     writeFileSync(file, JSON.stringify(m))
     try {
-      const r = await shots({ frames: ['look/my page', 'components/card', 'look/hop'], isolated: true, scale: 1 })
+      const r = await shots({ frames: ['look/my page', 'look/a%20b', 'components/card', 'look/hop'], isolated: true, scale: 1 })
       expect(r.status).toBe(200)
       for (const e of r.body.results) {
         expect(e.ok, JSON.stringify(e)).toBe(true)

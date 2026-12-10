@@ -198,6 +198,15 @@ describe('the isolation proxy\'s rule table (spec 46 Part 5)', () => {
     // the pages as isolationFor builds them: a name with a space or a `%` is that exact encoded URL, and passes
     expect(hostile('/design/scenes/a/my%20page.html?theme=light&export=1')).toBe(true)
     expect(hostile('/design/scenes/a/a%2520b.html?theme=light&export=1')).toBe(true)
+    // Vite's inline module of an admitted document, at that document's exact path - a script, nothing else, never another page's
+    const pct = { ...iso(), pages: ['/design/scenes/a/a%2520b.html?theme=light&export=1'] }
+    const mod = (url: string, dest = 'script') => admits(pct, { method: 'GET', url: `http://127.0.0.1:5173${url}`, dest })
+    expect(mod('/design/scenes/a/a%2520b.html?html-proxy&index=0.js')).toBe(true)
+    expect(mod('/design/scenes/a/a%2520b.html?html-proxy&index=12.js')).toBe(true)
+    for (const [url, dest] of [['/design/scenes/a/a%2520b.html?html-proxy&index=0.js', 'document'], ['/design/scenes/a/a%2520b.html?html-proxy&index=0.js', 'empty'], ['/design/scenes/a/a%2520b.html?html-proxy&direct&index=0.css', 'style'],
+      ['/design/scenes/a/a%2520b.html?html-proxy&index=0.js&x=1', 'script'], ['/design/scenes/a/a%2520c.html?html-proxy&index=0.js', 'script'], ['/design/scenes/a/a%2520b.htm?html-proxy&index=0.js', 'script'],
+      ['/design/scenes/a/a%2520b.html', 'script'], ['/__mv/api/health?html-proxy&index=0.js', 'script'], ['/design/scenes/a/%2e%2e/a%2520b.html?html-proxy&index=0.js', 'script']])
+      expect(mod(url, dest), `${dest} ${url}`).toBe(false)
     expect(admits({ ...iso(), pages: ['/design/scenes/a/my%20page.html?theme=light&export=1'] }, { method: 'GET', url: 'http://127.0.0.1:5173/design/scenes/a/my%20page.html?theme=dark&export=1', dest: 'document' })).toBe(false)
     const root = mkdtempSync(join(tmpdir(), 'mv-look-html-'))
     roots.push(root)
