@@ -22,7 +22,7 @@ import { constants, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { copyFile, link, lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { createHash, randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
-import { BoardChanged, boardLock, boardsInOrder, checkBoardsDir, checkRealDirs, frameNodes, isRegularFile, nodeExists, parseBoard, readRegistry, takeFileLock, unpinFrames, type UnpinRun } from './boards.ts'
+import { BoardChanged, boardLock, boardsInOrder, checkBoardsDir, checkRealDirs, frameNodes, isRegularFile, nodeExists, parseBoard, readRegistry, shellWord, takeFileLock, unpinFrames, type UnpinRun } from './boards.ts'
 import { extractMeta, frontMatter, sceneBrief } from './manifest.ts'
 
 /** The most a scene folder may hold for Marver to keep a version of it. */
@@ -626,7 +626,7 @@ export async function archiveScenes(root: string, board: string, scenes: readonl
     }
     await t.afterUnpin?.()
     gone = lost()
-    if (gone.length) throw new Error(`taken off ${board}, but ${on} no longer shows ${gone.join(', ')} (it changed meanwhile) - put them back: npx marver boards pin ${board} ${gone.join(' ')}`)
+    if (gone.length) throw new Error(`taken off ${board}, but ${on} no longer shows ${gone.join(', ')} (it changed meanwhile) - put them back: npx marver boards pin ${board} ${gone.map(shellWord).join(' ')}`)
   }
   return { archived: plan.map((p) => (p.frames.length ? p : { ...p, already: true })), was: read.json, now: after }
 }

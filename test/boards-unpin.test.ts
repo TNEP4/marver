@@ -232,6 +232,25 @@ describe('boards unpin: the put-back lines put the frames back where they were',
   })
 })
 
+describe('boards unpin: the put-back lines, the edges', () => {
+  const held = (f: string, x: number, y: number) => ({ ...N(f, x, y), placed: true })
+  it('a held frame put back first is on the board the next lines are checked on: none that place would refuse is printed', async () => {
+    frame('solo/held')
+    put('design/boards/home.json', { version: 1, name: 'home', layout: { rows: [['solo', 'other']] }, nodes: [N('solo/s', 0), held('solo/held', 5000, 5000), N('other/x', 1560)] })
+    expect((await boardsUnpin(root, 'home', ['solo'])).putBack).toEqual(['npx marver boards pin home solo/held --at 5000,5000', 'npx marver boards pin home solo/s'])
+  })
+
+  it('a held original does not take its group\'s name in the recipe: tidy lays out without it', async () => {
+    frame('demo/hero')
+    put('design/boards/home.json', { version: 1, name: 'home', layout: { rows: [['demo']], scenes: { demo: { rows: [['intro', 'hero', 'outro']] } } },
+      nodes: [N('demo/intro', 0), N('demo/hero-a', 1434), N('demo/hero-b', 2868), N('demo/outro', 4302), held('demo/hero', 0, 5000)] })
+    const r = await boardsUnpin(root, 'home', ['demo/intro'])
+    expect(r.putBack).toEqual(['npx marver boards place home demo/intro --before demo/hero-a'])
+    await boardsPlace(root, 'home', ['demo/intro'], { before: 'demo/hero-a' })
+    expect(board('home').layout.scenes.demo).toEqual({ rows: [['intro', 'hero', 'outro']] })
+  })
+})
+
 describe('boards unpin: refused, nothing written', () => {
   const same = async (args: Parameters<typeof boardsUnpin>, msg: string | RegExp, name = 'home') => {
     const was = raw(name)
@@ -442,5 +461,16 @@ describe('the CLI: unpin and archive', () => {
     expect(a.code).toBe(0)
     expect(a.out).toBe('  > old (2 frames) on archive, off home\n  put back:\n    npx marver boards place home old/01 --before other/x\n    npx marver boards place home old/02 --before old/01\n  a frame put back opens its own room; the frames after it move right - Tidy (U) closes it up\n')
     expect((await run(['archive', 'home', 'old'])).out).toBe('  = old is on archive already, and no longer on home\n')
+  }, 30_000)
+
+  it('a frame name with a space or a quote is one word to the shell: the printed lines run as they are', async () => {
+    frame('solo/my page')
+    frame("solo/it's")
+    put('design/boards/home.json', { version: 1, name: 'home', layout: { rows: [['solo']] }, nodes: [N('solo/s', 0), N('solo/my page', 1434), N("solo/it's", 2868)] })
+    const u = await run(['unpin', 'home', 'solo/my page', "solo/it's"])
+    const lines = u.out.split('\n').filter((l) => l.startsWith('    npx marver '))
+    expect(lines).toEqual(["    npx marver boards place home 'solo/my page' --after solo/s", "    npx marver boards place home 'solo/it'\\''s' --after 'solo/my page'"])
+    for (const l of lines) await new Promise<void>((res, rej) => execFile('/bin/sh', ['-c', `${l.replace('npx marver', '"$NODE" "$CLI"')} --root "$ROOT"`], { env: { ...process.env, NODE: process.execPath, CLI, ROOT: root } }, (e) => (e ? rej(e) : res())))
+    expect(board('home').nodes.map((n: { frame: string }) => n.frame)).toEqual(['solo/s', 'solo/my page', "solo/it's"])
   }, 30_000)
 })

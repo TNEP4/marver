@@ -631,11 +631,11 @@ function placeOn(json: Record<string, unknown>, board: string, frame: string, re
   const rest = all.filter((n) => n !== M)
   rest.splice(rest.indexOf(A) + (rel === 'after' ? 1 : 0), 0, node)
   b.nodes = rest
-  // a recipe's name for a variant group is the group's only while no node on the board is a frame of that name, as tidy
+  // a recipe's name for a variant group is the group's only while no node it lays out is a frame of that name, as tidy
   // reads it (`atomNodes`: a group named as its original, `of: 'checkout/cart'` on checkout/cart itself, names the frame)
   const groupOf = (id: string) => {
     const g = info(id)?.variantGroup, s = sceneOf(id)
-    return g && !atomNodes(nodes, s, g.startsWith(`${s}/`) ? g.slice(s.length + 1) : g).frames.length ? g : undefined
+    return g && !atomNodes(nodes.filter((n) => n.placed !== true), s, g.startsWith(`${s}/`) ? g.slice(s.length + 1) : g).frames.length ? g : undefined
   }
   if (sceneOf(frame) === sceneOf(anchor)) placeInRecipe(b.layout, sceneOf(anchor), frame, anchor, rel, groupOf)
   // spec 46: a frame whose scene is no longer on a board laid out in rows (taken off it: what `boards unpin` prints to
@@ -672,6 +672,9 @@ function rowLanes(b: { layout?: unknown; sceneRows?: unknown }): unknown[][] | n
   return lanes ? lanes.filter((e): e is unknown[] => Array.isArray(e)) : null
 }
 
+/** A name in a printed command, as a shell reads it: quoted only when it must be (`s/my page`). */
+export const shellWord = (s: string): string => (/^[\w./][\w./@%+:,-]*$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
+
 /** Spec 46: the commands that put frames taken off a board back where they were, in the order to run them - read on the
  *  board as it was before (`was`) and checked on the board as it is now (`now`). On a board the canvas lays out itself,
  *  each frame goes beside a neighbour it had in its row (`boards place --after|--before`, one already back counts), and
@@ -693,7 +696,7 @@ export function putBack(board: string, was: unknown, now: unknown, removed: read
   const lines: string[] = [], rest: string[] = []
   for (const n of nodes) {
     if (!gone.has(n.frame) || !(byHand || n.placed === true)) continue
-    if (isNum(n.x) && isNum(n.y)) lines.push(`${cmd} pin ${board} ${n.frame} --at ${n.x},${n.y}`)
+    if (isNum(n.x) && isNum(n.y)) lines.push(`${cmd} pin ${board} ${shellWord(n.frame)} --at ${n.x},${n.y}`)
     else rest.push(n.frame)
   }
   if (!byHand) {
@@ -708,11 +711,13 @@ export function putBack(board: string, was: unknown, now: unknown, removed: read
     // each line placed on a copy of the board as it is now, as `boards place` places it: a line it would refuse, or
     // whose frame its layout would not keep there, is never printed
     let sim = structuredClone(obj(now))
+    // the held frames the `--at` lines above put back first
+    sim.nodes = [...frameNodes(sim), ...nodes.filter((n) => gone.has(n.frame) && n.placed === true && isNum(n.x) && isNum(n.y))]
     const tryPlace = (f: string, rel: 'after' | 'before', anchor: string): boolean => {
       const t = structuredClone(sim)
       try { placeOn(t, board, f, rel, anchor, frames, viewports, heights) } catch { return false }
       sim = t
-      lines.push(`${cmd} place ${board} ${f} --${rel} ${anchor}`)
+      lines.push(`${cmd} place ${board} ${shellWord(f)} --${rel} ${shellWord(anchor)}`)
       return true
     }
     for (const y of [...rows.keys()].sort((p, q) => p - q)) {
@@ -728,7 +733,7 @@ export function putBack(board: string, was: unknown, now: unknown, removed: read
       rest.push(...row.filter((_, i) => !back[i]))
     }
   }
-  for (const f of rest) lines.push(`${cmd} pin ${board} ${f}`)
+  for (const f of rest) lines.push(`${cmd} pin ${board} ${shellWord(f)}`)
   return lines
 }
 
