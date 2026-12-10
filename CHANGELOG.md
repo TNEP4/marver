@@ -2,6 +2,68 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
+## Unreleased
+
+### Highlights
+
+- **Your board is tidied even with no session open.** When a run Marver spawned finishes and replies, Marver tidies
+  the board it worked on, the same guarded tidy your session does: never while another run works there, while you
+  record a capture or while your agent in chat is on it. A toast says "Marver tidied <Board>: after a Live Jam run"
+  and its **Undo** puts the board back. When it cannot tidy, the Layout check note says why. See
+  [docs/live-jam.md](docs/live-jam.md#board-layout-045).
+- **Runs can clear the board down to the latest.** Two new commands do the end of an iteration round:
+  `npx marver boards unpin <board> <frames or scenes>` takes frames off a board (their files stay), and
+  `npx marver boards archive <board> <scenes>` moves older scenes, such as a kept version or a superseded deck, to
+  their archive board. A frame with an open thread, or one another run is working on, is never taken off. See
+  [docs/boards-and-folders.md](docs/boards-and-folders.md). Live Jam
+  runs, your session and your agent in chat all use them; the agent guide's iterate playbook is now written in them.
+- **Your session splits a capture between workers.** A Claude Code session that takes Live Jam runs now leads each
+  one: it tells you it is on it, splits the work into groups of frames no two workers share (up to 4 a run), starts
+  the workers in the background, and posts one reply when the last one reports. See
+  [docs/live-jam.md](docs/live-jam.md#your-own-session-takes-the-work-028). A deck or a flow gets its shared
+  files written first, then its slides split. Runs Marver spawns follow the same split rules.
+- **Spawned Claude runs can look at their work.** A run Marver starts with Claude Code now asks the canvas for a
+  picture of its frames through a `look` tool and checks it before it replies, as Codex runs already could. The
+  picture is rendered in a browser that can reach only the frame itself: nothing else on your machine or the
+  network.
+- **One rulebook for every run.** Every Live Jam run, spawned or in your session, lead or worker, is briefed from the
+  same rules, written to `design/.local/jam/rules.md`. The agent guide no longer repeats them, and the places where
+  it contradicted them are fixed. See [docs/live-jam.md](docs/live-jam.md#the-rules-of-a-run-046).
+
+### Added
+
+- `npx marver boards unpin <board> <scene/frame | scene ...>`: takes frames off a board, keeps their files, prints
+  the command that puts them back. Refused for a frame with an open thread (resolve it first), a frame another run or
+  your agent in chat is working on, an auto board, an archive board, and a board in a device view. A board that lays
+  itself out keeps its layout.
+- `npx marver boards archive <board> <scene ...>`: pins each scene as a band on the board's archive board, then takes
+  it off `<board>`. In a Live Jam run it refuses the scene the run is changing. If the second half cannot be done, it says what is
+  where and that running it again finishes the job.
+- The tidy toast's **Undo** button (10 s), for a tidy by Marver or by your session.
+- A spawned Claude run's `look` tool: up to 4 frames a call, 30 a run, light or dark.
+- `design/.local/jam/rules.md`: the rules of a Live Jam run, rewritten by Marver when they change.
+
+### Changed
+
+- A Claude Code session leads its runs (see Highlights). A worker never posts or hands back; the lead does, once.
+  `jam say` is for a run of one request only.
+- After a run, up to 8 new frames are pictured for your review (was 3).
+- The Layout check note also names a variant pair with no space around it.
+- A variant pair written with `meta.of: '<frame>'` stays grouped after Marver keeps a version of its scene.
+- The agent guide's iterate playbook keeps a version first, promotes the winner over the original, then unpins every
+  redundant alternative and archives older scenes with the new commands. It no longer moves files into
+  `design/scenes/archive/` or edits board files by hand.
+
+### Security
+
+- The dev server never serves a file from your home folder's key and credential folders (`~/.ssh`, `~/.aws`,
+  `~/.gnupg`, `~/.config/gcloud`, `~/.netrc`, `~/.npmrc`, `~/Library/Keychains`), even when a frame imports it.
+- A spawned Claude run can no longer read `design/.local/dev.json` or the session keys in `design/.local/jam/conn/`.
+
+### Upgrading
+
+- Run `npx marver init` to refresh the agent guide (`design/instructions/`, `design/AGENTS.md`).
+
 ## 0.45.0 - 2026-12-06
 
 ### Highlights
