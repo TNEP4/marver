@@ -580,19 +580,20 @@ describe('C3 the words agents are told', () => {
   })
 })
 
-describe('C3 jam.md, the template and the tour copy', () => {
-  for (const rel of ['templates/instructions/jam.md', 'tour/design/instructions/jam.md']) {
-    it(rel, () => {
-      const md = readFileSync(fileURLToPath(new URL(`../${rel}`, import.meta.url)), 'utf8')
-      expect(md).not.toContain('Stay camera-safe')
-      expect(md).toContain("**The board's layout is not the run's job.**")
-      expect(md).toContain('### When a subagent reports back - you own the board\'s look')
-      expect(md.replace(/\s+/g, ' ')).toContain("You own the board's look, and your subagents leave it to you.")
-      expect(md).toContain("`meta.of: '<frame name>'`")
-      expect(md).toContain('`jam: { layout: false }`')
-      expect(md).not.toMatch(/[\u2013\u2014]/)
-    })
-  }
+describe('C3 jam.md (the template; the tour copy is refreshed at release)', () => {
+  it('templates/instructions/jam.md', () => {
+    const md = readFileSync(fileURLToPath(new URL('../templates/instructions/jam.md', import.meta.url)), 'utf8')
+    expect(md).not.toContain('Stay camera-safe')
+    expect(md).toContain('### When a subagent reports back - you own the board\'s look')
+    expect(md.replace(/\s+/g, ' ')).toContain("You own the board's look, and your subagents leave it to you.")
+    // spec 46 Part 1: a chat hold refuses a tidy; with no session Marver tidies
+    expect(md.replace(/\s+/g, ' ')).toContain("the owner's agent in chat working on the board")
+    expect(md.replace(/\s+/g, ' ')).toContain('With no session connected, Marver tidies a board itself')
+    // a run's own frames moved to the rules (rules.ts block 3)
+    expect(md).toContain('design/.local/jam/rules.md')
+    expect(md).toContain('`jam: { layout: false }`')
+    expect(md).not.toMatch(/[\u2013\u2014]/)
+  })
 })
 
 describe('S5 only the daemon answers', () => {

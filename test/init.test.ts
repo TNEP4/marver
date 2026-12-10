@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { jamRules } from '../src/server/jam/rules.ts'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
@@ -70,26 +71,31 @@ describe('init: Live Jam scaffolding', () => {
   it('scaffolds the jam playbook and routes to it from AGENTS.md', () => {
     init(root, OPTS)
     expect(existsSync(join(root, 'design', 'instructions', 'jam.md'))).toBe(true)
-    expect(read('instructions/jam.md')).toContain('marver-reanchor')
+    // spec 46 D2: the run rules (re-pins among them) are the daemon's rules file; jam.md points there
+    expect(read('instructions/jam.md')).toContain('design/.local/jam/rules.md')
+    expect(jamRules({ layout: true })).toContain('marver-reanchor')
     expect(read('AGENTS.md')).toContain('instructions/jam.md')
   })
   it('Jam V2 (spec 27), 0.44: no jam run snapshots - Marver keeps the version; the managed jam.md, iterate.md and both AGENTS templates say so', () => {
     init(root, OPTS)
     const tpl = (rel: string) => readFileSync(join(__dirname, '..', 'templates', rel), 'utf8')
+    // spec 46 D2: the run rules live in rules.ts (the daemon's design/.local/jam/rules.md), no longer in jam.md
     const jam = read('instructions/jam.md')
+    const rules = jamRules({ layout: true })
     expect(jam).not.toContain('No scene snapshots in a jam job')
-    expect(jam).toContain("**Versions are Marver's.**")
-    expect(jam).toMatch(/Never snapshot or write the archive\s+yourself/)
-    expect(jam).toMatch(/Marver keeps the current state first/)
+    expect(rules).toContain("4. VERSIONS ARE MARVER'S")
+    expect(rules).toMatch(/Never write a `<scene>-v<N>\/` folder or an archive board by hand, never run `npx marver version`/)
     expect(jam).not.toMatch(/snapshot the scene onto/i)
     expect(jam).not.toMatch(/round starts with a snapshot/i)
     // the packet is the whole context: no nearby threads, no reading the comment logs
-    expect(jam).not.toContain('nearby')
-    expect(jam).not.toMatch(/Read\s+`?design\/comments\/<board>\.jsonl/)
+    for (const t of [jam, rules]) {
+      expect(t).not.toContain('nearby')
+      expect(t).not.toMatch(/Read\s+`?design\/comments\/<board>\.jsonl/)
+    }
     // the M1 protocol: the packet file, a block per member, the shared stop
-    expect(jam).toContain('design/.local/jam/packets/<batch>.json')
-    expect(jam).toContain('marver-reply m1 shared')
-    expect(jam).toMatch(/one per member/)
+    expect(jam).toContain('design/.local/jam/packets/')
+    expect(rules).toContain('marver-reply m1 shared')
+    expect(rules).toMatch(/ONE block PER MEMBER/)
     for (const rel of ['instructions/iterate.md', 'AGENTS-embedded.md', 'AGENTS-studio.md']) {
       expect(tpl(rel), rel).toMatch(/Live\s+Jam\s+run\s+never\s+snapshots/)
       expect(tpl(rel), rel).toMatch(/Marver\s+keeps\s+the\s+version\s+before\s+it\s+runs/)
