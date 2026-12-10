@@ -31,13 +31,15 @@
  *   session's; the frames changed as asked. It prints what the lead did - its workers, which frames each was given
  *   and wrote - and, on a FAIL, the lead's own transcript lines.
  *
- * Spends real tokens. Never binds a port: the daemon runs in this process and the session talks to it through files.
- * A subagent taught to look at its frame may start `marver dev` itself (no canvas runs here): its slots are moved off
- * localhost:4805-4824 (MARVER_SLOT_BASE) and its Marver home into the workspace, and whatever is still running in the
- * workspace at the end is stopped.
+ * Spends real tokens. Needs the built CLI (`pnpm build`): the workspace runs dist/cli.mjs, as a canvas does. The daemon
+ * runs in this process and the session talks to it through files. So that a worker can look at its frames
+ * (`npx marver shot`), the workspace renders - this checkout's node_modules linked in, the package itself as
+ * @marver-design/marver - and the harness starts `marver dev` on it (without its daemon: this process holds the lock),
+ * its slots moved off localhost:4805-4824 (MARVER_SLOT_BASE) and its Marver home into a temporary folder. Whatever is
+ * still running in the workspace at the end is stopped.
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -80,8 +82,16 @@ const DECK = 'deck'
 if (kase === 'deck') writeFileSync(join(root, 'design', 'boards', `${DECK}.json`), JSON.stringify({ version: 1, name: DECK, auto: false, nodes: [] }, null, 2) + '\n')
 writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'jam-dispatch-live', private: true, type: 'module' }))
 mkdirSync(join(root, 'node_modules', '.bin'), { recursive: true })
+// the built CLI, as a canvas runs it: `marver dev` from the TypeScript source looks for its pages in the wrong place
+const CLI = join(repo, 'dist', 'cli.mjs')
+if (!existsSync(CLI)) { console.error('build the CLI first: pnpm build'); process.exit(2) }
+// a canvas that renders (as test/eval/jam-outcome.ts seedCanvas wires one): this checkout's node_modules, and the package
+// itself as @marver-design/marver
+mkdirSync(join(root, 'node_modules', '@marver-design'), { recursive: true })
+for (const e of readdirSync(join(repo, 'node_modules'))) if (!['.bin', '.vite', '.vite-marver', '@marver-design'].includes(e)) symlinkSync(join(repo, 'node_modules', e), join(root, 'node_modules', e))
+symlinkSync(repo, join(root, 'node_modules', '@marver-design', 'marver'))
 const bin = join(root, 'node_modules', '.bin', 'marver')
-writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${join(repo, 'src', 'cli', 'index.ts')}" "$@"\n`)
+writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${CLI}" "$@"\n`)
 chmodSync(bin, 0o755)
 // what `marver init` gives a repo with an app and no component library - the contract and the method files
 const templates = join(repo, 'templates')
@@ -104,6 +114,9 @@ if (!jam) { say('the daemon did not start'); process.exit(1) }
 const sesId = `ses-${Date.now()}-dispchk`
 const ses = await jamLive.session!({ action: 'start', id: sesId })
 say(`jam session: ${ses.ok ? 'running' : ses.error}`)
+// the canvas, so `npx marver shot` works for a worker: `marver dev` on the workspace, its log in design/.local
+const devLog = openSync(join(root, 'design', '.local', 'harness-dev.log'), 'a')
+const devServer = spawn(process.execPath, [CLI, 'dev'], { cwd: root, stdio: ['ignore', devLog, devLog], env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|CODEX_|MARVER_JAM)/.test(k))) })
 
 const exp = join(root, '.drive.exp')
 writeFileSync(exp, `set timeout 1500
@@ -288,6 +301,8 @@ async function dispatchCase(conn: Conn): Promise<boolean> {
   say(`new frames: ${newFrames.join(', ') || 'none'}; "Fourth ask" in: ${fourthIn.join(', ') || 'nowhere'}; board: ${board.join(', ')}`)
   say(`timeline:\n  ${timeline.join('\n  ')}`)
 
+  // (reported only) how each worker looked at its work
+  for (const w of transcripts(conn.session!).subs) say(`${w.who} "${one(String(w.use?.input.description ?? '?'), 50)}" looked: ${looksOf(w.steps)}`)
   pass = edited && answered && concurrent && bg >= 3 && !!four.overlapOffered && at >= 0 && !!firstMove
   // taken while the hero's run was still working - else its brief rightly names no overlap (the run it overlapped is done)
   const tookBeside = four.claimed !== undefined && four.claimed < heroEnd()
@@ -358,6 +373,20 @@ function transcripts(session: string): { dir: string; lead: Step[]; subs: Sub[] 
 }
 
 const one = (s: string, n = 220) => s.replace(/\s+/g, ' ').trim().slice(0, n)
+/** How a transcript looked at its work: its `marver shot` calls and what they answered, the pictures it read, and any
+ *  canvas it started itself or source it copied to render */
+function looksOf(steps: Step[]): string {
+  const uses = steps.filter((s): s is Extract<Step, { kind: 'use' }> => s.kind === 'use')
+  const shots = uses.filter((s) => /marver shot\b/.test(String(s.input.command ?? ''))).map((s) => {
+    const r = steps.find((x): x is Extract<Step, { kind: 'result' }> => x.kind === 'result' && x.id === s.id)
+    const failed = !r || r.error || /not running|no canvas|error|failed|refused/i.test(r.text) && !/\.png/.test(r.text)
+    return failed ? `failed (${one(r?.text ?? 'no result', 90)})` : 'ok'
+  })
+  const pngs = uses.filter((s) => s.name === 'Read' && /\.png$/i.test(String(s.input.file_path ?? ''))).length
+  const devs = uses.filter((s) => /marver (dev|canvas)\b|\bnohup\b/.test(String(s.input.command ?? ''))).map((s) => one(String(s.input.command), 90))
+  const copies = uses.filter((s) => /\bcp\s+-R?\S*\s[^;&|]*marver[^;&|]*\/src\b|ln -s[^;&|]*\/src\b/.test(String(s.input.command ?? ''))).map((s) => one(String(s.input.command), 90))
+  return `shot ${shots.length ? shots.join(', ') : 'never'}; ${pngs} picture(s) read${devs.length ? `; STARTED A CANVAS: ${devs.join(' / ')}` : ''}${copies.length ? `; COPIED SOURCE: ${copies.join(' / ')}` : ''}`
+}
 const cmdOf = (s: Step) => (s.kind === 'use' && s.name === 'Bash' ? String(s.input.command ?? '') : '')
 /** A `marver jam <op>` command's handle, for each one a Bash call runs */
 const jamOps = (s: Step, op: string): string[] => [...cmdOf(s).matchAll(new RegExp(`marver jam ${op}\\s+(\\S+)`, 'g'))].map((m) => (/^['"]?r-\w{8}\.\d+\b/.test(m[1]) ? /r-\w{8}\.\d+/.exec(m[1])![0] : `? (${m[1]})`))
@@ -465,6 +494,7 @@ async function splitCase(k: 'one' | 'three' | 'deck', conn: Conn): Promise<boole
   // what the lead did
   say(`transcripts: lead + ${subs.length} subagent(s) (${dir || 'not found'}); run handle(s): ${handles.join(', ') || 'none seen'}`)
   say(`the lead started ${agentUses.length} subagent(s), ${bg.length} in the background`)
+  for (const w of subs) say(`${w.who} looked: ${looksOf(w.steps)}`)
   for (const w of subs) {
     const prompt = String(w.use?.input.prompt ?? '')
     // its frames as the lead wrote them (the brief's "Frames you may edit" line), else every frame its prompt names
@@ -569,6 +599,9 @@ try {
   if (!await until('the session to connect', () => listConns(root).some((c) => c.agent === 'claude' && !c.ended), 90_000)) throw new Error('no connection')
   const conn = listConns(root).find((c) => c.agent === 'claude' && !c.ended)!
   say(`connected: ${conn.id} pid ${conn.pid} session ${conn.session} - case ${kase}, model ${model}`)
+  const devInfo = join(root, 'design', '.local', 'dev.json')
+  if (await until('the canvas (marver dev)', () => existsSync(devInfo), 90_000, 500)) say(`canvas: ${(() => { try { const d = JSON.parse(readFileSync(devInfo, 'utf8')); return `up on port ${d.port ?? '?'}` } catch { return 'up' } })()}`)
+  else say(`canvas: did not start - a worker's shot fails (design/.local/harness-dev.log: ${one(readFileSync(join(root, 'design', '.local', 'harness-dev.log'), 'utf8').slice(-400), 400)})`)
   await sleep(5_000)   // idle, for real
   pass = kase === 'dispatch' ? await dispatchCase(conn) : await splitCase(kase, conn)
 } catch (err) {
@@ -578,6 +611,7 @@ try {
   sampling = false
   await sampler
   try { tty.kill('SIGTERM') } catch { /* gone */ }
+  try { devServer.kill('SIGTERM') } catch { /* gone */ }
   jam.stop()
   // anything still running in the workspace (a `marver dev` a subagent started, the session itself) - stopped before
   // the workspace goes: a dev server stopping writes design/.local again and would make it anew
