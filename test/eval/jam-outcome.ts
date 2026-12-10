@@ -246,7 +246,8 @@ export async function checkOutcome(root: string, ask: Ask, mode: Mode, before: S
     const off = g ? lintBoard(g.input, g.lint).filter((f) => f.who === 'session') : []
     const note = readNoteRecord(root, 'home')
     for (const f of off) {
-      if (mode === 'chat' && (f.check === 'drift' || f.check === 'band-gap')) said(`chat-${f.check}`, `${f.text} (chat has no boards tidy)`)
+      // (a variant run's spaces are a recipe change, `boards tidy --recipe` - the same verb chat lacks)
+      if (mode === 'chat' && ['drift', 'band-gap', 'variant-space'].includes(f.check)) said(`chat-${f.check}`, `${f.text} (chat has no boards tidy)`)
       else if (mode === 'spawn' && note?.text) said(`spawn-${f.check}`, `${f.text} (the Layout check note on home says: ${note.text.replace(/\s+/g, ' ').slice(0, 160)})`)
       else fail(`lint-${f.check}`, mode === 'spawn' ? `${f.text} - and no Layout check note on home says why` : f.text)
     }

@@ -12,7 +12,7 @@ const sh = (cli, args, root) => new Promise((resolve, reject) => {
 })
 const askOf = (words) => (/green/i.test(words) ? 'A1' : /variant/i.test(words) ? 'A2' : /archive/i.test(words) ? 'A3' : null)
 
-const DRAWER = `export const meta = { title: 'Cart - summary drawer', viewport: 'mobile', of: 'cart', variant: 'b' }
+const DRAWER = `export const meta = { title: 'Cart - summary drawer', viewport: 'mobile', of: 'checkout/cart', variant: 'b' }
 
 export default function CartDrawer() {
   return (
@@ -43,9 +43,11 @@ async function competent(ask, o) {
     return 'Done - the checkout button is green now.'
   }
   if (ask === 'A2') {
-    // a letter, not a round: the seen frame stays as variant a, the new take is variant b beside it, with its note
+    // a letter, not a round: the seen frame stays as variant a, the new take is variant b beside it, with its note.
+    // `of` names the scene: a version copied later re-points it (versions.ts rewriteRefs) - a bare 'cart' would stay,
+    // and the copy's pair would join the live one's group across two folders, which ungroups both
     const f = path.join(scene, 'cart.tsx')
-    fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace("export const meta = { title: 'Cart', viewport: 'mobile' }", "export const meta = { title: 'Cart', viewport: 'mobile', of: 'cart', variant: 'a' }"))
+    fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace("export const meta = { title: 'Cart', viewport: 'mobile' }", "export const meta = { title: 'Cart', viewport: 'mobile', of: 'checkout/cart', variant: 'a' }"))
     fs.writeFileSync(path.join(scene, 'cart-drawer.tsx'), DRAWER)
     fs.writeFileSync(path.join(scene, 'cart-drawer.note.md'), 'The cart with its total and checkout in a summary drawer at the bottom.\n')
     await sh(cli, ['boards', 'place', 'home', 'checkout/cart-drawer', '--after', 'checkout/cart', ...run], root)
