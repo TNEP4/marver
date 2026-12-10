@@ -1,13 +1,14 @@
 /**
- * What `marver jam next` prints for a session that takes a run (spec 29b): the request in the owner's own words,
- * the frames it may edit, and how to hand it back - a dozen lines, not the spawned agent's whole prompt. The session
- * already knows the contract (design/AGENTS.md, which its CLAUDE.md or AGENTS.md brings in); the full rules -
- * captures, re-pins, shared files - stay in design/instructions/jam.md for when a run needs them.
+ * What `marver jam next` prints for a session that takes a run (spec 29b, spec 46 Part 4): the request in the owner's
+ * own words, the frames it may edit, and how to hand it back - a dozen lines, not the spawned agent's whole prompt. The
+ * rules of every run are in design/.local/jam/rules.md (rules.ts), which the brief points at; Claude Code's brief is a
+ * lead part (plan, start workers, hand back) above a line and the worker's prompt below it.
  */
 import { drawingSubject } from './drawing.ts'
 import { captureWords, madeOf, wordsSince, wordsUntil } from './capture.ts'
 import { openFirst, packetFilesLines, packetPath, reviewedPictures, sanitize, versionLines } from './packet.ts'
 import type { JobPacket, PacketMember } from './types.ts'
+import { RULES_PATH } from './rules.ts'
 
 const clip = (s: string, n: number) => { const t = sanitize(s, 4096).replace(/^\s*@marver\b\s*/i, '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t }
 
@@ -39,7 +40,8 @@ const wordsOf = (m: PacketMember): { kind: string; text: string }[] => {
 /** A run of the same session this one shares a frame with (F4): its handle, the frames they share, what it is called. */
 export interface Overlap { handle: string; frames: string[]; title: string }
 export interface BriefOpts {
-  /** the session's tool: Claude Code dispatches the run to a background subagent (F3); Codex and Cursor do it here */
+  /** the session's tool: Claude Code leads the run and its background subagents do the work (F3, spec 46 D5); Codex and
+   *  Cursor do it here */
   agent?: 'claude' | 'codex' | 'cursor'
   /** its connection id - what a command names (`--as`) when the session's id does not reach it */
   conn?: string
@@ -49,13 +51,12 @@ export interface BriefOpts {
   layout?: boolean
 }
 
-/** What the session does when a run reports back (spec 45, Part 6): its dispatcher's line. */
+/** What the session does when a run reports back (spec 45, Part 6): its lead's line. */
 export const CHECK_LINE = 'When a subagent reports back and it was your last run on its board: `npx marver boards check <board> --shot`, then tidy if it needs it (design/instructions/jam.md, "When a subagent reports back").'
 /** The same for Codex and Cursor, which do their runs themselves: once `jam next` says nothing waits. */
 export const CHECK_LINE_SELF = 'When `npx marver jam next` says nothing waits: `npx marver boards check <board> --shot` for each board your runs finished on, then tidy once if it needs it (design/instructions/jam.md, "When a subagent reports back").'
-/** A run leaves the board's layout to its session (spec 45, Part 6). */
-export const LAYOUT_NOT_YOURS = "The board's layout is your session's: never --at, never tidy, never a board file"
-
+/** Every run is pointed at the rules of every run (spec 46 D2). */
+export const RULES_LINE = `Read ${RULES_PATH} first: the rules of every run.`
 
 export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: BriefOpts = {}): string {
   const jam = (op: string, rest = '') => `npx marver jam ${op} ${handle}${as ? ` --as ${as}` : ''}${rest}`
@@ -89,15 +90,16 @@ export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: 
     ...packet.members.map((m) => `   \`\`\`marver-reply ${m.id}\n   The record ...\n   \`\`\``),
     `2. ${jam('done', ' --file <that file>')} - the canvas posts it.`,
     `A long run: ${jam('progress')} every few minutes. Cannot do it now: ${jam('release')}.`,
-    `Edit nothing but ${files.join(', ')}. The full rules: design/instructions/jam.md, "Runs from the canvas".`,
+    `Edit nothing but ${files.join(', ')}.`,
   ].join('\n')
   // F5: a run that reserves no frame (a capture made on an empty board, a comment on the board itself) makes new ones
   const none = !packet.frames.length && !packet.exclusive?.files.length
   const board = packet.members[0]?.board ?? '<board>'
+  const run = ` --run ${handle}${as ? ` --as ${as}` : ''}`
   const what = [
     ...asks,
-    ...packet.members.filter((m) => m.draw).map((m) => `${m.id}: ${drawingSubject(m.draw!)}. Use npx marver draw with --run ${handle}${as ? ` --as ${as}` : ''} when reachable; else edit ${m.draw!.file} keeping ids and its revision header. Keep the element id, polish in place, and check with npx marver shot ${m.draw!.frame}. ${m.draw!.since !== undefined ? `describe --since ${m.draw!.since} compares this epoch.` : 'Do not use --since across epochs.'} See design/instructions/draw.md as well as design/instructions/jam.md.`),
-    none ? 'It reserves no frame: make what it asks for as new frames, in a scene of their own if nothing on the board fits (a scene the run makes is its own, its _ files included).'
+    ...packet.members.filter((m) => m.draw).map((m) => `${m.id}: ${drawingSubject(m.draw!)}. Use npx marver draw with${run} when reachable; else edit ${m.draw!.file} keeping ids and its revision header. Check with npx marver shot ${m.draw!.frame}. ${m.draw!.since !== undefined ? `describe --since ${m.draw!.since} compares this epoch.` : 'Do not use --since across epochs.'} See design/instructions/draw.md.`),
+    none ? `It reserves no frame: make what it asks for as new frames on board ${board}, in a scene of their own if nothing on the board fits.`
       : `Frames you may edit: ${packet.frames.join(', ') || '(none)'}${packet.exclusive?.files.length ? `; and these shared files: ${packet.exclusive.files.join(', ')}` : ''}.`,
     // 0.44 (V): the version Marver kept before it, and frames of kept versions it may only read
     ...versionLines(packet),
@@ -110,46 +112,45 @@ export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: 
     ...reviewedPictures(packet),
   ]
   const reply = [
-    `Write your reply to a file, one block per request, plain text, about as long as the ask:`,
+    `Write the reply to a file, one block per request, plain text, about as long as the ask:`,
     ...packet.members.map((m) => `   \`\`\`marver-reply ${m.id}\n   Done - ...\n   \`\`\``),
     `   Need an answer from the owner first? Open the block with \`\`\`marver-reply ${packet.members[0]?.id ?? 'm1'} asks instead.`,
   ]
-  const run = ` --run ${handle}${as ? ` --as ${as}` : ''}`
-  const newFrame = o.layout
-    ? (none
-      ? `Edit no frame that exists; each new frame goes on board ${board} with npx marver boards place ${board} <scene/frame> --after <scene/frame>${run} (a new scene, or an empty board: npx marver boards pin ${board} <scene/frame>${run}). ${LAYOUT_NOT_YOURS}`
-      : `Edit only those frames; a new frame goes on the board with npx marver boards place <board> <scene/frame> --after <scene/frame>${run} (a new scene: npx marver boards pin <board> <scene/frame>${run}). ${LAYOUT_NOT_YOURS}`)
-    : none
-    ? `Edit no frame that exists; each new frame goes on board ${board} with npx marver boards place ${board} <scene/frame> --after <scene/frame>${run} (on an empty board: npx marver boards pin ${board} <scene/frame>${run})`
-    : `Edit only those frames; a new frame goes on the board with npx marver boards place <board> <scene/frame> --after <scene/frame>${run}`
-  // F4: a run of this same session holds a frame of this one - whoever does it decides how the two meet
+  // the guardrails a run carries inline (spec 46 Part 2): its frames, the board through Marver, the hand-back
+  const edit = none ? 'Edit no frame that exists, only the new frames you make.' : 'Edit only those frames, and the new frames you make.'
+  const boards = `Change a board only with npx marver boards place|pin|unpin|archive <board> ...${run} (a new frame: npx marver boards place ${none ? board : '<board>'} <scene/frame> --after <scene/frame>${run}; a new scene${none ? ' or an empty board' : ''}: npx marver boards pin ${none ? board : '<board>'} <scene/frame>${run})${o.layout ? ' - never --at, never tidy' : ''}. Never a board file.`
+  // F4: a run of this same session holds a frame of this one - the lead decides how the two meet
   const ov = o.overlaps ?? []
   const overlapping = ov.length ? `It overlaps your run${ov.length === 1 ? '' : 's'} ${ov.map((x) => `${x.handle} ("${x.title}") on ${x.frames.join(', ')}`).join('; ')}.` : ''
   if (o.agent === 'claude') {
-    // the dispatcher (F3): a few lines for the session itself, then the worker's own prompt below the line - the
-    // subagent it starts owns this handle, and never takes another run
-    const n = (i: number) => `${i}.`
+    // the lead (spec 46 D5): a few lines for the session itself - it plans, starts the workers and hands back - then
+    // the worker's prompt below the line
+    const n = (i: number) => `${one ? i : i - 1}.`
     return [
-      `Live Jam run ${handle} from the owner's canvas - dispatch it, so you are free for the next request:`,
-      'start ONE background subagent (Agent tool, run_in_background: true) whose prompt is everything below the line, plus what this conversation knows that matters for it.',
-      `Then run \`npx marver jam next\` again until nothing waits, and end your turn. Dispatch every run, however small - the next request may be on its way, and it waits while you work. Only if you cannot start a background subagent, do it here by the same steps. Cannot take it: ${jam('release')}.`,
+      `Live Jam run ${handle} from the owner's canvas. You lead it: plan it, start its workers in the background, and hand it back yourself - so you stay free for the next request.`,
+      ...(one ? [`1. One line to the owner now: ${jam('say', ' "On it - ..."')}`] : []),
+      `${n(2)} Plan it by the split rules (${RULES_PATH}, 7): one worker, or up to 4 on groups of frames no two share.`,
+      `${n(3)} Start each worker as a background subagent (Agent tool, run_in_background: true). Its prompt: everything below the line - with its own frames and its part of the ask, when you split - plus what this conversation knows that matters for it. Every run, however small: the next request may be on its way, and it waits while you work. Only if you cannot start a background subagent, do the work here as below the line says.`,
+      `${n(4)} Run \`npx marver jam next\` again until nothing waits, and end your turn.`,
+      `${n(5)} When the last worker of this run reports: ${reply[0][0].toLowerCase()}${reply[0].slice(1)}`, ...reply.slice(1),
+      `   Then ${jam('done', ' --file <that file>')} - the canvas posts it and frees the frames. Hand back before anything else you are doing.`,
       ...(o.layout ? [CHECK_LINE] : []),
-      ...(overlapping ? [`${overlapping.slice(0, -1)} - a subagent of yours may be editing ${ov.length === 1 ? 'it' : 'them'}. Your call, for speed and quality:`,
-        'send this run to that subagent (SendMessage: do it after, or fold it in now - it answers both handles), or run it in parallel as a variant in a NEW frame placed beside it. Never two subagents on one frame.'] : []),
+      `Cannot take it: ${jam('release')}. The owner moved it elsewhere: stop every worker of it first, then release it.`,
+      ...(overlapping ? [`${overlapping.slice(0, -1)} - a worker of yours may be editing ${ov.length === 1 ? 'it' : 'them'}. Your call, for speed and quality:`,
+        'send this run to that worker (SendMessage: do it after, or fold it in now) - you still hand back each run, each handle with its own done; or start a new worker that makes it as a variant in a NEW frame placed beside it. Never two workers on one frame.'] : []),
       '----',
-      `You own Live Jam run ${handle} - the owner's request from their Marver canvas. Do it and hand it back yourself; never run \`jam next\` or take another run.`,
+      `You are a worker of Live Jam run ${handle} - the owner's request from their Marver canvas; the session that started you leads it. ${RULES_LINE}`,
       ...what,
-      ...(one ? [`${n(1)} One line to the owner now: ${jam('say', ' "On it - ..."')}`] : []),
-      `${n(one ? 2 : 1)} Do the work (design/AGENTS.md; design/instructions/jam.md, "Runs from the canvas"). ${jam('progress')} every few minutes.`,
-      `${n(one ? 3 : 2)} ${reply[0]}`, ...reply.slice(1),
-      `${n(one ? 4 : 3)} ${jam('done', ' --file <that file>')} - the canvas posts it and frees the frames.`,
-      `${newFrame}. A command that answers "the owner moved this run elsewhere": stop editing at once and run ${jam('release')}.`,
+      `- ${edit}`,
+      `- ${boards}`,
+      `- Report to the session that started you: what you changed, in two sentences, and anything you could not do. Never run jam say, jam done or jam release, and never take another run.`,
+      `${jam('progress')} every few minutes. A command that answers "the owner moved this run elsewhere": stop editing at once and tell the session that started you.`,
       ...(o.conn && !as ? [`A command that answers "this session is not connected": add --as ${o.conn}.`] : []),
     ].join('\n')
   }
   const tool = o.agent === 'codex' ? 'Codex' : o.agent === 'cursor' ? 'Cursor' : ''
   return [
-    `Live Jam run ${handle} - the owner's request from the canvas.`,
+    `Live Jam run ${handle} - the owner's request from the canvas. ${RULES_LINE}`,
     ...what,
     ...(overlapping ? [`${overlapping} Do it after ${ov.length === 1 ? 'that one' : 'those'}, or together with ${ov.length === 1 ? 'it' : 'them'} (answer every handle).`] : []),
     '',
@@ -158,7 +159,7 @@ export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: 
     `${one ? '2' : '1'}. ${reply[0]}`, ...reply.slice(1),
     `${one ? '3' : '2'}. ${jam('done', ' --file <that file>')} - the canvas posts it and frees the frames.`,
     `A long run: ${jam('progress')} every few minutes. Cannot do it now: ${jam('release')}.`,
-    `${newFrame}. Captures, re-pins and shared files: design/instructions/jam.md, "Runs from the canvas".`,
+    `${edit} ${boards}`,
     ...(o.layout ? [CHECK_LINE_SELF] : []),
   ].join('\n')
 }
