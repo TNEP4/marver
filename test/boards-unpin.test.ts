@@ -4,10 +4,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { boardsArchive, boardsUnpin } from '../src/cli/boards.ts'
+import { boardsArchive, boardsPin, boardsUnpin } from '../src/cli/boards.ts'
 import { BoardChanged, unpinFrames } from '../src/server/boards.ts'
 import { archiveDestination, archiveScenes } from '../src/server/versions.ts'
 import { appendEvents } from '../src/server/comments.ts'
+import { composedBoard } from '../src/shared/board-geometry.ts'
+import { loadGeoContext, readGeoBoard } from '../src/server/board-geometry.ts'
+import { lintBoard } from '../src/shared/board-lint.ts'
 
 /**
  * Spec 46 Part 3: `boards unpin` and `boards archive` - the recipe clean-up for every shape, each refusal writing nothing,
@@ -94,6 +97,29 @@ describe('boards unpin: the nodes, and every shape of recipe', () => {
     expect(b.nodes.map((n: { frame: string }) => n.frame)).toEqual(['demo/intro', 'demo/hero-a', 'demo/hero-b', 'demo/outro', 'other/x'])
   })
 
+  it('columns: a frame and a scene leave columns recipes the same way, with their spacers', async () => {
+    put('design/boards/home.json', { version: 1, name: 'home', layout: { columns: [['old', { space: 2 }, 'other'], { space: 3 }, ['solo']], scenes: { old: { columns: [['01'], { space: 1 }, ['02']] } } },
+      nodes: [N('old/01', 0), N('old/02', 1500), N('other/x', 0, 900), N('solo/s', 0, 1800)] })
+    await boardsUnpin(root, 'home', ['old/02'])
+    expect(board('home').layout.scenes.old).toEqual({ columns: [['01']] })
+    await boardsUnpin(root, 'home', ['solo', 'old'])
+    expect(board('home').layout).toEqual({ columns: [['other']] })
+  })
+
+  it('the frames left stay composed and lint clean: a recipe left with no lane goes (unlisted frames then lay out as the scene\'s default, and a later pin works); a layout of scene recipes only keeps the implicit flow', async () => {
+    frame('old/03')
+    put('design/boards/home.json', { version: 1, name: 'home', layout: { rows: [['old'], ['other']], scenes: { old: { rows: [['01']] } } }, nodes: [N('old/01', 0), N('old/02', 1500), N('other/x', 0, 900)] })
+    await boardsUnpin(root, 'home', ['old/01'])
+    expect(board('home').layout).toEqual({ rows: [['old'], ['other']] })
+    const g = readGeoBoard(await loadGeoContext(root), 'home')
+    expect(lintBoard(g.input, g.lint).filter((f) => f.check === 'recipe')).toEqual([])
+    expect((await boardsPin(root, 'home', ['old/03'])).added).toEqual(['old/03'])
+    put('design/boards/home.json', { version: 1, name: 'home', layout: { scenes: { old: { rows: [['02', '01']] } } }, nodes: [N('old/01', 0), N('old/02', 1500), N('other/x', 0, 900)] })
+    await boardsUnpin(root, 'home', ['old'])
+    expect(board('home').layout).toEqual({ rows: [] })
+    expect(composedBoard(board('home'))).toBe(true)
+  })
+
   it('a frame still on another board is not "on no board"; a node whose file is gone can be taken off too', async () => {
     put('design/boards/side.json', { version: 1, name: 'side', nodes: [{ frame: 'demo/intro' }] })
     rmSync(join(root, 'design/scenes/other/x.tsx'))
@@ -129,10 +155,24 @@ describe('boards unpin: refused, nothing written', () => {
     expect((await boardsUnpin(root, 'home', ['demo/intro'])).removed).toEqual(['demo/intro'])
   })
 
-  it('the rev fence: read at another rev, nothing is taken off (BoardChanged)', () => {
+  it('the rev fence: read at another rev, nothing is taken off; a writer between the read and the swap: the compare-and-swap refuses (BoardChanged)', async () => {
     const was = raw('home')
-    expect(() => unpinFrames(root, 'home', ['demo/intro'], { base: 'deadbeef' })).toThrow(BoardChanged)
+    await expect(unpinFrames(root, 'home', ['demo/intro'], { base: 'deadbeef' })).rejects.toThrow(BoardChanged)
     expect(raw('home')).toBe(was)
+    // a writer that takes no lock (git, an editor), while the guard is asked under the lock
+    const theirs = raw('home').replace('"Home"', '"Home, edited"')
+    const writer = { check: () => { writeFileSync(join(root, 'design/boards/home.json'), theirs); return null } }
+    await expect(unpinFrames(root, 'home', ['demo/intro'], { run: writer })).rejects.toThrow('design/boards/home.json changed while unpinning - try again')
+    expect(raw('home')).toBe(theirs)
+  })
+
+  it('the board\'s own refusal comes before "not on": a missing board, an auto board, named by a scene', async () => {
+    await expect(boardsUnpin(root, 'nope', ['demo'])).rejects.toThrow('no board "nope" in design/boards/')
+    put('design/boards/all.json', { version: 1, name: 'all', auto: true })
+    await expect(boardsUnpin(root, 'all', ['demo'])).rejects.toThrow('all is an auto board')
+    await expect(boardsUnpin(root, 'home', ['other/y', 'solo'])).rejects.toThrow('other/y is not on home')
+    put('design/boards/side.json', { version: 1, name: 'side', nodes: [] })
+    await expect(boardsUnpin(root, 'side', ['demo'])).rejects.toThrow('demo is not on side - nothing was taken off')
   })
 
   it('a spawned run (journal): another batch\'s frame, made or held, a chat hold, an ended or handed-over run, an archive board - each refused; its own frame is fine', async () => {
@@ -150,8 +190,11 @@ describe('boards unpin: refused, nothing written', () => {
     await same([root, 'archive', ['demo/outro']], 'archive is an archive board - its history is Marver\'s: a Live Jam run never takes a frame off it', 'archive')
     // a finished batch's frame (done), an expired chat hold, and its own frame: fine
     expect((await boardsUnpin(root, 'home', ['other/x', 'demo/outro', 'demo/intro'])).removed).toEqual(['other/x', 'demo/outro', 'demo/intro'])
-    // its generation is old, its results are in, a session holds it: not working now
-    for (const me of [{ gen: 2 }, { gen: 1, results: {} }, { gen: 1, claim: { conn: 'x', inc: 'y', gen: 1 } }]) {
+    // another unfinished batch that changes the whole canvas (exclusive, no frame of its own): refused whatever the frame
+    put(JOBS, { batches: [{ batchId: A, state: 'claimed', frames: ['demo/intro'], gen: 1 }, { batchId: B, state: 'claimed', frames: [], exclusive: true }] })
+    await same([root, 'home', ['demo/hero-a']], 'another run is changing the whole canvas (a shared file) - leave the board as it is until it is done, then run the command again')
+    // its generation is old, its results are in, a session holds it or was offered it, the owner dropped it: not working now
+    for (const me of [{ gen: 2 }, { gen: 1, results: {} }, { gen: 1, claim: { conn: 'x', inc: 'y', gen: 1 } }, { gen: 1, offer: { conn: 'x', inc: 'y', at: 1 } }, { gen: 1, dropped: true }]) {
       put(JOBS, { batches: [{ batchId: A, state: 'claimed', frames: ['demo/intro'], ...me }] })
       await same([root, 'home', ['demo/hero-a']], `run r-${A.slice(0, 8)}.1 is not working now - it is over, or another runner has it: nothing was taken off`)
     }
@@ -235,10 +278,20 @@ describe('boards archive: three steps, each under its own lock', () => {
     const edit = () => { const h = board('home'); h.layout.scenes.old = { rows: [['01', '02', '03']] }; put('design/boards/home.json', h) }
     await expect(archiveScenes(root, 'home', ['old'], {}, { afterPin: edit })).rejects.toThrow('home changed meanwhile, nothing was taken off it')
     expect(board('home').layout.scenes.old).toEqual({ rows: [['01', '02', '03']] })
-    // run again: the new frame goes to the archive too
+    // run again: the new frame goes to the archive too, and the band takes the recipe as edited
     await archiveScenes(root, 'home', ['old'])
     expect(board('archive').nodes).toEqual([{ frame: 'old/01' }, { frame: 'old/02' }, { frame: 'old/03' }])
+    expect(board('archive').layout.scenes.old).toEqual({ rows: [['01', '02', '03']] })
     expect(board('home').layout.scenes.old).toBeUndefined()
+  })
+
+  it('the archive board changed between the halves: its copy gone before the removal - nothing taken off; gone after it - said, with the line that puts them back', async () => {
+    const drop = () => { const a = board('archive'); a.nodes = a.nodes.filter((n: { frame: string }) => n.frame !== 'old/01'); put('design/boards/archive.json', a) }
+    const was = raw('home')
+    await expect(archiveScenes(root, 'home', ['old'], {}, { afterPin: drop })).rejects.toThrow('archive no longer shows old/01 (it changed meanwhile) - nothing was taken off home; run the command again')
+    expect(raw('home')).toBe(was)
+    await expect(archiveScenes(root, 'home', ['old'], {}, { afterUnpin: drop })).rejects.toThrow('taken off home, but archive no longer shows old/01 (it changed meanwhile) - put them back: npx marver boards pin home old/01')
+    expect(board('home').nodes.map((n: { frame: string }) => n.frame)).not.toContain('old/01')
   })
 
   it('refused: a scene on neither board ("not on"), an archive board as the source, a name that is no scene, a scene a run was given a frame of', async () => {
