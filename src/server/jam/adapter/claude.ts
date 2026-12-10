@@ -6,6 +6,7 @@
  */
 import { onPath } from '../agent.ts'
 import { PROTECTED_GLOBS } from '../permit.ts'
+import { secretGlobs } from '../../secret-homes.ts'
 import { parseAgentText } from '../packet.ts'
 import type { JamAdapter } from '../types.ts'
 
@@ -18,8 +19,8 @@ const firstKey = (o: unknown): string | undefined =>
 export const sandboxReady = (platform = process.platform, env: NodeJS.ProcessEnv = process.env): boolean =>
   platform === 'darwin' || (platform === 'linux' && onPath('bwrap', env) && onPath('socat', env))
 
-/** What no Jam run reads, whoever asks: keys and credentials. */
-export const SECRETS = ['~/.ssh/**', '~/.aws/**', '~/.gnupg/**', '~/.config/gcloud/**', '~/.netrc', '~/.npmrc', '~/Library/Keychains/**']
+/** What no Jam run reads, whoever asks: keys and credentials (secret-homes.ts - the dev server refuses to serve them too). */
+export const SECRETS = secretGlobs()
 /** In the repo, what a Claude run never reads: the dev server's token and the Live Jam sessions' keys. */
 export const RUN_UNREADABLE = ['design/.local/dev.json', 'design/.local/jam/conn/**']
 

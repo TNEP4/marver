@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createServer } from 'node:http'
 import { connect } from 'node:net'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createLook, decide, LOOK_LIMITS, NOT_RUNNING } from '../src/server/jam/permit.ts'
-import { admits, startProxy, type Isolation } from '../src/server/shot-proxy.ts'
+import { admits, NO_DNS, startProxy, type Isolation } from '../src/server/shot-proxy.ts'
+import { isolationFor, sceneHtml } from '../src/server/shot.ts'
 
 /**
  * Spec 46 Part 5 (D6), the parts without a browser: the look tool's bounds and answers (a fake shot API), the
@@ -51,7 +52,9 @@ describe('the look tool (spec 46 Part 5)', () => {
     expect(calls).toHaveLength(1)
     expect(calls[0].url).toBe('http://localhost:4999/__mv/api/shots')
     expect(calls[0].headers['x-mv-work']).toBe('tok')
-    expect(calls[0].body).toEqual({ frames: ['a/b'], theme: 'dark', scale: 1, isolated: true })
+    // its deadline goes with it: the canvas skips a look nobody waits for (Codex r1 P2)
+    expect(calls[0].body).toEqual({ frames: ['a/b'], theme: 'dark', scale: 1, isolated: true, deadline: expect.any(Number) })
+    expect(calls[0].body.deadline).toBeGreaterThan(55_000); expect(calls[0].body.deadline).toBeLessThanOrEqual(60_000)
     expect(r.isError).toBeUndefined()
     expect(r.content[0]).toEqual({ type: 'text', text: expect.stringContaining('a/b: design/.local/shots/a--b--light.isolated-1.png (390x844)') })
     // what was refused is said - but the canvas's own live-update socket, which no picture needs, and Chrome's own start
@@ -100,6 +103,16 @@ describe('the look tool (spec 46 Part 5)', () => {
     expect(r.content.map((c) => c.type)).toEqual(['text', 'text', 'image'])
     for (const bad of [{}, { frames: [] }, { frames: 'a/b' }, { frames: ['a/b', 'a/b'] }, { frames: ['a/b'], theme: 'sepia' }]) expect((await look(bad)).isError).toBe(true)
     expect(calls).toHaveLength(1)
+  })
+
+  it('an answer that is not JSON is said with its status; a picture gone before it is read is that frame\'s answer (Neon r1)', async () => {
+    const root = canvas()
+    const page = createLook(root, { fetch: (async () => new Response('<html>Bad Gateway</html>', { status: 502 })) as unknown as typeof fetch })
+    expect((await page({ frames: ['a/b'] })).content).toEqual([{ type: 'text', text: 'the canvas could not look: HTTP 502' }])
+    const gone = createLook(root, { fetch: api([], { answer: (f) => (f === 'a/gone' ? { frame: f, ok: true, path: 'design/.local/shots/none.png', width: 1, height: 1 } : undefined) }) })
+    const r = await gone({ frames: ['a/gone', 'a/b'] })
+    expect(r.content[0]).toEqual({ type: 'text', text: 'a/gone: the picture is gone (design/.local/shots/none.png)' })
+    expect(r.content.map((c) => c.type)).toEqual(['text', 'text', 'image'])
   })
 
   it('with no dev server: "the canvas is not running", whether dev.json is missing or the port answers nothing', async () => {
@@ -154,15 +167,61 @@ describe('the isolation proxy\'s rule table (spec 46 Part 5)', () => {
       expect(ok('http://127.0.0.1:5173/api/data', dest), dest).toBe(false)
   })
 
+  it('reads the origin as a URL does (IPv6 literal, case) and refuses the encoded spellings of a refused path', () => {
+    const v6 = (url: string, dest = 'script') => admits({ ...iso(), origin: 'http://[::1]:5173' }, { method: 'GET', url, dest })
+    expect(v6('http://[::1]:5173/@fs/x/main.tsx')).toBe(true)
+    expect(v6('http://[0:0:0:0:0:0:0:1]:5173/@fs/x/main.tsx')).toBe(true)   // the same address, written out
+    expect(v6('http://127.0.0.1:5173/@fs/x/main.tsx')).toBe(false)
+    expect(v6('http://localhost:5173/@fs/x/main.tsx')).toBe(false)
+    expect(v6('http://[::1]:5174/@fs/x/main.tsx')).toBe(false)
+    expect(ok('HTTP://127.0.0.1:5173/@fs/x/main.tsx', 'script')).toBe(true)   // a scheme in capitals is the same scheme
+    const named = (url: string) => admits({ ...iso(), origin: 'http://localhost:5173' }, { method: 'GET', url, dest: 'script' })
+    expect(named('http://LOCALHOST:5173/@fs/x/main.tsx')).toBe(true)
+    expect(named('http://localhost.:5173/@fs/x/main.tsx')).toBe(false)
+    expect(named('http://127.0.0.1:5173/@fs/x/main.tsx')).toBe(false)
+    for (const path of ['/%2e%2e/__mv/api/x', '/a/..%2f__mv/api/x', '/a/%2e%2e/__mv/api/x', '/%2F__mv/api/x', '/a/.%2e/__mv/api/x', '/x%00.js', '/%5c__mv/api/x', '/%E0%A4%A.js', '/__%6dv/api/x', '/a%2525b.js'])
+      expect(ok(`http://127.0.0.1:5173${path}`, 'script'), path).toBe(false)
+    // Neon r1: the four spellings that passed before
+    expect(ok('http://127.0.0.1:5173/%2e/__open-in-editor?file=a.tsx', 'image')).toBe(false)
+    expect(ok('http://127.0.0.1:5173/a/%2e%2e/__mv/api/comments', 'script')).toBe(false)
+    expect(ok('http://127.0.0.1:5173/%255f%255fopen-in-editor?file=a.tsx', 'image')).toBe(false)
+    expect(ok('http://127.0.0.1:5173/__mv/draw-assets/fonts/%2e%2e/%2e%2e/api/comments', 'font')).toBe(false)
+  })
+
+  it('never takes a `/__` route for a shot page\'s document, whatever the list holds; an HTML frame must be a scene\'s own file', () => {
+    // a manifest a run wrote, naming a dev route as an HTML frame's "file"
+    const hostile = (page: string) => admits({ ...iso(), pages: [page] }, { method: 'GET', url: `http://127.0.0.1:5173${page}`, dest: 'document' })
+    for (const page of ['/__mv/api/health?theme=light&export=1', '/__open-in-editor?file=a.tsx&theme=light&export=1', '/%5F%5Fmv/api/x?theme=light&export=1', '/__mv/frame/../api/x?theme=light'])
+      expect(hostile(page), page).toBe(false)
+    expect(hostile('/__mv/frame/?id=a%2Fb&theme=light&export=1')).toBe(true)
+    expect(hostile('/__mv/draw/?id=a%2Fb&theme=light&export=1')).toBe(true)
+    const root = mkdtempSync(join(tmpdir(), 'mv-look-html-'))
+    roots.push(root)
+    mkdirSync(join(root, 'design', 'scenes', 'a'), { recursive: true })
+    writeFileSync(join(root, 'design', 'scenes', 'a', 'page.html'), '<h1>ok</h1>')
+    writeFileSync(join(root, 'outside.html'), '<h1>no</h1>')
+    symlinkSync(join(root, 'outside.html'), join(root, 'design', 'scenes', 'a', 'link.html'))
+    expect(sceneHtml(root, 'design/scenes/a/page.html')).toBe(true)
+    for (const file of ['__mv/api/health', '__open-in-editor?file=x.tsx', 'design/scenes/a/page.html?x=1', 'design/scenes/../outside.html', 'outside.html', 'design/scenes/a/link.html', 'design/scenes/a/none.html', 'design/scenes//a/page.html', '/design/scenes/a/page.html'])
+      expect(sceneHtml(root, file), file).toBe(false)
+    const frames = [{ id: 'a/page', kind: 'html', file: 'design/scenes/a/page.html' }, { id: 'a/evil', kind: 'html', file: '__open-in-editor?file=x.tsx' }, { id: 'a/link', kind: 'html', file: 'design/scenes/a/link.html' }]
+    expect(isolationFor(root, 'http://127.0.0.1:5173', frames, 'light', []).pages).toEqual(['/design/scenes/a/page.html?theme=light&export=1'])
+  })
+
   it('as a server: forwards what passes, refuses and records the rest, CONNECT included', async () => {
     const hits: string[] = []
-    const dev = createServer((q, s) => { hits.push(`${q.method} ${q.url}`); s.end('ok') })
+    const dev = createServer((q, s) => {
+      hits.push(`${q.method} ${q.url}`)
+      if (q.url === '/hop.js') { s.writeHead(302, { location: '/__mv/api/comments' }); return s.end() }
+      s.end('ok')
+    })
     await new Promise<void>((r) => dev.listen(0, '127.0.0.1', () => r()))
     const port = (dev.address() as { port: number }).port
     const i: Isolation = { origin: `http://127.0.0.1:${port}`, pages: [], drawings: [], refused: [] }
     const p = await startProxy(i)
     const at = Number(/127\.0\.0\.1:(\d+)/.exec(p.flags[0])![1])
-    expect(p.flags.slice(0, 3)).toEqual([`--proxy-server=127.0.0.1:${at}`, '--proxy-bypass-list=<-loopback>', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'])
+    expect(p.flags.slice(0, 4)).toEqual([`--proxy-server=127.0.0.1:${at}`, '--proxy-bypass-list=<-loopback>', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', NO_DNS])
+    expect(NO_DNS).toBe('--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1')
     const raw = (text: string) => new Promise<string>((resolve) => {
       const c = connect(at, '127.0.0.1', () => c.write(text))
       let got = ''
@@ -172,8 +231,11 @@ describe('the isolation proxy\'s rule table (spec 46 Part 5)', () => {
     expect(await raw(`GET http://127.0.0.1:${port}/a.js HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nSec-Fetch-Dest: empty\r\nConnection: close\r\n\r\n`)).toMatch(/^HTTP\/1\.1 403/)
     expect(await raw(`POST http://127.0.0.1:${port}/a.js HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nSec-Fetch-Dest: script\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)).toMatch(/^HTTP\/1\.1 403/)
     expect(await raw(`CONNECT 127.0.0.1:${port} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`)).toMatch(/^HTTP\/1\.1 403/)
-    expect(hits).toEqual(['GET /a.js'])
-    expect(i.refused).toEqual([`GET 127.0.0.1:${port}/a.js`, `POST 127.0.0.1:${port}/a.js`, `CONNECT 127.0.0.1:${port}`])
+    // a redirect is answered as it is; where it points is a new request, judged again
+    expect(await raw(`GET http://127.0.0.1:${port}/hop.js HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nSec-Fetch-Dest: script\r\nConnection: close\r\n\r\n`)).toMatch(/^HTTP\/1\.1 302[\s\S]*location: \/__mv\/api\/comments/i)
+    expect(await raw(`GET http://127.0.0.1:${port}/__mv/api/comments HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nSec-Fetch-Dest: script\r\nConnection: close\r\n\r\n`)).toMatch(/^HTTP\/1\.1 403/)
+    expect(hits).toEqual(['GET /a.js', 'GET /hop.js'])
+    expect(i.refused).toEqual([`GET 127.0.0.1:${port}/a.js`, `POST 127.0.0.1:${port}/a.js`, `CONNECT 127.0.0.1:${port}`, `GET 127.0.0.1:${port}/__mv/api/comments`])
     await p.close()
     dev.close()
   })

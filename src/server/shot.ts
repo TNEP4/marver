@@ -17,10 +17,10 @@
  */
 import { slideSize } from '../client/const.ts'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { availableParallelism, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { ROUTE } from '../cli/name.ts'
 import { Browser, CHROMES, findChrome, PROFILE_PREFIXES } from './cdp.ts'
 import { startProxy, type Isolation } from './shot-proxy.ts'
@@ -114,6 +114,7 @@ export async function shootFrame(opts: {
   if (!Number.isInteger(scale) || scale < 1 || scale > 4) return { ok: false, error: 'invalid scale' }
   const frame = manifestFrame(root, frameId)
   if (!frame) return { ok: false, error: `unknown frame "${frameId}" - ids are in design/manifest.json` }
+  if (isolated && frame.kind === 'html' && !sceneHtml(root, frame.file)) return { ok: false, error: `frame "${frameId}" names no HTML file of design/scenes - an isolated shot renders nothing else` }
   const plan = planShot(frame, viewports, size)
   // the frame's own posterless clips first, so the first shot of a never-seen frame already
   // carries its posters (build does the same before copying assets)
@@ -146,7 +147,7 @@ export async function shootFrame(opts: {
   }
   const tmp = join(shotsDir, `.${slug(frameId)}--${theme}.${randomBytes(6).toString('hex')}.tmp.png`)
   const req: ShotRequest = { url: frameUrl(origin, frame, theme, !!isolated), width: plan.width, height: plan.initialHeight, out: tmp, fullHeight: plan.fullHeight, scale, ...(opts.stroke ? { stroke: opts.stroke } : {}) }
-  const result = browser ? await captureIn(req, browser) : await capture(req, opts.lane ?? 'shot', isolated && isolationFor(origin, [frame], theme, isolated.refused))
+  const result = browser ? await captureIn(req, browser) : await capture(req, opts.lane ?? 'shot', isolated && isolationFor(root, origin, [frame], theme, isolated.refused))
   // its timing, as a code and numbers (spec 27a Part D)
   logJam(root, shotEvent(frameId, scale, result))
   if (!result.ok) { rmSync(tmp, { force: true }); return { ok: false, error: result.error } }
@@ -177,10 +178,22 @@ export const frameUrl = (origin: string, frame: ManifestFrame, theme: string, ex
   ? `${origin}/${frame.file}?theme=${encodeURIComponent(theme)}`
   : `${origin}${ROUTE}/${frame.kind === 'draw' ? 'draw' : 'frame'}/?id=${encodeURIComponent(frame.id)}&theme=${encodeURIComponent(theme)}`) + (exported ? '&export=1' : '')
 
-/** What an isolated operation over these frames may load (shot-proxy.ts): their own documents and drawings. */
-export function isolationFor(origin: string, frames: ManifestFrame[], theme: string, refused: string[]): Isolation {
-  const pages = frames.map((f) => { const u = new URL(frameUrl(origin, f, theme, true)); return u.pathname + u.search })
-  return { origin, pages, drawings: frames.filter((f) => f.kind === 'draw').map((f) => f.id), refused }
+/** Is an HTML frame's manifest `file` a real `.html` file of the canvas's scenes? The manifest is a file a run can
+ *  write, so an isolated shot never takes its word for the document it allows (spec 46 Part 5, Codex r1 P1). */
+export function sceneHtml(root: string, file: string): boolean {
+  if (typeof file !== 'string' || !/^design\/scenes\/[\w./-]+\.html$/.test(file) || file.includes('..') || file.includes('//')) return false
+  try {
+    const scenes = realpathSync(join(root, 'design', 'scenes')), real = realpathSync(join(root, file))
+    return real.startsWith(scenes + sep) && real.endsWith('.html') && statSync(real).isFile()
+  } catch { return false }
+}
+
+/** What an isolated operation over these frames may load (shot-proxy.ts): their own documents and drawings - an HTML
+ *  frame's only when it is a scene's own HTML file. */
+export function isolationFor(root: string, origin: string, frames: ManifestFrame[], theme: string, refused: string[]): Isolation {
+  const shown = frames.filter((f) => f.kind !== 'html' || sceneHtml(root, f.file))
+  const pages = shown.map((f) => { const u = new URL(frameUrl(origin, f, theme, true)); return u.pathname + u.search })
+  return { origin, pages, drawings: shown.filter((f) => f.kind === 'draw').map((f) => f.id), refused }
 }
 
 /** True once the frame has mounted: #root (or the body, for an HTML frame) has children. */
@@ -238,13 +251,18 @@ export async function shootBatch(opts: {
   scale?: number
   /** as shootFrame's: the whole batch behind one proxy, its refusals (for every frame of it) pushed here */
   isolated?: { refused: string[] }
+  /** true once nobody waits for the batch (its caller left, its deadline passed): a batch still queued starts no
+   *  browser, a frame not yet begun is not rendered */
+  given?: () => boolean
 }): Promise<BatchEntry[]> {
-  const { root, viewports, frames, theme, origin, scale, isolated } = opts
-  const isolate = isolated && isolationFor(origin, frames.map((id) => manifestFrame(root, id)).filter((f): f is ManifestFrame => !!f), theme, isolated.refused)
+  const { root, viewports, frames, theme, origin, scale, isolated, given } = opts
+  const isolate = isolated && isolationFor(root, origin, frames.map((id) => manifestFrame(root, id)).filter((f): f is ManifestFrame => !!f), theme, isolated.refused)
+  const GIVEN = 'given up: nobody waits for this shot any more'
   return withBrowser('shot', (b) => pool(shotConcurrency(), frames, async (frameId) => {
+    if (given?.()) return { frame: frameId, ok: false as const, error: GIVEN }
     const r = await shootFrame({ root, viewports, frameId, theme, origin, scale, browser: b, ...(isolated ? { isolated } : {}) }).catch((e) => ({ ok: false as const, error: (e as Error).message }))
     return { frame: frameId, ...r }
-  }), isolate ? { isolate } : {})
+  }), { ...(isolate ? { isolate } : {}), ...(given ? { skip: given, skipped: frames.map((frame) => ({ frame, ok: false as const, error: GIVEN })) } : {}) })
 }
 
 /** Kill the headless browsers earlier versions left behind (they outlived their server, and
