@@ -62,7 +62,7 @@ describe('the look tool (spec 46 Part 5)', () => {
     expect(r.content[1]).toEqual({ type: 'image', data: Buffer.from('PNGBYTES').toString('base64'), mimeType: 'image/png' })
   })
 
-  it('bounds: 4 frames a call, 30 a run counted before any wait, one look at a time, a deadline, the inline size', async () => {
+  it('bounds: 4 frames a call, 30 a run counted as each starts, one look at a time, a deadline, the inline size', async () => {
     const root = canvas(), calls: Call[] = []
     const look = createLook(root, { fetch: api(calls) })
     expect((await look({ frames: ['1', '2', '3', '4', '5'] })).content[0]).toMatchObject({ text: 'at most 4 frames per look' })
@@ -73,20 +73,44 @@ describe('the look tool (spec 46 Part 5)', () => {
     expect((await look({ frames: ['x'] })).content[0]).toMatchObject({ text: expect.stringContaining('30 is the most') })
     expect(LOOK_LIMITS).toMatchObject({ perCall: 4, perRun: 30, ms: 60_000, inline: 4 * 1024 * 1024 })
 
-    // one at a time: a second call while one renders is answered at once; the first one's frames were counted already
-    const slow: Call[] = []
-    const one = createLook(root, { fetch: api(slow, { wait: 200 }), limits: { perRun: 2 } })
-    const first = one({ frames: ['a/b'] })
-    expect((await one({ frames: ['a/c'] })).content[0]).toMatchObject({ text: 'one look at a time - wait for the one under way' })
-    expect((await first).isError).toBeUndefined()
-    expect((await one({ frames: ['a/c', 'a/d'] })).content[0]).toMatchObject({ text: expect.stringContaining('1 frames - 2 is the most') })
+    // one at a time: looks asked at once each wait their turn and all come back, in the order asked - never "busy"
+    // (a run's subagents spun on that answer); each is counted as it starts, so the one past the run's quota is refused
+    const slow: Call[] = [], done: string[] = []
+    const one = createLook(root, { fetch: api(slow, { wait: 200 }), limits: { perRun: 3 } })
+    const asked = [['a/b'], ['a/c'], ['a/d'], ['a/e']].map((frames) => one({ frames }).then((r) => { done.push(frames[0]); return r }))
+    const answers = await Promise.all(asked)
+    for (const r of answers.slice(0, 3)) expect(r.isError).toBeUndefined()
+    expect(answers[3].content[0]).toMatchObject({ text: expect.stringContaining('3 frames - 3 is the most') })
+    expect(done).toEqual(['a/b', 'a/c', 'a/d', 'a/e'])
+    expect(slow.map((c) => c.body.frames[0])).toEqual(['a/b', 'a/c', 'a/d'])
+
+    // a look whose deadline passes while it waits its turn answers the timeout and renders nothing (here the one under
+    // way is held by a canvas that answers late whatever the abort says)
+    const held: string[] = []
+    const q = createLook(root, { limits: { ms: 200 }, fetch: (async (url: string, init: any) => {
+      const f = JSON.parse(init.body).frames[0]
+      held.push(f)
+      if (f === 'a/held') await new Promise((r) => setTimeout(r, 500))
+      return api([])(url, init)
+    }) as unknown as typeof fetch })
+    const t1 = Date.now()
+    const under = q({ frames: ['a/held'] }), waiting = q({ frames: ['a/b'] })
+    expect((await waiting).content[0]).toMatchObject({ text: 'the look took more than 0 s - try fewer frames' })
+    expect(Date.now() - t1).toBeLessThan(450)
+    expect(held).toEqual(['a/held'])
+    // asked now, it waits for the one still under way (not the one that gave up, already answered) - and gives up too
+    const next = q({ frames: ['a/c'] })
+    expect((await next).content[0]).toMatchObject({ text: 'the look took more than 0 s - try fewer frames' })
+    expect((await under).isError).toBeUndefined()
+    expect((await q({ frames: ['a/d'] })).isError).toBeUndefined()
+    expect(held).toEqual(['a/held', 'a/d'])
 
     // the deadline holds the whole call (a shot lane busy with other work included); the next look may go
     const stuck = createLook(root, { fetch: api([], { wait: 'never' }), limits: { ms: 150 } })
     const t0 = Date.now()
     expect((await stuck({ frames: ['a/b'] })).content[0]).toMatchObject({ text: 'the look took more than 0 s - try fewer frames' })
     expect(Date.now() - t0).toBeLessThan(2000)
-    expect((await stuck({ frames: ['a/b'] })).content[0]).not.toMatchObject({ text: 'one look at a time - wait for the one under way' })
+    expect((await stuck({ frames: ['a/b'] })).content[0]).toMatchObject({ text: 'the look took more than 0 s - try fewer frames' })
 
     // a picture over the inline size: its path and size as text, no image
     const big = createLook(canvas(true, Buffer.alloc(2048)), { fetch: api([]), limits: { inline: 1024 } })

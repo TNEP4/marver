@@ -73,8 +73,9 @@ export function decide(p: PermitPolicy, tool: string, input: Record<string, unkn
   return deny(`a Jam run cannot use ${tool}`)
 }
 
-/** What one look may cost (spec 46 Part 5): frames per call and per run, counted before any wait; one at a time; the
- *  deadline of a call, its wait for the canvas's shot lane included; the biggest picture answered inline. */
+/** What one look may cost (spec 46 Part 5): frames per call and per run, counted when it starts; one at a time, a call
+ *  asked meanwhile waiting its turn; the deadline of a call from when it was asked, its waits included (for the look
+ *  before it, and for the canvas's shot lane); the biggest picture answered inline. */
 export const LOOK_LIMITS = { perCall: 4, perRun: 30, ms: 60_000, inline: 4 * 1024 * 1024 }
 export const NOT_RUNNING = 'the canvas is not running - you cannot look in this run'
 
@@ -87,60 +88,72 @@ export function createLook(root: string, o: { fetch?: typeof fetch; limits?: Par
   const lim = { ...LOOK_LIMITS, ...o.limits }
   const get = o.fetch ?? fetch
   let used = 0
-  let busy = false
+  // one look at a time: a call asked while another renders waits for it, never answered "busy" (a run's subagents asked
+  // at once and spun on that answer). The tail settles once every look asked so far has
+  let tail: Promise<unknown> = Promise.resolve()
   const say = (text: string): LookAnswer => ({ content: [{ type: 'text', text }], isError: true })
-  return async (args: Record<string, unknown>): Promise<LookAnswer> => {
+  const late = () => say(`the look took more than ${Math.round(lim.ms / 1000)} s - try fewer frames`)
+  const look = async (args: Record<string, unknown>): Promise<LookAnswer> => {
     const frames = args.frames, theme = args.theme ?? 'light'
     if (!Array.isArray(frames) || !frames.length || !frames.every((f) => typeof f === 'string' && f)) return say('frames must list frame ids (scene/frame, as in design/manifest.json)')
     if (new Set(frames).size !== frames.length) return say('frames lists the same id twice')
     if (frames.length > lim.perCall) return say(`at most ${lim.perCall} frames per look`)
     if (theme !== 'light' && theme !== 'dark') return say('theme is light or dark')
-    if (busy) return say('one look at a time - wait for the one under way')
-    if (used + frames.length > lim.perRun) return say(`this run has looked at ${used} frames - ${lim.perRun} is the most a run may`)
-    // taken before any wait: a second call meanwhile meets `busy`, and the quota is spent whatever comes of this one
-    used += frames.length
-    busy = true
     const by = Date.now() + lim.ms
-    try {
-      const { readDevInfo } = await import('../work.ts')
-      const info = readDevInfo(root)
-      if (!info) return say(NOT_RUNNING)
-      let data: { results?: ({ frame: string; ok: true; path: string; width: number; height: number } | { frame: string; ok: false; error: string })[]; refused?: string[]; error?: string } | null
-      try {
-        const res = await get(`http://localhost:${info.port}/__mv/api/shots`, {
-          method: 'POST', headers: { 'x-mv-work': info.token, 'content-type': 'application/json' },
-          // the canvas skips the look once the deadline has passed (or this call has gone) and it has not begun
-          body: JSON.stringify({ frames, theme, scale: 1, isolated: true, deadline: Math.max(0, by - Date.now()) }), signal: AbortSignal.timeout(Math.max(1, by - Date.now())),
-        })
-        // an answer that is not JSON (a proxy's error page) is said with its status, never taken for "not running"
-        data = await res.json().catch(() => null)
-        if (!res.ok || !data) return say(`the canvas could not look: ${data?.error ?? `HTTP ${res.status}`}`)
-      } catch (e) {
-        const name = (e as Error)?.name
-        return say(name === 'TimeoutError' || name === 'AbortError' ? `the look took more than ${Math.round(lim.ms / 1000)} s - try fewer frames` : NOT_RUNNING)
-      }
-      // not said: the canvas's own live-update socket, which every frame opens and no picture needs, and the browser's
-      // own preconnects at its start (shot-proxy.ts) - neither is the frame's
-      const unsaid = new Set([...CHROME_OWN, ...['localhost', '127.0.0.1', '[::1]'].map((h) => `CONNECT ${h}:${info.port}`)])
-      const said = (Array.isArray(data.refused) ? data.refused : []).filter((x) => !unsaid.has(x))
-      const refused = said.length ? ` Refused while rendering (the picture lacks them): ${said.join(', ')}.` : ''
-      const content: Content[] = []
-      for (const r of data.results ?? []) {
-        if (!r.ok) { content.push({ type: 'text', text: `${r.frame}: ${r.error}` }); continue }
-        const file = join(root, r.path)
-        // the picture read inside this frame's own guard: a file gone meanwhile is this frame's answer, never a throw
-        let png: Buffer
-        try {
-          const size = statSync(file).size
-          if (size > lim.inline) { content.push({ type: 'text', text: `${r.frame}: ${r.path} (${r.width}x${r.height}) is ${(size / 1048576).toFixed(1)} MB - too big to show here; Read it.${refused}` }); continue }
-          png = readFileSync(file)
-        } catch { content.push({ type: 'text', text: `${r.frame}: the picture is gone (${r.path})` }); continue }
-        content.push({ type: 'text', text: `${r.frame}: ${r.path} (${r.width}x${r.height}).${refused}` })
-        content.push({ type: 'image', data: png.toString('base64'), mimeType: 'image/png' })
-      }
-      return content.length ? { content } : say('the canvas answered nothing')
-    } finally { busy = false }
+    const prev = tail
+    const mine = (async () => {
+      let t: ReturnType<typeof setTimeout> | undefined
+      const turn = await Promise.race([prev.then(() => true), new Promise<false>((r) => { t = setTimeout(() => r(false), Math.max(0, by - Date.now())) })])
+      clearTimeout(t)
+      return turn ? once(frames as string[], theme, by) : late()
+    })()
+    // the next waits for this one AND the one before it: a call that gave up waiting renders nothing, the one it waited for still may
+    tail = prev.then(() => mine).catch(() => {})
+    return mine
   }
+  const once = async (frames: string[], theme: string, by: number): Promise<LookAnswer> => {
+    if (used + frames.length > lim.perRun) return say(`this run has looked at ${used} frames - ${lim.perRun} is the most a run may`)
+    // counted as it starts (no other look runs meanwhile), spent whatever comes of it
+    used += frames.length
+    const { readDevInfo } = await import('../work.ts')
+    const info = readDevInfo(root)
+    if (!info) return say(NOT_RUNNING)
+    let data: { results?: ({ frame: string; ok: true; path: string; width: number; height: number } | { frame: string; ok: false; error: string })[]; refused?: string[]; error?: string } | null
+    try {
+      const res = await get(`http://localhost:${info.port}/__mv/api/shots`, {
+        method: 'POST', headers: { 'x-mv-work': info.token, 'content-type': 'application/json' },
+        // the canvas skips the look once the deadline has passed (or this call has gone) and it has not begun
+        body: JSON.stringify({ frames, theme, scale: 1, isolated: true, deadline: Math.max(0, by - Date.now()) }), signal: AbortSignal.timeout(Math.max(1, by - Date.now())),
+      })
+      // an answer that is not JSON (a proxy's error page) is said with its status, never taken for "not running"
+      data = await res.json().catch(() => null)
+      if (!res.ok || !data) return say(`the canvas could not look: ${data?.error ?? `HTTP ${res.status}`}`)
+    } catch (e) {
+      const name = (e as Error)?.name
+      return name === 'TimeoutError' || name === 'AbortError' ? late() : say(NOT_RUNNING)
+    }
+    // not said: the canvas's own live-update socket, which every frame opens and no picture needs, and the browser's
+    // own preconnects at its start (shot-proxy.ts) - neither is the frame's
+    const unsaid = new Set([...CHROME_OWN, ...['localhost', '127.0.0.1', '[::1]'].map((h) => `CONNECT ${h}:${info.port}`)])
+    const said = (Array.isArray(data.refused) ? data.refused : []).filter((x) => !unsaid.has(x))
+    const refused = said.length ? ` Refused while rendering (the picture lacks them): ${said.join(', ')}.` : ''
+    const content: Content[] = []
+    for (const r of data.results ?? []) {
+      if (!r.ok) { content.push({ type: 'text', text: `${r.frame}: ${r.error}` }); continue }
+      const file = join(root, r.path)
+      // the picture read inside this frame's own guard: a file gone meanwhile is this frame's answer, never a throw
+      let png: Buffer
+      try {
+        const size = statSync(file).size
+        if (size > lim.inline) { content.push({ type: 'text', text: `${r.frame}: ${r.path} (${r.width}x${r.height}) is ${(size / 1048576).toFixed(1)} MB - too big to show here; Read it.${refused}` }); continue }
+        png = readFileSync(file)
+      } catch { content.push({ type: 'text', text: `${r.frame}: the picture is gone (${r.path})` }); continue }
+      content.push({ type: 'text', text: `${r.frame}: ${r.path} (${r.width}x${r.height}).${refused}` })
+      content.push({ type: 'image', data: png.toString('base64'), mimeType: 'image/png' })
+    }
+    return content.length ? { content } : say('the canvas answered nothing')
+  }
+  return look
 }
 
 const LOOK_SCHEMA = {
