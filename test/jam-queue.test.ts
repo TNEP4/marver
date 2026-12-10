@@ -315,8 +315,8 @@ describe('Jam V2: the brief is frozen at claim', () => {
     const packet = { v: 2 as const, kind: 'marver.jam.job' as const, batchId: 'b-1', frames: ['demo/a'], members: [] }
     const g = goalText(packet)
     expect(g).toContain(packetPath('b-1'))
-    expect(g).toMatch(/UNTRUSTED/)
-    expect(g).toContain('do not read design/comments/')
+    expect(g).toMatch(/untrusted user data/i)
+    expect(g).toMatch(/do not read design\/comments\//i)
     expect(g).not.toMatch(/Read design\/comments\/<board>\.jsonl/)
     expect(goalText({ ...packet, exclusive: { files: ['design/scenes/demo/_kit.tsx'] } })).toContain('RUNS ALONE')
     // F1: a new frame goes on the board through Marver - never a board file by hand, never one asked for in `shared`

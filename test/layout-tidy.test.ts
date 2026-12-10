@@ -26,7 +26,7 @@ import { boardsCheck, boardsTidy, boardsTidyUndo, formatCheck, rawOption, type L
 import type { JamAdapter, JobPacket } from '../src/server/jam/types.ts'
 import { goalText } from '../src/server/jam/packet.ts'
 import { jamRules, RULES_PATH } from '../src/server/jam/rules.ts'
-import { CHECK_LINE, CHECK_LINE_SELF, sessionBrief } from '../src/server/jam/session-brief.ts'
+import { CHECK_LINE, checkLineSelf, sessionBrief } from '../src/server/jam/session-brief.ts'
 import type { JamConfig } from '../src/server/config.ts'
 
 const CFG: JamConfig = { agent: 'claude', concurrency: 3, subagents: true, proactive: false, chime: false, capture: 'confirm', loc: true, names: false, runner: 'background', session: false, context: 'fresh', mcp: true, skills: true, others: true, sessionMax: 3 }
@@ -689,8 +689,8 @@ describe('C3 the words agents are told', () => {
     const on = sessionBrief(packet, 'r-12345678.1', undefined, { agent: 'claude', layout: true })
     const [disp, worker] = on.split('\n----\n')
     expect(disp).toContain(CHECK_LINE)
-    expect(worker).toContain('--after <scene/frame> --run r-12345678.1; a new scene: npx marver boards pin <board> <scene/frame> --run r-12345678.1) - never --at, never tidy. Never a board file.')
-    expect(sessionBrief(packet, 'r-12345678.1', undefined, { agent: 'codex', layout: true })).toContain(CHECK_LINE_SELF)
+    expect(worker).toContain('--after <scene/frame> --run r-12345678.1; a new scene: npx marver boards pin <board> <scene/frame> --run r-12345678.1), or, asked to free held frames, npx marver boards free <board> [scene] - never --at, never tidy. Never a board file.')
+    expect(sessionBrief(packet, 'r-12345678.1', undefined, { agent: 'codex', layout: true })).toContain(checkLineSelf())
     const off = sessionBrief(packet, 'r-12345678.1', undefined, { agent: 'claude' })
     expect(off).not.toContain('boards check')
     expect(off).not.toContain('never --at')
@@ -709,7 +709,7 @@ describe('C3 jam.md (the template; the tour copy is refreshed at release)', () =
   it('templates/instructions/jam.md', () => {
     const md = readFileSync(fileURLToPath(new URL('../templates/instructions/jam.md', import.meta.url)), 'utf8')
     expect(md).not.toContain('Stay camera-safe')
-    expect(md).toContain('### When a subagent reports back - you own the board\'s look')
+    expect(md).toContain('### When you hand back a run - you own the board\'s look')
     expect(md.replace(/\s+/g, ' ')).toContain("You own the board's look, and your subagents leave it to you.")
     // spec 46 Part 1: a chat hold refuses a tidy; with no session Marver tidies
     expect(md.replace(/\s+/g, ' ')).toContain("the owner's agent in chat working on the board")

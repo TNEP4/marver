@@ -96,7 +96,7 @@ async function archivedByHand(root: string, tidy: boolean) {
   writeBoard(root, 'home', home)
 }
 
-/** What a session's `boards check` asks of a recipe (jam.md, "When a subagent reports back"): `{space:2}` on each side
+/** What a session's `boards check` asks of a recipe (jam.md, "When you hand back a run"): `{space:2}` on each side
  *  of a variant run that has none - home's recipe with them, or null when no variant run needs it. */
 function spaced(root: string): unknown | null {
   const g = readGeoBoard(geoContext(root, scanFrames(root), { mobile: { width: 390, height: 844 } }), 'home')
