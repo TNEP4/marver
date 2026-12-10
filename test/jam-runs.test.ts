@@ -1645,6 +1645,54 @@ describe('F5: a request with no frame runs beside the others for your session - 
   })
 })
 
+describe('spec 46: `holds` - may a session\'s run take frames off a board (boards unpin|archive --run)', { timeout: 60_000 }, () => {
+  const slowly: JamAdapter = { ...spawned, spawnArgs() { return { cmd: process.execPath, args: ['-e', `require('fs').writeFileSync('spawned.marker','yes');setTimeout(()=>process.stdout.write(JSON.stringify({result:'A background agent did it.'})),6000)`] } } }
+  const offered = (s: { root: string; conn: { id: string } }) => readOffers(s.root, s.conn.id)
+
+  it('answered from the daemon\'s state and read only: a run handed to a spawned runner is refused (the real handoff, same generation), so are the spawned run\'s frame, a chat hold and a run handed back; a free frame comes off through the CLI', async () => {
+    let chat = ''
+    const s = await setup({ cfg: { sessionMax: undefined }, adapter: slowly, hooks: { held: (f) => f === chat } })
+    put(s.root, 'design/scenes/demo/other.tsx'); put(s.root, 'design/scenes/demo/spare.tsx')
+    mkdirSync(join(s.root, 'design', 'boards'), { recursive: true })
+    const home = join(s.root, 'design', 'boards', 'home.json')
+    writeFileSync(home, JSON.stringify({ version: 1, name: 'home', nodes: ['demo/hero', 'demo/other', 'demo/spare'].map((frame, i) => ({ frame, x: i * 500, y: 0, w: 390, h: 844 })) }))
+    tag(s.root, s.dir)
+    const t = s.jam.tick()
+    await until(() => (offered(s)?.n ?? 0) === 1, 8_000, () => s.jam.runs.tick())
+    const h = String((await s.ask('next')).handle)
+    expect(await s.ask('holds', { handle: h, frames: ['demo/spare'] })).toMatchObject({ ok: true, frames: ['demo/hero'] })
+    expect(s.jam.snapshot().batches.find((x) => x.claim)!.frames).toEqual(['demo/hero'])   // nothing given
+    // released: the run goes to a spawned runner, its generation kept - the session's worker is refused all the same
+    expect((await s.ask('release', { handle: h })).ok).toBe(true)
+    expect(await until(() => existsSync(join(s.root, 'spawned.marker')), 15_000, () => s.jam.runs.tick())).toBe(true)
+    expect(await s.ask('holds', { handle: h, frames: ['demo/spare'] })).toMatchObject({ ok: false, error: 'that run is not yours - it went to another runner' })
+    const { boardsUnpin } = await import('../src/cli/boards.ts')
+    const was = readFileSync(home, 'utf8')
+    let out: unknown
+    void boardsUnpin(s.root, 'home', ['demo/spare'], { run: h, as: s.conn.id }).then((x) => { out = x }, (e) => { out = e })
+    expect(await until(() => out !== undefined, 15_000, () => s.jam.runs.tick())).toBe(true)
+    expect((out as Error).message).toBe('that run is not yours - it went to another runner')
+    expect(readFileSync(home, 'utf8')).toBe(was)
+    // another run of the session: the spawned run's frame and a chat hold are refused; a free frame comes off
+    tag(s.root, s.dir, '@marver another one', undefined, 'demo/other')
+    const t2 = s.jam.tick()
+    expect(await until(() => (offered(s)?.line ?? '').includes('another one'), 8_000, () => s.jam.runs.tick())).toBe(true)
+    const h2 = String((await s.ask('next')).handle)
+    expect(await s.ask('holds', { handle: h2, frames: ['demo/spare', 'demo/hero'] })).toMatchObject({ ok: false, error: 'another run is working on demo/hero - leave it on the board' })
+    chat = 'demo/spare'
+    expect(await s.ask('holds', { handle: h2, frames: ['demo/spare'] })).toMatchObject({ ok: false, error: 'your agent in chat is working on demo/spare - leave it on the board' })
+    chat = ''
+    out = undefined
+    void boardsUnpin(s.root, 'home', ['demo/spare'], { run: h2, as: s.conn.id }).then((x) => { out = x }, (e) => { out = e })
+    expect(await until(() => out !== undefined, 15_000, () => s.jam.runs.tick())).toBe(true)
+    expect(out).toMatchObject({ removed: ['demo/spare'] })
+    expect((await s.ask('done', { handle: h2, text: REPLY('Done.') })).ok).toBe(true)
+    expect((await s.ask('holds', { handle: h2, frames: [] })).ok).toBe(false)
+    await Promise.allSettled([t, t2])
+    s.jam.stop(); s.done()
+  })
+})
+
 describe('review 2: the boundaries', () => {
   it('a background run never edits what would let it out: hooks, tool settings, MCP config, packages, Marver\'s own state', () => {
     const { root, done } = workspace()

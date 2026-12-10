@@ -285,7 +285,7 @@ cli
   })
 
 cli
-  .command('boards [action] [...args]', 'The sidebar as files: every folder and board in reading order, with types and statuses, and the frames on no board · new <name>: a board in its type\'s starting layout · pin <board> <scene/frame ...>: put frames on a board · place <board> <scene/frame> --after|--before <scene/frame>: put a frame next to another, making room · place|pin ... --at x,y: at a canvas point (a Target copy) · free <board> [scene]: frames --at held go back to the board\'s layout · check <board> [--shot] [--run <handle>]: the board\'s layout as your session sees it - its state, rev and findings · tidy <board> --base <rev> --why "...": tidy it once, guarded (tidy --undo <board> puts it back)')
+  .command('boards [action] [...args]', 'The sidebar as files: every folder and board in reading order, with types and statuses, and the frames on no board · new <name>: a board in its type\'s starting layout · pin <board> <scene/frame ...>: put frames on a board · place <board> <scene/frame> --after|--before <scene/frame>: put a frame next to another, making room · place|pin ... --at x,y: at a canvas point (a Target copy) · free <board> [scene]: frames --at held go back to the board\'s layout · unpin <board> <scene/frame | scene ...>: take frames off a board (never their files) · archive <board> <scene ...>: move whole scenes from a live board to their archive board · check <board> [--shot] [--run <handle>]: the board\'s layout as your session sees it - its state, rev and findings · tidy <board> --base <rev> --why "...": tidy it once, guarded (tidy --undo <board> puts it back)')
   .option('--root <dir>', 'Host repo root', { default: '.' })
   .option('--json', 'The tree as JSON ({ tree, boards, landing, unplaced, registry })')
   .option('--type <type>', 'new: start | feature | surface | project | feedback | context | deck | archive (default: the folder\'s)')
@@ -296,15 +296,15 @@ cli
   .option('--after <frame>', 'place: right after this frame, in its row')
   .option('--before <frame>', 'place: right before this frame, in its row')
   .option('--at <x,y>', 'place, pin: the node\'s top-left at this canvas point (world px, as a Target click on the empty canvas copies it); several frames go left to right from it')
-  .option('--run <handle>', 'place, pin: a Live Jam run\'s new frame - given to that run first (r-xxxxxxxx.N)')
-  .option('--as <conn>', 'place --run, pin --run, check, tidy: the session connection to speak for (as `jam` does)')
+  .option('--run <handle>', 'place, pin: a Live Jam run\'s new frame - given to that run first (r-xxxxxxxx.N); unpin, archive: asked as that run')
+  .option('--as <conn>', 'place --run, pin --run, unpin --run, archive --run, check, tidy: the session connection to speak for (as `jam` does)')
   .option('--shot', 'check: two pictures of the board - at fit, and its first three bands at about 25%')
   .option('--base <rev>', 'tidy: the rev `boards check` printed - refused if the board changed since')
   .option('--recipe <file>', 'tidy: a JSON file with the board\'s new layout (rows or columns, and scenes), written in the same step')
   .option('--why <line>', 'tidy: one line, kept on the board and shown to the owner')
   .option('--undo', 'tidy --undo <board>: the board as it was before the tidy, while it is still exactly what the tidy wrote')
   .action(async (action: string | undefined, args: string[] | undefined, opts) => {
-    const { boardsCommand, boardsFree, boardsNew, boardsPin, boardsPinRun, boardsPlace, boardsPlaceAt } = await import('./boards.ts')
+    const { boardsArchive, boardsCommand, boardsFree, boardsNew, boardsPin, boardsPinRun, boardsPlace, boardsPlaceAt, boardsUnpin } = await import('./boards.ts')
     const [name, ...frames] = args ?? []
     try {
       if (action === 'check' || action === 'tidy') {
@@ -348,6 +348,22 @@ cli
           if (f.bands.length) console.log(`  a band of its own for: ${f.bands.join(', ')}`)
           for (const x of f.findings ?? []) console.log(`  note: ${x}`)
         }
+      } else if (action === 'unpin') {
+        // spec 46: frames off a board, never their files
+        if (!name) throw new Error('name the board: `boards unpin <board> <scene/frame | scene ...>`')
+        const u = await boardsUnpin(resolve(opts.root), name, frames, opts)
+        for (const f of u.removed) console.log(`  - ${f} off ${name}`)
+        if (u.unplaced.length) console.log(`  now on no board: ${u.unplaced.join(', ')} - their files stay (npx ${NAME} boards lists them)`)
+        if (u.undo) console.log(`  undo: ${u.undo}`)
+      } else if (action === 'archive') {
+        // spec 46: whole scenes from a live board to their archive board, as a band of their own
+        if (!name) throw new Error('name the board: `boards archive <board> <scene ...>`')
+        const a = await boardsArchive(resolve(opts.root), name, frames, opts)
+        for (const s of a.archived) {
+          if (s.already) console.log(`  = ${s.scene} is on ${s.archive} already, and no longer on ${name}`)
+          else console.log(`  > ${s.scene} (${s.frames.length} frame${s.frames.length === 1 ? '' : 's'}) on ${s.archive}, off ${name}`)
+        }
+        if (a.undo) console.log(`  undo: ${a.undo}`)
       } else if (action === 'new') {
         if (!name) throw new Error('name the board: `boards new <name>`')
         const made = boardsNew(resolve(opts.root), name, opts)
@@ -357,7 +373,7 @@ cli
           console.log(`\n  note: no context/ yet - this board's status reads Backlog until there is one. Agent: end your reply with the context line in design/AGENTS.md ("Before the method").`)
         if (made.some((c) => c.endsWith('/_brief.md')) && !made.some((c) => /\.(tsx|jsx|html)$/.test(c)))
           console.log(`\n  next: a frame you make in these scenes shows on the board once it is pinned - a node in\n  design/boards/${name}.json (an agent does this as it works: design/AGENTS.md)`)
-      } else throw new Error(`unknown action "${action}" - \`boards\` lists, \`boards new <name>\` creates, \`boards pin <board> <scene/frame ...>\` puts frames on a board, \`boards place <board> <scene/frame> --after <scene/frame>\` puts one next to another, \`boards free <board> [scene]\` hands held frames back to the layout`)
+      } else throw new Error(`unknown action "${action}" - \`boards\` lists, \`boards new <name>\` creates, \`boards pin <board> <scene/frame ...>\` puts frames on a board, \`boards place <board> <scene/frame> --after <scene/frame>\` puts one next to another, \`boards free <board> [scene]\` hands held frames back to the layout, \`boards unpin <board> <scene/frame ...>\` takes frames off a board, \`boards archive <board> <scene ...>\` moves scenes to their archive board`)
     } catch (err) {
       console.error(`[${NAME}] ${(err as Error).message}`)
       process.exit(1)

@@ -22,7 +22,7 @@ import { constants, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { copyFile, link, lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { createHash, randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
-import { boardLock, boardsInOrder, checkBoardsDir, checkRealDirs, isRegularFile, nodeExists, parseBoard, readRegistry, takeFileLock } from './boards.ts'
+import { BoardChanged, boardLock, boardsInOrder, checkBoardsDir, checkRealDirs, frameNodes, isRegularFile, nodeExists, parseBoard, readRegistry, takeFileLock, unpinFrames, type UnpinRun } from './boards.ts'
 import { extractMeta, frontMatter, sceneBrief } from './manifest.ts'
 
 /** The most a scene folder may hold for Marver to keep a version of it. */
@@ -432,6 +432,10 @@ function recipeFor(root: string, scene: string, version: string, frames: string[
     const r = (files.find((f) => f.name === name)?.json as { layout?: { scenes?: Record<string, unknown> } } | null)?.layout?.scenes?.[scene]
     if (r && typeof r === 'object' && !Array.isArray(r)) return structuredClone(r)
   }
+  return rowOf(root, version, frames)
+}
+/** One row of a band's frames in order, each variant group one atom. */
+function rowOf(root: string, version: string, frames: string[]): unknown {
   const atoms: string[] = []
   for (const f of frames) {
     let of: string | undefined
@@ -446,8 +450,11 @@ function recipeFor(root: string, scene: string, version: string, frames: string[
  *  of its own after a spacer, with the scene's recipe. Under the board's write lock, over the file as read (a write
  *  that lands meanwhile starts it over, three times). Idempotent: what is there already is not added again. Never a
  *  live board, never publish.json. The `archive` board is made the first time. Returns why it could not, or null.
- *  (`t.beforeSwap`: tests, a writer between the read and the swap.) */
-export async function pinVersion(root: string, board: string, scene: string, version: string, frames: string[], t: { beforeSwap?: (file: string) => void | Promise<void> } = {}): Promise<string | null> {
+ *  `t.recipe` (spec 46, `boards archive`): the band's recipe, given - null for none, then one row of the frames, never
+ *  another board's; `t.strict`: a board Marver cannot add a band to (`bandRefusal`) is refused inside the lock, nothing
+ *  written. (`t.beforeSwap`: tests, a writer between the read and the swap.) */
+export async function pinVersion(root: string, board: string, scene: string, version: string, frames: string[],
+  t: { beforeSwap?: (file: string) => void | Promise<void>; recipe?: unknown; strict?: boolean } = {}): Promise<string | null> {
   const dir = join(root, 'design', 'boards')
   if (checkBoardsDir(root, dir)) return 'the boards folder is a link'
   await mkdir(dir, { recursive: true })
@@ -467,6 +474,7 @@ export async function pinVersion(root: string, board: string, scene: string, ver
       const { json, error } = parseBoard(content)
       if (error || !json || typeof json !== 'object' || Array.isArray(json)) return `design/boards/${board}.json is not a board`
       const b = json as { auto?: unknown; nodes?: unknown; layout?: unknown }
+      if (t.strict) { const why = bandRefusal(board, b); if (why) return why }
       if (b.auto === true) return null   // it shows every frame already
       const nodes: unknown[] = Array.isArray(b.nodes) ? b.nodes : []
       const there = new Set(nodes.map((x) => (x as { frame?: unknown } | null)?.frame))
@@ -477,7 +485,7 @@ export async function pinVersion(root: string, board: string, scene: string, ver
       if (layout && Array.isArray(layout.rows) && !Array.isArray(layout.columns)) {
         if (!layout.rows.some((l) => Array.isArray(l) && l.includes(version))) { if (layout.rows.length) layout.rows.push({ space: 4 }); layout.rows.push([version]); changed = true }
         const scenes = layout.scenes && typeof layout.scenes === 'object' && !Array.isArray(layout.scenes) ? layout.scenes as Record<string, unknown> : undefined
-        if (!scenes?.[version]) { layout.scenes = { ...(scenes ?? {}), [version]: recipeFor(root, scene, version, frames) }; changed = true }
+        if (!scenes?.[version]) { layout.scenes = { ...(scenes ?? {}), [version]: t.recipe === undefined ? recipeFor(root, scene, version, frames) : t.recipe ?? rowOf(root, version, frames) }; changed = true }
       }
       if (!changed) return null
       const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
@@ -520,4 +528,81 @@ export async function pinPending(root: string): Promise<number> {
     if (!ok) stuck.add(base)
   }
   return pinned
+}
+
+// ---- spec 46: boards archive ------------------------------------------------------------------------------
+
+/** Where `boards archive` takes a scene: a kept version (`<base>-v<N>`) to its base's archive board, any other scene to
+ *  its own versions' (`archiveBoardFor`), else `archive`. */
+export function archiveDestination(root: string, scene: string): string {
+  const base = isVersionScene(root, scene) ? readMarker(root, scene)?.base ?? VERSION_NAME.exec(scene)?.[1] : undefined
+  return archiveBoardFor(root, base ?? scene)
+}
+
+/** Why `boards archive` may not add a band to this archive board, or null: Marver adds one only to a board laid out in
+ *  rows (`layout.rows`, no `columns`) - an auto board, a columns recipe or a board laid out by hand is refused. */
+export function bandRefusal(board: string, json: unknown): string | null {
+  const b = json as { auto?: unknown; layout?: { rows?: unknown; columns?: unknown } } | null
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return `design/boards/${board}.json is not a board - fix the file; nothing was written`
+  if (b.auto === true) return `the archive board ${board} shows every frame by itself (auto) - Marver adds no band there; nothing was written`
+  if (!b.layout || typeof b.layout !== 'object' || !Array.isArray(b.layout.rows) || Array.isArray(b.layout.columns))
+    return `the archive board ${board} is not laid out in rows (columns, or by hand) - Marver adds a band only to a rows archive board; nothing was written`
+  return null
+}
+
+/** A scene `boards archive` moved: the archive board it is on, and its frames taken off the board (none: `already`). */
+export interface ArchivedScene { scene: string; archive: string; frames: string[]; already?: boolean }
+
+/** `boards archive <board> <scene ...>` (spec 46 D3): each whole scene from a live board to its archive board, as a
+ *  band of its own carrying its recipe as it stands on `<board>`, then off `<board>`. Files never move. Three steps,
+ *  each complete under its own lock, never nested: (1) `<board>` read once - its rev, each scene's nodes on it and its
+ *  recipe there - with unpin's guards as a dry run; (2) pinned on the archive, the destination checked again inside
+ *  its lock (`bandRefusal`); (3) exactly those frames unpinned, fenced on the rev of (1). A board changed in between
+ *  keeps the scene on both boards, and says so; run again, it finishes. A scene no longer on `<board>` is done only
+ *  when its archive board shows it. (`t`: tests, a writer after the read and after the pin.) */
+export async function archiveScenes(root: string, board: string, scenes: readonly string[],
+  o: { run?: UnpinRun; groupOf?: (frame: string) => string | undefined } = {},
+  t: { afterRead?: () => void | Promise<void>; afterPin?: () => void | Promise<void> } = {}): Promise<ArchivedScene[]> {
+  if (!scenes.length) throw new Error('name the scenes: boards archive <board> <scene ...>')
+  for (const s of scenes) if (!SCENE_NAME.test(s)) throw new Error(`"${s}" is not a scene - name a scene (its folder); to take single frames off: npx marver boards unpin`)
+  const { files, isArchive } = boardsInOrder(root)
+  if (isArchive(board)) throw new Error(`${board} is an archive board - boards archive takes a scene from a live board to its archive`)
+  const sceneOf = (f: string) => f.split('/')[0]
+  // 1. read once: the rev, the scenes' nodes on the board, their recipes there - unpin's guards asked, nothing written
+  const read = unpinFrames(root, board, (b) => frameNodes(b).map((n) => n.frame).filter((f) => scenes.includes(sceneOf(f))), { ...o, dry: true })
+  const plan = [...new Set(scenes)].map((scene) => ({ scene, archive: archiveDestination(root, scene), frames: read.removed.filter((f) => sceneOf(f) === scene) }))
+  for (const p of plan) {
+    const there = files.find((f) => f.name === p.archive)?.json
+    if (!p.frames.length) {
+      // run again after it was moved: done, when its archive board shows it
+      if (!frameNodes(there).some((n) => sceneOf(n.frame) === p.scene)) throw new Error(`${p.scene} is not on ${board}`)
+      continue
+    }
+    // every destination before any write (and again inside its lock)
+    const why = there === undefined ? null : bandRefusal(p.archive, there)
+    if (why) throw new Error(why)
+  }
+  await t.afterRead?.()
+  // 2. a band of its own on its archive board, with its recipe on <board> - never another board's
+  const recipes = (read.json.layout as { scenes?: unknown } | undefined)?.scenes
+  const pinned: string[] = []
+  for (const p of plan) {
+    if (!p.frames.length) continue
+    const r = recipes && typeof recipes === 'object' && !Array.isArray(recipes) ? (recipes as Record<string, unknown>)[p.scene] : undefined
+    const why = await pinVersion(root, p.archive, p.scene, p.scene, p.frames, { recipe: r && typeof r === 'object' && !Array.isArray(r) ? structuredClone(r) : null, strict: true })
+    if (why) throw new Error(pinned.length ? `${why} - ${pinned.join(', ')} archived already, still on ${board} too: run the command again` : why)
+    pinned.push(p.scene)
+  }
+  await t.afterPin?.()
+  // 3. exactly those frames off <board>, only while it is as read in 1 - a frame added meanwhile never leaves unarchived
+  const frames = plan.flatMap((p) => p.frames)
+  if (frames.length) {
+    try { unpinFrames(root, board, frames, { ...o, base: read.rev }) }
+    catch (e) {
+      const on = [...new Set(plan.filter((p) => p.frames.length).map((p) => p.archive))].join(', ')
+      if (e instanceof BoardChanged) throw new Error(`archived on ${on}; ${board} changed meanwhile, nothing was taken off it - run the command again`)
+      throw new Error(`archived on ${on}; nothing was taken off ${board}: ${(e as Error).message} - run the command again`)
+    }
+  }
+  return plan.map((p) => (p.frames.length ? p : { ...p, already: true }))
 }

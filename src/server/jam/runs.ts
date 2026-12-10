@@ -110,6 +110,9 @@ export interface RunsDeps {
   /** Give a frame to a run its session holds (`boards place --run`, F4): why not, or null once it is the run's - called
    *  under the lock. Another runner's frame, or one your agent in chat holds, is refused. */
   own(b: Batch, frame: string): string | null
+  /** spec 46 (`boards unpin|archive --run`, the `holds` op): why the run `b` may not take these frames off a board - one
+   *  another running batch or your agent in chat holds - or null. Read only, called under the lock. */
+  holds?(b: Batch, frames: readonly string[]): string | null
   /** May this session incarnation hold `b` (F4)? Every other open run on one of its frames is held by it too (offered,
    *  taken and not stopping, or formed for it) - else it is someone else's frame now. Called under the lock. */
   mayHold(b: Batch, conn: Conn): boolean
@@ -525,6 +528,20 @@ export function createRuns(d: RunsDeps): Runs {
       })
       if (out.ok) { publish(); d.changed() }
       return out
+    }
+    if (req.op === 'holds') {
+      // spec 46: may this run take these frames off a board? Answered from the daemon's own state - nothing is given to
+      // the run, nothing changes. A run released, stopping or handed to another runner is refused, whatever its generation
+      const frames = Array.isArray(req.args.frames) ? req.args.frames.filter((f): f is string => typeof f === 'string') : []
+      return await q.lock((): Out => {
+        const f = claimOf(conn, req.args.handle)
+        if (typeof f === 'string') return { ok: false, error: f }
+        const c = f.b.claim!
+        if (c.stopping) return { ok: false, error: `the owner moved this run elsewhere - stop working on it and run ${cmdFor(conn, 'release', String(req.args.handle))}` }
+        if (c.result !== undefined) return { ok: false, error: 'it is already handed back' }
+        const why = d.holds?.(f.b, frames) ?? null
+        return why ? { ok: false, error: why } : { ok: true, frames: [...f.b.frames] }
+      })
     }
     if (req.op === 'next') {
       const let_go: string[] = []
