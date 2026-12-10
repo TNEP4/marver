@@ -613,6 +613,7 @@ export async function archiveScenes(root: string, board: string, scenes: readonl
     let gone: string[] = []
     try { await unpinFrames(root, board, frames, { ...o, base: read.rev, still: () => (gone = lost()).length ? 'lost' : null }) }
     catch (e) {
+      gone = lost()   // as it is now: never "archived on" an archive board that lost them meanwhile
       if (gone.length) throw new Error(`${on} no longer shows ${gone.join(', ')} (it changed meanwhile) - nothing was taken off ${board}; run the command again`)
       if (e instanceof BoardChanged) throw new Error(`archived on ${on}; ${board} changed meanwhile, nothing was taken off it - run the command again`)
       throw new Error(`archived on ${on}; nothing was taken off ${board}: ${(e as Error).message} - run the command again`)

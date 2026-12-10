@@ -853,7 +853,10 @@ export async function unpinFrames(root: string, board: string, frames: readonly 
     const rev = boardRev(content)
     if (o.base !== undefined && rev !== o.base) throw new BoardChanged(`${board} changed since it was read - nothing was taken off it`)
     const fs = [...new Set(typeof frames === 'function' ? frames(b) : frames)]
-    const why = unpinRefusal(root, board, b, fs, o) ?? o.still?.(fs) ?? await o.run?.check(fs) ?? null
+    const refusal = () => unpinRefusal(root, board, b, fs, o) ?? o.still?.(fs) ?? null
+    let why = refusal() ?? await o.run?.check(fs) ?? null
+    // asked again after the run's guard: a thread opened or an archive changed while it waited changes no byte of the board
+    if (!why && o.run) why = refusal()
     if (why) throw new Error(why)
     if (o.dry || !fs.length) return { board, removed: fs, rev, json: b }
     const gone = new Set(fs)
