@@ -80,6 +80,9 @@ describe('the capability and role matrix', () => {
         expect(lead).toContain('do the work here by the rules below the line, then hand back as step 5')
         expect(lead).toContain('never release a run whose frames were changed')
         expect(lead).toContain('`npx marver jam status` lists the runs you still hold')
+        // a deck that shares one look is split: the lead writes its `_` files first, its workers never do (the live deck case)
+        expect(lead).toContain('new frames that share a look: write their `_` files first, then split.')
+        expect(worker).toContain("When the lead split the run, a new scene's `_` files are its: use them, never write them.")
         expect(worker).toContain(LOOK_LINE)
         expect(worker).toContain('Report to the session that started you as a worker reports (rules, 7)')
         expect(lead).toContain('npx marver jam done r-1a2b3c4d.1 --file <that file>')
@@ -158,6 +161,7 @@ describe('the rules file', () => {
     expect(r).toContain('A worker reports its run (the handle, when it has one) and, per request (m1, m2 ...)')
     expect(r).toContain("your brief's way to look")
     expect(r).not.toContain('frame link')
+    expect(r).toContain('- New frames that share a look (a deck, a flow) are not changes that must agree: write their shared `_` files (`_layout`, `_kit`) yourself first, name the frames, then split them.')
   })
 })
 
