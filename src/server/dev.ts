@@ -17,6 +17,7 @@ import { Startup } from './startup.ts'
 import { forgetDevTraces, marverHome, notePrefer, originOf, place, ranDevBefore, startedWhere, stopPrefer, type Recover, type RunAddress } from './slots.ts'
 import { runIdentity } from './workspace.ts'
 import { installedVersion } from './update.ts'
+import { secretPaths } from './secret-homes.ts'
 
 /** packageDir = the installed marver package root (dist/cli.js lives one level down). */
 function packageDir(): string {
@@ -93,6 +94,9 @@ export const FS_DENY = [
 function denyLocalSecrets(root: string): any {
   const guardedAt = join(root, 'design', '.local')
   const homes = registryHomes()
+  // the home folder's keys (secret-homes.ts): Vite serves a file outside fs.allow that an allowed module imports
+  // statically, so fs.allow alone never kept them out of a frame (spec 46 Part 5, Codex r1 P1)
+  const secrets = [...new Set(secretPaths().flatMap((p) => [p, safeReal(p)]))]
   // Vite's default publicDir. dev.ts never overrides it, so this is the one extra
   // place a request path can come from.
   const publicAt = join(root, 'public')
@@ -106,6 +110,7 @@ function denyLocalSecrets(root: string): any {
       const home = real(h)
       if (home && reals.some((r) => inside(r, home))) return 'the canvas registry (~/.marver) is never served'
     }
+    if (secrets.some((s) => reals.some((r) => inside(r, s)))) return 'the home folder\'s keys and credentials are never served'
     return null
   }
   return {
