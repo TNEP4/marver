@@ -452,9 +452,9 @@ function rowOf(root: string, version: string, frames: string[]): unknown {
  *  live board, never publish.json. The `archive` board is made the first time. Returns why it could not, or null.
  *  `t.recipe` (spec 46, `boards archive`): the band's recipe, given - null for none, then one row of the frames, never
  *  another board's; `t.strict`: a board Marver cannot add a band to (`bandRefusal`) is refused inside the lock, nothing
- *  written. (`t.beforeSwap`: tests, a writer between the read and the swap.) */
+ *  written. (`t.beforeSwap`, `t.beforeCreate`: tests, a writer between the read and the swap, or before the archive board is made.) */
 export async function pinVersion(root: string, board: string, scene: string, version: string, frames: string[],
-  t: { beforeSwap?: (file: string) => void | Promise<void>; recipe?: unknown; strict?: boolean } = {}): Promise<string | null> {
+  t: { beforeSwap?: (file: string) => void | Promise<void>; beforeCreate?: (file: string) => void | Promise<void>; recipe?: unknown; strict?: boolean } = {}): Promise<string | null> {
   const dir = join(root, 'design', 'boards')
   if (checkBoardsDir(root, dir)) return 'the boards folder is a link'
   await mkdir(dir, { recursive: true })
@@ -462,14 +462,18 @@ export async function pinVersion(root: string, board: string, scene: string, ver
   const release = await takeFileLock(boardLock(dir, board), 5_000)
   if (!release) return 'the archive board is being written, try again'
   try {
-    // the archive board, made the first time - under its lock, whole (a temp file renamed into place)
+    // the archive board, made the first time - under its lock, whole, and never over one that appeared meanwhile (git, an
+    // editor): a temp file linked into place, which fails if the board is there - then that board is the one pinned on
     if (!nodeExists(file) && board === 'archive') {
       const reg = readRegistry(dir)
       const folder = reg.state === 'ok' && reg.folders.some((f) => f.name === 'archive') ? { folder: 'archive' } : {}
       const fresh = { version: 1, name: 'archive', order: 90, auto: false, type: 'archive', ...folder, layout: { rows: [] }, nodes: [] }
       const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
-      await writeFile(tmp, JSON.stringify(fresh, null, 2) + '\n', { flag: 'wx' })
-      await rename(tmp, file)
+      try {
+        await writeFile(tmp, JSON.stringify(fresh, null, 2) + '\n', { flag: 'wx' })
+        await t.beforeCreate?.(file)
+        await link(tmp, file).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'EEXIST') throw e })
+      } finally { await rm(tmp, { force: true }) }
     }
     if (!isRegularFile(file)) return `there is no board ${board}`
     for (let tries = 0; tries < 3; tries++) {
