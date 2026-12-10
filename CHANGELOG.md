@@ -33,7 +33,7 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 ### Added
 
 - `npx marver boards unpin <board> <scene/frame | scene ...>`: takes frames off a board, keeps their files, prints
-  the command that puts them back. Refused for a frame with an open thread (resolve it first), a frame another run or
+  a `put back:` line per frame that returns it to its place. Refused for a frame with an open thread (resolve it first), a frame another run or
   your agent in chat is working on, an auto board, an archive board, and a board in a device view. A board that lays
   itself out keeps its layout.
 - `npx marver boards archive <board> <scene ...>`: pins each scene as a band on the board's archive board, then takes
