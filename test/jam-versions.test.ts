@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { spawn } from 'node:child_process'
 import { archiveBoardFor, isVersionScene, keepVersion, pinPending, pinVersion, readMarker, releaseVersion, retitle, rewriteRefs, sceneFingerprint, versionBrief, versionScenes, versionsOf, takeVersionLock, withVersionLock } from '../src/server/versions.ts'
-import { extractMeta, sceneBrief } from '../src/server/manifest.ts'
+import { extractMeta, scanFrames, sceneBrief } from '../src/server/manifest.ts'
+import { loadGeoContext, readGeoBoard } from '../src/server/board-geometry.ts'
+import { lintBoard } from '../src/shared/board-lint.ts'
 import { freshFrames, initMarks, observe, resetMarksMemory } from '../src/server/marks.ts'
 
 /**
@@ -253,6 +255,31 @@ describe('versions: the archive board', () => {
     expect(t.board('archive')).toEqual({ version: 1, name: 'archive', auto: true })
     expect(readMarker(t.root, 'demo-v1')!.pinned).toBe(true)
     s.done(); t.done()
+  })
+})
+
+describe('versions: a variant pair with a bare meta.of (the form the run rules teach)', () => {
+  it('kept as a version, the live pair and the version\'s copy each stay grouped in their own scene; the live board and the archive band read the group as one atom', async () => {
+    const s = setup()
+    const v = (title: string, k: string) => `export const meta = { title: '${title}', of: 'cart', variant: '${k}' }\nexport default () => <main>${title}</main>\n`
+    s.put('design/scenes/checkout/pay.tsx', frame('Pay'))
+    s.put('design/scenes/checkout/cart-a.tsx', v('Cart', 'a'))
+    s.put('design/scenes/checkout/cart-b.tsx', v('Cart, bolder', 'b'))
+    s.put('design/boards/shop.json', { version: 1, name: 'shop', layout: { rows: [['checkout']], scenes: { checkout: { rows: [['pay', { space: 2 }, 'cart']] } } },
+      nodes: ['checkout/pay', 'checkout/cart-a', 'checkout/cart-b'].map((f) => ({ frame: f })) })
+    expect(await keepVersion(s.root, 'checkout')).toMatchObject({ n: 1, how: 'took', board: 'archive' })
+    const groups = Object.fromEntries(scanFrames(s.root).frames.map((f) => [f.id, [f.variantGroup, f.variant]]))
+    expect(groups).toMatchObject({
+      'checkout/cart-a': ['checkout/cart', 'a'], 'checkout/cart-b': ['checkout/cart', 'b'],
+      'checkout-v1/cart-a': ['checkout-v1/cart', 'a'], 'checkout-v1/cart-b': ['checkout-v1/cart', 'b'],
+    })
+    expect(s.board('archive').layout.scenes['checkout-v1']).toEqual({ rows: [['pay', { space: 2 }, 'cart']] })
+    const ctx = await loadGeoContext(s.root)
+    for (const b of ['shop', 'archive']) {
+      const g = readGeoBoard(ctx, b)
+      expect(lintBoard(g.input, g.lint).filter((f) => f.check === 'recipe' || f.check === 'alternatives')).toEqual([])
+    }
+    s.done()
   })
 })
 

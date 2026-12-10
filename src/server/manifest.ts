@@ -514,7 +514,9 @@ export function scanFrames(root: string, project?: ProjectInfo): Manifest {
         if (meta.title) entry.title = meta.title
         if (meta.viewport) entry.viewport = meta.viewport
         if (meta.theme) entry.theme = meta.theme
-        if (meta.of) entry.variantGroup = meta.of         // declared membership
+        // declared membership; a bare name is the frame of that name in this frame's own scene - so a kept version's
+        // copy groups inside the version, and the live pair beside it stays grouped (the scene's own name is its folder's group)
+        if (meta.of) entry.variantGroup = meta.of.includes('/') || !scene || meta.of === scene ? meta.of : `${scene}/${meta.of}`
         if (meta.variant) entry.variant = meta.variant
         if (meta.slide) entry.slide = true
         if (meta.preview === false) entry.preview = false
