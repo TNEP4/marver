@@ -7,7 +7,7 @@
  * stay in the brief (packet.ts `goalText`, session-brief.ts `sessionBrief`). `layout` (spec 45, layout-state.ts
  * layoutOn) is the one switch.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 /** Where the daemon writes the rules - one file, overwritten; never a copy per batch. */
@@ -55,7 +55,7 @@ export function jamRules(o: { layout: boolean }): string {
     '- A member with `brief.capture` is a CAPTURE: what the owner said and did as they worked. Its `record.timeline` merges their words, the NOTES they wrote (`note` steps - their words to you, often naming what the words point at), their picks and clicks (element bundles with `source` = file:line:col), and every UI step (frames selected, device, theme, copies, interactive mode) - those steps are context, not asks. `edited` is their own edit of the words and notes and wins over them - an empty `edited` means they deleted everything they said.',
     '- A capture has NO category: read each distinct ask for what it is (a fix, a change, a question, an idea to note), do them in order, and report per item in that member\'s reply; one that is only a note gets a reply and no edit. `capture.note` "kept - not an ask" or "dropped - not an ask" means the capture is context for the tag that is the ask. `added` are notes they wrote after the capture ended, in its read-back: read them after the timeline.',
     '- `reviewed` is the run they were reviewing when they captured: its ask and your result, so "use your second suggestion" can be done. That run\'s changed frames, before and after it, are in the member\'s `pictures` (`reviewed: true`, `kind` before or after): open them to see what they were reacting to.',
-    '- A frame they pointed at can be WHERE they want something new ("a new frame to the right of this one"), not what to change: then leave that frame as it is and make the new one - Marver moves the capture\'s thread onto it. A `view` or `select` step with `start: true` is where the owner was when they pressed S: context, not a pointer. You may edit that frame only if it is in `frames`; if the ask needs it changed and it is not, name it in your reply as a frame link.',
+    '- A frame they pointed at can be WHERE they want something new ("a new frame to the right of this one"), not what to change: then leave that frame as it is and make the new one - Marver moves the capture\'s thread onto it. A `view` or `select` step with `start: true` is where the owner was when they pressed S: context, not a pointer. You may edit that frame only if it is in `frames`; if the ask needs it changed and it is not, name it in your reply by frame id.',
     '- A `laser` step is a stroke of their red pointer - THE STRONGEST POINTER IN A CAPTURE: `over[0]` (its `bundle.source` = file:line:col, or on a drawing its `draw` element id) is what they meant. On a drawing a shape\'s words are its bound text element (`draw.labelId`; its `containerId` is the shape\'s id): to change what a shape says, set that text element, not the shape. `said` is the words they said around the stroke - the ask for that element (when `edited` is present `said` is gone: the edited words are the ask). `shape.kind` (circle, arrow, underline, cross, line, scribble) is how they marked it; `frames[].runs` is the path in the frame\'s document px (`scene` on a drawing; `world` on the canvas), `t` ms from `at`; `dwell` where they held still; `style` the top element\'s size, padding and colours, so "bigger" or "more air" starts from numbers.',
     '- Picks and clicks carry `pos` (frame px) and the element\'s `bundle.rect`; on a drawing their `bundle.draw` names the element (id, type, label, labelId).',
     o.layout
@@ -72,7 +72,8 @@ export function jamRules(o: { layout: boolean }): string {
     '7. SPLITTING THE WORK (when your brief makes you a run\'s lead)',
     '- Read the owner\'s words and the frames. One change on one frame, or changes that must agree across frames: one worker. Separate changes on separate frames, or several new things to make: groups of frames no two workers share - at most 4 workers a run, and at most 8 at once across all the runs you lead (past that, a run waits).',
     '- Before workers start: write the shared `_` files of a scene this run makes (`_layout`, `_kit`, `_brief.md`) and name the new frames, so no two workers make one file. This grants nothing new: a shared file of a scene that exists is still answered `shared`.',
-    '- Each worker gets its frames, its part of the ask in the owner\'s words, what you know that matters, and: read design/.local/jam/rules.md first. A worker edits only its frames, never splits again, and reports what it changed in two sentences, and anything it could not do.',
+    '- Each worker gets its frames, its part of the ask in the owner\'s words, what you know that matters, your brief\'s way to look, and: read design/.local/jam/rules.md first. A worker edits only its frames and never splits again.',
+    '- A worker reports its run (the handle, when it has one) and, per request (m1, m2 ...): what it changed in a sentence or two, anything it could not do, a question for the owner (an `asks` block), a shared file it needed by exact path (`shared`), and an element it renamed or moved (the `marver-reanchor` block) - all the lead needs for the reply.',
     '- The lead hands back, always: one line to the owner as it starts (a run of one request only), and one reply when the last worker has reported, a block per request (8). A worker never runs `jam say`, `jam done` or `jam release`.',
     '- A run the owner moved or stopped: stop every worker of it first, then let it go.',
     '',
@@ -104,14 +105,18 @@ export function jamRules(o: { layout: boolean }): string {
   ].join('\n')
 }
 
-/** Write the rendered rules to `design/.local/jam/rules.md` when they differ from the file (spec 46 D2): a session that
- *  takes a run after a restart never reads a missing file, and an unchanged file is never touched. Best effort. */
-export function writeRules(root: string, layout: boolean): void {
+/** Write the rendered rules to `design/.local/jam/rules.md` when they differ from the file (spec 46 D2), whole or not at
+ *  all (a temp file renamed over it): a session that takes a run after a restart never reads a missing or half file, and
+ *  an unchanged file is never touched. True when the file holds them now - else a brief inlines them (never throws). */
+export function writeRules(root: string, layout: boolean): boolean {
   const file = join(root, RULES_PATH)
   const text = jamRules({ layout })
   try {
-    if (existsSync(file) && readFileSync(file, 'utf8') === text) return
+    if (existsSync(file) && readFileSync(file, 'utf8') === text) return true
     mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, text)
-  } catch { /* the brief still carries the pointer; the next packet writes it again */ }
+    const tmp = `${file}.${process.pid}.tmp`
+    writeFileSync(tmp, text)
+    renameSync(tmp, file)
+    return true
+  } catch { return false }
 }

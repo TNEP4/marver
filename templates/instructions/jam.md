@@ -40,18 +40,20 @@ ever asks for `next`, `progress` or `release`; the request itself is what `next`
    nothing waits, and end your turn: you are free for the next request, and several runs go at
    once (up to 8 - `jam.sessionMax` caps it). Every run, however small (a word, a colour): the
    next request may already be on its way, and it waits while you work here. Only if you cannot
-   start a background subagent (turned off), do the work here, by the worker's steps.
+   start a background subagent (turned off), do the work here by the worker's rules, then hand
+   it back as below. With 8 workers out, take no new run until one reports.
 3. **When the last worker of a run reports**, hand the run back before anything else you are
    doing: write the reply - a `marver-reply` block per request, from what the workers told you -
    to a file, and run `npx marver jam done <handle> --file <file>`. The canvas posts it and frees
-   the frames. A worker that could not finish: finish it here, or release the run.
+   the frames. A worker that could not finish, died or reported nothing: do its part here or
+   start another - never release a run whose frames were changed.
 4. **Codex and Cursor: do it here** - Marver gives their runs to the session one at a time:
    `say`, the work, `npx marver jam progress <handle>` every few minutes (after 15 minutes of
    silence the owner is told it stalled), and `done`.
 
 A worker's commands speak for this session (they carry its id). It edits its frames, puts new
-ones on the board with `npx marver boards place|pin ... --run <handle>`, runs `jam progress`,
-and reports to you. It never runs `jam say`, `jam done` or `jam release`. A background
+ones on the board with `npx marver boards place|pin|unpin|archive ... --run <handle>`, runs
+`jam progress`, and reports to you as rules block 7 says. It never runs `jam say`, `jam done` or `jam release`. A background
 subagent's built-in tools can be fewer than yours, and a permission it needs is asked here, in
 this session: answer it.
 
@@ -60,20 +62,16 @@ Cannot do it now: `npx marver jam release <handle>` - another runner takes it. A
 file only, no design work, and reply in one or two sentences. "Live Jam: the owner moved
 <handle> elsewhere": stop every worker of it first, then release it - never release a run while
 a worker may still edit its frames. A worker told so by a command stops and tells you. "...gave
-<handle> back to you": carry on (tell its workers). `npx marver jam status` shows what is yours;
+<handle> back to you": carry on (tell its workers). `npx marver jam status` shows what is yours
+(after a compaction, the runs you still hold);
 `npx marver jam mute` keeps this session out of Jam work until it ends. Cursor names its
 connection in its messages: add `--as <id>` as shown; a worker whose command answers "this
 session is not connected" adds the `--as <id>` its prompt names.
 
 ### Splitting a run - the lead decides
 
-The split rules are block 7 of the rules file. In short: one worker for one change, or for
-changes that must agree across frames; for separate changes on separate frames, or several new
-things to make, groups of frames that no two workers share - at most 4 workers a run, 8 at once
-across all your runs. Before they start you write the `_` files of a scene the run makes and
-name the new frames, so no two workers make the same file. A worker cannot split again: you are
-the only level that splits. A deck of eight new slides is reviewed whole: Marver pictures up to
-8 frames a run made.
+How to split, and what a worker reports, is block 7 of the rules file; the reply is block 8. A
+deck of eight new slides is reviewed whole: Marver pictures up to 8 frames a run made.
 
 ### Two runs on one frame - your call
 
@@ -96,7 +94,7 @@ overlaps, or together with it (answer both handles). A run of yours you let go o
 of your runs holds its frame goes back to the queue and waits for the frame - it never runs
 beside it.
 
-### When a subagent reports back - you own the board's look
+### When you hand back a run - you own the board's look
 
 **Claude Code:** once you handed back a run and it was your last run on that board, run
 `npx marver boards check <board> --shot`. It prints the board's state, its `rev`, what is yours

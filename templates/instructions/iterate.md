@@ -111,19 +111,22 @@ decides what dies, you decide when to ask.
 
 The human picks a direction; then, in one pass:
 
-1. **The winner takes the original's place.** Copy its body over the original
+1. **Keep a version first**, so the original survives the next step: `npx marver
+   version <scene> --before "<what wins>"` (in a Live Jam run Marver already kept it).
+2. **The winner takes the original's place.** Copy its body over the original
    frame's file - same id, so its node and threads stay - and drop `of` and
    `variant` from it. Update goto targets that pointed at the winner.
-2. **The losers leave the board:** `npx marver boards unpin <board> <scene/frame ...>`.
-   Their files stay (`npx marver boards` lists frames on no board). Delete a
-   loser's file only when a kept version holds it and the human said so. A loser
-   with an open thread is refused: answer it first; the human resolves it.
-3. **Older versions and superseded decks on a live board** go to their archive
+3. **Every redundant alternative leaves the board** - the losers and the winner's
+   own source frame: `npx marver boards unpin <board> <scene/frame ...>`. Their
+   files stay (`npx marver boards` lists frames on no board). Delete one only when
+   a kept version holds it and the human said so. A frame with an open thread is
+   refused: answer it first; the human resolves it.
+4. **Older versions and superseded decks on a live board** go to their archive
    board: `npx marver boards archive <board> <scene ...>` (in a session or chat, `npx marver boards check
    <board>` names them). Files never move.
-4. **The archive board is Marver's.** Versions and `boards archive` add bands to
+5. **The archive board is Marver's.** Versions and `boards archive` add bands to
    it, oldest at the top. Never edit it by hand.
-5. **A session then checks and tidies** the board (`boards check <board> --shot`,
+6. **A session then checks and tidies** the board (`boards check <board> --shot`,
    then `boards tidy` - instructions/jam.md).
 
 The main boards show winners only; the archive holds the rest. In-between states

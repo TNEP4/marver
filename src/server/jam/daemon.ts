@@ -47,7 +47,7 @@ import { has as ledgerHas, record as ledgerRecord } from './ledger.ts'
 import { recordOwn } from '../own.ts'
 import { buildWrapup, moreOf, readWrapup, wrapupWithoutDeleted, recordFile, recordPathProblem, SESSION_ID, storeWrapup } from './session.ts'
 import { sessionBrief } from './session-brief.ts'
-import { writeRules } from './rules.ts'
+import { jamRules, writeRules } from './rules.ts'
 import { isApproval } from '../../shared/approval.ts'
 import { EXCLUSIVE_HOLD } from '../boards.ts'
 import { createRuns, handleOf, type AgentRun, type Choice, type Runs } from './runs.ts'
@@ -415,8 +415,9 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       // finish - the brief, and the packet its subagent reads, say so (Codex's review: they said it reserves no frame)
       if (packet && packet.frames.join('\n') !== b.frames.join('\n')) { packet.frames = [...b.frames]; writeFileSync(join(root, packetPath(b.batchId)), JSON.stringify(packet, null, 1), { mode: 0o600 }) }
       // the rules its brief points at, there even after a restart (spec 46 D2)
-      if (packet) writeRules(root, jamLayoutOn(cfg))
-      return packet ? sessionBrief(packet, handle, as, { agent: conn.agent, conn: conn.id, overlaps: overlapsOf(b, conn), layout: jamLayoutOn(cfg) }) : `The packet of this run is missing (${packetPath(b.batchId)}) - release it: \`npx marver jam release ${handle}${as ? ` --as ${as}` : ''}\`.`
+      // the rules file, or the rules inlined when it could not be written
+      const rules = packet && !writeRules(root, jamLayoutOn(cfg)) ? jamRules({ layout: jamLayoutOn(cfg) }) : undefined
+      return packet ? sessionBrief(packet, handle, as, { agent: conn.agent, conn: conn.id, overlaps: overlapsOf(b, conn), layout: jamLayoutOn(cfg), rules }) : `The packet of this run is missing (${packetPath(b.batchId)}) - release it: \`npx marver jam release ${handle}${as ? ` --as ${as}` : ''}\`.`
     },
     say: (b) => ensureEarly(b),
     gone: (board) => goneCached(board),

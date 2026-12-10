@@ -84,6 +84,8 @@ export type Choice =
 export const handleOf = (b: Batch, gen: number) => `r-${b.batchId.slice(0, 8)}.${gen}`
 /** A session command as that session must type it - Cursor's names its connection (it has no session id in its shell). */
 const cmdFor = (conn: Conn | null | undefined, op: string, handle?: string) => `\`npx marver jam ${op}${handle ? ` ${handle}` : ''}${conn?.agent === 'cursor' ? ` --as ${conn.id}` : ''}\``
+/** what a run's command answers once the owner moved it: its worker stops, its lead releases it */
+const moved = (conn: Conn, req: Req) => `the owner moved this run elsewhere - stop working on it; the session that leads it runs ${cmdFor(conn, 'release', String(req.args.handle))}`
 const HANDLE = /^r-([0-9a-f]{8})\.(\d+)$/
 
 export interface RunsDeps {
@@ -517,7 +519,7 @@ export function createRuns(d: RunsDeps): Runs {
         const f = claimOf(conn, req.args.handle)
         if (typeof f === 'string') { out = { ok: false, error: f }; return }
         const c = f.b.claim!
-        if (c.stopping) { out = { ok: false, error: `the owner moved this run elsewhere - stop working on it; the session that leads it runs ${cmdFor(conn, 'release', String(req.args.handle))}` }; return }
+        if (c.stopping) { out = { ok: false, error: moved(conn, req) }; return }
         if (c.result !== undefined) { out = { ok: false, error: 'it is already handed back' }; return }
         const why = d.own(f.b, frame)
         if (why) { out = { ok: false, error: why }; return }
@@ -537,7 +539,7 @@ export function createRuns(d: RunsDeps): Runs {
         const f = claimOf(conn, req.args.handle)
         if (typeof f === 'string') return { ok: false, error: f }
         const c = f.b.claim!
-        if (c.stopping) return { ok: false, error: `the owner moved this run elsewhere - stop working on it; the session that leads it runs ${cmdFor(conn, 'release', String(req.args.handle))}` }
+        if (c.stopping) return { ok: false, error: moved(conn, req) }
         if (c.result !== undefined) return { ok: false, error: 'it is already handed back' }
         const why = d.holds?.(f.b, frames) ?? null
         return why ? { ok: false, error: why } : { ok: true, frames: [...f.b.frames] }
@@ -586,7 +588,7 @@ export function createRuns(d: RunsDeps): Runs {
         const f = claimOf(conn, req.args.handle)
         if (typeof f === 'string') { out = { ok: false, error: f }; return }
         const c = f.b.claim!
-        if (c.stopping) { out = { ok: false, error: `the owner moved this run elsewhere - stop working on it; the session that leads it runs ${cmdFor(conn, 'release', String(req.args.handle))}` }; return }
+        if (c.stopping) { out = { ok: false, error: moved(conn, req) }; return }
         c.progress = Date.now(); delete c.stalled; delete c.resumed
         keep(req, out, f.b)
         q.persist()
@@ -603,7 +605,7 @@ export function createRuns(d: RunsDeps): Runs {
         const f = claimOf(conn, req.args.handle)
         if (typeof f === 'string') { out = { ok: false, error: f }; return }
         const b = f.b, c = b.claim!
-        if (c.stopping) { out = { ok: false, error: `the owner moved this run elsewhere - stop working on it; the session that leads it runs ${cmdFor(conn, 'release', String(req.args.handle))}` }; return }
+        if (c.stopping) { out = { ok: false, error: moved(conn, req) }; return }
         if (c.result !== undefined) { out = { ok: false, error: 'it is already handed back' }; return }
         if (b.members.length !== 1) { out = { ok: false, error: 'a run of several asks posts no early line - its replies come with done' }; return }
         if (b.early) { out = { ok: false, error: 'its early line is already posted' }; return }
@@ -639,7 +641,7 @@ export function createRuns(d: RunsDeps): Runs {
       const f = claimOf(conn, req.args.handle)
       if (typeof f === 'string') { err = f; return }
       const c = f.b.claim!
-      if (c.stopping) { err = `the owner moved this run elsewhere - stop working on it; the session that leads it runs ${cmdFor(conn, 'release', String(req.args.handle))}`; return }
+      if (c.stopping) { err = moved(conn, req); return }
       if (c.result !== undefined) { err = 'it is already handed back'; return }
       c.result = text; c.progress = Date.now(); delete c.stalled; delete c.resumed
       id = f.b.batchId
