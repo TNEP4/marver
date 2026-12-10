@@ -20,10 +20,11 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { availableParallelism, tmpdir } from 'node:os'
-import { join, sep } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { ROUTE } from '../cli/name.ts'
 import { Browser, CHROMES, findChrome, PROFILE_PREFIXES } from './cdp.ts'
 import { startProxy, type Isolation } from './shot-proxy.ts'
+import { FRAME_ROOTS } from './manifest.ts'
 import { staleSurface } from './stale.ts'
 import { logJam } from './perf-jam.ts'
 import { fitStroke, MIN_CROP, strokeSvg, type StrokeOverlay } from '../shared/stroke.ts'
@@ -112,9 +113,13 @@ export async function shootFrame(opts: {
   const { root, viewports, frameId, theme, origin, scale = 2, size, browser, isolated } = opts
   if (!/^[a-z0-9-]+$/i.test(theme)) return { ok: false, error: 'invalid theme' }
   if (!Number.isInteger(scale) || scale < 1 || scale > 4) return { ok: false, error: 'invalid scale' }
-  const frame = manifestFrame(root, frameId)
+  let frame = manifestFrame(root, frameId)
   if (!frame) return { ok: false, error: `unknown frame "${frameId}" - ids are in design/manifest.json` }
-  if (isolated && frame.kind === 'html' && !sceneHtml(root, frame.file)) return { ok: false, error: `frame "${frameId}" names no HTML file of design/scenes - an isolated shot renders nothing else` }
+  if (isolated && frame.kind === 'html') {
+    const file = htmlFrameFile(root, frame.file)
+    if (!file) return { ok: false, error: `frame "${frameId}" names no HTML file of design/${FRAME_ROOTS.join(' or design/')} - an isolated shot renders nothing else` }
+    frame = { ...frame, file }
+  }
   const plan = planShot(frame, viewports, size)
   // the frame's own posterless clips first, so the first shot of a never-seen frame already
   // carries its posters (build does the same before copying assets)
@@ -175,23 +180,27 @@ export function manifestFrame(root: string, frameId: string): ManifestFrame | nu
 /** The URL a frame renders at on its own: an HTML frame is its file, a TSX frame the frame host. `exported`: the
  *  deck PDF's `export=1` mode, where Img is a plain eager <img> - an isolated shot's (its fetch() loader is refused). */
 export const frameUrl = (origin: string, frame: ManifestFrame, theme: string, exported = false) => (frame.kind === 'html'
-  ? `${origin}/${frame.file}?theme=${encodeURIComponent(theme)}`
+  ? `${origin}/${exported ? frame.file.split('/').map(encodeURIComponent).join('/') : frame.file}?theme=${encodeURIComponent(theme)}`
   : `${origin}${ROUTE}/${frame.kind === 'draw' ? 'draw' : 'frame'}/?id=${encodeURIComponent(frame.id)}&theme=${encodeURIComponent(theme)}`) + (exported ? '&export=1' : '')
 
-/** Is an HTML frame's manifest `file` a real `.html` file of the canvas's scenes? The manifest is a file a run can
- *  write, so an isolated shot never takes its word for the document it allows (spec 46 Part 5, Codex r1 P1). */
-export function sceneHtml(root: string, file: string): boolean {
-  if (typeof file !== 'string' || !/^design\/scenes\/[\w./-]+\.html$/.test(file) || file.includes('..') || file.includes('//')) return false
+/** An HTML frame's manifest `file` as the real file it names, root-relative: a regular `.html` file inside one of the
+ *  folders frames come from (FRAME_ROOTS), once every link is followed - else null. The manifest is a file a run can
+ *  write, so an isolated shot never takes its word for the document it allows (spec 46 Part 5, Codex r1 P1); the name
+ *  itself is free (spaces, `%`, any character a file may hold), the filesystem decides. */
+export function htmlFrameFile(root: string, file: string): string | null {
+  if (typeof file !== 'string' || !file) return null
   try {
-    const scenes = realpathSync(join(root, 'design', 'scenes')), real = realpathSync(join(root, file))
-    return real.startsWith(scenes + sep) && real.endsWith('.html') && statSync(real).isFile()
-  } catch { return false }
+    const base = realpathSync(root), real = realpathSync(join(root, file))
+    if (!real.endsWith('.html') || !statSync(real).isFile()) return null
+    const inRoots = FRAME_ROOTS.some((r) => { try { return real.startsWith(realpathSync(join(root, 'design', r)) + sep) } catch { return false } })
+    return inRoots ? relative(base, real).split(sep).join('/') : null
+  } catch { return null }
 }
 
 /** What an isolated operation over these frames may load (shot-proxy.ts): their own documents and drawings - an HTML
- *  frame's only when it is a scene's own HTML file. */
+ *  frame's only when it is a real HTML file of a frame folder (htmlFrameFile), at its encoded URL. */
 export function isolationFor(root: string, origin: string, frames: ManifestFrame[], theme: string, refused: string[]): Isolation {
-  const shown = frames.filter((f) => f.kind !== 'html' || sceneHtml(root, f.file))
+  const shown = frames.flatMap((f) => { if (f.kind !== 'html') return [f]; const file = htmlFrameFile(root, f.file); return file ? [{ ...f, file }] : [] })
   const pages = shown.map((f) => { const u = new URL(frameUrl(origin, f, theme, true)); return u.pathname + u.search })
   return { origin, pages, drawings: shown.filter((f) => f.kind === 'draw').map((f) => f.id), refused }
 }

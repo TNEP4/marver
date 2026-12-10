@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createLook, decide, LOOK_LIMITS, NOT_RUNNING } from '../src/server/jam/permit.ts'
 import { admits, NO_DNS, startProxy, type Isolation } from '../src/server/shot-proxy.ts'
-import { isolationFor, sceneHtml } from '../src/server/shot.ts'
+import { htmlFrameFile, isolationFor } from '../src/server/shot.ts'
 
 /**
  * Spec 46 Part 5 (D6), the parts without a browser: the look tool's bounds and answers (a fake shot API), the
@@ -124,12 +124,12 @@ describe('the look tool (spec 46 Part 5)', () => {
 })
 
 describe('the isolation proxy\'s rule table (spec 46 Part 5)', () => {
-  const iso = (): Isolation => ({ origin: 'http://127.0.0.1:5173', pages: ['/__mv/frame/?id=app%2Fa&theme=light&export=1', '/page.html?theme=light&export=1'], drawings: ['sk/flow'], refused: [] })
+  const iso = (): Isolation => ({ origin: 'http://127.0.0.1:5173', pages: ['/__mv/frame/?id=app%2Fa&theme=light&export=1', '/design/scenes/a/page.html?theme=light&export=1'], drawings: ['sk/flow'], refused: [] })
   const ok = (url: string, dest: string, method = 'GET') => admits(iso(), { method, url, dest })
 
   it('passes the shot pages\' documents and render resources of the dev origin, exactly', () => {
     expect(ok('http://127.0.0.1:5173/__mv/frame/?id=app%2Fa&theme=light&export=1', 'document')).toBe(true)
-    expect(ok('http://127.0.0.1:5173/page.html?theme=light&export=1', 'document')).toBe(true)
+    expect(ok('http://127.0.0.1:5173/design/scenes/a/page.html?theme=light&export=1', 'document')).toBe(true)
     for (const dest of ['script', 'style', 'image', 'font', 'worker']) expect(ok('http://127.0.0.1:5173/@fs/x/main.tsx', dest), dest).toBe(true)
     expect(ok('http://127.0.0.1:5173/@id/__x00__react', 'script')).toBe(true)
     expect(ok('http://127.0.0.1:5173/design/assets/a.png', 'image')).toBe(true)
@@ -188,24 +188,32 @@ describe('the isolation proxy\'s rule table (spec 46 Part 5)', () => {
     expect(ok('http://127.0.0.1:5173/__mv/draw-assets/fonts/%2e%2e/%2e%2e/api/comments', 'font')).toBe(false)
   })
 
-  it('never takes a `/__` route for a shot page\'s document, whatever the list holds; an HTML frame must be a scene\'s own file', () => {
+  it('never takes a `/__` route for a shot page\'s document, whatever the list holds; an HTML frame must be a real file of a frame folder', () => {
     // a manifest a run wrote, naming a dev route as an HTML frame's "file"
     const hostile = (page: string) => admits({ ...iso(), pages: [page] }, { method: 'GET', url: `http://127.0.0.1:5173${page}`, dest: 'document' })
     for (const page of ['/__mv/api/health?theme=light&export=1', '/__open-in-editor?file=a.tsx&theme=light&export=1', '/%5F%5Fmv/api/x?theme=light&export=1', '/__mv/frame/../api/x?theme=light'])
       expect(hostile(page), page).toBe(false)
     expect(hostile('/__mv/frame/?id=a%2Fb&theme=light&export=1')).toBe(true)
     expect(hostile('/__mv/draw/?id=a%2Fb&theme=light&export=1')).toBe(true)
+    // the pages as isolationFor builds them: a name with a space or a `%` is that exact encoded URL, and passes
+    expect(hostile('/design/scenes/a/my%20page.html?theme=light&export=1')).toBe(true)
+    expect(hostile('/design/scenes/a/a%2520b.html?theme=light&export=1')).toBe(true)
+    expect(admits({ ...iso(), pages: ['/design/scenes/a/my%20page.html?theme=light&export=1'] }, { method: 'GET', url: 'http://127.0.0.1:5173/design/scenes/a/my%20page.html?theme=dark&export=1', dest: 'document' })).toBe(false)
     const root = mkdtempSync(join(tmpdir(), 'mv-look-html-'))
     roots.push(root)
-    mkdirSync(join(root, 'design', 'scenes', 'a'), { recursive: true })
-    writeFileSync(join(root, 'design', 'scenes', 'a', 'page.html'), '<h1>ok</h1>')
-    writeFileSync(join(root, 'outside.html'), '<h1>no</h1>')
+    for (const d of ['design/scenes/a', 'design/scenes/sub', 'design/components', 'design/boards']) mkdirSync(join(root, d), { recursive: true })
+    for (const f of ['design/scenes/a/page.html', 'design/scenes/a/my page.html', 'design/scenes/a/a%20b.html', 'design/components/card.html', 'design/boards/x.html', 'outside.html']) writeFileSync(join(root, f), '<h1>ok</h1>')
     symlinkSync(join(root, 'outside.html'), join(root, 'design', 'scenes', 'a', 'link.html'))
-    expect(sceneHtml(root, 'design/scenes/a/page.html')).toBe(true)
-    for (const file of ['__mv/api/health', '__open-in-editor?file=x.tsx', 'design/scenes/a/page.html?x=1', 'design/scenes/../outside.html', 'outside.html', 'design/scenes/a/link.html', 'design/scenes/a/none.html', 'design/scenes//a/page.html', '/design/scenes/a/page.html'])
-      expect(sceneHtml(root, file), file).toBe(false)
-    const frames = [{ id: 'a/page', kind: 'html', file: 'design/scenes/a/page.html' }, { id: 'a/evil', kind: 'html', file: '__open-in-editor?file=x.tsx' }, { id: 'a/link', kind: 'html', file: 'design/scenes/a/link.html' }]
-    expect(isolationFor(root, 'http://127.0.0.1:5173', frames, 'light', []).pages).toEqual(['/design/scenes/a/page.html?theme=light&export=1'])
+    // the filesystem decides: any name a file may hold, in a folder frames come from, once links are followed
+    for (const [file, real] of [['design/scenes/a/page.html', 'design/scenes/a/page.html'], ['design/scenes/a/my page.html', 'design/scenes/a/my page.html'], ['design/scenes/a/a%20b.html', 'design/scenes/a/a%20b.html'],
+      ['design/components/card.html', 'design/components/card.html'], ['design/scenes/sub/../a/page.html', 'design/scenes/a/page.html']])
+      expect(htmlFrameFile(root, file), file).toBe(real)
+    for (const file of ['__mv/api/health', '__open-in-editor?file=x.tsx', 'design/scenes/a/page.html?x=1', 'design/scenes/a/my%20page.html', 'design/scenes/../outside.html', 'outside.html', 'design/scenes/../../outside.html', 'design/scenes/a/link.html', 'design/scenes/a/none.html', 'design/boards/x.html', 'design/scenes/a'])
+      expect(htmlFrameFile(root, file), file).toBe(null)
+    const frames = [{ id: 'a/page', kind: 'html', file: 'design/scenes/a/page.html' }, { id: 'a/evil', kind: 'html', file: '__open-in-editor?file=x.tsx' }, { id: 'a/link', kind: 'html', file: 'design/scenes/a/link.html' },
+      { id: 'a/my page', kind: 'html', file: 'design/scenes/a/my page.html' }, { id: 'a/a%20b', kind: 'html', file: 'design/scenes/a/a%20b.html' }, { id: 'card', kind: 'html', file: 'design/components/card.html' }, { id: 'a/hop', kind: 'html', file: 'design/scenes/sub/../a/page.html' }]
+    expect(isolationFor(root, 'http://127.0.0.1:5173', frames, 'light', []).pages).toEqual(['/design/scenes/a/page.html?theme=light&export=1', '/design/scenes/a/my%20page.html?theme=light&export=1',
+      '/design/scenes/a/a%2520b.html?theme=light&export=1', '/design/components/card.html?theme=light&export=1', '/design/scenes/a/page.html?theme=light&export=1'])
   })
 
   it('as a server: forwards what passes, refuses and records the rest, CONNECT included', async () => {
