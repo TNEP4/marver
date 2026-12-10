@@ -54,7 +54,8 @@ describe('the look tool (spec 46 Part 5)', () => {
     expect(calls[0].headers['x-mv-work']).toBe('tok')
     // its deadline goes with it: the canvas skips a look nobody waits for (Codex r1 P2)
     expect(calls[0].body).toEqual({ frames: ['a/b'], theme: 'dark', scale: 1, isolated: true, deadline: expect.any(Number) })
-    expect(calls[0].body.deadline).toBeGreaterThan(55_000); expect(calls[0].body.deadline).toBeLessThanOrEqual(60_000)
+    // ... and a little before the call's own, so the pictures that are ready come back before the abort
+    expect(calls[0].body.deadline).toBeGreaterThan(55_000); expect(calls[0].body.deadline).toBeLessThanOrEqual(58_000)
     expect(r.isError).toBeUndefined()
     expect(r.content[0]).toEqual({ type: 'text', text: expect.stringContaining('a/b: design/.local/shots/a--b--light.isolated-1.png (390x844)') })
     // what was refused is said - but the canvas's own live-update socket, which no picture needs, and Chrome's own start
