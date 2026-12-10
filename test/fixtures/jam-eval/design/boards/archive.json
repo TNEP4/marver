@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "archive",
+  "order": 90,
+  "auto": false,
+  "type": "archive",
+  "layout": {
+    "rows": []
+  },
+  "nodes": []
+}

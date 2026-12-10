@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "name": "home",
+  "order": 0,
+  "auto": false,
+  "layout": {
+    "rows": [
+      [
+        "checkout"
+      ],
+      {
+        "space": 7
+      },
+      [
+        "checkout-old"
+      ],
+      {
+        "space": 7
+      },
+      [
+        "account"
+      ]
+    ],
+    "scenes": {
+      "checkout": {
+        "rows": [
+          [
+            "cart",
+            "payment",
+            "confirm"
+          ]
+        ]
+      },
+      "checkout-old": {
+        "rows": [
+          [
+            "cart",
+            "payment"
+          ]
+        ]
+      },
+      "account": {
+        "rows": [
+          [
+            "profile",
+            "settings"
+          ]
+        ]
+      }
+    }
+  },
+  "nodes": [
+    {
+      "frame": "checkout/cart",
+      "x": 284,
+      "y": 0,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "frame": "checkout/payment",
+      "x": 1098,
+      "y": 0,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "frame": "checkout/confirm",
+      "x": 1912,
+      "y": 0,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "frame": "checkout-old/cart",
+      "x": 0,
+      "y": 1848.64,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "frame": "checkout-old/payment",
+      "x": 530,
+      "y": 1848.64,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "frame": "account/profile",
+      "x": 0,
+      "y": 3697.28,
+      "w": 390,
+      "h": 844
+    },
+    {
+      "frame": "account/settings",
+      "x": 530,
+      "y": 3697.28,
+      "w": 390,
+      "h": 844
+    }
+  ]
+}
