@@ -59,6 +59,9 @@ export interface LayoutDeps {
   anyHold?(): boolean
   /** the daemon still runs: a tidy that finds it stopped after its await writes nothing */
   live?(): boolean
+  /** a batch whose delivery will post a reply - a card of it has a thread (a wrap-up has none): its leaving settles its
+   *  boards (absent: every batch) */
+  replies?(b: Batch): boolean
   /** the daemon wrote events to a board - nudge its pages */
   changed?(board: string): void
   log(m: string): void
@@ -130,7 +133,12 @@ export function createLayout(d: LayoutDeps): Layout {
    *  (the boards `boardsOf` gives it). */
   const settlesLater = (board: string, g: GeoBoard): boolean => {
     const listed = new Set(g.input.nodes.map((n) => n.frame))
-    for (const b of d.active()) if (b.members.some((m) => m.board === board) || [...b.frames, ...(b.created ?? [])].some((f) => listed.has(f))) return true
+    for (const b of d.active()) {
+      if (!b.members.some((m) => m.board === board) && ![...b.frames, ...(b.created ?? [])].some((f) => listed.has(f))) continue
+      // a session's run: its session checks the board when it reports (spec 45); a spawned one only if it will post a
+      // reply - a threadless wrap-up never settles the board, so the note says why it was not tidied
+      if (b.runner?.kind === 'session' || d.replies?.(b) !== false) return true
+    }
     return false
   }
   /** Whether a frame is on the board: one of its nodes - or, on an auto board, any frame at all: it shows every frame of

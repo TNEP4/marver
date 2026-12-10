@@ -501,6 +501,35 @@ describe('spec 46 D1: the tail tidy - a spawned run leaves, Marver tidies its bo
     expect(thread(s.root, 'deck').body).toContain("A tidy would still leave this: scenes missing from the board's recipe: demo")
   }, SLOW)
 
+  it('what a tidy would still leave goes on the note: a band break that reads as "next"', async () => {
+    const s = await setup({ adapter: agent() })
+    // slides 1-3 in a row, the demo band under them only {space:2} away (the recipe's, so a tidy keeps it)
+    const b = JSON.parse(text(s.root, 'deck'))
+    b.layout = { rows: [['deck'], { space: 2 }, ['demo']] }
+    b.nodes.push({ key: 'n4', frame: 'demo/hero', x: 0, y: 3000 })
+    writeBoard(s.root, 'deck', b)
+    await runOn(s)
+    expect(await until(() => existsSync(noteRecordFile(s.root, 'deck')), 8_000)).toBe(true)
+    expect(thread(s.root, 'deck').body).toMatch(/A tidy would still leave this: the band break before demo is \d+ px, under twice the \d+ px between frames in a row/)
+  }, SLOW)
+
+  it('a wrap-up that starts as the run leaves is no run that settles the board: refused busy, and the note says so', async () => {
+    const s = await setup({ cfg: { concurrency: 1 }, adapter: agent({ delay: 1500 }) })
+    drifted(s.root)
+    const before = text(s.root, 'deck')
+    await s.jam.session({ action: 'start', id: SES })
+    tag(s.root, 'deck', 'deck/01-a')
+    await s.jam.poke(); void s.jam.tick()
+    expect(await until(() => s.jam.snapshot().batches.some((b) => b.state === 'claimed'), 8_000)).toBe(true)
+    // the session's record on deck waits for the one slot, and starts as the tag's run leaves
+    const w = await s.jam.session({ action: 'wrapup', id: SES, instructions: 'x', includeTalk: false, tags: 0, board: 'deck' })
+    expect([w.ok, w.error]).toEqual([true, undefined])
+    expect(await until(() => said(s.logs, /Marver did not tidy deck - a run is still working on deck/) === 1, 12_000)).toBe(true)
+    expect(await until(() => existsSync(noteRecordFile(s.root, 'deck')), 8_000)).toBe(true)
+    expect(thread(s.root, 'deck').body).toMatch(/^Layout check\n1\. Marver did not tidy this board: another run was at work\. Press U to tidy\./)
+    expect(text(s.root, 'deck')).toBe(before)
+  }, SLOW)
+
   it('a spawned wrap-up posts no reply (it has no thread): no tidy', async () => {
     const s = await setup({ adapter: agent() })
     drifted(s.root)

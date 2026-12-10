@@ -465,6 +465,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     held: (f) => !!hooks.held?.(f),
     anyHold: () => !!hooks.anyHold?.(),
     live: () => !stopped,
+    replies: (b) => b.members.some((m) => !!q.j.cards.find((c) => c.id === m.card)?.thread),
   })
   /** A frame a run made, given to it or found as its own, in a scene that was not there when it began and that no other run
    *  made first: the scene is this run's (F5) - its `_` files are no shared file it changed. Under the lock. */
