@@ -529,7 +529,9 @@ async function splitCase(k: 'one' | 'three' | 'deck', conn: Conn): Promise<boole
     const prompts = workers.map((w) => String(w.use?.input.prompt ?? ''))
     // named before the workers started: the worker that wrote a slide had its name in its prompt (a prompt may also
     // name the slides other workers make, to keep off them)
-    const named = slides.map((f) => ({ f, ok: workers.some((w) => writersOf(f).includes(w.who) && String(w.use?.input.prompt ?? '').includes(f.replace(/\.\w+$/, ''))), in: prompts.filter((p) => p.includes(f.replace(/\.\w+$/, ''))).length }))
+    // (its id, or its scene's folder and its own name: "design/scenes/tidewell/ with frames 01-why, 02-what ...")
+    const names = (p: string, f: string) => { const id = f.replace(/\.\w+$/, ''), [sc, n] = [id.split('/').slice(0, -1).join('/'), id.split('/').pop()!]; return p.includes(id) || (p.includes(sc) && new RegExp(`\\b${n.replace(/[.]/g, '\\.')}\\b`).test(p)) }
+    const named = slides.map((f) => ({ f, ok: workers.some((w) => writersOf(f).includes(w.who) && names(String(w.use?.input.prompt ?? ''), f)), in: prompts.filter((p) => names(p, f)).length }))
     check('the lead named the slides: each slide is named in the prompt of the worker that made it', slides.length > 0 && named.every((n) => n.ok), named.map((n) => `${n.f}: ${n.ok} (in ${n.in} prompt(s))`).join(', '))
     check('each slide has exactly one writer, a worker', slides.length > 0 && slides.every(byWorker), slides.map((f) => `${f}: ${writersOf(f).join(' + ') || 'none seen'}`).join('; '))
     const pinned = slides.map((f) => {
