@@ -359,9 +359,9 @@ export function createLayout(d: LayoutDeps): Layout {
         try {
           const r = tidyToo ? await tidy({ board, mode: 'tidy', why: SETTLED_WHY }, 'marver') : null
           if (d.live && !d.live()) return
-          const refused = r && r.ok === false && typeof r.refused === 'string' ? r.refused as TidyRefusal : null
-          if (refused) d.log(`  jam: Marver did not tidy ${board} - ${String(r!.error)}`)
-          else if (r && r.ok === false) d.log(`  jam: Marver could not tidy ${board} - ${String(r.error)}`)
+          const refused = r && r.ok === false && typeof r.refused === 'string' ? r.refused : null
+          // (a board with no layout of its own is the owner's to place: nothing to say)
+          if (r && r.ok === false && refused !== 'hand') d.log(`  jam: Marver ${refused ? 'did not' : 'could not'} tidy ${board} - ${String(r.error)}`)
           // the note from the board as it is now: why it was not tidied, the owner findings, what a tidy would still leave
           const g = readGeoBoard(await ctx(), board)
           const found = lintBoard(g.input, g.lint)

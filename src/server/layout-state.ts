@@ -207,13 +207,14 @@ export function tidyRefusalLine(why: TidyRefusal, board: string, extra: { base?:
   }
 }
 /** Why the daemon's own tidy after a Live Jam run did not happen, as the Layout check note says it to the owner (spec 46
- *  D1); null when the note says nothing about it - a run still at work there settles the board again when it leaves. */
-export function settledRefusalLine(why: TidyRefusal): string | null {
+ *  D1); null when the note says nothing about it: a run still at work there settles the board again when it leaves, and
+ *  a board with no layout of its own is the owner's to place. */
+export function settledRefusalLine(why: string): string | null {
   const reason = ({
     capture: 'a capture was being recorded', chat: 'your agent in chat was working on it', changed: 'it changed while Marver tidied it',
     arranged: 'you arranged it by hand', archive: 'it is an archive board', device: 'it is in a device view',
     held: 'it would overlap frames held where they were dropped', locked: 'it was being written',
-  } as Partial<Record<TidyRefusal, string>>)[why]
+  } as Partial<Record<string, string>>)[why]
   return reason ? `Marver did not tidy this board: ${reason}. Press U to tidy.` : null
 }
 /** Undo refused (L6). */
