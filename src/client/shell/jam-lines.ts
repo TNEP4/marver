@@ -29,7 +29,7 @@ export function runnerLine(c: JamCard, name: (agent: string) => string | undefin
     if (r.state === 'waiting') return { head: 'Waiting for your session', detail: 'Open Claude Code, Codex or Cursor in this repo - it takes the run' }
     if (r.state === 'stalled') return { head: `No word from ${yours} for a while`, detail: 'Give it back, run it in the background, or drop it' }
     if (r.state === 'stopping') return { head: `Stopping - waiting for ${yours} to let go`, detail: 'Its frames stay reserved until it does' }
-    return { head: working, detail: `In ${yours}${r.agent === 'claude' ? ' - a background subagent of it does the work' : ''}` }
+    return { head: working, detail: `In ${yours}${r.agent === 'claude' ? ' - it leads, background subagents of it do the work' : ''}` }
   }
   const why = r.why ? ` (${whyShort(r.why)})` : ''
   if (r.kind === 'fork') return { head: working, detail: `In a copy of ${yours}${why} - with your conversation, tools, MCP servers and skills` }

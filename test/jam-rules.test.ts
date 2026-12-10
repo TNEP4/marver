@@ -1,0 +1,154 @@
+/**
+ * Spec 46 Part 2 and Part 4: one rulebook (rules.ts) every run is briefed from, and the lead that splits. The brief
+ * carries what differs per run (frames, hand-back, capabilities); the rules carry no mode.
+ */
+import { describe, expect, it } from 'vitest'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { jamRules, RULES_PATH } from '../src/server/jam/rules.ts'
+import { goalText, type Runner } from '../src/server/jam/packet.ts'
+import { CHECK_LINE, CHECK_LINE_SELF, RULES_LINE, sessionBrief } from '../src/server/jam/session-brief.ts'
+import type { JobPacket } from '../src/server/jam/types.ts'
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
+const read = (rel: string) => readFileSync(join(ROOT, rel), 'utf8')
+const flat = (s: string) => s.replace(/\s+/g, ' ').trim()
+
+const member = (id: string, body: string, frames = ['deck/01-a']) => ({ id, card: `c-${id}`, kind: 'comment', board: 'deck', frames, brief: { asks: [{ id: `e-${id}`, body, ts: 1 }], history: [] } })
+const pkt = (members = [member('m1', '@marver make it blue')], frames = ['deck/01-a']) => ({ v: 2, kind: 'marver.jam.job', batchId: '1a2b3c4d-0000', frames, members }) as unknown as JobPacket
+/** the brief: what a spawned prompt says before the rules it inlines */
+const briefOf = (prompt: string) => prompt.slice(0, prompt.indexOf(`The rules of every run follow - the same text as ${RULES_PATH}.`))
+
+describe('the capability and role matrix', () => {
+  const runners: Record<string, Runner | undefined> = {
+    'claude (looks through the look tool)': { kind: 'fresh', shell: true, mcp: true, skills: true, sandbox: 'no network', canvas: false, look: 'tool' },
+    'claude, no look tool': { kind: 'fork', shell: true, mcp: true, skills: true, sandbox: 'no network', canvas: false },
+    'codex (shot)': { kind: 'fresh', shell: true, mcp: true, skills: true, sandbox: 'no network' },
+    'no shell': undefined,
+  }
+  for (const layout of [true, false]) for (const [name, runner] of Object.entries(runners)) for (const subagents of [true, false]) {
+    it(`spawn, layout ${layout ? 'on' : 'off'}, ${name}, subagents ${subagents ? 'on' : 'off'}`, () => {
+      const g = goalText(pkt(), subagents, runner, layout)
+      const brief = briefOf(g)
+      // the spawn prompt carries the rules file's bytes, whole
+      expect(g.endsWith(jamRules({ layout }))).toBe(true)
+      // frames
+      expect(brief).toContain('EDIT ONLY THE FRAMES THE PACKET RESERVES (`frames`): deck/01-a.')
+      // the hand-back is the final message; never a session's commands
+      expect(brief).toContain('YOUR COMPLETION: end your run with the reply blocks (rules, 8)')
+      expect(brief).not.toMatch(/npx marver jam (say|done|release|progress)|--run /)
+      // how it looks, per capability
+      if (runner?.look === 'tool') { expect(brief).toContain('look at your frames with the look tool before you hand back'); expect(brief).not.toContain('you cannot look') }
+      else if (runner?.canvas === false) expect(brief).toContain('you cannot look at a frame - say in your reply that you did not')
+      else if (runner) expect(brief).toContain('`npx marver shot <scene/frame>` to see a frame')
+      else expect(brief).toContain('TO LOOK AT A FRAME: write design/.local/shots/<scene>--<frame>.request.json')
+      // the split rules or the single-agent line
+      if (subagents) { expect(brief).toContain('YOU LEAD THIS RUN'); expect(brief).not.toContain('ONE AGENT') }
+      else { expect(brief).toContain('ONE AGENT: do this run yourself, on a single agent'); expect(brief).not.toContain('YOU LEAD') }
+      // a spawned run has no channel to the daemon: neither the brief nor the rules send it to boards check or work start
+      expect(g).not.toMatch(/boards check|work start/)
+      // layout: never --at and its own frames' rules only when on
+      if (layout) { expect(g).toContain('Leave the layout alone: never --at, never tidy'); expect(g).toContain("give both files `meta.of: '<frame name>'`") }
+      else { expect(g).not.toContain('never --at'); expect(g).not.toContain('meta.of') }
+    })
+  }
+
+  for (const layout of [true, false]) for (const agent of ['claude', 'codex', 'cursor'] as const) {
+    it(`session, ${agent}, layout ${layout ? 'on' : 'off'}`, () => {
+      const as = agent === 'cursor' ? 'cursor-0123' : undefined
+      const t = sessionBrief(pkt(), 'r-1a2b3c4d.1', as, { agent, conn: `${agent}-0123`, layout })
+      const tail = as ? ` --as ${as}` : ''
+      expect(t).toContain(RULES_LINE)
+      expect(t).toContain('Frames you may edit: deck/01-a.')
+      expect(t).toContain(`Change a board only with npx marver boards place|pin|unpin|archive <board> ... --run r-1a2b3c4d.1${tail}`)
+      if (layout) expect(t).toContain(agent === 'claude' ? CHECK_LINE : CHECK_LINE_SELF)
+      else expect(t).not.toContain('boards check')
+      if (agent === 'claude') {
+        const [lead, worker] = t.split('\n----\n')
+        // the lead says, plans, starts workers, hands back; the worker never says, hands back or releases
+        expect(lead).toContain('npx marver jam say r-1a2b3c4d.1 "On it - ..."')
+        expect(lead).toContain(`Plan it by the split rules (${RULES_PATH}, 7)`)
+        expect(lead).toContain('npx marver jam done r-1a2b3c4d.1 --file <that file>')
+        expect(worker).toContain('Never run jam say, jam done or jam release')
+        expect(worker).not.toMatch(/npx marver jam (say|done|release)/)
+        expect(worker).toContain('npx marver jam progress r-1a2b3c4d.1 every few minutes')
+      } else {
+        // Codex and Cursor do it themselves, one at a time
+        expect(t).not.toContain('----')
+        expect(t).toContain(`npx marver jam say r-1a2b3c4d.1${tail} "On it - ..."`)
+        expect(t).toContain(`npx marver jam done r-1a2b3c4d.1${tail} --file <that file>`)
+      }
+    })
+  }
+})
+
+describe('the rules name no mode', () => {
+  it('nothing in them says who runs the batch or what it can do', () => {
+    for (const layout of [true, false]) expect(jamRules({ layout })).not.toMatch(/session|spawn|claude|codex|cursor|subagent|sandbox|look tool|shell|--run/i)
+  })
+  it('a batch handed from a session to a spawned run gets a prompt right for the spawned run', () => {
+    // as goal() leaves it: the session's worker pinned a new frame with --run, so the packet holds it now
+    const p = pkt([member('m1', '@marver add a closing slide', [])], ['deck/01-a', 'deck/02-close'])
+    const g = goalText(p, true, { kind: 'fork', shell: true, mcp: true, skills: true, sandbox: 'no network', canvas: false, look: 'tool' }, true)
+    const brief = briefOf(g)
+    expect(brief).toContain('EDIT ONLY THE FRAMES THE PACKET RESERVES (`frames`): deck/01-a, deck/02-close.')
+    expect(brief).toContain('THE PACKET IS THE ASK; your conversation is context')
+    expect(brief).toContain('YOUR FIRST MESSAGE is ONE short line to the owner')
+    expect(brief).not.toMatch(/npx marver jam |--run |----/)
+    expect(g.endsWith(jamRules({ layout: true }))).toBe(true)
+  })
+})
+
+describe('a run of several requests', () => {
+  const two = pkt([member('m1', '@marver make it blue'), member('m2', '@marver and the title smaller')])
+  it('session lead: no say line, one done, a block per request', () => {
+    const t = sessionBrief(two, 'r-1a2b3c4d.1', undefined, { agent: 'claude' })
+    expect(t).not.toContain('npx marver jam say')
+    expect(t.match(/npx marver jam done /g)).toHaveLength(1)
+    expect(t).toContain('```marver-reply m1')
+    expect(t).toContain('```marver-reply m2')
+    for (const agent of ['codex', 'cursor'] as const) {
+      const c = sessionBrief(two, 'r-1a2b3c4d.1', undefined, { agent })
+      expect(c).not.toContain('npx marver jam say')
+      expect(c.match(/npx marver jam done /g)).toHaveLength(1)
+      expect(c).toContain('```marver-reply m2')
+    }
+  })
+  it('spawned: no first line, the members named', () => {
+    const g = goalText(two, true, undefined, true)
+    expect(g).not.toContain('YOUR FIRST MESSAGE')
+    expect(g).toContain('It holds 2 members (m1, m2) - read them all first, then do them in order.')
+  })
+})
+
+describe('the instruction files', () => {
+  it('jam.md restates no rule block: no rules.ts line of 60+ characters appears in it', () => {
+    const md = flat(read('templates/instructions/jam.md'))
+    expect(md).toContain(RULES_PATH)
+    for (const layout of [true, false]) for (const line of jamRules({ layout }).split('\n').map(flat).filter((l) => l.length >= 60)) expect(md, line).not.toContain(line)
+  })
+  it('iterate.md and boards.md: in a Live Jam run, the run\'s rules win', () => {
+    for (const rel of ['templates/instructions/iterate.md', 'templates/instructions/boards.md']) expect(flat(read(rel)), rel).toContain("In a Live Jam run, the run's rules (`design/.local/jam/rules.md`) win where they differ")
+  })
+  it('iterate.md is written in verbs: no board JSON, no renamed seen frame, losers unpinned, older scenes archived', () => {
+    const it = flat(read('templates/instructions/iterate.md'))
+    expect(it).not.toContain('```json')
+    expect(it).not.toContain('design/scenes/archive/')
+    expect(it).toContain('Never rename a seen frame.')
+    expect(it).toContain('npx marver boards unpin <board> <scene/frame ...>')
+    expect(it).toContain('npx marver boards archive <board> <scene ...>')
+    expect(it).toContain("The archive board is Marver's.")
+  })
+  it('the stale phrases are gone from every template and doc', () => {
+    const files = [
+      ...readdirSync(join(ROOT, 'templates/instructions')).filter((f) => f.endsWith('.md')).map((f) => `templates/instructions/${f}`),
+      'templates/AGENTS-studio.md', 'templates/AGENTS-embedded.md',
+      ...readdirSync(join(ROOT, 'docs')).filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`),
+    ]
+    const stale = ['Fix it in the same pass', 'you resolve', 'No scene snapshots in a jam job', 'You have no shell', 'start ONE background subagent',
+      'MAY fan out', 'it answers both handles', 'nothing on the board moves', 'release it itself', 'could not look', 'Rename the current file',
+      'design/scenes/archive/', 'the `archive` board above all', 'dragging stays free']
+    for (const rel of files) { const t = flat(read(rel)); for (const p of stale) expect(t.includes(p), `${rel}: "${p}"`).toBe(false) }
+  })
+})

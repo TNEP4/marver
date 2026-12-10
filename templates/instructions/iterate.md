@@ -6,21 +6,29 @@ won and it is time to clean up. The rule underneath
 everything: exploration is cheap here - never make the human lose a version
 they might want back.
 
+In a Live Jam run, the run's rules (`design/.local/jam/rules.md`) win where they
+differ from this file.
+
 ## Fork, don't overwrite
 
 - **Meaningful direction change on a seen frame → fork a variant** (a round of
-  changes across a whole scene versions the scene instead - next section). Rename the
-  current file to `a-<direction>.tsx`, write the new take as `b-<direction>.tsx`
-  (nested dir when the scene is busy: `checkout/payment/a-card.tsx`). The
-  canvas badges them, keeps them together, and `[` `]` swaps them in place in
-  play mode - the human compares in seconds and nothing is lost.
+  changes across a whole scene versions the scene instead - next section). Give
+  the existing frame `meta.of: '<its name>'` and `variant: 'a'`, write the new
+  take as a new file in the same scene with the same `of` and `variant: 'b'`, and
+  put it on the board right after the original:
+  `npx marver boards place <board> <scene/new> --after <scene/frame>`. The canvas
+  badges them, keeps them together, and `[` `]` swaps them in place in play mode -
+  the human compares in seconds and nothing is lost.
+- **Never rename a seen frame.** Its node on every board and its threads go with
+  its id: a renamed frame leaves the board and strands its pins.
 - **Successive iterations are variants too.** "v2 of the hero" is just another
-  letter: `c-tighter.tsx`. Simultaneous alternatives and successive versions
-  use the same mechanism - letters carry the order, names carry the idea.
+  letter: `variant: 'c'`. Simultaneous alternatives and successive versions use
+  the same mechanism - letters carry the order, names carry the idea.
 - **Polish in place** for small refinements (spacing, copy, states): git holds
   the fine-grained history; letters are for DIRECTIONS, not typo fixes.
-- Name variants for the idea, never the sequence alone: `b-editorial.tsx`
-  beats `b-v2.tsx` - three weeks later, "editorial" still means something.
+- Name a variant's file for the idea, never the sequence alone:
+  `cart-editorial.tsx` beats `cart-v2.tsx` - three weeks later, "editorial" still
+  means something.
 
 ## Version the scene before a round
 
@@ -31,7 +39,7 @@ version", or asking for a change that is not a typo or a spacing polish. One
 substantial comment on one frame is NOT a round - that is a letter (above).
 
 A Live Jam run never snapshots: Marver keeps the version before it runs, one
-per round (instructions/jam.md). A round you start in chat is versioned the
+per round. A round you start in chat is versioned the
 same way, by Marver, in one step - before its first edit:
 
 ```bash
@@ -57,26 +65,14 @@ archive board by hand. What it does:
    the bottom, `{ "space": 4 }` between bands, the live scene's recipe for its
    own. The copied frames' titles read `"<title> · v<N>"`, so the sidebar
    reads as history. The archive is the version's one board: never add it to a
-   feature board or to `publish.json`.
-
-   ```json
-   { "version": 1, "name": "archive", "order": 90, "auto": false,
-     "layout": {
-       "rows": [ ["archive"], { "space": 4 }, ["checkout-v1"], { "space": 4 }, ["checkout-v2"] ],
-       "scenes": {
-         "checkout-v1": { "rows": [["cart", "payment", "confirm"]] },
-         "checkout-v2": { "rows": [["cart", "payment", "confirm"]] } } },
-     "nodes": [ { "frame": "archive/routines-guided" },
-                { "frame": "checkout-v1/cart" }, { "frame": "checkout-v1/payment" }, { "frame": "checkout-v1/confirm" },
-                { "frame": "checkout-v2/cart" }, { "frame": "checkout-v2/payment" }, { "frame": "checkout-v2/confirm" } ] }
-   ```
+   feature board or to `publish.json`. Marver writes it; you never do.
 
 Then **do the round on the live scene**, in place - the version is the
 before. Keep each anchored element's tag, `data-testid` and visible text
 where you can, so pins self-heal. Reply per thread with one line: what
 changed, and that `v<N>` is on the archive board. Who closes the thread
 depends on who started it: a thread the owner started stays OPEN - the owner reviews your change on the
-canvas, in the thread, and resolves it; a collaborator's thread you resolve with `--addressed-in <scene>/<frame>`.
+canvas, in the thread, and resolves it; a collaborator's thread is resolved with `--addressed-in <scene>/<frame>`.
 A change that removes an anchored element: a
 collaborator's thread is replied to and resolved FIRST, then the change
 (resolve first, restructure second); the owner's stays open - say in the
@@ -115,25 +111,25 @@ decides what dies, you decide when to ask.
 
 The human picks a direction; then, in one pass:
 
-1. **The winner takes the clean name.** Drop its letter prefix (or promote it
-   over the original file); update goto targets pointing at old ids.
-2. **The losers move to `design/scenes/archive/`** - never deleted, RELABELED:
-   filename `<feature>-<direction>.tsx`, meta.title saying what it was and
-   meta.description saying why it retired, e.g.
-   `{ title: "Routines editor - guided steps", description: "Retired: the sentence canvas won - sharper mental model" }`.
-   A one-line comment at the top of the file carries any longer why. That
-   sentence is the learning - write it while the reason is fresh; it reaches
-   design/manifest.json, so the next session knows without opening the file.
-3. **The `archive` board stays clean and organized:** a curated board over the
-   archive scene, tidied with a layout recipe, grouped by feature. Anyone
-   opening it should know what every frame was without asking.
-4. **The main boards show winners only.** A feature board after cleanup holds
-   the kept path; the archive holds the rest. In-between states are fine WHILE
-   deciding - the ritual is what ends them.
+1. **The winner takes the original's place.** Copy its body over the original
+   frame's file - same id, so its node and threads stay - and drop `of` and
+   `variant` from it. Update goto targets that pointed at the winner.
+2. **The losers leave the board:** `npx marver boards unpin <board> <scene/frame ...>`.
+   Their files stay (`npx marver boards` lists frames on no board). Delete a
+   loser's file only when a kept version holds it and the human said so. A loser
+   with an open thread is refused: answer it first; the human resolves it.
+3. **Older versions and superseded decks on a live board** go to their archive
+   board: `npx marver boards archive <board> <scene ...>` (in a session or chat, `npx marver boards check
+   <board>` names them). Files never move.
+4. **The archive board is Marver's.** Versions and `boards archive` add bands to
+   it, oldest at the top. Never edit it by hand.
+5. **A session then checks and tidies** the board (`boards check <board> --shot`,
+   then `boards tidy` - instructions/jam.md).
 
-Archived frames are history, not options: never link them from live flows,
-never count them as current design. They exist so "what did we try for the
-editor?" has a visual answer.
+The main boards show winners only; the archive holds the rest. In-between states
+are fine WHILE deciding - the ritual is what ends them. Archived frames are
+history, not options: never link them from live flows, never count them as
+current design.
 
 ## Drawing rounds
 
@@ -193,21 +189,23 @@ The discipline:
    the pattern, the copy or the state: the other steps of the flow, the sibling
    states, the variants. Never `archive/` and never a `<scene>-v<N>` version -
    history is not a sibling. Same defect there (the same element or pattern
-   showing the same problem)? Fix it in the same pass and name the frames in
-   your reply ("also applied to cart, payment, confirm"). A judgment call - a
+   showing the same problem)? In chat, fix those too and name the frames in
+   your reply ("also applied to cart, payment, confirm"); a Live Jam run names
+   them and leaves them - they are not its frames. A judgment call - a
    change that could be wanted here and not there? Do the pinned one, then ask
    in the thread: "the same pattern is in cart and confirm - roll it out there
    too?" and leave the thread open until answered. Fixing one frame and leaving
    its siblings wrong is the failure mode; asking is never the failure mode.
-3. **Keep a before.** A round on a scene: `npx marver version <scene>` first
-   (above), then iterate the live frames in place. A single frame going in a new direction:
+3. **Keep a before.** A round on a scene you start in chat: `npx marver version <scene>`
+   first (above; a Live Jam run's version is Marver's), then iterate the live frames in
+   place. A single frame going in a new direction:
    fork a variant (the letter convention) and iterate there - the commented
    frame stays as the before, your variant is the after.
 4. **Reply where they look, resolve with the receipt.** Reply in the thread -
    one line, what changed. The owner's own threads stay open after your reply:
    they review the change on the canvas and close it (a resolved thread leaves
-   the canvas, and your reply with it). A collaborator's thread, you resolve:
-   `--addressed-in <the-frame-you-changed>` records WHICH frame answered the feedback -
+   the canvas, and your reply with it). A collaborator's thread is resolved with
+   `--addressed-in <the-frame-you-changed>`, which records WHICH frame answered the feedback -
    the thread becomes an auditable link from complaint to fix. `comments reply`
    prints the voice it used. On the owner's threads and Marver's own it always
    posts as Marver. On a collaborator's thread it uses Marver when the published
@@ -234,6 +232,6 @@ The discipline:
    THERE, leave the commented frame untouched as the before, and only once its
    threads are closed (`resolve --addressed-in <variant>` for a collaborator's;
    the owner's, once the owner has resolved them after your reply naming the
-   variant) may it move to `archive/`. Answer first, restructure second - never
+   variant) may it leave the board (`boards unpin`). Answer first, restructure second - never
    the reverse. Check `comments list --board <b>` (no `--open`) to see resolved
    threads too; the full history lives in the append-only log and in git.

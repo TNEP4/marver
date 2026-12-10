@@ -86,7 +86,7 @@ describe('Jam V2 gallery: the lane', () => {
       expect(await browser!.eval(s, `document.querySelector('.jm-card[data-tile="c"] .m').textContent`)).toBe('Claude Code is working · 1:12')
       await hover('.jm-card[data-tile="c"] .m')
       await browser!.until(s, `!!document.querySelector('.sh-tip')`, 3000)
-      expect(await browser!.eval(s, `document.querySelector('.sh-tip').textContent`)).toBe('In your Claude Code session - a background subagent of it does the work')
+      expect(await browser!.eval(s, `document.querySelector('.sh-tip').textContent`)).toBe('In your Claude Code session - it leads, background subagents of it do the work')
       expect(await browser!.eval(s, `(() => { const c = getComputedStyle(document.querySelector('.sh-tip')); return [c.backgroundColor, c.color] })()`)).toEqual([bg, ink])
       await shot(`lane-tip-${theme}`)
       await hover('.jm-card[data-tile="d"] .m')

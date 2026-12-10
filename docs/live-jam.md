@@ -78,30 +78,35 @@ because no session could take it says why on its tile: "no session open here", "
   Code drops a message identical to the one before it). Claude Code shows it in the inbox as a message from another
   session, with a caution that it did not come from you; `design/AGENTS.md` ("Live Jam") tells the agent to expect it and take it as your request.
 - **What the session does** (design/instructions/jam.md, "Runs from the canvas"): `npx marver jam next` takes the run
-  and prints a short brief - your request in your words, the frames, how to answer; `jam say <handle> "On it - ..."` posts one line at once; the
-  work, with subagents for a capture across frames; `jam progress <handle>` on a long run; `jam done <handle> --file
+  and prints a short brief - your request in your words, the frames, how to answer; `jam say <handle> "On it - ..."` posts one line at once
+  (a run of one request); the work; `jam progress <handle>` on a long run; `jam done <handle> --file
   <f>` hands back the replies, and the canvas posts them and frees the frames. `jam release` gives a run back,
   `jam status` and `jam mute` are there too. The commands travel through files under `design/.local/jam/`, signed
   with the session's own key, so a sandbox that blocks localhost cannot stop them.
 - **A capture's pictures are files** (0.29). Each request lists its pictures - the frame each shows and the file to
   open, `design/.local/jam/pictures/<id>.png` - for whoever runs it: your session, a copy, a fresh agent. A `live` one,
   from the Mac app, is your screen in play as you saw it; the others are fresh renders ([Jam sessions](jam-session.md)).
-- **Claude Code dispatches, so it multitasks.** Its brief opens with a few lines for the session - start ONE
-  background subagent (the Agent tool, `run_in_background: true`) with the part of the brief below its `----` line and
-  what the conversation knows that matters, then `jam next` until nothing waits, and end the turn; every run, however
-  small, so the next request never waits behind one - and below the line
-  the subagent's own prompt: it owns that run, never takes another, says "On it", works and hands it back itself. A
-  subagent's commands carry the session's id, so they speak for its connection; one that cannot reach it adds the
-  `--as <id>` its prompt names. Your session is free again in seconds, so several runs go at once: a Claude Code
+- **Claude Code leads, so it multitasks (0.46).** Its brief opens with a few lines for the session - say "On it",
+  plan the run, start its workers as background subagents (the Agent tool, `run_in_background: true`) with the part
+  of the brief below its `----` line and what the conversation knows that matters, then `jam next` until nothing
+  waits, and end the turn; every run, however small, so the next request never waits behind one. One change is one
+  worker; separate changes on separate frames, or several new things to make, are split among up to 4 workers, each
+  with frames no other has (8 at once across the session's runs). Before they start, the session writes a new
+  scene's `_` files and names the new frames, so no two workers make the same file. Below the line is the worker's
+  prompt: its frames, the rules file, and three guardrails - edit only your frames, change a board only through
+  `boards` commands, report to the session. When the last worker reports, the session writes the reply and runs
+  `jam done` itself; a worker never runs `say`, `done` or `release`. A worker's commands carry the session's id, so
+  they speak for its connection; one that cannot reach it adds the `--as <id>` its prompt names. A run's review
+  pictures up to 8 frames it made, so a fanned-out deck is reviewed whole. Your session is free again in seconds, so several runs go at once: a Claude Code
   session holds up to 8 (Codex and Cursor 3 - Marver gives them their runs one at a time; `jam.sessionMax` caps every
   session), and runs a session holds do not count against `jam.concurrency`, which caps only the runs Marver starts. A
   background subagent's built-in tools can be fewer than the session's, and a permission it needs is asked in the
-  session. When you move a run elsewhere, the session is told to stop the subagent on it first, so nothing edits its
-  frames once it is released.
+  session. When you move a run elsewhere, the session is told to stop every subagent of it first, then release it,
+  so nothing edits its frames once it is released.
 - **Two requests on one frame.** One frame never has two runners - except two runs of your own session: a request on a
   frame your session's run is working is offered to it at once, its ping naming the run it overlaps ("overlaps your
-  run r-1a2b3c4d.1"). The session decides: send it to the subagent on that frame, to do after or fold in now, or make it
-  a variant in a new frame placed beside it (`boards place --run`). A run your session lets go of while another of its
+  run r-1a2b3c4d.1"). The session decides: send it to the worker on that frame, to do after or fold in now (the session
+  still hands back each run, with its own reply), or make it a variant in a new frame placed beside it (`boards place --run`). A run your session lets go of while another of its
   runs holds the frame goes back to the queue and waits for the frame; a frame any other runner holds - a copy, a fresh
   agent, your agent in chat - makes the request wait, and its tile says "Waits for <frame>".
 - **A request with no frame** - a capture made on an empty board, a comment on the board itself, the session record -
@@ -118,7 +123,9 @@ because no session could take it says why on its tile: "no session open here", "
   from then on - let go of by your session, retried or tagged again - it is a request on that frame like any other.
 - **Frames placed through Marver.** A run puts a frame next to another with `npx marver boards place <board>
   <scene/frame> --after|--before <scene/frame>` (`--run <handle>`: the new frame is that run's, and its review pictures
-  it) - never by editing the board file. A request that still needs a file no run is given (a board file, the comment
+  it), takes frames off a board with `boards unpin`, and moves older scenes to their archive board with `boards
+  archive` (0.46: "archive the old checkout and leave only the latest" is a run like any other) - never by editing the
+  board file. Neither takes off a frame with an open thread: the reply says so, and which threads to resolve first. A request that still needs a file no run is given (a board file, the comment
   logs, local state, a frame outside its run) comes back to you as a question saying which and why, never as "the
   agent did not answer".
 - **Who works** shows in the start sheet - with several sessions open, the newest takes the work and one click picks
@@ -146,7 +153,7 @@ jam: { agent: "claude", concurrency: 6 },
 |---|---|---|
 | `agent` | detected | The CLI the daemon spawns: `"claude"`, `"codex"`, `"cursor"`, `"droid"`, `"opencode"`, `"grok"`, or `"pi"` |
 | `concurrency` | `6` | Frames worked on at once (1-16). The same frame never gets two agents |
-| `subagents` | `true` | Inside one job, fan out one subagent per frame |
+| `subagents` | `true` | A run Marver starts may split its work among subagents, by the split rules ([parallelism](#parallelism)) |
 | `capture` | `"confirm"` | No longer used (0.28): `E` queues a capture, `⇧E` stops to review it ([captures](jam-session.md#configuration)) |
 | `chime` | `true` | A soft chime when a capture is ready to review |
 | `names` | `true` | Name each capture with Claude Haiku through Claude Code - its words go to Anthropic (Claude Code only) |
@@ -208,8 +215,14 @@ shot) and written as a PNG under
 `design/.local/shots/`. Two transports reach it, because the no-shell jail rules out the
 obvious one:
 
-- **The file-drop inbox** (works for every agent, including Claude Code, which has no shell
-  and whose WebFetch refuses localhost). The agent writes
+- **The look tool** (0.46) - for a Claude Code run Marver spawns, whose sandbox reaches neither localhost nor
+  `design/.local`. Marver's own MCP server for the run (`marver jam permit`, outside the sandbox) answers
+  `look({ frames, theme })` with each picture inline: at most 4 frames a call and 30 a run, one look at a time,
+  60 s each. The render is isolated: its browser goes through a small proxy that passes only the canvas's own
+  render resources, so a frame's run-time fetches, other local services and outside hosts are refused - and named
+  beside the picture. The shot API takes the same option (`isolated=1` on `GET /api/shot`, `"isolated": true` on
+  `POST /api/shots`; the answer lists what was refused in `refused`).
+- **The file-drop inbox** (for a run with no shell: droid, opencode, grok, pi). The agent writes
   `design/.local/shots/<slug>.request.json` with `{"frame":"<id>","theme":"<t>"}` - or
   `{"scene":"<name>"}`, `{"frames":[...]}`, `{"all":true}` for a batch; the dev server renders
   and writes `<slug>.result.json` with the PNG path or an error (a batch: `results`, one entry
@@ -239,7 +252,7 @@ obvious one:
 - **Inside a sandbox** (Codex blocks the network, localhost included), `marver shot` cannot reach the dev server: it
   then drops the same request in the file inbox itself and waits for its answer - the same output, the same exit code.
 
-The generated jam instructions tell every agent to shoot and LOOK before replying "done".
+The rules of every run tell it to LOOK before it hands back, and its brief says how.
 A frame that never mounts, or a dev server that isn't reachable, comes back as an honest
 `{"ok":false,"error":...}` carrying the real cause - never a blank that reads as success.
 
@@ -248,6 +261,15 @@ One prerequisite marver cannot arrange: **the CLI has to be logged in** (`droid`
 read provider API keys from the environment). An unauthenticated CLI fails the job; the
 daemon retries once, then replies that it could not finish - the dev log and
 `design/.local/jam-logs/` say why.
+
+## The rules of a run (0.46)
+
+Every run is briefed from one rulebook, whoever runs it: its frames and only those, the board through `boards`
+commands, its own frames before it hands back, versions, captures and drawings, looking at what it built, splitting
+the work, and the reply. Marver writes it to `design/.local/jam/rules.md` with every run. A run Marver starts gets the
+same text in its prompt; your session and each of its workers are pointed at the file. What differs from run to run -
+the request, the frames, how it looks, how it hands back - stays in its brief. `design/instructions/iterate.md` and
+`boards.md` say that in a run, the run's rules win where they differ.
 
 ## Versions (0.44)
 
@@ -270,7 +292,8 @@ Jam never commits: the version folders show in your own `git status`. `versions:
 ## Board layout (0.45)
 
 Runs make frames; they do not lay out the board. Marver places each new frame well as it is written, and your
-session checks and tidies a board once its runs on it are done.
+session checks and tidies a board once its runs on it are done. With no session, Marver tidies it itself when the
+last run it started there ends (0.46).
 
 - **At write time.** `boards place --after` leaves the gap the canvas's own tidy leaves, with room for a note. A
   frame of a new scene pinned with `boards pin` gets a band of its own, on the board's own axis (rows or columns). A
@@ -279,8 +302,9 @@ session checks and tidies a board once its runs on it are done.
 - **Your session checks and tidies.** When a subagent reports back and it was the last run on a board, Claude Code
   runs `npx marver boards check <board> --shot`. Codex and Cursor do it for each board their runs finished on, once
   `jam next` says nothing waits (it names those boards). The check prints:
-  - the board's state: "A run is still working on <board>", "Waiting: the owner is recording a capture",
-    "Arranged by the owner", "Tidied by your session at 12:04 (<why>)" or "Ready to tidy";
+  - the board's state: "A run is still working on <board>", "Waiting: the owner is recording a capture", "Your
+    agent in chat is working on <board>", "Arranged by the owner", "Tidied by your session at 12:04 (<why>)",
+    "Tidied by Marver at 12:04 (after a Live Jam run)" or "Ready to tidy";
   - its `rev`;
   - what the session can fix: scenes or frames missing from the recipe, frames off from where the recipe puts them, a
     band break that reads as "next", a variant run with no space round it, "a tidy would move N frames";
@@ -289,11 +313,14 @@ session checks and tidies a board once its runs on it are done.
   - with `--shot`, two pictures: the board at fit, and its first three bands at about 25%.
 - **One tidy, guarded.** `npx marver boards tidy <board> --base <rev> --why "<one line>" [--recipe <file>]` is one
   write by the canvas: the positions, the recipe when given, and the sizes it laid them out around. It is refused
-  while a run works on the board (or holds a frame on it), while you record a capture, when the board changed since
-  the check, when you arranged it by hand, on an archive board, in a device view, or when held frames would be in
-  the way. `npx marver boards tidy --undo <board>` puts the board back, only while nobody has changed it since.
+  while a run works on the board (or holds a frame on it), while your agent in chat works on a frame of it, while you
+  record a capture, when the board changed since the check, when you arranged it by hand, on an archive board, in a
+  device view, or when held frames would be in the way. `npx marver boards tidy --undo <board>` puts the board back,
+  only while nobody has changed it since; so does Undo on the toast.
 - **Your view stays.** Every open window keeps the frame you were looking at where it was when the board reloads,
-  unless its camera is moving at that moment. After a tidy, each window says "Your session tidied <Board>: <why>".
+  unless its camera is moving at that moment. After a tidy, each window says "Your session tidied <Board>: <why>" (or
+  "Marver tidied <Board>: after a Live Jam run"), with an **Undo** button for 10 seconds: it puts the board back,
+  and says why not when the board changed since.
 - **Boards you arranged.** Drag a frame on a board with a recipe and Marver leaves that board's layout to you; Tidy
   (`U`) hands it back. `boards tidy` refuses an arranged board. A move you had not saved yet when the board changed
   on disk is put back on top of the new board, and kept.
@@ -301,7 +328,19 @@ session checks and tidies a board once its runs on it are done.
   board's layout (all of them, or one scene's). Tag @marver "free the held frames" in a note to have a run do it.
 - **The Layout check note.** One note per board, from Marver, lists at most five things only you can decide. It is
   edited in place as they change, resolved with "Layout looks right." when there are none, and opened again if they
-  come back. Without a session (runs Marver spawns), it is written after each run, and nothing on the board moves.
+  come back.
+- **With no session (0.46).** When a run Marver started ends and no other run works on its board, Marver tidies the
+  board once, as if you had pressed `U`, and writes the Layout check note from the board as it now is. If the tidy
+  was refused, the note leads with why ("Marver did not tidy this board: <reason>. Press U to tidy.") and lists what
+  a tidy would still leave. Its limits:
+  - Best effort. If the last try is refused (a capture open, the board locked, a run that must run alone, a board
+    you arranged, an archive board, a device view), nothing tries again: the note says so, and `U` tidies.
+  - It re-applies the board's recipe. It never changes the recipe and never looks at pictures: a scene missing from
+    the recipe, a band gap or a variant run with no space round it stays for your session to judge, and is listed on the note.
+  - A board can be tidied more than once in a round of runs that follow one another; a tidy that would move nothing
+    writes nothing. Undo covers the newest.
+  - A board that reloads while you pan is not held in place, as for any tidy.
+  - After a restart, a run that was ending gets its note only, no tidy.
 - **Your session's own frames.** `jam done` checks a run's own frames once - an alternative made as a new number
   instead of a variant, a frame with no note in a scene whose frames have one, a slide numbered off its place - and
   lists them. Running `done` again posts as it is.
@@ -375,14 +414,15 @@ collaborator's thread keeps your voice, the one that reaches them on the publish
 
 ## Parallelism
 
-Two knobs stack, and they are not the same thing. `jam.concurrency` is how many jobs the
-daemon runs at once - different frames, different comments. `jam.subagents` is fan-out
-*inside* one job, one subagent per frame, which is what makes a five-frame ask land
-together instead of in series. Claude Code, Codex, and opencode fan out (opencode's
-subagents verifiably inherit the jail); pi has no subagent tool, and droid and grok have
-theirs removed in the spawn itself (`--disabled-tools Task`, `--no-subagents`) until a
-child is proven to inherit the parent's confinement. Their jobs simply run the frames in
-sequence - the prompt only ever says the agent MAY fan out.
+Two knobs stack, and they are not the same thing. `jam.concurrency` is how many runs Marver
+starts at once - different frames, different comments. `jam.subagents` lets one run split its
+work: the run leads, and splits only where the split rules say - separate changes on separate
+frames, or several new things to make, at most 4 workers, never two on one frame - which is what
+makes a five-frame ask land together instead of in series. Its final message still hands the
+run back. Claude Code, Codex, and opencode can split (opencode's subagents verifiably inherit
+the jail); pi has no subagent tool, and droid and grok have theirs removed in the spawn itself
+(`--disabled-tools Task`, `--no-subagents`) until a child is proven to inherit the parent's
+confinement. Their runs are told to work on a single agent, as with `jam.subagents: false`.
 
 Two honest caveats in the same spirit as the config-execution one above: cursor's own
 permission rules (`~/.cursor/cli-config.json`, a repo's `.cursor/cli.json`) and a repo's

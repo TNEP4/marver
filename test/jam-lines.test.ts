@@ -162,7 +162,7 @@ describe('who runs it, in words (spec 29b)', () => {
   it('a working tile says the tool at work - never "Your session" or "a copy" - and its tooltip whose run it is and why a copy took it; the status icon says the same', () => {
     const at = base.at, now = at + 42_000
     const cases: [object, string, string][] = [
-      [{ kind: 'session', agent: 'claude', state: 'claimed', gen: 1 }, 'Claude Code is working · 0:42', 'In your Claude Code session - a background subagent of it does the work'],
+      [{ kind: 'session', agent: 'claude', state: 'claimed', gen: 1 }, 'Claude Code is working · 0:42', 'In your Claude Code session - it leads, background subagents of it do the work'],
       [{ kind: 'session', agent: 'codex', state: 'claimed', gen: 1 }, 'Codex is working · 0:42', 'In your Codex session'],
       [{ kind: 'fork', agent: 'claude' }, 'Claude Code is working · 0:42', 'In a copy of your Claude Code session - with your conversation, tools, MCP servers and skills'],
       [{ kind: 'fork', agent: 'claude', why: "your session didn't take it - it was busy or away" }, 'Claude Code is working · 0:42', 'In a copy of your Claude Code session (yours was busy) - with your conversation, tools, MCP servers and skills'],
