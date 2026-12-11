@@ -23,7 +23,7 @@ import { recorder } from './recorder.ts'
 import { perfSeams } from './recorder-seams.ts'
 import { takeNavToken } from './recorder-reloads.ts'
 import { cmd, endAfterFrames, endOnCamera, endOnLoad, endOnStage, foldsIntoSave, keysOf, shellReload, type CmdHandle, type CmdOpts } from './commands.ts'
-import { enterFocus, enterPlay, enterSlides, playCtl, PlayOverlay } from './Play.tsx'
+import { enterFocus, enterPlay, enterSlides, playCtl, playEntering, PlayOverlay } from './Play.tsx'
 import { PdfNotice } from './pdf-export.tsx'
 import { bootHash, linkTargets, parseHash, retargetBoot, routedHash, UNPLACED, writeHash } from './hash.ts'
 import { isLegacyLink, landLegacy } from './legacy-links.ts'
@@ -405,7 +405,7 @@ function enterPlayFrom(how: CmdOpts) {
   const slides = playsAsSlides(useStore.getState().board)
   const h = cmd(slides ? 'slides' : 'play', how)
   if (slides) enterSlides(); else enterPlay()
-  if (!useStore.getState().play) h.noop('nothing-to-play')
+  if (!useStore.getState().play && !playEntering()) h.noop('nothing-to-play')
 }
 /** T and the pill's Tidy (spec 30): `tidy` ends with the layout animation; a board already tidy moved nothing. */
 function tidyFrom(how: CmdOpts) {
@@ -522,7 +522,7 @@ export function App() {
   const prevPlay = useRef(playState)
   const urlReady = useRef(false)               // never clobber a deep link before boot restores it
   useEffect(() => {
-    if (!urlReady.current) return
+    if (!urlReady.current || playEntering()) return   // a stage on its way: the address is written for the view it ends on
     const s = useStore.getState()
     if (playState?.focus && playState.deep) {
       // a deep-link focus visit keeps its frame URL - the shareable form

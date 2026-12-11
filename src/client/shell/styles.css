@@ -799,6 +799,11 @@ body.sh-space .sh-node { pointer-events: none }                   /* space-drag 
   /* spec 32 C5.1 (MOTION, src/shared/immersive.ts): the play inset goes in 320 ms and comes back in 300 ms */
   transition: padding-top 300ms cubic-bezier(.2, .8, .2, 1) }
 :root.mv-immersive .sh-play { transition: padding-top 320ms cubic-bezier(.2, .8, .2, 1) }
+/* spec 47: another stage took this one's place - the view never goes away, so nothing fades in */
+.sh-play.cut { animation: none }
+/* play loading behind the canvas: laid out as it will be, not drawn and not in the way - the canvas is the view */
+.sh-play-ahead { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  padding-top: var(--mv-play-top, var(--mv-top, 0px)); visibility: hidden; pointer-events: none }
 /* spec 32 C5.2: while the stage FLIPs, the device's own size transition holds off - one animation resizes it */
 .sh-play.flip .dev { transition: none }
 @keyframes sh-play-in { from { opacity: 0 } }
@@ -826,9 +831,25 @@ body.sh-space .sh-node { pointer-events: none }                   /* space-drag 
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   mask-composite: exclude }
-.sh-play .dev iframe { display: block; border: 0; background: transparent; transform-origin: 0 0 }
+/* a page opened straight into play has no view to keep: its ground, and the device once there is something in it */
+.sh-play .dev:not([data-up]) { visibility: hidden }
+/* the stage loading behind the one on screen: its final size, centred on the same point, in front of nothing */
+.sh-play-stage .dev.next { position: absolute; left: 50%; top: 50%; translate: -50% -50%; overflow: hidden;
+  visibility: hidden; pointer-events: none; transition: none }
+.sh-play .dev iframe, .sh-play-ahead .dev iframe { display: block; border: 0; background: transparent; transform-origin: 0 0 }
 .sh-play.fill .dev { border-radius: 0; box-shadow: none; transition: none }
 .sh-play.fill .dev::after { display: none }
+
+/* what play could not open, over what is still on screen (the canvas, the deck): the words, and the way to try again */
+.sh-play-failed { position: absolute; left: 50%; bottom: 20px; translate: -50% 0; z-index: 34; display: flex; align-items: center; gap: 4px;
+  max-width: min(560px, calc(100% - 32px)); padding: 5px 5px 5px 16px; border-radius: 999px;
+  background: rgba(18, 18, 24, .9); border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 12px 40px rgba(0, 0, 0, .4);
+  font: 500 12.5px/1.4 -apple-system, system-ui, sans-serif; color: rgba(245, 245, 247, .86) }
+.sh-play-failed span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 8px }
+.sh-play-failed button { flex: none; display: flex; align-items: center; height: 28px; padding: 0 11px; border: 0; border-radius: 999px;
+  background: transparent; font: inherit; font-weight: 600; color: #6db3ff; cursor: pointer }
+.sh-play-failed button:last-child { width: 28px; padding: 0; justify-content: center; color: rgba(245, 245, 247, .6) }
+.sh-play-failed button:hover { background: rgba(255, 255, 255, .1) }
 
 /* the two floating chrome pieces share one glass language and one idle behavior. Of them only .sh-play-nav is still
    rendered: play's top chrome is the shared pill (Play.tsx: nav.sh-pill.sh-play-pill, .sh-pill-fab), which takes the
