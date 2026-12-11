@@ -1,0 +1,409 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { Answer, DriveState, Input, Step } from '../src/shared/drive.ts'
+import type { Ctx, ElementOps, PlayOps, Spotlight, Surface, UiOps } from '../src/client/shell/drive/contract.ts'
+import { createDrive, type Parts } from '../src/client/shell/drive/run.ts'
+import type { Shell } from '../src/client/shell/drive/shell.ts'
+
+/**
+ * Agent drive's executor (spec 47) on a fake shell, player and frame: admission, order, what ends a command and what does
+ * not, retries, the deadline, landing, and a page nobody sees. No page: the rules alone.
+ */
+
+const DECK = ['deck/01-open', 'deck/02-why', 'deck/06-price', 'deck/06b-answer', 'deck/close']
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const ok = { ok: true } as const
+
+/** A world the fakes share: what is on screen, what was done to it, and the ways a test holds a step open. */
+function world() {
+  const w = {
+    board: 'main', frame: null as string | null, selected: [] as { node: string; frame: string }[],
+    nodes: [{ node: 'n1', frame: 'demo/one' }, { node: 'n2', frame: 'demo/two' }, { node: 'n2b', frame: 'demo/two' }],
+    held: null as DriveState['held'], visible: true, locked: false, stopped: false, nav: 0, input: 0,
+    log: [] as string[], ctxs: [] as Ctx[], lit: null as string | null,
+    /** element names each frame has, and the ones that show */
+    has: { 'deck/06-price': ['price'], 'demo/one': ['buy'], 'demo/two': ['buy'] } as Record<string, string[]>, shows: true,
+    /** awaited by every move in play, before it lands */
+    gate: null as Promise<unknown> | null, cameraGate: null as Promise<unknown> | null, candidate: false,
+    boot: Promise.resolve() as Promise<unknown>,
+    changed: [] as (() => void)[], person: new Set<(k: Input) => void>(),
+    did(kind: Input) { w.input++; for (const fn of [...w.person]) fn(kind) },
+    changes() { for (const fn of w.changed) fn() },
+  }
+  const surface = (at: string): Surface => ({ iframe: { at } as unknown as HTMLIFrameElement, win: {} as Window, doc: { at } as unknown as Document, at, boot: 'b', seq: 1 })
+  const land = async (at: string, ctx: Ctx) => {
+    w.ctxs.push(ctx)
+    await w.gate
+    if (!ctx.alive()) return false
+    w.frame = at; w.log.push(`on ${at}`); w.changes()
+    return true
+  }
+  const play: PlayOps = {
+    surface: () => (w.frame ? surface(w.frame) : null),
+    list: () => (w.frame ? { frames: DECK, i: DECK.indexOf(w.frame) } : null),
+    async enter(o, ctx) {
+      w.log.push(`enter ${o.board ?? '-'} ${o.frame ?? '-'} ${o.as ?? '-'}`)
+      const at = o.frame ?? DECK[0]!
+      if (w.candidate && o.beforeReveal) o.beforeReveal(surface(at))
+      if (at === 'deck/broken') return { ok: false, code: 'failed', message: 'it threw' }
+      return (await land(at, ctx)) ? { ok: true, surface: surface(at) } : { ok: false, code: 'superseded', message: '' }
+    },
+    async step(dir, ctx) {
+      const i = DECK.indexOf(w.frame!), to = DECK[i + dir]
+      if (!to) return { ok: true, surface: surface(w.frame!), edge: true }
+      await land(to, ctx)
+      return { ok: true, surface: surface(to) }
+    },
+    async leave(_, ctx) {
+      w.ctxs.push(ctx)
+      if (w.locked) return { ok: false, code: 'locked', message: 'locked to this view' }
+      if (w.frame) { w.frame = null; w.log.push('left play'); w.changes() }
+      return ok
+    },
+    prepare: async (f) => { w.log.push(`warm ${f}`); await w.gate },
+  }
+  const elements: Record<string, Element> = {}
+  const els: ElementOps = {
+    find(doc, el) {
+      const at = (doc as unknown as { at: string }).at, name = typeof el === 'string' ? el : el.name
+      const el1 = elements[`${at} ${name}`] ??= { name, at } as unknown as Element
+      return w.has[at]?.includes(name) ? { ok: true, el: el1, name } : { ok: false, code: 'missing', message: `no "${name}"` }
+    },
+    list: () => [{ name: 'price', by: 'part', role: 'text', text: '$9', onScreen: true }],
+    seen: () => w.shows, untilSeen: async (_, ctx) => w.shows || new Promise((r) => ctx.signal.addEventListener('abort', () => r(false))),
+    scroll: async (_, o) => { w.log.push(`scroll ${JSON.stringify(o)}`); await w.cameraGate; return ok },
+    click: async () => { w.log.push('click'); return ok }, type: async (_, t) => { w.log.push(`type ${t}`); return ok },
+  }
+  const spot: Spotlight = { on: (o) => { w.lit = o.name; w.log.push(`lit ${o.name}`) }, off: () => { if (w.lit) w.log.push('unlit'); w.lit = null }, name: () => w.lit }
+  const UI = { all: true, sidebar: true, toolbar: true, pins: true, notes: true, folders: true as const }
+  const ui: UiOps = { read: () => UI, set: (p) => { w.log.push(`ui ${JSON.stringify(p)}`) }, clear: () => { w.log.push('ui clear') } }
+  const camera = async (what: string, ctx: Ctx) => { w.ctxs.push(ctx); await w.cameraGate; if (ctx.alive()) w.log.push(what); return ok }
+  const shell: Shell = {
+    where: () => ({ board: w.board, mode: w.frame ? 'slides' : 'canvas', drawing: null }),
+    view: () => ({ page: 'p1', selected: w.selected, visible: [], zoom: 1, over: null, held: w.held }),
+    titleOf: () => null, onChange: (fn) => { w.changed.push(fn); return () => {} },
+    canvas: () => !w.frame, visible: () => w.visible, held: () => w.held, shut: () => null,
+    stopped: () => (w.stopped ? { ok: false, code: 'stopped', message: 'stopped' } : null),
+    get booted() { return w.boot }, takeCamera: () => { w.log.push('took the camera') }, navigate: () => ++w.nav, navNow: () => w.nav, isLatest: (n) => n === w.nav, painted: async () => {},
+    async open(s, _nav, leave, ctx) {
+      if (s.frame === 'no/where') return { ok: false, code: 'missing', message: 'no frame' }
+      if (!await leave()) return { ok: false, code: 'locked', message: '' }
+      return camera(`open ${s.board ?? s.scene ?? s.frame ?? s.node}`, ctx)
+    },
+    refit: async (_n, leave, ctx) => (await leave()) ? camera('refit', ctx) : { ok: false, code: 'locked', message: '' },
+    zoom: (to, ctx) => camera(`zoom ${to}`, ctx), pan: (x, y, ctx) => camera(`pan ${x} ${y}`, ctx), rest: async () => ok,
+    home: async (f) => (f === 'far/away' ? 'other' : undefined),
+    copies: (o) => (o.node ? w.nodes.filter((n) => n.node === o.node) : o.frame ? w.nodes.filter((n) => n.frame === o.frame) : w.selected),
+    live: (n) => (n === 'n1' ? { iframe: {} as HTMLIFrameElement, doc: { at: 'demo/one' } as unknown as Document } : null),
+    wake: async (n) => ({ ok: true, iframe: {} as HTMLIFrameElement, doc: { at: w.nodes.find((x) => x.node === n)!.frame } as unknown as Document }),
+    fitTo: (_l, el, ctx) => camera(`fit ${(el as unknown as { name: string }).name}`, ctx), inSight: () => false,
+    leaveFrame: async () => {}, clear: () => { w.log.push('clear') },
+  }
+  const parts: Parts = { play, els, spot, ui, shell, person: { count: () => w.input, since: () => null, on: (fn) => { w.person.add(fn); return () => { w.person.delete(fn) } } } }
+  const drive = createDrive(parts)
+  let n = 0
+  const run = (steps: unknown[], o: { hands?: boolean; door?: string; id?: string } & Record<string, unknown> = {}): Promise<Answer> => {
+    const { hands = false, door = 'a', id = `c${++n}`, ...more } = o
+    return drive.run({ marver: 'drive', v: 1, id, steps, ...more }, { hands, door })
+  }
+  return { w, drive, run, says: async (steps: Step[], o = {}) => { const a = await run(steps, o); return a.ok ? `ok ${a.done}` : `${a.error.code} at ${a.error.step} after ${a.done}` } }
+}
+/** A promise and the way to let it go. */
+const gate = () => { let open = () => {}; const p = new Promise<void>((r) => { open = r }); return { p, open } }
+
+describe('admission: the whole command, before anything moves', () => {
+  it('a bad shape, an unknown step, hands not allowed, words held: refused with the step, nothing done', async () => {
+    const { w, run, says } = world()
+    expect(await run([{ do: 'fly' }])).toMatchObject({ ok: false, done: 0, error: { code: 'unknown-step', step: 0 } })
+    expect(await says([{ do: 'play', frame: 'deck/02-why' }, { do: 'click', on: 'price' }])).toBe('no-hands at 1 after 0')
+    w.held = 'words'
+    expect(await says([{ do: 'prepare', frame: 'deck/close' }, { do: 'go', n: 2 }])).toBe('held at 1 after 0')
+    expect(await says([{ do: 'reset' }])).toBe('held at 0 after 0')
+    expect(w.log).toEqual([])
+    // what only looks, or only gives the view back, is never held
+    expect(await says([{ do: 'state' }])).toBe('ok 1')
+    expect(await says([{ do: 'spotlight', off: true }, { do: 'ui', all: true }])).toBe('ok 2')
+    expect(await says([{ do: 'ui', all: true, sidebar: false }])).toBe('held at 0 after 0')
+  })
+
+  it('`if`: the page, the place and the person as the caller last saw them', async () => {
+    const { w, run } = world()
+    const read = await run([{ do: 'state' }])
+    const { page, place, input } = read.state!
+    expect(await run([{ do: 'zoom', to: 'all' }], { if: { page, place, input } })).toMatchObject({ ok: true })
+    expect(await run([{ do: 'zoom', to: 'all' }], { if: { page: 'another' } })).toMatchObject({ error: { code: 'moved' } })
+    w.did('press')
+    expect(await run([{ do: 'zoom', to: 'all' }], { if: { page, input } })).toMatchObject({ error: { code: 'moved' }, state: { input: input + 1 } })
+    await run([{ do: 'play', frame: 'deck/02-why' }])
+    expect(await run([{ do: 'next' }], { if: { page, place } })).toMatchObject({ error: { code: 'moved' } })
+  })
+
+  it('`place` rises whoever moved, between two reads too', async () => {
+    const { w, drive } = world()
+    const at = drive.state().place
+    w.board = 'other'; w.changes(); w.board = 'main'; w.changes()
+    expect(drive.state().place).toBe(at + 2)
+  })
+})
+
+describe('order', () => {
+  it('steps run one after the other, and the first failure stops there with what was done', async () => {
+    const { w, run } = world()
+    const a = await run([{ do: 'ui', all: false }, { do: 'play', frame: 'deck/06-price' }, { do: 'spotlight', on: 'nothing' }, { do: 'next' }])
+    expect(a).toMatchObject({ ok: false, done: 2, error: { code: 'missing', step: 2 }, state: { frame: 'deck/06-price', slide: { n: 3, of: 5, label: '6' }, spotlight: null } })
+    expect(w.log).toEqual(['took the camera', 'ui {"all":false}', 'enter - deck/06-price -', 'on deck/06-price'])
+  })
+
+  it('a slide by its place, by its label and by its frame; none, with the deck', async () => {
+    const { w, run } = world()
+    expect(await run([{ do: 'go', n: 2 }])).toMatchObject({ error: { code: 'not-here' } })
+    await run([{ do: 'play' }])
+    const to = async (s: unknown) => ((await run([s])) as { state: DriveState }).state.frame
+    expect(await to({ do: 'go', n: 2 })).toBe('deck/02-why')
+    expect(await to({ do: 'go', label: '6' })).toBe('deck/06-price')
+    expect(await to({ do: 'go', label: '06B' })).toBe('deck/06b-answer')
+    expect(await to({ do: 'go', label: '5' })).toBe('deck/close')   // no number in its name: its place
+    // one made during the talk: play is asked for it, in the same mode
+    expect(await to({ do: 'go', frame: 'deck/07-new' })).toBe('deck/07-new')
+    expect(w.log.at(-2)).toBe('enter - deck/07-new slides')
+    const a = await run([{ do: 'go', n: 9 }])
+    expect(a).toMatchObject({ error: { code: 'missing', message: 'no slide 9: it has 5' } })
+    expect((a as { error: { options: { name: string }[] } }).error.options.map((x) => x.name)).toEqual(DECK)
+  })
+
+  it('a deck stops at its ends: ok, and edge', async () => {
+    const { run } = world()
+    await run([{ do: 'play', frame: 'deck/close' }])
+    expect(await run([{ do: 'next' }])).toMatchObject({ ok: true, edge: true, state: { slide: { n: 5 } } })
+    const back = await run([{ do: 'back' }])
+    expect(back).toMatchObject({ ok: true, state: { slide: { n: 4, label: '6b' } } })
+    expect(back).not.toHaveProperty('edge')
+  })
+
+  it('play takes the board to play on: the one named, or where a frame that is not here lives', async () => {
+    const { w, run } = world()
+    await run([{ do: 'play', frame: 'demo/one', board: 'third', as: 'focus' }])
+    await run([{ do: 'play', frame: 'far/away' }])
+    expect(w.log.filter((x) => x.startsWith('enter'))).toEqual(['enter third demo/one focus', 'enter other far/away -'])
+  })
+
+  it('a frame warmed up beside other steps keeps nobody waiting', async () => {
+    const { w, says } = world()
+    await says([{ do: 'play' }])
+    const g = gate()
+    expect(await Promise.race([says([{ do: 'zoom', to: 'all' }]).then(() => 'answered'), wait(50)])).toBe('answered')
+    w.gate = g.p
+    expect(await Promise.race([says([{ do: 'prepare', frame: 'deck/02-why' }, { do: 'spotlight', off: true }]), wait(200)])).toBe('ok 2')
+    g.open()
+  })
+})
+
+describe('the spotlight', () => {
+  it('with a move before it: put on the new slide before that slide is seen, and once only', async () => {
+    const { w, says } = world()
+    w.candidate = true
+    expect(await says([{ do: 'play', frame: 'deck/06-price' }, { do: 'spotlight', on: 'price' }])).toBe('ok 2')
+    expect(w.log).toEqual(['took the camera', 'enter - deck/06-price -', 'lit price', 'on deck/06-price'])
+  })
+  it('in a deck already open: once the slide has landed; and the old one never stays over a slide without it', async () => {
+    const { w, says } = world()
+    await says([{ do: 'play', frame: 'deck/02-why' }])
+    expect(await says([{ do: 'go', label: '6' }, { do: 'spotlight', on: 'price' }])).toBe('ok 2')
+    expect(w.lit).toBe('price')
+    expect(await says([{ do: 'go', n: 1 }, { do: 'spotlight', on: 'price' }])).toBe('missing at 1 after 1')
+    expect(w.lit).toBe(null)
+    await says([{ do: 'go', label: '6' }, { do: 'spotlight', on: 'price' }])
+    await says([{ do: 'next' }])
+    expect(w.lit).toBe(null)
+  })
+  it('answers only once the element shows', async () => {
+    const { w, says } = world()
+    await says([{ do: 'play', frame: 'deck/06-price' }])
+    w.shows = false
+    expect(await says([{ do: 'spotlight', on: 'price' }], { timeout: 200 })).toBe('timeout at 0 after 0')
+    // a page in the background has nobody to show it to: at once, and it says so
+    w.visible = false
+    expect(await says([{ do: 'spotlight', on: 'price' }])).toBe('ok 1')
+  })
+  it('on the canvas: two copies are several, with their nodes; one is brought into sight', async () => {
+    const { w, run, says } = world()
+    expect(await run([{ do: 'spotlight', on: 'buy', frame: 'demo/two' }])).toMatchObject({ error: { code: 'several', options: [{ name: 'demo/two', node: 'n2' }, { name: 'demo/two', node: 'n2b' }] } })
+    expect(await says([{ do: 'spotlight', on: 'buy', node: 'n2b' }])).toBe('ok 1')
+    expect(w.log).toEqual(['fit buy', 'lit buy'])
+    expect(await says([{ do: 'zoom', on: 'buy' }])).toBe('missing at 0 after 0')
+  })
+})
+
+describe('what ends a command', () => {
+  it('the person\'s press or key, at once - and nothing lands after', async () => {
+    for (const kind of ['press', 'key', 'go'] as const) {
+      const { w, run } = world(), g = gate()
+      await run([{ do: 'play' }])
+      w.gate = g.p
+      const a = run([{ do: 'go', n: 2 }, { do: 'ui', all: false }])
+      await wait(10)
+      w.did(kind)
+      expect(await a).toMatchObject({ ok: false, done: 0, error: { code: 'interrupted', input: kind, step: 0 }, state: { frame: DECK[0] } })
+      expect(w.ctxs.at(-1)!.signal.aborted).toBe(true)
+      g.open(); await wait(10)
+      expect(w.log.filter((x) => x.startsWith('on '))).toEqual([`on ${DECK[0]}`])
+      expect(w.log).not.toContain('ui {"all":false}')
+    }
+  })
+  it('a wheel: a camera or a scroll under way, never a slide on its way', async () => {
+    const { w, run, says } = world(), g = gate(), c = gate()
+    w.cameraGate = c.p
+    const pan = run([{ do: 'pan', y: 1 }])
+    await wait(10); w.did('wheel')
+    expect(await pan).toMatchObject({ error: { code: 'interrupted', input: 'wheel' } })
+    c.open()
+    w.gate = g.p
+    const slide = says([{ do: 'play', frame: 'deck/06-price' }, { do: 'spotlight', on: 'price' }])
+    await wait(10); w.did('wheel'); g.open()
+    expect(await slide).toBe('ok 2')
+  })
+  it('a newer command from any door, and any newer navigation', async () => {
+    const { w, run, says } = world(), g = gate()
+    await run([{ do: 'play' }])
+    w.gate = g.p
+    const old = run([{ do: 'go', n: 2 }], { door: 'a' }), newer = says([{ do: 'go', n: 3 }], { door: 'b' } as object)
+    expect(await old).toMatchObject({ error: { code: 'superseded', step: 0 } })
+    g.open()
+    expect(await newer).toBe('ok 1')
+    expect(w.log.filter((x) => x.startsWith('on '))).toEqual([`on ${DECK[0]}`, 'on deck/06-price'])
+    const g2 = gate()
+    w.gate = g2.p
+    const third = run([{ do: 'go', n: 1 }])
+    await wait(10); w.nav++   // a show, a link, Back
+    expect(await third).toMatchObject({ error: { code: 'superseded' } })
+    g2.open()
+  })
+  it('reads and prepare end nothing; pointing and the UI take no navigation from the person', async () => {
+    const { w, run, says } = world(), g = gate()
+    await run([{ do: 'play' }])
+    w.gate = g.p
+    const going = says([{ do: 'go', n: 3 }])
+    await wait(10)
+    expect(await says([{ do: 'state' }])).toBe('ok 1')
+    const warm = says([{ do: 'prepare', frame: 'deck/close' }])
+    const nav = w.nav
+    g.open()
+    expect(await going).toBe('ok 1')
+    expect(await warm).toBe('ok 1')
+    await says([{ do: 'ui', sidebar: true }]); await says([{ do: 'spotlight', on: 'price' }])
+    expect(w.nav).toBe(nav)
+  })
+  it('its deadline: what was on screen stays, and nothing moves after', async () => {
+    const { w, run } = world(), g = gate()
+    await run([{ do: 'play' }])
+    w.gate = g.p
+    const a = await run([{ do: 'go', n: 3 }], { timeout: 150 })
+    expect(a).toMatchObject({ error: { code: 'timeout', step: 0 }, state: { frame: DECK[0] } })
+    expect(a.ms).toBeLessThan(400)
+    g.open(); await wait(10)
+    expect(w.frame).toBe(DECK[0])
+  })
+  it('words typed while it runs: held, before the next effect', async () => {
+    const { w, run } = world(), g = gate()
+    await run([{ do: 'play' }])
+    w.gate = g.p
+    const a = run([{ do: 'go', n: 3 }])
+    await wait(10); w.held = 'words'; g.open()
+    expect(await a).toMatchObject({ error: { code: 'held' }, state: { frame: DECK[0] } })
+  })
+  it('its door closed: that door\'s command alone', async () => {
+    const { w, drive, run } = world(), g = gate()
+    await run([{ do: 'play' }])
+    w.gate = g.p
+    const a = run([{ do: 'go', n: 3 }], { door: 'http://localhost:1' })
+    await wait(10)
+    drive.close('http://localhost:2')
+    expect(await Promise.race([a, wait(30)])).toBeUndefined()
+    drive.close('http://localhost:1')
+    expect(await a).toMatchObject({ error: { code: 'not-here' } })
+    g.open()
+  })
+})
+
+describe('retries', () => {
+  it('the same id joins the run under way - it never ends it - then gets the same answer; another door\'s is another\'s', async () => {
+    const { w, run } = world(), g = gate()
+    await run([{ do: 'play' }])
+    w.gate = g.p
+    const steps = [{ do: 'go', n: 3 }]
+    const first = run(steps, { id: 'x' }), second = run(steps, { id: 'x' })
+    await wait(10); g.open()
+    const a = await first
+    expect(a).toMatchObject({ ok: true })
+    expect(await second).toBe(a)
+    expect(await run(steps, { id: 'x' })).toBe(a)
+    expect(w.log.filter((x) => x === 'on deck/06-price')).toHaveLength(1)
+    expect(await run([{ do: 'go', n: 1 }], { id: 'x' })).toMatchObject({ error: { code: 'bad' } })
+    expect(await run(steps, { id: 'x', motion: 'none' })).toMatchObject({ error: { code: 'bad' } })
+    expect(await run([{ do: 'go', n: 1 }], { id: 'x', door: 'b' })).toMatchObject({ ok: true })
+  })
+})
+
+describe('the boot, a stopped server, a locked board', () => {
+  it('a command during the boot waits for it, then takes the camera; a newer one ends it there', async () => {
+    const { w, run, says } = world(), b = gate()
+    w.boot = b.p
+    const a = run([{ do: 'open', board: 'x' }]), n = says([{ do: 'open', board: 'y' }])
+    expect(await a).toMatchObject({ error: { code: 'superseded' } })
+    await wait(10)
+    expect(w.log).toEqual([])
+    b.open()
+    expect(await n).toBe('ok 1')
+    expect(w.log).toEqual(['took the camera', 'open y'])
+  })
+  it('a failure on a canvas that stopped says so', async () => {
+    const { w, says } = world()
+    w.stopped = true
+    expect(await says([{ do: 'play', frame: 'deck/broken' }])).toBe('stopped at 0 after 0')
+  })
+  it('a board with no way out: open and reset say locked; reset still puts the rest right', async () => {
+    const { w, run } = world()
+    await run([{ do: 'play' }])
+    w.locked = true; w.log.length = 0
+    expect(await run([{ do: 'open', board: 'x' }])).toMatchObject({ error: { code: 'locked', message: 'locked to this view' } })
+    expect(await run([{ do: 'reset' }])).toMatchObject({ error: { code: 'locked' } })
+    expect(w.log.filter((x) => x !== 'took the camera')).toEqual(['clear', 'ui clear'])
+    w.locked = false
+    expect(await run([{ do: 'reset' }])).toMatchObject({ ok: true, state: { mode: 'canvas' } })
+    expect(w.log.slice(-2)).toEqual(['left play', 'refit'])
+  })
+})
+
+describe('inside a frame, and from behind', () => {
+  it('scroll, click and type act on what plays; the canvas\'s moves wait until it is in front', async () => {
+    const { w, says, run } = world()
+    expect(await says([{ do: 'scroll', by: 1 }])).toBe('not-here at 0 after 0')
+    await says([{ do: 'play', frame: 'deck/06-price' }])
+    w.log.length = 0
+    expect(await says([{ do: 'scroll', to: 'bottom' }, { do: 'scroll', by: 0.8 }, { do: 'click', on: 'price' }, { do: 'type', on: 'price', text: 'hi' }], { hands: true })).toBe('ok 4')
+    expect(w.log).toEqual(['took the camera', 'scroll {"to":"bottom"}', 'scroll {"by":0.8}', 'click', 'type hi'])
+    expect(await says([{ do: 'zoom', to: 'all' }])).toBe('not-here at 0 after 0')
+    expect(await run([{ do: 'elements' }])).toMatchObject({ ok: true, elements: [{ name: 'price' }] })
+  })
+  it('elements on the canvas: a frame that is up, never woken by a read', async () => {
+    const { w, says } = world()
+    expect(await says([{ do: 'elements', frame: 'demo/one' }])).toBe('ok 1')
+    expect(await says([{ do: 'elements', node: 'n2' }])).toBe('not-here at 0 after 0')
+    expect(w.log).toEqual([])
+  })
+  it('a page in the background: done, and visible false', async () => {
+    const { w, run } = world()
+    w.visible = false
+    expect(await run([{ do: 'play' }])).toMatchObject({ ok: true, visible: false })
+  })
+  it('motion none, and reduced motion, reach every effect', async () => {
+    const { w, run } = world()
+    await run([{ do: 'play' }], { motion: 'none' })
+    expect(w.ctxs.at(-1)!.still).toBe(true)
+    await run([{ do: 'next' }])
+    expect(w.ctxs.at(-1)!.still).toBe(false)
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    await run([{ do: 'next' }])
+    expect(w.ctxs.at(-1)!.still).toBe(true)
+    vi.unstubAllGlobals()
+  })
+})
