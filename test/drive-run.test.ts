@@ -31,7 +31,7 @@ function world() {
     did(kind: Input) { w.input++; for (const fn of [...w.person]) fn(kind) },
     changes() { for (const fn of w.changed) fn() },
   }
-  const surface = (at: string): Surface => ({ iframe: { at } as unknown as HTMLIFrameElement, win: {} as Window, doc: { at } as unknown as Document, at, boot: 'b', seq: 1 })
+  const surface = (at: string): Surface => ({ iframe: { at } as unknown as HTMLIFrameElement, win: {} as Window, doc: { at, getAnimations: () => [] } as unknown as Document, at, boot: 'b', seq: 1 })
   const land = async (at: string, ctx: Ctx) => {
     w.ctxs.push(ctx)
     await w.gate
