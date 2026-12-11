@@ -1,0 +1,493 @@
+/**
+ * Agent drive (spec 47): an element of a live frame, by name - found, listed, scrolled to, clicked, typed into. The
+ * document is same-origin and passed in, so everything here works in ITS realm: its window's events and prototypes,
+ * never the shell's, and no `instanceof`.
+ *
+ * Names, the first rule with a match deciding: `data-part`, `data-testid`, its label (aria-label, a field's label, the
+ * words of a button, link or heading), then words shown in it - never those for a click or typing.
+ *
+ * Nothing secret leaves the frame: every name and text said back goes through `nameOf` and `textOf`, on the recorder's
+ * own masking (frame-host/inspect.js) - never what a field or an editable holds, nor the words of a secret one.
+ */
+import { EDITABLE, FIELD, MASK, SKIP, byWords, matching, norm, ofSecret, rendered, safeText, sensitive, shown, tiny } from '../../frame-host/inspect.js'
+import { ELEMENTS_MAX, type Code, type DriveElement, type Option } from '../../../shared/drive.ts'
+import type { Ctx, Done, ElementOps, Fail } from './contract.ts'
+
+type Realm = Window & typeof globalThis
+type By = DriveElement['by']
+export interface Box { left: number; top: number; right: number; bottom: number }
+
+/** an input whose value is the words on it, not something typed */
+const PUSH = 'input:is([type="submit" i], [type="button" i], [type="reset" i])'
+const BUTTON = `button, summary, ${PUSH}, :is([role="button"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="option"], [role^="menuitem"])`
+const LINK = 'a[href], [role="link"], [data-goto]'
+const FIELDS = `:is(${FIELD}, ${EDITABLE}):not([type="hidden" i], ${PUSH})`
+const HEADING = 'h1, h2, h3, h4, h5, h6, [role="heading"]'
+const CONTROL = `${BUTTON}, ${LINK}, ${FIELDS}`
+
+const OPTIONS_MAX = 20
+const TEXT_MAX = 80
+/** an animation that ends within this is an entrance; a longer one is the design's own, and nobody waits for it */
+const ENTRANCE_MS = 5000
+/** ...and an element a script keeps moving is taken as it is after this long in view */
+const RESTLESS_MS = 1500
+
+const realm = (el: Element): Realm => el.ownerDocument.defaultView as Realm
+const fail = (code: Code, message: string, options?: Option[]): Fail => ({ ok: false, code, message, ...(options?.length ? { options } : {}) })
+/** The command ended: whoever ended it says why (run.ts). */
+const ended = () => fail('superseded', 'the command ended')
+const OK = { ok: true } as const
+
+/** The next frame drawn - or 100 ms, where none is (a page in the background). */
+export const nextFrame = (): Promise<void> => new Promise((done) => {
+  const go = () => { clearTimeout(t); cancelAnimationFrame(f); done() }
+  const t = setTimeout(go, 100), f = requestAnimationFrame(go)
+})
+
+// ---- what an element is called
+
+/** The words shown in it; fields and editables inside are skipped. */
+const wordsOf = (el: Element): string => norm(sensitive(el) ? safeText(el) : (el as HTMLElement).innerText ?? el.textContent)
+/** Something the person typed, inside an editable: no name of the design's. */
+const typed = (el: Element): boolean => !!(el as HTMLElement).isContentEditable && !el.matches(EDITABLE)
+
+/** The label a person would say for it, '' for none. A field's is never what it holds. */
+function labelOf(el: Element): string {
+  const doc = el.ownerDocument
+  const by = (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => (id ? doc.getElementById(id) : null)).filter((x): x is HTMLElement => !!x)
+  const aria = norm(by.map(wordsOf).join(' ')) || norm(el.getAttribute('aria-label'))
+  if (aria) return aria
+  if (el.matches(PUSH)) return norm((el as HTMLInputElement).value) || ((el as HTMLInputElement).type === 'submit' ? 'Submit' : '')
+  const title = norm(el.getAttribute('title'))
+  if (el.matches(FIELDS)) return norm([...(el as HTMLInputElement).labels ?? []].map(wordsOf).join(' ')) || norm(el.getAttribute('placeholder')) || title
+  if (!el.matches(`${BUTTON}, ${LINK}, ${HEADING}`)) return ''
+  return wordsOf(el) || norm(el.querySelector('img[alt]')?.getAttribute('alt')) || title
+}
+
+/** A checkbox the design hides behind its own label is, for a person, that label. */
+function stand(el: Element): Element {
+  if (!el.matches(FIELD) || (shown(el) && !tiny(el))) return el
+  return [...(el as HTMLInputElement).labels ?? []].find((l) => shown(l) && !tiny(l)) ?? el
+}
+
+interface Named { el: Element; name: string }
+/** Every name the document has, by rule, read once for a whole answer. */
+type Book = Record<'part' | 'testid' | 'label', Named[]> & { doc: Document }
+function read(doc: Document): Book {
+  const all = (sel: string) => [...doc.querySelectorAll(sel)]
+  const attr = (a: string) => all(`[${a}]`).map((el) => ({ el, name: el.getAttribute(a)! }))
+  return {
+    doc, part: attr('data-part'), testid: attr('data-testid'),
+    label: all(`${CONTROL}, ${HEADING}, [aria-label]`).filter((el) => !typed(el)).map((el) => ({ el: stand(el), name: labelOf(el) })).filter((x) => x.name && !tiny(x.el)),
+  }
+}
+
+/** A link in a heading, a heading in a button: one thing with one label - the one that acts, else the outer. */
+function whole(els: Element[]): Element[] {
+  const acts = (el: Element) => el.matches(CONTROL)
+  return els.filter((el) => !els.some((o) => o !== el && (acts(o) === acts(el) ? o.contains(el) : acts(o) && (o.contains(el) || el.contains(o)))))
+}
+
+/** What a name means here: the first rule with a match, and all its matches in document order. */
+function resolve(book: Book, name: string, hands = false): { by: By; els: Element[] } {
+  const q = norm(name).toLowerCase()
+  if (!q) return { by: 'words', els: [] }
+  // shown ones first; one still transparent (an entrance to come, a control that shows on hover) only where none is
+  const seenFirst = (els: Element[]) => { const u = [...new Set(els)], on = u.filter(shown); return on.length ? on : u.filter(rendered) }
+  for (const by of ['part', 'testid', 'label'] as const) {
+    const els = seenFirst(book[by].filter((x) => (by === 'label' ? x.name.toLowerCase() === q : x.name === name)).map((x) => x.el))
+    if (els.length) return { by, els: by === 'label' ? whole(els) : els }
+  }
+  return { by: 'words', els: hands || !book.doc.body ? [] : matching(() => byWords(name, book.doc.body, `${SKIP}, ${FIELD}, ${EDITABLE}`)) }
+}
+
+// ---- what is said back: the one projection
+
+const nameOf = (el: Element, name: string, by: By): string => (by === 'part' ? name : ofSecret(el) ? MASK : name.length > TEXT_MAX ? `${name.slice(0, TEXT_MAX - 1)}…` : name)
+const textOf = (el: Element): string => (sensitive(el) ? '' : wordsOf(el).slice(0, TEXT_MAX))
+/** What tells one of several from the others: its own words, else the words around it. */
+function around(el: Element, name: string): string {
+  for (let p: Element | null = el; p && p !== p.ownerDocument.body; p = p.parentElement) {
+    const t = textOf(p)
+    if (t && t.toLowerCase() !== norm(name).toLowerCase()) return t
+  }
+  return ''
+}
+const option = (el: Element, name: string, nth?: number): Option => {
+  const text = around(el, name)
+  return { name, ...(nth ? { nth } : {}), ...(text ? { text } : {}) }
+}
+/** For a refusal's own words. */
+const said = (el: Element): string => {
+  const part = el.getAttribute('data-part'), label = part ?? labelOf(el)
+  return label ? `“${nameOf(el, label, part ? 'part' : 'label')}”` : `that ${roleOf(el)}`
+}
+
+function roleOf(el: Element): string {
+  const role = el.getAttribute('role')
+  if (role) return role
+  if (el.matches(HEADING)) return 'heading'
+  if (el.matches(FIELDS)) return el.matches('select') ? 'list' : el.matches(WRITABLE) ? 'field' : (el as HTMLInputElement).type
+  return el.matches(BUTTON) ? 'button' : el.matches(LINK) ? 'link' : el.tagName.toLowerCase()
+}
+
+/** Parts first, then headings, buttons, links, fields - each once, by the name that means it. */
+function rows(book: Book, only = ''): (Named & { by: By })[] {
+  const { doc } = book
+  const out = new Map<Element, Named & { by: By }>()
+  const add = (el: Element, name: string, by: By) => { if (name && !out.has(el) && rendered(el)) out.set(el, { el, name, by }) }
+  for (const x of book.part) add(x.el, x.name, 'part')
+  const ids = new Map(book.testid.map((x) => [x.el, x.name])), labels = new Map(book.label.map((x) => [x.el, x.name]))
+  for (const kind of [HEADING, BUTTON, LINK, FIELDS]) for (const own of doc.querySelectorAll(kind)) {
+    const el = stand(own)
+    if (typed(el) || tiny(el)) continue
+    const id = ids.get(el)
+    if (id) add(el, id, 'testid'); else add(el, labels.get(el) ?? '', 'label')
+  }
+  const q = norm(only).toLowerCase()
+  if (!q) return [...out.values()]
+  const has = (x: Named & { by: By }) => `${nameOf(x.el, x.name, x.by)} ${textOf(x.el)}`.toLowerCase().includes(q)
+  const hits = [...out.values()].filter(has)
+  // ...and the plain words that hold it, where no row of their own does
+  for (const el of resolve({ ...book, part: [], testid: [], label: [] }, only).els)
+    if (!hits.some((x) => x.el.contains(el) || el.contains(x.el))) hits.push({ el, name: textOf(el), by: 'words' })
+  return hits
+}
+
+const missing = (book: Book, name: string, hands?: boolean): Fail => {
+  const options: Option[] = []
+  for (const x of rows(book)) {
+    if (options.length >= OPTIONS_MAX) break
+    if (ofSecret(x.el) && x.by !== 'part' || (hands && x.by === 'label' && !x.el.matches(`${CONTROL}, label`))) continue
+    const { els } = resolve(book, x.name, hands), i = els.indexOf(x.el)
+    if (i !== -1) options.push(option(x.el, x.name, els.length > 1 ? i + 1 : undefined))
+  }
+  return fail('missing', `nothing here is called “${name}”${hands ? ' that can be used' : ''}`, options)
+}
+
+// ---- where it is
+
+const opacityOf = (el: Element): number => { let o = 1; for (let p: Element | null = el; p; p = p.parentElement) o *= Number(realm(el).getComputedStyle(p).opacity); return o }
+
+/** The part of it inside the viewport and every box that clips it, in its document's px; null when none is. */
+export function visibleBox(el: Element): Box | null {
+  const win = realm(el), doc = el.ownerDocument
+  const r = el.getBoundingClientRect()
+  let { left, top, right, bottom } = r
+  const cut = (b: Box, x = true, y = true) => {
+    if (x) { left = Math.max(left, b.left); right = Math.min(right, b.right) }
+    if (y) { top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom) }
+  }
+  let position = win.getComputedStyle(el).position
+  // the page's own overflow is the viewport's: cut below
+  for (let p = el.parentElement; p && p !== doc.body && p !== doc.documentElement && position !== 'fixed'; p = p.parentElement) {
+    const s = win.getComputedStyle(p)
+    // a box clips what is placed within it: an absolute element leaves the plain boxes between it and its own
+    if (position === 'absolute' && s.position === 'static' && s.transform === 'none') continue
+    const x = s.overflowX !== 'visible', y = s.overflowY !== 'visible'
+    if ((x || y) && s.display !== 'contents') cut(p.getBoundingClientRect(), x, y)
+    position = s.position
+  }
+  cut({ left: 0, top: 0, right: doc.documentElement.clientWidth, bottom: win.innerHeight })
+  return right - left > 0 && bottom - top > 0 ? { left, top, right, bottom } : null
+}
+
+/** Can the person see it now: shown, and half of it (or a half view of it, when it is taller) in view. */
+function seen(el: Element): boolean {
+  if (!el.isConnected || !shown(el)) return false
+  const b = visibleBox(el)
+  if (!b) return false
+  const r = el.getBoundingClientRect(), win = realm(el)
+  return b.right - b.left >= Math.min(r.width, win.innerWidth) / 2 && b.bottom - b.top >= Math.min(r.height, win.innerHeight) / 2
+}
+
+/** The entrances and transitions still moving it, or a view transition over the whole page. */
+function entrances(el: Element): Animation[] {
+  return el.ownerDocument.getAnimations().filter((a) => {
+    const e = a.effect as KeyframeEffect | null
+    const on = e?.target
+    return a.playState === 'running' && !!on && (on.contains(el) || el.contains(on)) && Number(e!.getComputedTiming().endTime) <= ENTRANCE_MS
+  })
+}
+
+async function untilSeen(el: Element, ctx: Ctx): Promise<boolean> {
+  let was = '', since = 0
+  while (ctx.alive() && !ctx.signal.aborted && el.isConnected) {
+    // nobody looks at a page in the background, and its animations stand still: laid out is all there is to wait for
+    if (document.visibilityState === 'hidden' && rendered(el)) return true
+    const moving = entrances(el)
+    if (ctx.still) for (const a of moving) a.finish()
+    if (seen(el)) {
+      since ||= performance.now()
+      const r = el.getBoundingClientRect(), now = `${r.left},${r.top},${r.width},${r.height},${opacityOf(el)}`
+      // at rest: nothing animates it, and a script (a spring) left it where the frame before had it
+      if ((ctx.still || !moving.length) && (now === was || performance.now() - since > RESTLESS_MS)) return true
+      was = now
+    } else since = 0
+    await nextFrame()
+  }
+  return false
+}
+
+// ---- scrolling
+
+const pageOf = (doc: Document): Element => doc.scrollingElement ?? doc.documentElement
+const room = (s: Element): number => s.scrollHeight - s.clientHeight
+function scrolls(el: Element): boolean {
+  const win = realm(el), s = win.getComputedStyle(el), doc = el.ownerDocument
+  // the body's own overflow is the viewport's, unless <html> has one of its own
+  if (el === doc.body && win.getComputedStyle(doc.documentElement).overflow === 'visible') return false
+  const can = (o: string) => o === 'auto' || o === 'scroll'
+  return (can(s.overflowY) && room(el) > 1) || (can(s.overflowX) && el.scrollWidth - el.clientWidth > 1)
+}
+/** What scrolls it, from the inside out; the page last. */
+function scrollersOf(el: Element): Element[] {
+  const win = realm(el), page = pageOf(el.ownerDocument), out: Element[] = []
+  for (let p: Element | null = el; p && p !== page && p !== el.ownerDocument.documentElement; p = p.parentElement) {
+    if (p !== el && scrolls(p)) out.push(p)
+    if (win.getComputedStyle(p).position === 'fixed') return out   // the page under it does not move it
+  }
+  return [...out, page]
+}
+/** The page - or, in an app whose page stands still, the largest scroller in it. */
+function mainScroller(doc: Document): Element {
+  const page = pageOf(doc)
+  if (room(page) > 1) return page
+  const size = (el: Element) => { const b = visibleBox(el); return b ? (b.right - b.left) * (b.bottom - b.top) : 0 }
+  return [...doc.querySelectorAll('body, body *')].filter((el) => scrolls(el) && room(el) > 1).sort((a, b) => size(b) - size(a))[0] ?? page
+}
+
+interface Move { of: Element; top: number; left: number }
+/** Where each scroller must be for the element to sit in the middle of the view (its top near the top, when it is
+ *  taller). Worked out here: scrollIntoView goes on up through the iframe and moves the shell. */
+function movesTo(el: Element): Move[] {
+  const page = pageOf(el.ownerDocument)
+  let { left, top, width, height } = el.getBoundingClientRect()
+  return scrollersOf(el).map((s) => {
+    const r = s === page ? { left: 0, top: 0 } : s.getBoundingClientRect()
+    const x = r.left + s.clientLeft, y = r.top + s.clientTop, w = s.clientWidth, h = s.clientHeight
+    const dy = height <= h ? top + height / 2 - (y + h / 2) : top - y - Math.min(64, h / 10)
+    const dx = left >= x && left + width <= x + w ? 0 : width <= w ? left + width / 2 - (x + w / 2) : left - x
+    const to = { of: s, top: Math.max(0, Math.min(room(s), s.scrollTop + dy)), left: Math.min(s.scrollWidth - w, s.scrollLeft + dx) }
+    top -= to.top - s.scrollTop; left -= to.left - s.scrollLeft   // the next one out finds it there
+    return to
+  })
+}
+
+/** Goes there, and is back when everything has come to rest; false when the command ended, stopped where it was. */
+async function go(moves: Move[], ctx: Ctx): Promise<boolean> {
+  if (!moves.length) return true
+  const win = realm(moves[0]!.of)
+  const still = ctx.still || document.visibilityState === 'hidden' || win.matchMedia('(prefers-reduced-motion: reduce)').matches
+  for (const m of moves) m.of.scrollTo({ top: m.top, left: m.left, behavior: still ? 'instant' : 'smooth' })
+  const at = () => moves.map((m) => `${m.of.scrollTop},${m.of.scrollLeft}`).join()
+  const there = () => moves.every((m) => Math.abs(m.of.scrollTop - m.top) <= 1 && Math.abs(m.of.scrollLeft - m.left) <= 1)
+  // at rest: where it was sent - or, where the page would not go there (a snap point, a page that shrank), not moving
+  // for longer than a smooth scroll takes to set off
+  for (let was = '', same = 0; same < (there() ? 1 : still ? 2 : 20);) {
+    if (!ctx.alive() || ctx.signal.aborted) {
+      for (const m of moves) m.of.scrollTo({ top: m.of.scrollTop, left: m.of.scrollLeft, behavior: 'instant' })
+      return false
+    }
+    await nextFrame()
+    const now = at()
+    same = now === was ? same + 1 : 0
+    was = now
+  }
+  return true
+}
+
+async function scroll(doc: Document, o: Parameters<ElementOps['scroll']>[1], ctx: Ctx): Promise<Done> {
+  if (!ctx.alive()) return ended()
+  if ('by' in o) {
+    const of = o.in ? (scrolls(o.in) && room(o.in) > 1 ? o.in : scrollersOf(o.in).find((s) => room(s) > 1) ?? pageOf(doc)) : mainScroller(doc)
+    const top = Math.max(0, Math.min(room(of), of.scrollTop + o.by * of.clientHeight))
+    return (await go([{ of, top, left: of.scrollLeft }], ctx)) ? OK : ended()
+  }
+  if (o.to === 'top' || o.to === 'bottom') {
+    const of = mainScroller(doc)
+    return (await go([{ of, top: o.to === 'top' ? 0 : room(of), left: of.scrollLeft }], ctx)) ? OK : ended()
+  }
+  // once more when the page grew on the way (pictures loading as they come into view)
+  for (let i = 0; i < 3; i++) {
+    const moves = movesTo(o.to).filter((m) => Math.abs(m.top - m.of.scrollTop) > 1 || Math.abs(m.left - m.of.scrollLeft) > 1)
+    if (!moves.length) break
+    if (!(await go(moves, ctx))) return ended()
+  }
+  return OK
+}
+
+// ---- hands
+
+/** Why it cannot be used now, or null. */
+function refused(el: Element, ctx: Ctx): Fail | null {
+  if (!ctx.alive()) return ended()
+  if (!el.isConnected) return fail('missing', 'that element is gone')
+  if (disabled(el)) return fail('failed', `${said(el)} is disabled`)
+  if (!shown(el)) return fail('failed', `${said(el)} is not visible`)
+  if (!seen(el)) return fail('failed', `${said(el)} is off screen: scroll to it first`)
+  // the inspector takes every click then, and makes a comment or a path of it
+  if ((realm(el) as { __mvPick?: boolean }).__mvPick) return fail('failed', 'comment mode or the Target is on: it would take the click')
+  return null
+}
+function disabled(el: Element): boolean {
+  const control = (el as HTMLLabelElement).control ?? el.closest(CONTROL) ?? el
+  return control.matches(':disabled') || !!control.closest('[aria-disabled="true"], [inert]')
+}
+
+/** A point of it that a press would reach, and what is there: its middle, else the middle of one of its lines (a link
+ *  wrapped over two). Null: something lies over it. */
+function reach(el: Element): { x: number; y: number; on: Element } | null {
+  const own = el.closest(CONTROL) ?? el
+  const mine = (h: Element) => own.contains(h) || ((el as HTMLInputElement).labels && [...(el as HTMLInputElement).labels!].some((l) => l.contains(h)))
+  for (const b of [visibleBox(el), ...el.getClientRects()]) {
+    if (!b) continue
+    const x = (b.left + b.right) / 2, y = (b.top + b.bottom) / 2
+    const on = el.ownerDocument.elementFromPoint(x, y)
+    if (on && mine(on)) return { x, y, on }
+  }
+  return null
+}
+
+/** Where a link of the frame's leads: nowhere new (`in`), to another page of this server (`page` - its own handler may
+ *  still take it), or out of the canvas altogether. */
+function leads(link: Element): 'in' | 'page' | 'out' {
+  if (link.closest('[data-goto]')) return 'in'
+  const doc = link.ownerDocument, href = link.getAttribute('href') ?? ''
+  let to: URL
+  try { to = new URL(href, doc.baseURI) } catch { return 'in' }
+  if (to.protocol === 'javascript:') return 'in'
+  if (to.origin !== doc.location.origin || link.hasAttribute('download') || !['', '_self'].includes(link.getAttribute('target') ?? '')) return 'out'
+  return href.includes('#') && to.pathname === doc.location.pathname && to.search === doc.location.search ? 'in' : 'page'
+}
+
+/** Runs it with the frame held in place: a link or a form that nothing of the prototype's took would load another page
+ *  over it. True when one was stopped. */
+function heldBack(win: Realm, act: () => void): boolean {
+  let held = false
+  const stop = (e: Event) => {
+    if (e.defaultPrevented) return
+    const t = e.target as Element
+    const link = e.type === 'click' ? t.closest?.('a[href]') : null
+    if (e.type === 'submit' ? ((e as SubmitEvent).submitter?.getAttribute('formmethod') ?? t.getAttribute('method'))?.toLowerCase() !== 'dialog' : link && leads(link) !== 'in') { e.preventDefault(); held = true }
+  }
+  win.addEventListener('click', stop)
+  win.addEventListener('submit', stop)
+  try { act() } finally { win.removeEventListener('click', stop); win.removeEventListener('submit', stop) }
+  return held
+}
+const OUT = 'leads out of the canvas'
+
+/** A press and its release, as the browser sends them for a mouse. */
+function press(win: Realm, { x, y, on }: { x: number; y: number; on: Element }): void {
+  const doc = on.ownerDocument
+  const fire = (t: Element, type: string, more: PointerEventInit = {}) => {
+    const init = { bubbles: !/enter$/.test(type), cancelable: !/enter$/.test(type), composed: true, view: win, clientX: x, clientY: y, button: 0, ...more }
+    return t.dispatchEvent(type.startsWith('pointer') ? new win.PointerEvent(type, { pointerId: 1, pointerType: 'mouse', isPrimary: true, ...init }) : new win.MouseEvent(type, init))
+  }
+  for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointermove', 'mousemove']) fire(on, type)
+  const mouse = fire(on, 'pointerdown', { buttons: 1 })   // a pointerdown prevented: no mouse events follow, the click does
+  if (mouse && fire(on, 'mousedown', { buttons: 1, detail: 1 })) {
+    const focus = on.closest<HTMLElement>(`${CONTROL}, [tabindex]`)
+    if (focus) focus.focus({ preventScroll: true }); else (doc.activeElement as HTMLElement | null)?.blur?.()
+  }
+  // the press may have put something else there (a menu): the release lands on it, and the click on what holds both
+  const up = doc.elementFromPoint(x, y) ?? on
+  fire(up, 'pointerup')
+  if (mouse) fire(up, 'mouseup', { detail: 1 })
+  let both: Element | null = on
+  while (both && !both.contains(up)) both = both.parentElement
+  if (both) fire(both, 'click', { detail: 1 })
+}
+
+async function click(el: Element, ctx: Ctx): Promise<Done> {
+  const no = refused(el, ctx)
+  if (no) return no
+  const at = reach(el)
+  if (!at) return fail('failed', `something covers ${said(el)}`)
+  const link = at.on.closest('a[href]')
+  if (link && leads(link) === 'out') return fail('failed', `${said(el)} ${OUT}`)
+  return heldBack(realm(el), () => press(realm(el), at)) ? fail('failed', `${said(el)} ${OUT}`) : OK
+}
+
+const WRITABLE = `textarea, ${EDITABLE}, input:not(${['hidden', 'submit', 'button', 'reset', 'image', 'checkbox', 'radio', 'file', 'range', 'color', 'date', 'time', 'datetime-local', 'month', 'week'].map((t) => `[type="${t}" i]`).join(', ')})`
+/** The text field meant: the element, the one its label is for, or the only one inside it (a part around a field). */
+function fieldOf(el: Element): HTMLElement | null {
+  const own = [el, (el as HTMLLabelElement).control].find((x) => x?.matches(WRITABLE))
+  if (own) return own as HTMLElement
+  const inside = el.querySelectorAll<HTMLElement>(WRITABLE)
+  return inside.length === 1 ? inside[0]! : null
+}
+
+async function type(el: Element, text: string, o: { enter?: boolean }, ctx: Ctx): Promise<Done> {
+  const field = fieldOf(el)
+  if (!field) return fail('failed', `${said(el)} is not a text field`)
+  const no = refused(field, ctx)
+  if (no) return no
+  const win = realm(field), input = field as HTMLInputElement | HTMLTextAreaElement
+  const plain = field.matches(FIELD)
+  if ((plain && input.readOnly) || field.getAttribute('aria-readonly') === 'true') return fail('failed', `${said(field)} is read only`)
+  field.focus({ preventScroll: true })
+  if (plain) {
+    // the prototype's own setter: React keeps one on the element, and takes a value set through it as already known
+    const proto = field.matches('textarea') ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype
+    const value = input.maxLength >= 0 ? text.slice(0, input.maxLength) : text
+    Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(field, value)
+    const took = !value || !!input.value
+    field.dispatchEvent(new win.InputEvent('input', { bubbles: true, composed: true, inputType: 'insertReplacementText', data: value }))
+    field.dispatchEvent(new win.Event('change', { bubbles: true }))
+    if (!took) return fail('failed', `${said(field)} does not take that text`)   // words in a number field
+  } else {
+    // an editor hears the browser's own editing events, over everything it holds
+    win.getSelection()?.selectAllChildren(field)
+    if (!field.ownerDocument.execCommand(text ? 'insertText' : 'delete', false, text) && text) {
+      field.textContent = text
+      field.dispatchEvent(new win.InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: text }))
+    }
+  }
+  return o.enter ? enter(field, ctx) : OK
+}
+
+/** One Enter; the field's form goes only where nothing took it. */
+async function enter(field: HTMLElement, ctx: Ctx): Promise<Done> {
+  const win = realm(field)
+  const holds = () => (field.matches(FIELD) ? (field as HTMLInputElement).value : field.textContent)
+  await nextFrame()   // a controlled field has rendered what was typed: its handler reads it
+  if (!ctx.alive()) return ended()
+  const before = holds()
+  const send = (type: string) => field.dispatchEvent(new win.KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, charCode: type === 'keypress' ? 13 : 0, bubbles: true, cancelable: true, composed: true }))
+  const free = send('keydown') && send('keypress')
+  if (field.isConnected) send('keyup')
+  await nextFrame()
+  // taken: prevented, or sent by a handler that did not say so - it cleared the field or left the screen
+  if (!free || !field.isConnected || holds() !== before) return OK
+  if (!ctx.alive()) return ended()
+  const form = (field as HTMLInputElement).form ?? field.closest('form')
+  if (!form) return OK
+  // as the browser does it: a click on the form's own button
+  const button = [...form.elements].find((b) => (b as HTMLButtonElement).type === 'submit') as HTMLButtonElement | undefined
+  if (button?.disabled) return fail('failed', `${said(button)}, the form's button, is disabled`)
+  return heldBack(win, () => { if (button) button.click(); else form.requestSubmit() }) ? fail('failed', `the form ${OUT}`) : OK
+}
+
+export const elements: ElementOps = {
+  find(doc, el, { hands = false } = {}) {
+    const { name, nth } = typeof el === 'string' ? { name: el, nth: 0 } : el
+    const book = read(doc)
+    const { by, els } = resolve(book, name, hands)
+    if (!els.length) return missing(book, name, hands)
+    // a heading may say the same as the one button: hands mean the button. The numbers stay those of every match
+    const usable = hands && by === 'label' ? els.filter((x) => x.matches(`${CONTROL}, label`)) : els
+    const one = nth ? els[nth - 1] : usable.length === 1 ? usable[0] : undefined
+    if (!one) {
+      const among = usable.length ? usable : els
+      return fail('several', `${els.length} here are called “${name}”${nth ? `: no number ${nth}` : ''}`, among.slice(0, OPTIONS_MAX).map((x) => option(x, name, els.indexOf(x) + 1)))
+    }
+    if (hands && disabled(one)) return fail('failed', `${said(one)} is disabled`)
+    return { ok: true, el: one, name: nameOf(one, by === 'label' ? labelOf(one) || name : norm(name), by) }
+  },
+  list(doc, find) {
+    return rows(read(doc), find).slice(0, ELEMENTS_MAX).map(({ el, name, by }) => ({ name: nameOf(el, name, by), by, role: roleOf(el), text: textOf(el), onScreen: seen(el) }))
+  },
+  seen, untilSeen, scroll, click, type,
+}

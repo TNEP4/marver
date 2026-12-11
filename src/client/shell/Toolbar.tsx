@@ -59,14 +59,16 @@ export function Popover({ pop, children, dark }: { pop: ReturnType<typeof usePop
 // ---- Hide UI: one shared, binary body class (canvas + prototype) ---------------------
 // The state IS the body class - one source of truth for both pills, so they can never
 // desync. Not persisted, so a page refresh always restores the chrome (the safety net
-// for a forgotten shortcut). toggleHideUI is the only writer; useHideUI subscribes.
+// for a forgotten shortcut). setHideUI is the only writer; useHideUI subscribes.
 
 const hideListeners = new Set<() => void>()
 export const isHideUI = () => document.body.classList.contains('sh-hide-ui')
-export function toggleHideUI() {
-  document.body.classList.toggle('sh-hide-ui', !isHideUI())
+export function setHideUI(on: boolean) {
+  if (on === isHideUI()) return
+  document.body.classList.toggle('sh-hide-ui', on)
   hideListeners.forEach((f) => f())
 }
+export const toggleHideUI = () => setHideUI(!isHideUI())
 /** Told at every toggle, in its own turn (the recorder's `hide-ui` mode, spec 30 #25). Returns the unsubscribe. */
 export const onHideUI = (f: () => void) => { hideListeners.add(f); return () => { hideListeners.delete(f) } }
 export function useHideUI() {
