@@ -246,11 +246,13 @@ describe('playOps: the same moves, awaited and called off', () => {
     expect(await ev(`run(ops.step(-1, ctx()))`)).toMatchObject({ ok: true, at: 'deck/01-red', edge: true })
     const times: number[] = []
     for (let i = 0; i < 10; i++) { await sleep(450); const r = await ev(`run(ops.${i % 2 ? `step(-1, ctx())` : `enter({ frame: 'deck/02-green' }, ctx())`})`); expect(r.ok).toBe(true); times.push(r.ms) }
+    const far = await ev(`run(ops.enter({ frame: 'deck/06-late' }, ctx()))`)   // not a step away: imported now
+    expect(far).toMatchObject({ ok: true, at: 'deck/06-late' })
     times.sort((a, b) => a - b)
-    console.log(`enter ${Math.round(enter.ms)} ms; next/back p50 ${Math.round(times[5])} ms, max ${Math.round(times[9])} ms`)
+    console.log(`enter ${Math.round(enter.ms)} ms; next/back p50 ${Math.round(times[5])} ms, max ${Math.round(times[9])} ms; a slide not imported yet ${Math.round(far.ms)} ms`)
     expect(times[5]).toBeLessThan(400)
     expect(await seen()).not.toContain('blank')
-    expect(await ev(`ops.surface().at`)).toBe('deck/01-red')
+    expect(await ev(`ops.surface().at`)).toBe('deck/06-late')
   })
 
   real('a slow slide: the old one stays and the pill with it; called off, nothing of it ever shows', async () => {
