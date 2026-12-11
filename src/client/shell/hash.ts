@@ -29,7 +29,7 @@ export interface HashState {
   s?: string[]
   c?: string
   invite?: string
-  play?: { at?: string; device?: string; theme?: string; slides?: boolean }
+  play?: { at?: string; from?: string; device?: string; theme?: string; slides?: boolean }
   /** A frame deep link: lands that visit in focus, over every other rule. */
   focus?: { at: string; device?: string; theme?: string }
 }
@@ -84,7 +84,7 @@ export function parseHash(hash: string = location.hash): HashState {
         at: params.get('at') ?? undefined,
         device: params.get('device') ?? undefined,
         theme: params.get('theme') ?? undefined,
-        ...(params.get('slides') === '1' ? { slides: true } : {}),
+        ...(params.get('slides') === '1' ? { slides: true, from: params.get('from') || undefined } : {}),
       },
     }
   } catch { return {} }   // a malformed hash (#/b/%) is a default view, never a crash
@@ -103,6 +103,7 @@ export function buildHash(s: HashState): string {
     if (s.play.device) p.set('device', s.play.device)
     if (s.play.theme) p.set('theme', s.play.theme)
     if (s.play.slides) p.set('slides', '1')
+    if (s.play.slides && s.play.from) p.set('from', s.play.from)   // off the deck: the slide it was left from
     return `#/p/${s.board}?${p}`
   }
   if (!s.board) return '#/'

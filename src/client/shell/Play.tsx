@@ -32,7 +32,7 @@ import { recorder } from './recorder.ts'
 import { perfSeams } from './recorder-seams.ts'
 import { cmd, endAfterFrames, endOnStage, keysOf, type CmdOpts } from './commands.ts'
 import { navigatedByHand } from './goto.ts'
-import { cancelPlayEntry, exitPlay, playNeighbours, noWayOut, pickPlayVariant, playCtl, playFrames, playPlace, restartPlay, setPlayDevice, setPlayTheme, stepPlay, switchPlayBoard, switchPlayVariant, playVariants } from './play-ops.ts'
+import { cancelPlayEntry, exitPlay, onSlide, playNeighbours, noWayOut, pickPlayVariant, playCtl, playFrames, playPlace, restartPlay, setPlayDevice, setPlayTheme, stepPlay, switchPlayBoard, switchPlayVariant, playVariants } from './play-ops.ts'
 import { dismissFailed, holdIframe, iframeLoaded, liveIframe, postStage, recordOf, sayFailed, SLOW_MS, stageSaid, takeSaid } from './play-stage.ts'
 import { Tip } from './Tip.tsx'
 import { useBar } from './folded.ts'
@@ -356,7 +356,8 @@ function PlayView({ play, live, next }: { play: Play | null; live: Stage | null;
           it (a sibling of the clipping .dev, so a thread card is never eaten by overflow) */}
       <div ref={stageRef} className="sh-play-stage" style={{ width: at.dw, height: at.dh }}
         onClick={slides ? (e) => {
-          // background advance: never on controls, links, media, comments, or goto targets
+          // background advance: never from a design frame, nor on controls, links, media, comments, or goto targets
+          if (!onSlide(play.at)) return
           const t = e.target as Element
           if (t.closest('a, button, input, textarea, select, video, [contenteditable], [data-goto], .cm-card, .cm-pin, .cm-stack, .sh-pill')) return
           stepPlay(1, { via: 'click', in: 'stage' })
@@ -534,7 +535,8 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
     }
     if (key === 'ArrowRight') { stepPlay(1, how); return }
     if (key === 'ArrowLeft') { stepPlay(-1, how); return }
-    if (key === ' ' && useStore.getState().play?.slides) { stepPlay(1, how); return }
+    const p = useStore.getState().play
+    if (key === ' ' && p?.slides) { if (onSlide(p.at)) stepPlay(1, how); return }
     if (key === '[') { switchPlayVariant(-1, how); return }
     if (key === ']') { switchPlayVariant(1, how); return }
     if (key === 'r') { restartPlay(how); return }

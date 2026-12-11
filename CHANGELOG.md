@@ -39,6 +39,17 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 - `marver show`, the browser's Back button and a link to another board left play with the UI still hidden, if you had
   hidden it there. The UI comes back now, and `marver show` says so when a board is locked to its view.
 
+## 0.46.1 - 2026-12-11
+
+### Fixed
+
+- Slides: a slide can link to a design frame and the talk goes on from there. A click on the design frame no longer jumps
+  back to the first slide: the frame is yours to click through. → goes to the slide after the one you left, ← back to the
+  one you left, and the counter keeps your place ("5 / 14" instead of "· / 14"). The browser's Back and a refresh keep it too.
+- A canvas published as locked decks only: the browser's Back walks back through the slides, as everywhere else.
+- Play no longer shows "unhandled rejection: InvalidStateError: Transition was aborted" when a link leads to a frame of
+  another size. The frame opened all the same; only its animation is skipped.
+
 ## 0.46.0 - 2026-12-11
 
 ### Highlights

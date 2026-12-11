@@ -733,7 +733,8 @@ const layoutWarn = (msg: string) => {
 
 
 /** What play shows (State.play below). */
-export interface Play { at: string; device: string; theme: string; focus?: boolean; deep?: boolean; slides?: boolean }
+/** `from` (slides, off the deck): the slide a design frame or a variant was reached from - it keeps the place in the deck */
+export interface Play { at: string; from?: string; device: string; theme: string; focus?: boolean; deep?: boolean; slides?: boolean }
 /** One stage document (spec 47): opened for a board, in a mode, at a frame - its address never changes after. The person
  *  sees the `live` one; `next` loads behind it, hidden, and takes its place in one commit (play-stage.ts). */
 export interface Stage {
@@ -771,7 +772,11 @@ export function stageFor(board: string, play: Play, o: { deck?: string[] | null;
 export const sameStage = (st: Stage, board: string, play: Play): boolean => st.board === board && !!st.play.slides === !!play.slides
 
 /** play-ops.ts fills it: the store never imports the player. */
-export const playHooks = { update: (): void => {} }
+export const playHooks = {
+  update: (): void => {},
+  /** where a frame off the deck stands: the slide it was left from (`Play.from`), or none - play-ops.ts's one rule */
+  place: (next: Play, _prev: Play | null, _deck?: string[] | null): Play => next,
+}
 
 /** A board as play reads it: the open one, or one just read and not on screen yet. */
 export type PlayBoard = Pick<State, 'board' | 'nodes' | 'manifest' | 'selection' | 'viewTheme'>
@@ -2121,8 +2126,8 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       set((s) => ({ interact: key, selection: key ? [key] : s.selection }))
       get().flushFrameUpdates()   // A6: the frame just left interact is no longer leased
     },
-    setPlay(play) {
-      const s = get(), { live } = s.playStage
+    setPlay(next) {
+      const s = get(), { live } = s.playStage, play = next && playHooks.place(next, s.play)
       // left, or shown by the stage that is up; anything else has no surface to keep: a stage of its own, at once
       set({ play, ...(!play ? { playStage: NO_STAGE } : live && sameStage(live, s.board, play) ? {} : { playStage: { ...NO_STAGE, live: stageFor(s.board, play) } }) })
     },

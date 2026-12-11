@@ -72,6 +72,16 @@ export default function F() {
 }
 `
 
+// a talk that steps out into the product: slide 2 links to a design frame of another size, which links on to a second one
+const talk = (n: number, body = '') => `
+export const meta = { title: 'Talk ${n}', slide: true, viewport: 'laptop' }
+export default () => <main style={{ height: '100vh', background: '#123' }}><h1>talk ${n}</h1>${body}</main>
+`
+const app = (name: string, to: string) => `
+export const meta = { title: '${name}' }
+export default () => <main style={{ height: '100vh', background: '#000', color: '#fff' }}><h1>${name}</h1><div id="card">a card, no button</div><button data-goto="${to}">on</button></main>
+`
+
 // 1x1 transparent PNG - the poster only needs to be a real decodable image
 const PNG_1PX = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
@@ -100,6 +110,10 @@ beforeAll(async () => {
   writeFileSync(join(deck, '01-open.tsx'), plainSlide)
   writeFileSync(join(deck, '02-chart.tsx'), chartSlide)
   writeFileSync(join(deck, '03-video.tsx'), videoSlide)
+  for (const [f, src] of [['talk/01-hello', talk(1)], ['talk/02-demo', talk(2, '<button data-goto="app/home">See it</button>')], ['talk/03-next', talk(3, '<button data-goto="app/home">Again</button>')], ['app/home', app('home', 'app/detail')], ['app/detail', app('detail', 'talk/02-demo')]] as const) {
+    mkdirSync(join(root, 'design', 'scenes', f.split('/')[0]), { recursive: true })
+    writeFileSync(join(root, 'design', 'scenes', `${f}.tsx`), src)
+  }
   const assets = join(root, 'design', 'assets')
   mkdirSync(assets, { recursive: true })
   writeFileSync(join(assets, 'clip.png'), PNG_1PX)
@@ -117,6 +131,9 @@ beforeAll(async () => {
   writeFileSync(join(boards, 'rest.json'), JSON.stringify({ version: 1, name: 'rest', order: 2, nodes }))
   writeFileSync(join(boards, 'trim.json'), JSON.stringify({ version: 1, name: 'trim', order: 3, nodes }))
   writeFileSync(join(boards, 'share.json'), JSON.stringify({ version: 1, name: 'share', order: 4, nodes }))
+  const row = (...frames: string[]) => frames.map((frame, i) => ({ key: `t${i}`, frame, x: i * 700, y: 0, w: 640, h: 400 }))
+  writeFileSync(join(boards, 'talk.json'), JSON.stringify({ version: 1, name: 'talk', order: 5, nodes: row('talk/01-hello', 'talk/02-demo', 'talk/03-next') }))
+  writeFileSync(join(boards, 'app.json'), JSON.stringify({ version: 1, name: 'app', order: 6, nodes: row('app/home', 'app/detail') }))
   writeFileSync(join(root, 'design', 'publish.json'), JSON.stringify({
     version: 2,
     boards: {
@@ -124,6 +141,8 @@ beforeAll(async () => {
       rest: { max: 'read', type: 'slides', open: 'canvas' },    // the board surface - the resting state
       trim: { max: 'read', type: 'slides', chrome: 'minimal' }, // the publish-time trim
       share: { max: 'read', type: 'slides', open: 'slides', lock: true },  // the deck-only share link
+      talk: { max: 'read', type: 'slides' },                    // a deck that links out to the product's frames
+      app: { max: 'read' },
     },
   }))
   // the 0.13.0 upgrade shape: a `slides` board whose frames are ordinary
@@ -230,6 +249,71 @@ describe('slides in a real published browser', () => {
     await key('ArrowRight')(tab)
     await new Promise((r) => setTimeout(r, 300))
     expect(await browser!.eval(tab, POS)).toBe('3/3')
+  })
+
+  skippable('a slide that links to a design frame: no error, the frame is the visitor\'s to click, and the arrows keep the place in the deck', async () => {
+    const tab = await browser!.tab({ width: 1600, height: 1000 })
+    const doc = `document.querySelector('.sh-play iframe').contentDocument`
+    const heading = `${doc}?.querySelector('h1')?.textContent`
+    const toasts = () => browser!.eval(tab, `[...document.querySelectorAll('.sh-toast')].map((t) => t.textContent).join(' | ')`)
+    /** a real press in the middle of an element of the stage */
+    const click = async (sel: string) => {
+      const p = await browser!.eval(tab, `(() => { const f = document.querySelector('.sh-play iframe'), b = f.getBoundingClientRect(), r = ${doc}.querySelector('${sel}').getBoundingClientRect(), k = b.width / f.clientWidth; return { x: b.left + (r.left + Math.min(r.width, 60) / 2) * k, y: b.top + (r.top + r.height / 2) * k } })()`)
+      for (const type of ['mousePressed', 'mouseReleased']) await browser!.send('Input.dispatchMouseEvent', { type, ...p, button: 'left', clickCount: 1 }, tab)
+    }
+    const settle = () => new Promise((r) => setTimeout(r, 700))
+    await browser!.go(tab, `${base}/#/b/talk`)
+    await browser!.until(tab, `${heading} === 'talk 1'`)
+    await key('ArrowRight')(tab)
+    await browser!.until(tab, `${heading} === 'talk 2'`)
+    await settle()
+    // the shell gives the stage the new frame's size while the swap animates. On a busy page that lands after the browser
+    // took its first picture, and the browser drops the transition: here, always at that moment
+    await browser!.eval(tab, `(() => { const f = document.querySelector('.sh-play iframe'), d = f.contentDocument, start = d.startViewTransition.bind(d)
+      window.__said = []; addEventListener('message', (e) => { if (e.data?.type === 'sh:stage-error') window.__said.push(e.data.message) })
+      d.startViewTransition = (cb) => start(() => { f.style.height = '700px'; return cb() }); return 1 })()`)
+    await click('button')
+    await browser!.until(tab, `${heading} === 'home'`)
+    await settle()
+    // nobody hears of it: the frame is there, only its animation is not
+    expect(await browser!.eval(tab, 'window.__said')).toEqual([])
+    expect(await toasts()).toBe('')
+    expect(await browser!.eval(tab, POS)).toBe('2/3')
+    // a press on the product is the product's: it never moves the deck
+    await click('#card'); await settle()
+    expect(await browser!.eval(tab, heading)).toBe('home')
+    // nor does Space; its own links still work
+    await key(' ')(tab); await settle()
+    expect(await browser!.eval(tab, heading)).toBe('home')
+    await click('button')
+    await browser!.until(tab, `${heading} === 'detail'`)
+    await settle()
+    // the address knows the slide it was left from: the browser's Back and a refresh keep the frame and the place
+    await browser!.eval(tab, 'history.back(), 1')
+    await browser!.until(tab, `${heading} === 'home'`)
+    expect(await browser!.eval(tab, POS)).toBe('2/3')
+    await browser!.eval(tab, 'location.reload(), 1')
+    await settle()
+    await browser!.until(tab, `${heading} === 'home' && ${POS} === '2/3'`)
+    // back to the slide it left from; from there the deck goes on
+    await key('ArrowLeft')(tab)
+    await browser!.until(tab, `${heading} === 'talk 2'`)
+    await settle()
+    await click('button')
+    await browser!.until(tab, `${heading} === 'home'`)
+    await settle()
+    await key('ArrowRight')(tab)
+    await browser!.until(tab, `${heading} === 'talk 3'`)
+    expect(await browser!.eval(tab, POS)).toBe('3/3')
+    // left from the last slide, there is no next one: → stays, ← is the last slide
+    await settle()
+    await click('button')
+    await browser!.until(tab, `${heading} === 'home'`)
+    await key('ArrowRight')(tab); await settle()
+    expect(await browser!.eval(tab, heading)).toBe('home')
+    expect(await browser!.eval(tab, POS)).toBe('3/3')
+    await key('ArrowLeft')(tab)
+    await browser!.until(tab, `${heading} === 'talk 3'`)
   })
 
   skippable('back/forward walks the deck in place, and crossing canvas↔slides re-enters the mode', async () => {
@@ -348,4 +432,36 @@ describe('slides in a real published browser', () => {
     await browser!.until(tab, `${POS} === '2/3'`)
     expect(await browser!.eval(tab, `location.hash.includes('slides=1')`)).toBe(true)
   })
+})
+
+describe('a canvas published as one locked deck: its own shell', () => {
+  skippable('a slide that links to a design frame keeps the place, and browser back walks the talk', async () => {
+    const nodes = ['talk/01-hello', 'talk/02-demo', 'talk/03-next', 'app/home', 'app/detail'].map((frame, i) => ({ key: `k${i}`, frame, x: i * 700, y: 0, w: 640, h: 400 }))
+    writeFileSync(join(root, 'design', 'boards', 'only.json'), JSON.stringify({ version: 1, name: 'only', order: 7, nodes }))
+    writeFileSync(join(root, 'design', 'publish.json'), JSON.stringify({ version: 2, boards: { only: { max: 'read', type: 'slides', open: 'slides', lock: true } } }))
+    execFileSync(process.execPath, [CLI, 'build', '--root', root], { stdio: 'pipe' })
+    const port = PORT + 1
+    const served = spawn(process.execPath, [CLI, 'serve', '--port', String(port)], { cwd: root, stdio: 'pipe', env: { ...process.env, MARVER_DATA_DIR: '', MARVER_PASSWORD: '', MARVER_ID_ISSUER: '' } })
+    try {
+      await new Promise((r) => setTimeout(r, 800))
+      const tab = await browser!.tab({ width: 1600, height: 1000 })
+      const doc = `document.querySelector('.sh-play iframe').contentDocument`
+      const at = (h: string, pos: string) => browser!.until(tab, `${doc}?.querySelector('h1')?.textContent === '${h}' && ${POS} === '${pos}'`)
+      await browser!.go(tab, `http://localhost:${port}/`)
+      await at('talk 1', '1/3')
+      await key('ArrowRight')(tab)
+      await at('talk 2', '2/3')
+      await browser!.eval(tab, `${doc}.querySelector('button').click()`)
+      await at('home', '2/3')
+      await browser!.eval(tab, 'history.back(), 1')
+      await at('talk 2', '2/3')
+      await browser!.eval(tab, 'history.back(), 1')
+      await at('talk 1', '1/3')
+      await browser!.eval(tab, 'history.go(2), 1')
+      await at('home', '2/3')
+      await browser!.eval(tab, 'location.reload(), 1')
+      await new Promise((r) => setTimeout(r, 500))
+      await at('home', '2/3')
+    } finally { served.kill() }
+  }, 120_000)
 })

@@ -208,7 +208,7 @@ export async function bring(o: {
   /** What the one commit sets, for play. */
   const shows = (st: Stage, failed: PlayStage['failed'] = null): Partial<StoreState> => {
     const s = useStore.getState(), at = surfaceIn(iframes.get(st.id))?.at ?? st.play.at
-    shown = { ...st, play: { ...(o.keep && s.play ? s.play : st.play), at } }
+    shown = { ...st, play: playHooks.place({ ...(o.keep && s.play ? s.play : st.play), at }, s.play, st.deck) }
     return {
       play: shown.play, stageShown: null,
       playStage: { live: { ...st, up: true, cut: !over || ctx.still }, next: null, failed },

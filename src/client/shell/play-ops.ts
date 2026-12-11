@@ -27,7 +27,8 @@ const hand = (nav = navNow()): Ctx => ({ alive: () => isLatest(nav), still: fals
 
 // ---- what to show ----------------------------------------------------------------------------------------------------
 
-export interface Over { at?: string; device?: string; theme?: string }
+/** `from`: off the deck, the slide it was left from (an address's) */
+export interface Over { at?: string; from?: string; device?: string; theme?: string }
 
 const frameIn = (b: PlayBoard, id: string) => (b.manifest ? frameById(b.manifest.frames, id) : undefined)
 /** Board-order frame ids playable on the stage (tsx only - html frames are their own documents and cannot mount into
@@ -39,11 +40,16 @@ const themed = (over: Over | undefined, ...else_: (string | undefined)[]): strin
   [over?.theme && CONFIG.themes.includes(over.theme) ? over.theme : undefined, ...else_].find((t) => t !== undefined)!
 const sized = (over: Over | undefined) => (over?.device && (CONFIG.viewports[over.device] || over.device === 'fill') ? over.device : undefined)
 
+/** Two frames of one variant group: alternatives for one place. */
+const twins = (b: PlayBoard, a: string, c: string): boolean => { const g = frameIn(b, a)?.variantGroup; return !!g && g === frameIn(b, c)?.variantGroup }
 function slidesPlay(b: PlayBoard, deck: string[], over?: Over): Play {
-  const at = over?.at && deck.includes(over.at) ? over.at : deck[0]
+  // a frame off the deck - one a slide links to, a variant - opens where it has a place: the slide it was left from, its twin
+  const from = over?.from && deck.includes(over.from) ? over.from : undefined
+  const off = !!over?.at && !deck.includes(over.at) && frameIn(b, over.at)?.kind === 'tsx' && (!!from || deck.some((id) => twins(b, id, over.at!)))
+  const at = over?.at && (deck.includes(over.at) || off) ? over.at : deck[0]
   // a slide is a fixed stage: the deck shows it fit to the window ('slide') or edge to edge
   // ('fill'); a viewport a restored link carries is not a slide view, so it lands on the stage
-  return { at, device: over?.device === 'fill' ? 'fill' : 'slide', theme: themed(over, frameIn(b, at)?.theme, b.viewTheme), slides: true }
+  return { at, device: over?.device === 'fill' ? 'fill' : 'slide', theme: themed(over, frameIn(b, at)?.theme, b.viewTheme), slides: true, ...(off && from ? { from } : {}) }
 }
 /** The prototype: the frame asked for - any playable one, on the board or not: the stage itself follows a data-goto off
  *  the board, so a link captured mid-flow restores to the same screen - else the first selected, else the first. */
@@ -136,7 +142,7 @@ export interface PlayLink extends Over { as: PlayAs }
 /** What a link shows in play on the board it names - or null: its canvas. Published, a locked board has its one mode,
  *  whatever the link asks: the canvas under it is not for this visitor, by any address. (In dev the visitor is the owner.) */
 export function playLink(h: Pick<HashState, 'play' | 'f' | 'focus'>, board: string): PlayLink | null {
-  const asked: PlayLink | null = h.focus ? null : h.play ? { as: h.play.slides ? 'slides' : 'prototype', at: h.play.at, device: h.play.device, theme: h.play.theme } : null
+  const asked: PlayLink | null = h.focus ? null : h.play ? { as: h.play.slides ? 'slides' : 'prototype', at: h.play.at, from: h.play.from, device: h.play.device, theme: h.play.theme } : null
   if (h.focus || !PUBLISHED || !boardLocked(board)) return asked
   const mode = landingMode(board)
   if (mode === 'canvas' || mode === 'board') return null
@@ -196,13 +202,26 @@ export function playFrames(): string[] {
   const { play } = get()
   return !play ? [] : play.focus ? [play.at] : play.slides ? currentDeck() : playable(get())
 }
-/** Where `at` is in what plays, from 0 - the one rule, for the arrows, the pill and an agent's `list()`. A variant swap
- *  can put a frame off the frozen deck: its group's place, not the top. -1: it has none. */
-export function playPlace(at: string): number {
+/**
+ * Where `at` is in what plays, from 0 - the one rule, for the arrows, the pill, an agent's `list()` and `state.slide`. Off
+ * the deck - a design frame a slide links to, a variant - it is the slide it was left from (`from`), else its variant
+ * group's slide, else none (-1).
+ */
+export function playPlace(at: string, from = at === get().play?.at ? get().play?.from : undefined): number {
   const s = get(), list = playFrames(), i = list.indexOf(at)
-  const group = i === -1 && s.play?.slides ? frameIn(s, at)?.variantGroup : undefined
-  return group ? list.findIndex((id) => frameIn(s, id)?.variantGroup === group) : i
+  if (i !== -1 || !s.play?.slides) return i
+  const left = from ? list.indexOf(from) : -1
+  return left !== -1 ? left : list.findIndex((id) => twins(s, id, at))
 }
+/** The one rule's other half: play, moving to `next.at`, keeps the slide it left when it goes off the deck - an address's
+ *  own `from` (Back, a refresh) first, else the one it had, else the slide it is on now. On the deck there is none. */
+function placed(next: Play, prev: Play | null, deck = next.slides ? currentDeck() : null): Play {
+  const { from, ...rest } = next
+  if (!deck || deck.includes(next.at)) return rest
+  const left = from && deck.includes(from) ? from : prev?.slides && deck.includes(prev.at) ? prev.at : undefined
+  return left ? { ...rest, from: left } : rest
+}
+playHooks.place = placed
 /** Where an arrow leads from here; null: nowhere. */
 function stepTo(dir: 1 | -1): string | null {
   const p = get().play
@@ -211,8 +230,15 @@ function stepTo(dir: 1 | -1): string | null {
   if (!list.length) return null
   const i = playPlace(p.at)
   let to: string
-  // a deck never wraps: past the last slide is the end, before the first is the start
-  if (p.slides) to = i === -1 ? list[0] : list[Math.min(list.length - 1, Math.max(0, i + dir))]
+  if (p.slides) {
+    // a deck never wraps: past the last slide is the end, before the first is the start. Off the deck, ← from a design
+    // frame is the slide it left, and from a variant the slide before its place; → is the slide after
+    const j = i + dir
+    if (i === -1) to = list[0]
+    else if (dir === -1 && list[i] !== p.at && !twins(get(), p.at, list[i])) to = list[i]
+    else if (j < 0 || j >= list.length) return null
+    else to = list[j]
+  }
   // an off-board frame has no position: → restarts, ← goes to the last board frame
   else to = i === -1 ? (dir === 1 ? list[0] : list[list.length - 1]) : list[(i + dir + list.length) % list.length]
   return to === p.at ? null : to                 // a board of one frame
@@ -221,14 +247,18 @@ function stepTo(dir: 1 | -1): string | null {
 export const playNeighbours = (): string[] => [...new Set([stepTo(1), stepTo(-1)].filter((f): f is string => f !== null))]
 
 /** Walk to a frame: the stage swaps silently; state + URL follow via the projection. */
-function walk(at: string): void {
+function walk(at: string, from?: string): void {
   const s = get(), p = s.play
   if (!p) return
+  // the same frame, reached from another slide (Back over a frame visited twice): its place is the address's
+  if (p.at === at) { if (from && from !== p.from) s.setPlay({ ...p, from }); return }
   if (!knows(at) && frameIn(s, at)?.kind === 'tsx') { renew(at); return }
   if (s.playStage.failed) useStore.setState({ playStage: { ...s.playStage, failed: null } })
   postWalk(at)
-  if (p.at !== at) s.setPlay({ ...p, at })
+  s.setPlay({ ...p, at, ...(from ? { from } : {}) })
 }
+/** On a design frame a click and Space are the visitor's (the stage's own rule, stage/main.tsx): only a slide advances. */
+export const onSlide = (at: string): boolean => !!frameIn(get(), at)?.slide
 export function stepPlay(dir: 1 | -1, how: CmdOpts): void {
   const h = cmd(dir === 1 ? 'play-next' : 'play-prev', how)
   const to = stepTo(dir)
@@ -382,7 +412,7 @@ export const playCtl = {
     if (!cur) return
     if (p.device && p.device !== cur.device) setPlayDevice(p.device)
     if (p.theme && p.theme !== cur.theme) setPlayTheme(p.theme)
-    if (p.at && p.at !== cur.at) walk(p.at)
+    if (p.at && (p.at !== cur.at || (p.from && p.from !== cur.from))) walk(p.at, p.from)
   },
   /** Leave play as its own Esc does: then back on the canvas at the frame you ended on */
   exit: (): void => { void exit(hand()) },
