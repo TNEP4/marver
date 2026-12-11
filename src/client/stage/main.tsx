@@ -101,6 +101,8 @@ const post = (msg: Record<string, unknown>) => { if (window.parent !== window) w
 export interface StageRecord { boot: string; seq: number; at: string | null; t: number
   /** this document knows the frame: one made after it was served takes a fresh stage */
   has(id: string): boolean
+  /** the frame failed in here: this document keeps the module it failed with, so another try takes a fresh one */
+  broken(id: string): boolean
   /** imports a frame's modules; shows nothing, never throws */
   prepare(id: string): Promise<void>
   /** the frames a step away: imported once this one has settled */
@@ -116,6 +118,7 @@ const stageRecord: StageRecord = {
   went: null,
   stay() { /* the stage's own, once it is mounted */ },
   has: (id) => !!frameFile(id),
+  broken: (id) => failed.has(id),
   prepare: (id) => resolve(id).then(() => {}, () => {}),
   near(ids) {
     const idle = (fn: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(fn, { timeout: 400 }) : setTimeout(fn, 100))
@@ -127,6 +130,7 @@ const stageRecord: StageRecord = {
     if (slidesMode && committed) document.documentElement.setAttribute('data-sl-entered', '')
   },
 }
+const failed = new Set<string>()
 /** The last frame this document committed (null: none yet, or an error card): what a swap called off goes back to. */
 let onScreen: string | null = null
 /** The latest swap that committed (0: none yet), and the shell's `set` behind it, echoed so it knows which word it was. */
@@ -183,6 +187,7 @@ class Boundary extends Component<{ resetKey: string; children?: ReactNode }, { e
   componentDidCatch(err: Error) {
     // its card holds the stage now: nothing on it is the frame
     stageRecord.at = null; stageRecord.seq++; onScreen = null
+    failed.add(this.props.resetKey)
     if (stageRecord.went && stageRecord.went.state !== 'over' && stageRecord.went.at === this.props.resetKey) stageRecord.went.error = err.message
     post({ type: 'sh:stage-error', message: err.message, fatal: true, at: this.props.resetKey, set: committedSet })
   }
@@ -297,6 +302,7 @@ function Stage() {
       }
     } catch (e) {
       if (seq !== swapSeq.current) return
+      failed.add(id)
       const said = { type: 'sh:stage-error', message: (e as Error).message, fatal: true, at: id, set: o.set }
       if (o.keep && onScreen !== null) { back(); post({ ...said, kept: true }); return }
       current.current = id

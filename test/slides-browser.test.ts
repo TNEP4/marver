@@ -316,6 +316,27 @@ describe('slides in a real published browser', () => {
     expect(await browser!.eval(tab, `!!document.querySelector('.sh-play-brand')`)).toBe(false)
   })
 
+  skippable('a board locked to its deck keeps it, whatever a link asks: its bare address, its other mode, from its own stage or another board', async () => {
+    const tab = await browser!.tab({ width: 1600, height: 1000 })
+    await browser!.go(tab, `${base}/#/b/share`)
+    await browser!.until(tab, `!!document.querySelector('.sh-play iframe')?.contentDocument?.querySelector('h1')`)
+    const watch = `(() => { window.seen = new Set(); const f = () => { window.seen.add(document.title + (document.querySelector('.sh-play') ? ' · play' : ' · canvas')); requestAnimationFrame(f) }; f(); return 1 })()`
+    await browser!.eval(tab, watch)
+    await browser!.eval(tab, `(location.hash = '#/b/share', 1)`)
+    await browser!.until(tab, `location.hash.startsWith('#/p/share')`)
+    await browser!.eval(tab, `(location.hash = '#/p/share?at=deck%2F03-video', 1)`)
+    await browser!.until(tab, `${POS} === '2/3' && location.hash.includes('slides=1')`)
+    expect((await browser!.eval(tab, `[...window.seen]`)).filter((v: string) => v.includes('canvas'))).toEqual([])
+    // out to a board that has its canvas, and back in by the bare address: never through the locked one's own
+    await browser!.eval(tab, `(location.hash = '#/b/rest', 1)`)
+    await browser!.until(tab, `!document.querySelector('.sh-play') && !!document.querySelector('.sh-panel')`)
+    await browser!.eval(tab, `(location.hash = '#/b/share', 1)`)
+    await browser!.until(tab, `location.hash.startsWith('#/p/share')`)
+    const seen = await browser!.eval(tab, `[...window.seen]`) as string[]
+    expect(seen.filter((v) => /share/i.test(v) && v.includes('canvas'))).toEqual([])
+    expect(seen.some((v) => /rest/i.test(v) && v.includes('canvas'))).toBe(true)
+  })
+
   skippable('slides mode survives a refresh mid-deck via the hash', async () => {
     const tab = await browser!.tab({ width: 1600, height: 1000 })
     await browser!.go(tab, `${base}/#/b/show`)

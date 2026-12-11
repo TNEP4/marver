@@ -32,7 +32,7 @@ import { recorder } from './recorder.ts'
 import { perfSeams } from './recorder-seams.ts'
 import { cmd, endAfterFrames, endOnStage, keysOf, type CmdOpts } from './commands.ts'
 import { navigatedByHand } from './goto.ts'
-import { cancelPlayEntry, exitPlay, playNeighbours, noWayOut, pickPlayVariant, playCtl, playFrames, restartPlay, setPlayDevice, setPlayTheme, stepPlay, switchPlayBoard, switchPlayVariant, playVariants } from './play-ops.ts'
+import { cancelPlayEntry, exitPlay, playNeighbours, noWayOut, pickPlayVariant, playCtl, playFrames, playPlace, restartPlay, setPlayDevice, setPlayTheme, stepPlay, switchPlayBoard, switchPlayVariant, playVariants } from './play-ops.ts'
 import { dismissFailed, holdIframe, iframeLoaded, liveIframe, postStage, recordOf, sayFailed, SLOW_MS, stageSaid, takeSaid } from './play-stage.ts'
 import { Tip } from './Tip.tsx'
 import { useBar } from './folded.ts'
@@ -46,7 +46,7 @@ import { ArrowLeftIcon, ArrowRightIcon, BrowsersIcon, CaretIcon, CheckIcon, Expo
 import { deviceLabel } from './devices.tsx'
 import { frameAddress } from '../../shared/where.ts'
 
-export { enterFocus, enterPlay, enterSlides, playCtl, playEntering, playOps } from './play-ops.ts'
+export { enterFocus, enterLink, enterPlay, enterSlides, playAcross, playCtl, playEntering, playLink, playOps } from './play-ops.ts'
 
 const commentsStore = () => useComments.getState()
 
@@ -416,8 +416,9 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
     // Jam (spec 27): the stage records like a frame; a key the shell owns comes back as sh:key
     if (onFrameMessage('stage', data)) return
     stageSaid(data)                          // a swap waited for has landed, or not (play-stage.ts)
-    // a key the stage forwards: the person's - never one a frame's script made up (`trusted`) - so a show or link still loading gives way (spec 31 D3)
-    if (data.type === 'sh:key') { if (typeof data.key === 'string') { if (data.trusted) navigatedByHand(); jamKey({ key: data.key, shift: !!data.shift, alt: !!data.alt, meta: !!data.meta, ctrl: !!data.ctrl, repeat: !!data.repeat }, 'stage') } return }
+    // a key the stage forwards: the person's, so a show or link still loading gives way (spec 31 D3) - one a frame's script
+    // made up is nobody's (spec 47)
+    if (data.type === 'sh:key') { if (data.trusted && typeof data.key === 'string') { navigatedByHand(); jamKey({ key: data.key, shift: !!data.shift, alt: !!data.alt, meta: !!data.meta, ctrl: !!data.ctrl, repeat: !!data.repeat }, 'stage') } return }
     if (data.type === 'sh:stage-ready') {
       frameReady('stage')
       recordOf(liveIframe())?.live()          // seen: entrances may start
@@ -425,7 +426,8 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
       // resync it to the shell's current truth: navigation, theme, AND review modes
       const p = s.play
       if (p) {
-        if (typeof data.at === 'string' && data.at !== p.at) postStage({ type: 'sh:stage-set', at: p.at })
+        const on = recordOf(liveIframe())?.at ?? data.at   // (a frame that moved on by itself as it opened is past where it was ready)
+        if (typeof on === 'string' && on !== p.at) postStage({ type: 'sh:stage-set', at: p.at })
         postStage({ type: 'sh:set-theme', theme: p.theme })
       }
       postStage({ type: 'sh:laser', on: s.laser, inspect: s.laserInspect, pointer: laserOn() })
@@ -451,7 +453,8 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
         recorder.error({ source: 'stage', message: data.message })
       }
     } else if (data.type === 'sh:stage-key') {
-      if (data.trusted) navigatedByHand()   // the person's key or click on the stage (spec 31 D3)
+      if (!data.trusted) return
+      navigatedByHand()   // the person's key or click on the stage (spec 31 D3)
       if (data.meta && data.key === '/') { cmd('toolbar', { via: 'key', in: 'stage', keys: 'Meta+/' }); toggleCollapse() }
       // the stage's background click, posted as Space, says so (#50)
       else handleKey(String(data.key), String(data.code), !!data.alt, data.origin === 'click' ? { via: 'click', in: 'stage' } : { via: 'key', in: 'stage', keys: keysOf({ key: String(data.key), alt: !!data.alt }) }, { repeat: !!data.repeat })
@@ -586,7 +589,7 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
 
   const names = Object.keys(CONFIG.viewports)
   const list = playFrames()
-  const pos = list.indexOf(play.at)
+  const pos = playPlace(play.at)
   const variants = playVariants()
   const title = focus ? (useStore.getState().manifest?.frames.find((f) => f.id === play.at)?.title ?? (play.at.split('/').pop() ?? play.at).replace(/-/g, ' ')) : boardLabel(board)
   const deviceHint = at.stage ? `${vp.width} × ${vp.height} stage · ${fill ? 'edge to edge' : 'fit to the window'}`
