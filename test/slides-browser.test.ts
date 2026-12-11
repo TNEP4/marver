@@ -413,12 +413,21 @@ describe('slides in a real published browser', () => {
     expect((await browser!.eval(tab, `[...window.seen]`)).filter((v: string) => v.includes('canvas'))).toEqual([])
     // out to a board that has its canvas, and back in by the bare address: never through the locked one's own
     await browser!.eval(tab, `(location.hash = '#/b/rest', 1)`)
-    await browser!.until(tab, `!document.querySelector('.sh-play') && !!document.querySelector('.sh-panel')`)
+    await browser!.until(tab, `[...window.seen].some((v) => /rest/i.test(v) && v.includes('canvas'))`)
     await browser!.eval(tab, `(location.hash = '#/b/share', 1)`)
     await browser!.until(tab, `location.hash.startsWith('#/p/share')`)
     const seen = await browser!.eval(tab, `[...window.seen]`) as string[]
     expect(seen.filter((v) => /share/i.test(v) && v.includes('canvas'))).toEqual([])
     expect(seen.some((v) => /rest/i.test(v) && v.includes('canvas'))).toBe(true)
+  })
+
+  skippable('codex r2: an invitation opened over a locked deck leaves the deck up', async () => {
+    const tab = await browser!.tab({ width: 1600, height: 1000 })
+    await browser!.go(tab, `${base}/#/b/share`)
+    await browser!.until(tab, `!!document.querySelector('.sh-play iframe')?.contentDocument?.querySelector('h1')`)
+    await browser!.eval(tab, `(location.hash = '#/i/invite-token-123456', 1)`)
+    await new Promise((r) => setTimeout(r, 1000))
+    expect(await browser!.eval(tab, `[!!document.querySelector('.sh-play'), !!document.querySelector('.cm-modal-wrap')]`)).toEqual([true, true])   // the deck, the dialog over it
   })
 
   skippable('slides mode survives a refresh mid-deck via the hash', async () => {

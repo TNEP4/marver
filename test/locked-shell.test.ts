@@ -123,4 +123,17 @@ describe('the all-boards-locked bundle', () => {
     expect(await browser.eval(tab, `window.seen`)).toEqual(['slide one', 'slide three', 'slide one', 'slide three'])
     expect(await browser.eval(tab, `history.length`)).toBe(n)
   }, 60_000)
+
+  it('codex r2: Back from a frame\'s focus link to the prototype it was followed from: the prototype, at its address', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const tab = await browser.tab({ width: 1280, height: 800 })
+    await browser.go(tab, `http://localhost:${PORT}/#/p/deck?at=deck%2Fone`)
+    await browser.until(tab, `!!document.querySelector('.sh-play')`, 20_000)
+    await browser.eval(tab, `(location.hash = '#/f/deck/two', 1)`)
+    await browser.until(tab, `location.hash.startsWith('#/f/deck/two')`, 20_000)
+    await new Promise((r) => setTimeout(r, 500))
+    await browser.eval(tab, `(history.back(), 1)`)
+    await new Promise((r) => setTimeout(r, 1500))
+    expect(await browser.eval(tab, `location.hash`)).toMatch(/^#\/p\/deck\?at=deck%2Fone/)
+  }, 60_000)
 })

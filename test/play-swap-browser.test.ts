@@ -59,6 +59,8 @@ beforeAll(async () => {
     'design/boards/self.json': board('self', 5, ['self/end', 'self/keys', 'self/moves', 'self/never']),
     'design/boards/mend.json': board('mend', 6, ['mend/01-me', 'deck/01-red']),
     'design/boards/locked.json': board('locked', 7, ['two/01-pink', 'two/02-grey']),
+    // a second prototype that starts on the same frame as app
+    'design/boards/app2.json': board('app2', 8, ['app/home', 'app/next']),
     'design/boards/bad.json': board('bad', 4, ['deck/05-broken', 'deck/01-red']),
     'design/publish.json': JSON.stringify({ version: 2, boards: { deck: { max: 'read', type: 'slides' }, two: { max: 'read', type: 'slides' }, bad: { max: 'read', type: 'slides' }, self: { max: 'read', type: 'slides' }, mend: { max: 'read', type: 'slides' }, locked: { max: 'read', type: 'slides', open: 'slides', lock: true } } }),
   })
@@ -265,6 +267,67 @@ describe('a person in play: the view never goes blank', () => {
     expect(await play()).toMatchObject({ board: 'locked', at: 'two/01-pink' })
   })
 
+  real('codex r2: a board with no way out keeps its stage at its own bare address', async () => {
+    await canvas('locked')
+    await key('p', 'KeyP'); await has('two/01-pink')
+    await ev(`(location.hash = '#/b/locked', 1)`)
+    await sleep(800)
+    expect(await play()).toMatchObject({ board: 'locked', at: 'two/01-pink', docs: 1 })
+    expect((await play()).hash).toMatch(/^#\/p\/locked\?/)
+  })
+
+  real('codex r2: from one prototype to another that starts on the same frame is an entry of its own: Back returns', async () => {
+    await canvas('app')
+    await key('p', 'KeyP'); await has('app/home')
+    const n = await ev(`history.length`)
+    await key('x', 'KeyX')
+    await ev(`import(performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/shell/play-ops.ts'))).then((m) => m.switchPlayBoard('app2')).then(() => 1)`)
+    await until(`window.__mvStore.getState().board === 'app2' && location.hash.startsWith('#/p/app2')`)
+    expect(await ev(`history.length`)).toBe(n + 1)
+    await ev(`history.back(), 1`)
+    await until(`window.__mvStore.getState().board === 'app' && location.hash.startsWith('#/p/app?')`)
+  })
+
+  real('codex r2: an old design-frame address with no slide it came from opens as it does cold, from an open deck too', async () => {
+    await canvas('deck')
+    await ev(`(location.hash = '#/p/deck?at=app%2Fnext&slides=1', 1)`)
+    await has('deck/01-red')
+    await ev(`run(ops.enter({ frame: 'deck/03-blue' }, ctx()))`)
+    await ev(`(location.hash = '#/p/deck?at=app%2Fnext&slides=1', 1)`)
+    await sleep(800)
+    expect(await play()).toMatchObject({ at: 'deck/01-red' })
+    await has('deck/01-red')
+  })
+
+  real('codex r2: Esc while a play link to another board is still read takes it back', async () => {
+    await canvas('two')
+    await ev(`(() => { const base = window.fetch; window.gate = new Promise((r) => { window.open_ = r }); window.fetch = async (u, o) => { if (String(u).includes('/boards/deck')) { window.asked = true; await window.gate } return base(u, o) }; return 1 })()`)
+    await ev(`(location.hash = '#/p/deck?at=deck%2F02-green&slides=1', 1)`)
+    await until(`window.asked`)
+    await key('Escape')
+    await ev(`(window.open_(), 1)`)
+    await sleep(1200)
+    expect(await play()).toMatchObject({ board: 'two', at: null, next: false, docs: 0 })
+  })
+
+  real('codex r2: show waits for a played drawing, and gives way to what came meanwhile; one that never saves stays, and says so', async () => {
+    await canvas('deck')
+    const draw = `import(performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/draw/play-state.ts'))).then((m) => { m.useDrawPlay.setState({ at: 'draw/x', leave: () => { window.flushes = (window.flushes ?? 0) + 1 } }); return 1 })`
+    await ev(draw)
+    // a node that is not there: refused before anything is left
+    expect(await ev(`window.__mvShow.showTarget({ board: 'deck', n: ['nope'] }, 'app')`)).toBe('missing')
+    expect(await ev(`window.flushes ?? 0`)).toBe(0)
+    // the drawing never says it saved: nothing moves
+    expect(await ev(`window.__mvShow.showTarget({ board: 'two' }, 'app')`)).toBe('unsaved')
+    expect(await play()).toMatchObject({ board: 'deck' })
+    // a presentation opened while it waits is never closed by it
+    const was = ev(`window.__mvShow.showTarget({ board: 'deck' }, 'app')`)
+    await sleep(300)
+    await key('p', 'KeyP'); await has('deck/01-red')
+    expect(await was).toBe('stale')
+    expect(await play()).toMatchObject({ at: 'deck/01-red', docs: 1 })
+  }, 30_000)
+
   real('Back out of play with its UI hidden: the canvas, with its UI', async () => {
     await canvas('deck')
     await key('p', 'KeyP'); await has('deck/01-red')
@@ -432,6 +495,51 @@ describe('playOps: the same moves, awaited and called off', () => {
     expect(await ev(click('gone'))).toMatchObject({ ok: false, code: 'failed', message: expect.stringContaining('unknown frame') })
     await ev(`run(ops.enter({ frame: 'app/home' }, ctx()))`)
     expect(await ev(click('crash'))).toMatchObject({ ok: false, code: 'failed', message: expect.stringContaining('crashed here') })
+  })
+
+  real('codex r2: a swap past its deadline commits nothing, though no timer said so', async () => {
+    await canvas('deck')
+    await ev(`run(ops.enter({ frame: 'deck/01-red' }, ctx()))`)
+    // the deadline passes while the slide imports; its signal never fires (a renderer that slept through it)
+    const r = await ev(`run(ops.enter({ frame: 'deck/04-slow' }, ctx({ by: Date.now() + 300 })))`)
+    expect(r).toMatchObject({ ok: false, code: 'timeout' })
+    await sleep(1800)
+    expect(await ev(`${doc}.getElementById('f').dataset.id`)).toBe('deck/01-red')
+    expect(await play()).toMatchObject({ at: 'deck/01-red' })
+  })
+
+  real('codex r2: followed never takes the person\'s navigation, nor calls it off', async () => {
+    await canvas('app')
+    await ev(`run(ops.enter({ frame: 'app/home' }, ctx()))`)
+    // the person's slow link, then an agent's click that leads nowhere, ended at once
+    const r = await ev(`(async () => { ${doc}.getElementById('slow').click(); const c = ctx(); ops.mark?.(); ${doc}.getElementById('none').click(); const p = ops.followed(c); c.end(); return p })()`)
+    expect(r).toBe(null)
+    await has('app/slow')
+  })
+
+  real('codex r2: go to a slide of the frozen deck whose board node went: in place, as Next goes', async () => {
+    await canvas('deck')
+    await ev(`run(ops.enter({ frame: 'deck/01-red' }, ctx()))`)
+    writeFileSync(join(root, 'design/boards/deck.json'), board('deck', 1, DECK.filter((f) => f !== 'deck/03-blue')))
+    await until(`!window.__mvStore.getState().nodes.some((n) => n.frame === 'deck/03-blue')`)
+    const r = await ev(`run(ops.enter({ frame: 'deck/03-blue' }, ctx()))`)
+    writeFileSync(join(root, 'design/boards/deck.json'), board('deck', 1, DECK))
+    expect(r).toMatchObject({ ok: true, at: 'deck/03-blue' })
+    expect(r.ms).toBeLessThan(350)
+  })
+
+  real('codex r2: a prototype imports nothing ahead; a stage\'s images are decoded once per showing', async () => {
+    await canvas('app')
+    await ev(`run(ops.enter({ frame: 'app/home' }, ctx()))`)
+    await sleep(1000)
+    expect(await ev(`document.querySelector('.sh-play-stage iframe').contentWindow.performance.getEntriesByType('resource').some((e) => e.name.includes('app/next.tsx'))`)).toBe(false)
+    await canvas('deck')
+    await ev(`(() => { const d = HTMLImageElement.prototype.decode; window.decodes = 0; window.patch = (w) => { w.HTMLImageElement.prototype.decode = function () { window.decodes++; return d.call(this) } }; return 1 })()`)
+    await ev(`run(ops.enter({ frame: 'deck/01-red' }, ctx()))`)
+    await ev(`(() => { const w = document.querySelector('.sh-play-stage iframe').contentWindow; window.patch(w); const i = w.document.createElement('img'); i.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='; i.style.cssText = 'position:fixed;left:0;top:0;width:40px;height:40px'; w.document.body.append(i); return 1 })()`)
+    await ev(`run(ops.step(1, ctx()))`)
+    await ev(`run(ops.enter({ frame: 'deck/02-green' }, ctx()))`)
+    expect(await ev(`window.decodes`)).toBe(1)
   })
 
   real('a board that cannot be left - its edit not saved - stays, with the deck on it', async () => {

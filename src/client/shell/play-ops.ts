@@ -14,7 +14,7 @@ import type { Ctx, Done, Fail, PlayOps } from './drive/contract.ts'
 import { isLatest, navigated, navNow, revealFrame } from './goto.ts'
 import type { HashState } from './hash.ts'
 import { deckOrder } from './play-order.ts'
-import { addressWaits, bring, canvasUp, dropNext, ended, fail, followStage, markStage, holdAddress, liveIframe, liveStage, park, postWalk, postStage, recordOf, showInStage, stageUp, surfaceNow } from './play-stage.ts'
+import { addressWaits, asking, bring, canvasUp, dropNext, ended, fail, followStage, markStage, holdAddress, liveIframe, liveStage, park, postWalk, postStage, recordOf, showInStage, stageUp, surfaceNow } from './play-stage.ts'
 import { perfSeams } from './recorder-seams.ts'
 import { boardLabel, boardLocked, bumpManifestRev, CONFIG, fetchBoardNames, frameById, landingMode, modeAllowed, NO_STAGE, playHooks, playsAsSlides, PUBLISHED, sameStage, stageFor, useStore, type Play, type PlayBoard } from './store.ts'
 import { isHideUI, toggleHideUI } from './Toolbar.tsx'
@@ -31,11 +31,16 @@ const hand = (nav = navNow()): Ctx => ({ alive: () => isLatest(nav), still: fals
 export interface Over { at?: string; from?: string; device?: string; theme?: string }
 
 const frameIn = (b: PlayBoard, id: string) => (b.manifest ? frameById(b.manifest.frames, id) : undefined)
+/** Worked out once for a board as it is: the pill, the arrows and the neighbours each ask, on every render. */
+function once<T>(of: (b: PlayBoard) => T): (b: PlayBoard) => T {
+  let last: { nodes: PlayBoard['nodes']; frames: unknown; v: T } | null = null
+  return (b) => (last && last.nodes === b.nodes && last.frames === b.manifest?.frames ? last.v : (last = { nodes: b.nodes, frames: b.manifest?.frames, v: of(b) }).v)
+}
 /** Board-order frame ids playable on the stage (tsx only - html frames are their own documents and cannot mount into
  *  the persistent chain), deduped: the export plan's board order (spec 31 #2), as the PDF prints them. */
-const playable = (b: PlayBoard): string[] => boardOrder(b.nodes, (n) => frameIn(b, n.frame), { html: false }).map((n) => n.frame)
+const playable = once((b: PlayBoard): string[] => boardOrder(b.nodes, (n) => frameIn(b, n.frame), { html: false }).map((n) => n.frame))
 /** The BOARD's reading order - (y, then x) - over its slide frames. */
-const deckIn = (b: PlayBoard) => deckOrder(b.nodes, new Map((b.manifest?.frames ?? []).map((f) => [f.id, f])))
+const deckIn = once((b: PlayBoard) => deckOrder(b.nodes, new Map((b.manifest?.frames ?? []).map((f) => [f.id, f]))))
 const themed = (over: Over | undefined, ...else_: (string | undefined)[]): string =>
   [over?.theme && CONFIG.themes.includes(over.theme) ? over.theme : undefined, ...else_].find((t) => t !== undefined)!
 const sized = (over: Over | undefined) => (over?.device && (CONFIG.viewports[over.device] || over.device === 'fill') ? over.device : undefined)
@@ -152,7 +157,12 @@ export function playLink(h: Pick<HashState, 'play' | 'f' | 'focus'>, board: stri
 /** Enters as a link says, on the open board; the stage already showing it that way steps to its frame. */
 export function enterLink(to: PlayLink): void {
   const p = get().play
-  if (p && !!p.slides === (to.as === 'slides') && !!p.focus === (to.as === 'focus')) { playCtl.sync(to); useStore.setState((s) => ({ play: s.play && { ...s.play } })) }   // its address, even when nothing moved
+  if (p && !!p.slides === (to.as === 'slides') && !!p.focus === (to.as === 'focus')) {
+    // the place a deck gives the address, as an entry does: an old design-frame address with no slide it came from
+    const at = p.slides ? slidesPlay(get(), currentDeck(), to) : null
+    playCtl.sync(at ? { ...to, at: at.at, from: at.from } : to)
+    useStore.setState((s) => ({ play: s.play && { ...s.play } }))   // its address, even when nothing moved
+  }
   else if (to.as === 'slides') enterSlides(to)
   else if (to.as === 'focus') enterFocus(to.at, to)
   else enterPlay(to)
@@ -400,7 +410,7 @@ export function exitPlay(how: CmdOpts): void {
   void exit(hand())
 }
 /** Esc while the stage still loads behind the canvas: it was not wanted after all. */
-export function cancelPlayEntry(how: CmdOpts): void { cmd('play-exit', how); stopSwitch(); dropNext() }
+export function cancelPlayEntry(how: CmdOpts): void { cmd('play-exit', how); stopSwitch(); dropNext(); asking(false) }
 
 /** Control channel for history restores and the canvas: each does nothing while play is closed. */
 export const playCtl = {
@@ -477,6 +487,14 @@ export const playOps: PlayOps = {
       if (ended(ctx)) return over_
       if (names && !names.includes(board)) return { ...fail('missing', `no board "${board}"`), options: names.map((name) => ({ name })) }
       return bring({ ...rest, board, open: (b) => opened(b, resolve(b, o)) })
+    }
+    // the deck on screen first: a slide of the frozen deck plays in place, wherever the board has moved it since - as Next
+    // does - and is not looked for again
+    const s0 = get(), live0 = s0.playStage.live
+    if (o.frame !== undefined && s0.play?.slides && live0?.board === board && (o.as ?? 'slides') === 'slides' && currentDeck().includes(o.frame)
+      && knows(o.frame) && !recordOf(liveIframe())?.broken(o.frame) && o.device === undefined && o.theme === undefined) {
+      if (!(await stageUp(ctx))) return over_
+      return showInStage(o.frame, ctx)
     }
     let t = resolve(get(), o)
     // twice: the server may still be writing the frame into its manifest

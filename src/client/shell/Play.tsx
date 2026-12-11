@@ -207,7 +207,8 @@ export function PlayOverlay() {
   const play = useStore((s) => s.play)
   const { live, next, failed } = useStore((s) => s.playStage)
   // Esc while the entry loads takes it back; the canvas hears the key too, as it always does
-  const entering = !!next && !next.parked && !live
+  const asking = useStore((s) => !!s.playStage.asking)
+  const entering = (!!next && !next.parked && !live) || (asking && !live)
   useEffect(() => {
     if (!entering) return
     const back = (e: KeyboardEvent) => { if (e.key === 'Escape' && keyAllowed(e)) cancelPlayEntry({ via: 'key', in: 'shell', keys: 'Escape' }) }
@@ -405,7 +406,7 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
   useEffect(() => { postStage({ type: 'sh:pick', on: commentMode, quiet: !useComments.getState().showAnchor, t: perfSeams.transition('mode') }) }, [commentMode, playShowAnchor])
 
   // a step away, imported ahead: the next frame lands in a frame or two
-  const near = shown?.at === play.at ? playNeighbours() : []
+  const near = slides && shown?.at === play.at ? playNeighbours() : []   // a deck's: a prototype's next is the person's choice
   useEffect(() => { if (near.length) recordOf(liveIframe())?.near(near) }, [near.join('|'), live.id])
 
   // messages from the stage on screen - never from one loading behind it, or one let go of

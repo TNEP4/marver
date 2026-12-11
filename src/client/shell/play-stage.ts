@@ -180,6 +180,9 @@ export function holdAddress(): (again?: boolean) => void {
  * A new document for the person to see. `open` reads the board - the one given, read fresh and committed with the stage -
  * and says what to open on it. Resolves once the frame is on screen, or with why the old view stayed.
  */
+/** An entry from the canvas is on its way (its board being read, its stage loading): Esc takes it back from the start. */
+export function asking(on: boolean): void { useStore.setState((s) => ({ playStage: { ...s.playStage, asking: on } })) }
+
 export async function bring(o: {
   board?: string
   open: (b: PlayBoard) => Done<{ stage: Stage }>
@@ -196,6 +199,7 @@ export async function bring(o: {
   const board = o.board !== first.board ? o.board : undefined                // another board: committed with the stage
   const me = {}
   const settle = holdAddress()
+  if (over) asking(true)
   /** The candidate, while it is this ask's. */
   const mine = () => (candidate?.owner === me ? candidate : null)
   let why: Fail | null = null
@@ -272,7 +276,7 @@ export async function bring(o: {
     }
     if (c) drop(c.stage.id)
     return r
-  } finally { clearTimeout(slow); settle(true) }
+  } finally { clearTimeout(slow); settle(true); if (over) asking(false) }
 }
 
 /** Loads a stage nobody asked to see yet, for the ask that comes; let go of after `PARK_MS`. */
@@ -306,7 +310,7 @@ export async function showInStage(at: string, ctx: Ctx): Promise<Done<{ surface:
   const done = new Promise<Done>((end) => { posted = { set, at, end } })
   const off = () => { if (posted?.set === set) { postStage({ type: 'sh:stage-drop', set }); letGo() } }
   ctx.signal.addEventListener('abort', off, { once: true })
-  postStage({ type: 'sh:stage-set', at, set, still: ctx.still, keep: true })
+  postStage({ type: 'sh:stage-set', at, set, still: ctx.still, keep: true, by: ctx.by })
   const r = await done
   ctx.signal.removeEventListener('abort', off)
   return r.ok ? landing(at, ctx) : r
@@ -358,6 +362,7 @@ export function stageSaid(d: Msg): void {
     if (d.type === 'sh:stage-error') sayFailed(String(d.message ?? 'the frame failed'))
   }
   if (d.type === 'sh:stage-at') { letGo(); return }   // the person walked on from inside the frame
+  if (d.type === 'sh:stage-late') { if (posted?.set === d.set) letGo(fail('timeout', 'the slide was not there in time')); return }
   if (d.type !== 'sh:stage-shown' && !(d.type === 'sh:stage-error' && d.fatal)) return
   if (d.set !== setSeq || typeof d.at !== 'string') return
   if (!d.kept) moveTo(d.at)
@@ -367,10 +372,15 @@ useStore.subscribe((s, p) => { if (s.playStage.live?.id !== p.playStage.live?.id
 
 // ---- landed ----------------------------------------------------------------------------------------------------------
 
-/** The images a frame shows now, decoded, in `IMAGES_MS` at most. */
+/** The images a frame shows now, decoded, in `IMAGES_MS` at most - once per showing: a candidate's are, before it is
+ *  shown, and its landing then has nothing to wait for. */
+let decoded = ''
 async function imagesIn(f: HTMLIFrameElement | null | undefined): Promise<void> {
-  const win = f?.contentWindow, doc = f?.contentDocument
+  const win = f?.contentWindow, doc = f?.contentDocument, r = recordOf(f)
   if (!win || !doc || document.visibilityState === 'hidden') return
+  const showing = r ? `${r.boot}:${r.seq}` : ''
+  if (showing && showing === decoded) return
+  decoded = showing
   const shown = [...doc.images].filter((i) => {
     const r = i.getBoundingClientRect()
     return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < win.innerHeight && r.left < win.innerWidth
