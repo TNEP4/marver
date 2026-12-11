@@ -242,7 +242,11 @@ export async function toBoard(board: string, alive?: Alive): Promise<boolean> {
   }
   if (!alive()) return false
   // a stale overlay never survives into another board (App.tsx's router does the same)
-  if (useStore.getState().play) useStore.getState().setPlay(null)
+  if (useStore.getState().play) {
+    const { playCtl } = await import('./Play.tsx')   // its own way out, which shows a hidden UI again
+    if (!alive()) return false
+    if (!playCtl.leave()) useStore.getState().setPlay(null)
+  }
   // the wait is the request's too, however long the board's save or read takes (code review r2 P2) - and the switch,
   // should it finish later, cannot commit: its predicate is alive, which never holds again once it failed (open-item.ts)
   return (await whileAlive(switchFor(board, navigated(), alive), alive)) && alive()
