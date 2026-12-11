@@ -427,7 +427,7 @@ describe('slides in a real published browser', () => {
     await browser!.until(tab, `!!document.querySelector('.sh-play iframe')?.contentDocument?.querySelector('h1')`)
     await browser!.eval(tab, `(location.hash = '#/i/invite-token-123456', 1)`)
     await new Promise((r) => setTimeout(r, 1000))
-    expect(await browser!.eval(tab, `[!!document.querySelector('.sh-play'), !!document.querySelector('.sh-panel')]`)).toEqual([true, false])
+    expect(await browser!.eval(tab, `[!!document.querySelector('.sh-play'), !!document.querySelector('.cm-modal-wrap')]`)).toEqual([true, true])   // the deck, the dialog over it
   })
 
   skippable('slides mode survives a refresh mid-deck via the hash', async () => {

@@ -148,8 +148,9 @@ export async function moveTo(t: ShowTarget | 'landing', { nav, alive, leave, lan
     if (!alive()) return 'ended'
     target = { board }
   } else target = t
-  // nodes named on this board, none of them there: nothing moves - a played drawing is not closed for a move that cannot be
-  if (target.n?.length && target.board === useStore.getState().board && !linkTargets({ n: target.n }, useStore.getState().nodes).length) return 'missing'
+  // nodes named on this board (loaded), none of them there: nothing moves - a played drawing is not closed for a move that cannot be
+  const here = useStore.getState()
+  if (target.n?.length && target.board === here.board && here.nodes.length && failedBoard !== here.board && !linkTargets({ n: target.n }, here.nodes).length) return 'missing'
   // a stale overlay never survives a move
   if (!await leave()) return !alive() ? 'ended' : useDrawPlay.getState().at ? 'unsaved' : 'locked'
   if (!alive()) return 'ended'
