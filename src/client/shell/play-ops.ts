@@ -161,7 +161,9 @@ export function enterLink(to: PlayLink): void {
     // the place a deck gives the address, as an entry does: an old design-frame address with no slide it came from
     // one made since the deck froze is no old address: on the board's deck now, it is the slide asked for
     const made = !!to.at && p.slides && !currentDeck().includes(to.at) && deckIn(get()).deck.includes(to.at)
-    const at = p.slides && !made ? slidesPlay(get(), currentDeck(), to) : null
+    // ...and the deck it is in is the board's now: promoted with it, so its number and `go` know it
+    if (made) { renew(to.at!, deckIn(get()).deck); return }
+    const at = p.slides ? slidesPlay(get(), currentDeck(), to) : null
     playCtl.sync(at ? { ...to, at: at.at, from: at.from } : to)
     useStore.setState((s) => ({ play: s.play && { ...s.play } }))   // its address, even when nothing moved
   }
@@ -335,14 +337,14 @@ export function setPlayTheme(t: string, how?: CmdOpts): void {
 /** A fresh document of the same play, at `at`: an Update, or a frame the open one does not have. Walking on in the old
  *  one meanwhile takes the fresh one along. */
 let renewing = 0
-function renew(at = get().play?.at): void {
+function renew(at = get().play?.at, deck?: string[]): void {
   const live = liveStage()
   if (!live || at === undefined) return
   const mine = ++renewing
   bumpManifestRev()
   void bring({
     ctx: hand(), retry: () => renew(at), keep: true,
-    open: () => ({ ok: true, stage: stageFor(live.board, { ...get().play!, at }, { deck: live.deck, fresh: true }) }),
+    open: () => ({ ok: true, stage: stageFor(live.board, { ...get().play!, at }, { deck: deck ?? live.deck, fresh: true }) }),
   }).then(() => { if (mine === renewing) renewing = 0 })
 }
 playHooks.update = () => renew()
@@ -443,13 +445,19 @@ export const playCtl = {
 // ---- the same moves, for an agent ------------------------------------------------------------------------------------
 
 type Ask = { frame?: string; as?: PlayAs; device?: string; theme?: string }
+/** A device and theme that are there - one check, for an entry and for a slide of the deck already running. */
+function badLook(o: Ask): Fail | null {
+  if (o.device !== undefined && o.device !== 'fill' && o.device !== 'slide' && !CONFIG.viewports[o.device]) return fail('bad', `no device "${o.device}" - there is ${Object.keys(CONFIG.viewports).join(', ')}, fill`)
+  if (o.theme !== undefined && !CONFIG.themes.includes(o.theme)) return fail('bad', `no theme "${o.theme}" - there is ${CONFIG.themes.join(', ')}`)
+  return null
+}
 /** What an ask opens on a board, or why nothing: a frame named is never swapped for another. */
 function resolve(b: PlayBoard, o: Ask): Done<{ play: Play; deck: string[] | null }> {
   const { deck } = deckIn(b)
   const as = o.as ?? (playsAsSlides(b.board) && deck.length ? 'slides' : 'prototype')
   if (!modeAllowed(b.board, as === 'prototype' ? 'present' : as)) return fail('locked', `"${boardLabel(b.board)}" is locked to another view`)
-  if (o.device !== undefined && o.device !== 'fill' && o.device !== 'slide' && !CONFIG.viewports[o.device]) return fail('bad', `no device "${o.device}" - there is ${Object.keys(CONFIG.viewports).join(', ')}, fill`)
-  if (o.theme !== undefined && !CONFIG.themes.includes(o.theme)) return fail('bad', `no theme "${o.theme}" - there is ${CONFIG.themes.join(', ')}`)
+  const no = badLook(o)
+  if (no) return no
   const list = as === 'slides' ? deck : playable(b)
   const missing = (message: string): Fail => ({ ...fail('missing', message), options: list.map((name) => ({ name })) })
   if (o.frame !== undefined && !list.includes(o.frame)) {
@@ -496,14 +504,16 @@ export const playOps: PlayOps = {
     const s0 = get(), live0 = s0.playStage.live
     if (o.frame !== undefined && s0.play?.slides && live0?.board === board && (o.as ?? 'slides') === 'slides' && currentDeck().includes(o.frame)
       && knows(o.frame) && !recordOf(liveIframe())?.broken(o.frame)) {
-      if (o.theme !== undefined && !CONFIG.themes.includes(o.theme)) return fail('bad', `no theme "${o.theme}" - there is ${CONFIG.themes.join(', ')}`)
-      if (o.device !== undefined && o.device !== 'fill' && o.device !== 'slide') return fail('bad', `a slide is shown fit ("slide") or edge to edge ("fill")`)
+      const no = badLook(o)
+      if (no) return no
       if (!(await stageUp(ctx))) return over_
       const r = await showInStage(o.frame, ctx)
       const now = get().play
-      if (r.ok && now && ((o.theme && o.theme !== now.theme) || (o.device && o.device !== now.device))) {
+      // a slide is fit or edge to edge: a viewport asked for is the fit, as for any slide
+      const device = o.device === undefined ? undefined : o.device === 'fill' ? 'fill' : 'slide'
+      if (r.ok && now && ((o.theme && o.theme !== now.theme) || (device && device !== now.device))) {
         if (o.theme && o.theme !== now.theme) postTheme(o.theme)
-        get().setPlay({ ...now, ...(o.theme ? { theme: o.theme } : {}), ...(o.device ? { device: o.device } : {}) })
+        get().setPlay({ ...now, ...(o.theme ? { theme: o.theme } : {}), ...(device ? { device } : {}) })
       }
       return r
     }
