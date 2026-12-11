@@ -116,7 +116,8 @@ describe('marver drive on a real dev server', () => {
     const again = await marver('allow', room, '--hands')
     expect([again.code, again.err]).toEqual([1, expect.stringContaining(`next: npx marver drive allow ${room} --hands --again`)])
     expect(await rights(3)).toMatchObject({ allowed: false, hands: false })
-    expect(JSON.parse((await marver('allowed', '--json')).out)).toEqual({ origins: [{ origin: room, allowed: false, hands: false }] })
+    // the suite's other files decide on rooms of their own, in the same home
+    expect(JSON.parse((await marver('allowed', '--json')).out).origins.filter((o: { origin: string }) => o.origin === room)).toEqual([{ origin: room, allowed: false, hands: false }])
   }, 60_000)
 
   it('a Vite restart: the command under way ends, and a page that says hello again is driven', async () => {

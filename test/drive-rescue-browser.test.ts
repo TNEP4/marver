@@ -108,7 +108,7 @@ describe('the UI', () => {
     for (const [where, bar] of [['canvas', '.sh-pill'], ['play', '.sh-play-pill']] as const) {
       if (where === 'play') expect(await drive([{ do: 'play', frame: 'demo/one' }])).toMatchObject({ ok: true })
       const folded = `document.querySelector('${bar}').classList.contains('closed')`
-      expect(await t.ev(shown(bar)), where).toBe(true)
+      await t.until(shown(bar))
       expect((await drive([{ do: 'ui', toolbar: false }])).state!.ui.toolbar).toBe(false)
       await t.until(`${folded} && !${shown(bar)} && !document.querySelector('.sh-pill-fab').classList.contains('hidden')`)
       expect((await drive([{ do: 'ui', toolbar: true }])).state!.ui.toolbar).toBe(true)
