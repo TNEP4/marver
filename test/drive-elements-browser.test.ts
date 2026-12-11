@@ -73,6 +73,17 @@ const ENTER = `export const meta = { title: 'Enter', viewport: 'laptop' }
 export default () => <main><style>{'@keyframes in { from { opacity: 0; transform: translateY(40px) } }'}</style>
   <p data-part="late" style={{ animation: 'in .4s .3s both' }}>Late</p><p data-part="pulse" style={{ animation: 'in 1s infinite alternate' }}>Pulse</p></main>
 `
+// a button named by a note the person writes, and a field under a panel
+const NOTE = tsx('Note', `
+  return (
+    <main style={{ padding: 24 }}>
+      <div id="note" contentEditable suppressContentEditableWarning>call Ada about the merger</div>
+      <button aria-labelledby="note">x</button><button aria-labelledby="note-in">y</button>
+      <div contentEditable suppressContentEditableWarning><span id="note-in">salary 90k</span></div>
+      <label id="lab">Amount <textarea defaultValue="typed 42" /></label><button aria-labelledby="lab">z</button>
+      <div style={{ position: 'relative', width: 300 }}><input aria-label="Below" /><div style={{ position: 'absolute', inset: 0, background: '#eee' }}>A panel</div></div>
+    </main>
+  )`)
 
 let root = ''
 let dev: Dev | null = null
@@ -93,15 +104,15 @@ const find = (frame: string, name: unknown, hands = false) =>
 
 beforeAll(async () => {
   root = fixtureRoot('mv-drive-', {
-    'design/scenes/a/shop.tsx': SHOP, 'design/scenes/a/form.tsx': FORM, 'design/scenes/a/enter.tsx': ENTER,
-    'design/boards/main.json': JSON.stringify({ version: 1, name: 'main', order: 0, auto: false, nodes: ['shop', 'form', 'enter'].map((f, i) => ({ key: `n-${f}`, frame: `a/${f}`, x: i * 1400, y: 0, w: 1280, h: 800 })) }),
+    'design/scenes/a/shop.tsx': SHOP, 'design/scenes/a/form.tsx': FORM, 'design/scenes/a/enter.tsx': ENTER, 'design/scenes/a/note.tsx': NOTE,
+    'design/boards/main.json': JSON.stringify({ version: 1, name: 'main', order: 0, auto: false, nodes: ['shop', 'form', 'enter', 'note'].map((f, i) => ({ key: `n-${f}`, frame: `a/${f}`, x: i * 1400, y: 0, w: 1280, h: 800 })) }),
   })
   dev = await startDev(root)
   browser = await Browser.launch()
   if (!browser) return
   s = await browser.tab({ width: 1400, height: 900 })
   await browser.go(s, `${dev.origin}/`)
-  await browser.until(s, `window.__mvStore?.getState().nodes.filter((n) => n.status === 'ready').length === 3`, 60_000)
+  await browser.until(s, `window.__mvStore?.getState().nodes.filter((n) => n.status === 'ready').length === 4`, 60_000)
   await browser.eval(s, `(async () => {
     const store = performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/shell/store.ts'))
     window.__drive = { ...await import(store.replace('store.ts', 'drive/elements.ts')) }
@@ -172,6 +183,20 @@ describe('the list, and what it never says', () => {
     for (const n of ['hunter2', 'a private note', 'Typed heading']) expect(await find('a/form', n)).toMatchObject({ ok: false, code: 'missing' })
     // an agent that already has the word may use it, and hears it masked
     expect(await find('a/form', 'Password', true)).toMatchObject({ tag: 'INPUT', name: '•••' })
+  })
+})
+
+describe('what the person wrote, and what covers a field', () => {
+  test('a name never comes from an editable, whoever points at it: listed, suggested, refused or found', async () => {
+    const said = await run<string>('a/note', `
+      const all = [e.list(doc), e.list(doc, 'merger'), e.list(doc, '90k'), e.list(doc, 'button')]
+      for (const n of ['no such thing', 'x', 'y', 'Amount']) all.push(e.find(doc, n), e.find(doc, n, { hands: true }))
+      return JSON.stringify(all, (k, v) => k === 'el' ? undefined : v)`)
+    for (const s of ['Ada', 'merger"}', 'salary 90k"', '90k",', 'typed 42']) expect(said).not.toContain(s)
+    expect(await find('a/note', 'call Ada about the merger')).toMatchObject({ ok: false, code: 'missing' })
+  })
+  test('a field under something takes no text', async () => {
+    expect(await run('a/note', `return [await e.type(el('Below'), 'hi', {}, ctx()), el('Below').value]`)).toEqual([{ ok: false, code: 'failed', message: 'something covers “Below”' }, ''])
   })
 })
 

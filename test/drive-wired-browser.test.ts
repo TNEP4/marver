@@ -28,6 +28,12 @@ beforeAll(async () => {
     'design/boards/pitch.json': board('pitch', 0, deckNodes(DECK), { type: 'slides' }),
     'design/scenes/shop/cart.tsx': app('Cart', '<label>Email <input /></label><button data-goto="shop/pay">Buy</button><p style={{ marginTop: 1800 }} data-part="terms">Terms</p>'),
     'design/scenes/shop/pay.tsx': app('Pay', '<p data-part="total">$18</p>'),
+    // a plain board with slides on it, a layout that stays from one to the next, and a link whose screen is slow to load
+    'design/scenes/talk/_layout.tsx': `export default ({ children }: any) => <div><header data-part="mark">Acme</header>{children}</div>\n`,
+    'design/scenes/talk/1-a.tsx': slide('a'), 'design/scenes/talk/2-b.tsx': slide('b'),
+    'design/scenes/talk/app.tsx': app('App', '<button data-goto="talk/slow">Go</button>'),
+    'design/scenes/talk/slow.tsx': `await new Promise((r) => setTimeout(r, 1500))\n${app('Slow', '')}`,
+    'design/boards/talk.json': board('talk', 2, ['1-a', '2-b', 'app', 'slow'].map((f, i) => ({ key: `t${i}`, frame: `talk/${f}`, x: i * 1400, y: 0, w: 1280, h: 720 }))),
     'design/boards/shop.json': board('shop', 1, [{ key: 'c', frame: 'shop/cart', x: 0, y: 0, w: 390, h: 844 }, { key: 'p', frame: 'shop/pay', x: 2400, y: 0, w: 390, h: 844 }, { key: 'p2', frame: 'shop/pay', x: 4800, y: 0, w: 390, h: 844 }]),
     'design/publish.json': JSON.stringify({ version: 2, boards: { pitch: { max: 'read', type: 'slides', open: 'canvas' } } }),
   })
@@ -157,6 +163,52 @@ describe('a deck', () => {
     await wait(300)
     await t.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'x', code: 'KeyX' })
     expect(await a).toMatchObject({ ok: false, done: 0, error: { code: 'interrupted', input: 'key' }, state: { ui: { all: true } } })
+  }, 90_000)
+})
+
+describe('a plain board with slides on it', () => {
+  it('a slide plays as a slide, with its number, and another frame as a prototype - no `as` needed', async (ctx) => {
+    if (!browser) return ctx.skip()
+    await open('#/b/talk')
+    expect(await drive([{ do: 'play', frame: 'talk/2-b' }])).toMatchObject({ ok: true, state: { mode: 'slides', slide: { n: 2, of: 2, label: '2' } } })
+    expect(await drive([{ do: 'play', frame: 'talk/app' }])).toMatchObject({ ok: true, state: { mode: 'prototype', slide: null } })
+  }, 90_000)
+
+  it('a light on what every slide shares belongs to its slide: the person\'s next one is not lit', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await open('#/b/talk')
+    expect(await drive([{ do: 'play', frame: 'talk/1-a' }, { do: 'spotlight', on: 'mark' }])).toMatchObject({ ok: true, state: { spotlight: 'mark' } })
+    await t.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight' })
+    await t.until(`document.querySelector('.sh-play-stage iframe').contentWindow.__mvStage.at === 'talk/2-b'`)
+    await wait(300)
+    expect((await drive([{ do: 'state' }])).state!.spotlight).toBe(null)
+    expect(await t.ev(`!!document.querySelector('.sh-spot')`)).toBe(false)
+  }, 90_000)
+
+  it('a click to a slow screen is answered there; one whose time is up never gets there', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await open('#/b/talk')
+    await drive([{ do: 'play', frame: 'talk/app' }])
+    expect(await drive([{ do: 'click', on: 'Go' }], { timeout: 500 })).toMatchObject({ ok: false, error: { code: 'timeout' }, state: { frame: 'talk/app' } })
+    await wait(2000)
+    expect((await drive([{ do: 'state' }])).state!.frame).toBe('talk/app')
+    const u = await open('#/b/talk')
+    await browser!.closeTab(t.s); tabs.splice(tabs.indexOf(t.s), 1)
+    await drive([{ do: 'play', frame: 'talk/app' }])
+    const a = await drive([{ do: 'click', on: 'Go' }])
+    expect(a).toMatchObject({ ok: true, state: { frame: 'talk/slow' } })
+    void u
+  }, 90_000)
+
+  it('nothing is pressed through a bar of the canvas, or behind its search', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await open('#/b/talk')
+    await drive([{ do: 'play', frame: 'talk/app' }])
+    await t.ev(`(() => { const b = document.querySelector('.sh-play-stage iframe').contentDocument.querySelector('button').getBoundingClientRect(), f = document.querySelector('.sh-play-stage iframe').getBoundingClientRect()
+      const d = document.createElement('div'); d.id = 'cover'; d.style.cssText = 'position:fixed;z-index:999;left:' + (f.x - 5) + 'px;top:' + f.y + 'px;width:400px;height:400px'; document.body.append(d); return 1 })()`)
+    expect(await drive([{ do: 'click', on: 'Go' }])).toMatchObject({ ok: false, error: { code: 'failed', message: expect.stringContaining('covers "Go"') }, state: { frame: 'talk/app' } })
+    await t.ev(`(document.getElementById('cover').remove(), 1)`)
+    expect(await drive([{ do: 'click', on: 'Go' }])).toMatchObject({ ok: true })
   }, 90_000)
 })
 

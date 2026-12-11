@@ -78,7 +78,7 @@ function world() {
   }
   const spot: Spotlight = { on: (o) => { w.lit = o.name; w.log.push(`lit ${o.name}`) }, off: () => { if (w.lit) w.log.push('unlit'); w.lit = null }, name: () => w.lit }
   const UI = { all: true, sidebar: true, toolbar: true, pins: true, notes: true, folders: true as const }
-  const ui: UiOps = { read: () => UI, hides: () => w.hides, set: (p) => { w.hides = p.all === false; w.log.push(`ui ${JSON.stringify(p)}`) }, clear: () => { w.hides = false; w.log.push('ui clear') } }
+  const ui: UiOps = { read: () => UI, hides: () => w.hides, keepWhile: () => {}, set: (p) => { w.hides = p.all === false; w.log.push(`ui ${JSON.stringify(p)}`) }, clear: () => { w.hides = false; w.log.push('ui clear') } }
   const camera = async (what: string, ctx: Ctx) => { w.ctxs.push(ctx); await w.cameraGate; if (ctx.alive()) w.log.push(what); return ok }
   const shell: Shell = {
     where: () => ({ board: w.board, mode: w.drawing ? 'drawing' : w.frame ? 'slides' : 'canvas', drawing: w.drawing }),
@@ -450,6 +450,12 @@ describe('rights, and time, while it runs', () => {
     const { w, run } = world()
     expect(await run([{ do: 'play' }], { by: Date.now() - 1 })).toMatchObject({ ok: false, done: 0, error: { code: 'timeout' } })
     expect(w.log).toEqual([])
+    // nor does it end what runs
+    const g = gate(); w.gate = g.p
+    const runs = run([{ do: 'play' }])
+    await run([{ do: 'ui', all: false }], { by: Date.now() - 1 })
+    g.open()
+    expect(await runs).toMatchObject({ ok: true })
     const now = vi.spyOn(Date, 'now')
     try {
       const at = performance.timeOrigin + performance.now()

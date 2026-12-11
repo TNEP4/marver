@@ -109,6 +109,15 @@ describe('the spotlight', () => {
     expect(r).toEqual({ n: 1, opacity: '1', left: true, dark: true, name: 'two', hit: true })
     await shot('canvas-dark')
   })
+  test('a frame panned off the canvas takes its light along: the canvas is never dark with nothing lit', async () => {
+    expect(await ev(`
+      const one = $('[data-node="n-one"] iframe'), el = part(one, 'price'), dark = () => getComputedStyle($('.sh-spot')).opacity
+      one.contentWindow.scrollTo(0, 0); ctl.fitNode('n-one'); await ctl.settled()
+      spotlight.on({ iframe: one, el, name: 'price' }); await wait(250); const on = dark()
+      ctl.panBy(4000, 0); await ctl.settled(); await wait(300); const away = dark()
+      ctl.panBy(-4000, 0); await ctl.settled(); await wait(300); const back = dark()
+      spotlight.off(); await wait(250); return [on, away, back]`)).toEqual(['1', '0', '1'])
+  })
   test('goes when its element goes, and at `off`', async () => {
     expect(await ev(`
       const two = $('iframe[title="a/two"]'), doc = two.contentDocument, p = doc.createElement('p'); p.textContent = 'for now'; doc.querySelector('main').prepend(p)

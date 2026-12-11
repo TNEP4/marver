@@ -78,7 +78,13 @@ function taken(s: Setting, on = true): void {
   if (unseen && !on) write(() => s.show(true))
   apply()
 }
-onHideUI(() => taken(all))
+/** An agent on its way out of play (`keepWhile`): play shows the UI there as it does for a person, and it is hidden again in
+ *  the same turn - nothing of it is drawn. */
+let keeping: (() => boolean) | null = null
+onHideUI(() => {
+  if (!writing && mask.all === false && !isHideUI() && keeping?.()) write(() => setHideUI(true))
+  else taken(all)
+})
 useStore.subscribe((s, p) => { if (s.panelOpen !== p.panelOpen) taken(sidebar, s.panelOpen) })
 useBars.subscribe((s, p) => { for (const w of ['canvas', 'play'] as const) if (s[w] !== p[w]) taken(bars[w], s[w]) })
 useComments.subscribe((s, p) => { if (s.show !== p.show) taken(pins) })
@@ -107,6 +113,7 @@ export const ui: UiOps = {
     mask = { ...mask, ...named }
     apply()
   },
+  keepWhile: (alive) => { keeping = alive },
   hides: () => (Object.keys(mask) as Part[]).some((part) => mask[part] === false && !theirs.has(part)),
   clear() { mask = {}; theirs.clear(); apply() },
 }

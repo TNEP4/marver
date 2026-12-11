@@ -34,6 +34,8 @@ beforeAll(async () => {
     'design/boards/other.json': board('other', 1, [{ key: 'n-three', frame: 'far/three', x: 0, y: 0, w: 390, h: 844 }]),
     'design/scenes/pad/sketch.excalidraw': JSON.stringify({ type: 'excalidraw', version: 2, source: 'test', elements: [{ id: 'box', type: 'rectangle', x: 20, y: 20, width: 100, height: 60 }], appState: {}, files: {} }),
     'design/boards/pad.json': board('pad', 3, [{ key: 'p-one', frame: 'pad/sketch', x: 0, y: 0, w: 960, h: 640 }]),
+    'design/scenes/bad/crash.tsx': `export default () => { throw new Error('no plan for hunter2@example.com') }\n`,
+    'design/boards/bad.json': board('bad', 4, [{ key: 'b-one', frame: 'bad/crash', x: 0, y: 0, w: 390, h: 844 }]),
     'design/boards/shut.json': board('shut', 2, [{ key: 's-one', frame: 'demo/one', x: 0, y: 0, w: 390, h: 844 }]),
     'design/publish.json': JSON.stringify({ version: 2, boards: { shut: { max: 'read', open: 'present', lock: true } } }),
   })
@@ -123,13 +125,37 @@ describe('the person\'s input', () => {
     await t.ev(HEAR)
     await t.ev(`(__menu({ id: 'notes' }), 1)`)
     expect(await t.ev(`__kinds.join()`)).toBe('go')
-    // its tab out of sight, as the app says it: done, and not visible; its trust gone: nothing moves
+    // its tab out of sight, as the app says it: what runs ends there, nothing else starts, and what is read still is
+    await t.ev(`(() => { const real = window.fetch.bind(window); window.fetch = async (u, i) => { if (String(u.url ?? u).split('?')[0].endsWith('/boards/other')) { window.__asked = 1; await new Promise((r) => { window.__go = r }) } return real(u, i) }; return 1 })()`)
+    const going = drive([{ do: 'open', board: 'other' }, { do: 'ui', all: false }])
+    await t.until('window.__asked')
     await t.ev(`(__says('hidden'), 1)`)
-    expect(await drive([{ do: 'zoom', to: 'all' }])).toMatchObject({ ok: true, visible: false })
+    expect(await going).toMatchObject({ ok: false, done: 0, error: { code: 'not-here' }, state: { board: 'main', ui: { all: true } } })
+    await t.ev('(__go(), 1)')
+    expect(await says({ do: 'zoom', to: 'all' })).toBe('not-here')
+    expect(await drive([{ do: 'state' }])).toMatchObject({ ok: true, visible: false, state: { board: 'main' } })
     expect((await (await fetch(`${dev!.origin}/__mv/api/drive/pages`, { headers: { 'x-mv-work': token() } })).json()).pages).toEqual([expect.objectContaining({ label: 'app', visible: false })])
     await t.ev(`(__says('untrusted'), 1)`)
     expect(await says({ do: 'zoom', to: 'all' })).toBe('not-here')
     expect(await says({ do: 'state' })).toBe('ok')
+  }, 60_000)
+})
+
+describe('what drive keeps of a page', () => {
+  it('nothing of a frame that left, or that loaded again: its listeners go with its document', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await open()
+    const n = () => t.ev('__mvDrive.person.listening()')
+    await t.until(`__mvDrive.person.listening() === 4`)   // the shell, and three frames
+    for (let i = 0; i < 3; i++) {
+      await t.ev(`(document.querySelector('[data-node="n-one"] iframe').contentWindow.location.reload(), 1)`)
+      await wait(700)
+    }
+    await t.until(`__mvDrive.person.listening() === 4`)
+    for (const board of ['other', 'main', 'other']) await drive([{ do: 'open', board }])
+    await t.until(`__mvStore.getState().nodes.every((n) => n.status === 'ready')`)
+    await wait(300)
+    expect(await n()).toBe(2)
   }, 60_000)
 })
 
@@ -152,6 +178,16 @@ describe('the canvas, over HTTP', () => {
     expect(await says({ do: 'zoom', to: 'selection' })).toBe('missing')
     await drive([{ do: 'open', node: 'n-one' }])
     expect((await drive([{ do: 'pan', y: 3 }])).state!.visible).toEqual([])
+  }, 60_000)
+
+  it('a frame that throws is said to; its own words, which may be the person\'s, stay on its card', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await open()
+    for (const a of [await drive([{ do: 'open', frame: 'bad/crash' }]), await drive([{ do: 'elements', frame: 'bad/crash' }])]) {
+      expect(a).toMatchObject({ ok: false, error: { code: 'failed', message: expect.stringContaining('bad/crash shows an error') } })
+      expect(JSON.stringify(a)).not.toContain('hunter2')
+    }
+    expect(await t.ev(`document.querySelector('[data-node="b-one"]').textContent`)).toContain('hunter2')
   }, 60_000)
 
   it('the person stops one under way, and its board never lands; a newer show does too', async (ctx) => {

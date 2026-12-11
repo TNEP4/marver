@@ -295,7 +295,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
         spot.off(ctx)
         const left = await shell.leaveFrame(ctx)
         if (!left.ok) return left
-        if (!shell.canvas()) { const r = await play.leave({ fit: true }, ctx); if (!r.ok) return r }
+        if (!shell.canvas()) { const r = await leavePlay(true, ctx); if (!r.ok) return r }
         return shell.rest(ctx)
       case 'prepare': {
         const warm = play.prepare(s.frame)
@@ -320,6 +320,12 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
 
   const modeNow = () => { const m = shell.where().mode; return m === 'slides' || m === 'prototype' || m === 'focus' ? m : undefined }
 
+  /** Out of play by a command's own step: what the agent hid stays hidden. */
+  async function leavePlay(fit: boolean, ctx: Ctx): Promise<Done> {
+    ui.keepWhile(ctx.alive)
+    try { return await play.leave({ fit }, ctx) } finally { ui.keepWhile(null) }
+  }
+
   /** A slide plays as a slide, on a plain board too. One made a moment ago, not known here yet, plays as the deck does. */
   const kindOf = (frame: string, board?: string) => {
     const here = shell.where(), slide = shell.isSlide(frame) ?? ((board ?? here.board) === here.board && here.mode === 'slides')
@@ -334,7 +340,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     return outOfPlay(ctx, refused)
   }
   const outOfPlay = async (ctx: Ctx, refused: (f: Fail) => void) => {
-    const r = await play.leave({ fit: false }, ctx)
+    const r = await leavePlay(false, ctx)
     if (r.ok || shell.canvas()) return true
     refused(r)
     return false

@@ -110,11 +110,12 @@ describe('an embedded canvas, when things go wrong', () => {
     await t.asks({ do: 'play', frame: 'deck/06-price' }, PRICE)
     await t.seen()
     const a = await t.asks({ do: 'go', n: 7 }, PRICE)
-    expect(a).toMatchObject({ ok: false, done: 0, error: { code: 'failed', step: 0, message: expect.stringContaining('no such price') }, state: { frame: 'deck/06-price' } })
+    expect(a).toMatchObject({ ok: false, done: 0, error: { code: 'failed', step: 0, message: 'the frame could not be shown - the canvas says why' }, state: { frame: 'deck/06-price' } })
     expect(await t.seen()).toEqual(['06-price'])
     // one that loads and then fails to draw: its error is on screen, and said
     const b = await t.asks({ do: 'go', n: 8 })
-    expect(b).toMatchObject({ ok: false, error: { code: 'failed', message: expect.stringContaining('crashed while drawing') } })
+    expect(b).toMatchObject({ ok: false, error: { code: 'failed' } })
+    expect(JSON.stringify([a, b])).not.toMatch(/no such price|crashed while/)   // the frame's own words stay on its card
     expect(b.state).toMatchObject({ mode: 'slides', slide: { n: 8 } })
     expect(await t.asks({ do: 'elements' })).toMatchObject({ ok: false, error: { code: 'failed' } })
     expect(await t.seen()).not.toContain('blank')

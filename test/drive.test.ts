@@ -297,6 +297,8 @@ describe('marver drive, as steps and lines', () => {
       .toBe('slide 6 of 11 - deck/06-price, nothing further that way, pointing at "price", 140 ms, this page is in the background: the person does not see it yet')
     const canvas: DriveState = { ...STATE, mode: 'canvas', board: 'main', slide: null, zoom: 0.624, selected: [{ node: 'n', frame: 'demo/one' }], ui: { ...STATE.ui, sidebar: false }, held: 'words', over: 'search' }
     expect(doneLine(done('c1', { state: canvas }), 'state')).toBe('board main - demo/one, zoom 62%, hidden: sidebar, covered by search, the person has words not sent yet, page #p')
+    expect(doneLine(done('c1', { state: { ...canvas, over: 'target', held: null } }), 'state')).toBe('board main - demo/one, zoom 62%, hidden: sidebar, the Target is on, page #p')
+    expect(doneLine(done('c1', { visible: false, state: { ...canvas, over: 'lightbox' } }), 'pan')).toContain('lightbox covers it: the person does not see it yet')
     expect(doneLine(done('c1', { elements: [{ name: 'price', by: 'part', role: 'text', text: '$29', onScreen: false }, { name: 'Buy now', by: 'label', role: 'button', text: 'Buy now', onScreen: true }] }), 'elements'))
       .toBe('2 to name on deck/06-price:\n  price  text, part: $29 (off screen)\n  "Buy now"  button')
   })

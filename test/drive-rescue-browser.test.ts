@@ -26,9 +26,10 @@ beforeAll(async () => {
   const page = (t: string) => `export const meta = { title: '${t}', viewport: 'mobile' }\nexport default () => <main style={{ padding: 24 }}><h1>${t}</h1><p>Pay now</p><section>Starter <button>Buy</button></section><section>Team <button>Buy</button></section><p data-part="price">$9</p></main>\n`
   root = fixtureRoot('mv-rescue-', {
     'design/scenes/demo/one.tsx': page('One'), 'design/scenes/demo/two.tsx': page('Two'),
+    'design/scenes/demo/slow.tsx': `await new Promise((r) => setTimeout(r, 1500))\n${page('Slow')}`,
     'design/scenes/demo/pad.excalidraw': JSON.stringify({ type: 'excalidraw', version: 2, source: 'test', elements: [{ id: 'box', type: 'rectangle', x: 20, y: 20, width: 100, height: 60 }], appState: {}, files: {} }),
     'design/boards/main.json': JSON.stringify({ version: 1, name: 'main', order: 0, auto: false, nodes: [
-      { key: 'a', frame: 'demo/one', x: 0, y: 0, w: 390, h: 844 }, { key: 'b', frame: 'demo/two', x: 600, y: 0, w: 390, h: 844 }, { key: 'p', frame: 'demo/pad', x: 1200, y: 0, w: 960, h: 640 }] }),
+      { key: 'a', frame: 'demo/one', x: 0, y: 0, w: 390, h: 844 }, { key: 'b', frame: 'demo/two', x: 600, y: 0, w: 390, h: 844 }, { key: 's', frame: 'demo/slow', x: 2400, y: 0, w: 390, h: 844 }, { key: 'p', frame: 'demo/pad', x: 1200, y: 0, w: 960, h: 640 }] }),
     'design/comments/main.jsonl': JSON.stringify({ id: 'seed-1', ts: Date.now() - 3_600_000, type: 'create', commentId: 'thread-1', board: 'main', nodeKey: 'a', frame: 'demo/one', anchor: { el: { semantics: { quote: 'Pay now' } } }, author: { name: 'Maya', email: 'maya@studio.test' }, body: 'Two pictures',
       files: [1, 2].map((n) => ({ id: PIC, name: `${n}.png`, type: 'image/png', size: picture.length, w: 64, h: 40 })) }) + '\n',
   })
@@ -62,7 +63,7 @@ async function open() {
       for (const type of ['mousePressed', 'mouseReleased']) await browser!.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, s)
     },
   }
-  await t.until(`!!window.__mvDrive && __mvStore.getState().nodes.length === 3 && __mvStore.getState().nodes.every((x) => x.status === 'ready') && (__mvDrive.state().page || null)`, 60_000)
+  await t.until(`!!window.__mvDrive && __mvStore.getState().nodes.length === 4 && __mvStore.getState().nodes.every((x) => x.status === 'ready') && (__mvDrive.state().page || null)`, 60_000)
   return t
 }
 type Tab = Awaited<ReturnType<typeof open>>
@@ -79,7 +80,7 @@ describe('reset', () => {
       await t.ev(`(location.hash = '#/b/main?f=demo/one&c=thread-1', 1)`); await wait(1200); await t.click('.cm-card .grid > button:nth-child(2)') }, `!!document.querySelector('[data-lightbox]')`],
     ['search', 'search', (t) => t.key('k', { modifiers: 4 }), `!!document.querySelector('[data-mv-transient]') || __mvDrive.state().over === 'search'`],
     ['a Jam sheet', 'session', (t) => t.key('j'), `!!document.querySelector('.jm-sheet-at')`],
-    ['comment mode', null, (t) => t.key('c'), `document.body.classList.contains('sh-commenting')`],
+    ['comment mode', 'comment', (t) => t.key('c'), `document.body.classList.contains('sh-commenting')`],
     ['a drawing that is playing', null, async (t) => { await t.ev(`(__mvStore.getState().select('p'), 1)`); await t.key('p') }, `!!document.querySelector('.dk-playhost iframe')?.contentDocument?.querySelector('canvas')`],
   ]
   for (const [name, over, into, there] of cases) {
@@ -91,7 +92,7 @@ describe('reset', () => {
       expect((await drive([{ do: 'state' }])).state!.over).toBe(over)
       const a = await drive([{ do: 'reset' }])
       expect(a).toMatchObject({ ok: true, state: GOOD })
-      expect(a.state!.visible).toHaveLength(3)
+      expect(a.state!.visible).toHaveLength(4)
       expect(await t.ev(there)).toBe(false)
       expect(await t.ev(`!!document.querySelector('.cm-card')`)).toBe(false)
       // it stays put right: nothing that was waiting to come back does
@@ -134,6 +135,53 @@ describe('the UI', () => {
     await t.until(`!document.querySelector('.sh-play')`)
     await wait(300)
     expect((await drive([{ do: 'state' }])).state!.ui).toEqual(before)
+  }, 60_000)
+})
+
+describe('the UI an agent hid', () => {
+  const HIDDEN = `document.body.classList.contains('sh-hide-ui')`
+  it('stays hidden from play to the canvas and on to a frame; their Esc there brings it back, and does only that', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await open()
+    await drive([{ do: 'ui', all: false }, { do: 'play', frame: 'demo/one' }])
+    // no frame of the way out shows the UI either
+    await t.ev(`(() => { window.flashes = 0; const look = () => { if (!${HIDDEN}) flashes++; window.looking = requestAnimationFrame(look) }; look(); return 1 })()`)
+    expect(await drive([{ do: 'exit' }])).toMatchObject({ ok: true, state: { mode: 'canvas', ui: { all: false } } })
+    expect(await t.ev('(cancelAnimationFrame(looking), flashes)')).toBe(0)
+    expect(await drive([{ do: 'open', frame: 'demo/two' }])).toMatchObject({ ok: true, state: { selected: [{ node: 'b' }], ui: { all: false } } })
+    await t.key('Escape')
+    expect((await drive([{ do: 'state' }])).state).toMatchObject({ selected: [{ node: 'b' }], ui: { all: true, toolbar: true } })
+    await t.key('Escape')   // the next one is the canvas's
+    expect((await drive([{ do: 'state' }])).state!.selected).toEqual([])
+  }, 60_000)
+  it('is back at their Esc while play still loads: no play, and the UI', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await open()
+    const a = drive([{ do: 'ui', all: false }, { do: 'play', frame: 'demo/slow' }])
+    await t.until(`!!__mvStore.getState().playStage.next`)
+    expect(await t.ev(HIDDEN)).toBe(true)
+    await t.key('Escape')
+    expect(await a).toMatchObject({ ok: false, error: { code: 'interrupted', input: 'key' } })
+    await wait(1800)
+    expect((await drive([{ do: 'state' }])).state).toMatchObject({ mode: 'canvas', ui: { all: true } })
+    expect(await t.ev(`!!document.querySelector('.sh-play')`)).toBe(false)
+  }, 60_000)
+})
+
+describe('what a stuck person has on', () => {
+  it('`over` names the tool, and what blocks the view before it; the CLI says it in a person\'s words', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await open(), over = async () => (await drive([{ do: 'state' }])).state!.over
+    const alt = { key: '†', code: 'KeyT', modifiers: 1 }
+    for (const [name, on] of [['target', () => t.key('t')], ['inspect', () => t.key(alt.key, alt)], ['laser', async () => { await t.key('Escape'); await t.key('l') }], ['comment', () => t.key('c')]] as const) {
+      await on()
+      expect(await over()).toBe(name)
+    }
+    await t.key('k', { modifiers: 4 })
+    expect(await over()).toBe('search')
+    expect(await drive([{ do: 'zoom', to: 'all' }])).toMatchObject({ ok: true, visible: false })   // done, behind it
+    await drive([{ do: 'reset' }])
+    expect(await over()).toBe(null)
   }, 60_000)
 })
 
