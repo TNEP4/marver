@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Browser } from './browser.ts'
 import { fixtureRoot, startDev, type Dev } from './dev-server.ts'
@@ -18,8 +18,9 @@ const page = (id: string, body = '', head = '') => `${head}
 export const meta = { title: ${JSON.stringify(id)}${id.startsWith('app/') ? `, viewport: 'mobile'` : `, slide: true`} }
 export default function F() { return <main id="f" data-id=${JSON.stringify(id)} style={{ height: '100vh', background: '${COLOR[id] ?? '#333'}', color: '#fff' }}><h1>${id}</h1>${body}</main> }
 `
-const nodes = (ids: string[]) => ids.map((frame, i) => ({ key: `n${i}`, frame, x: i * 700, y: 0, w: frame.startsWith('app/') ? 390 : 640, h: frame.startsWith('app/') ? 844 : 360 }))
-const board = (name: string, order: number, ids: string[]) => JSON.stringify({ version: 1, name, order, nodes: nodes(ids) })
+// keys of their own per board: a key two boards share keeps its iframe across a switch, which navigates it (a history entry)
+const nodes = (ids: string[], name = '') => ids.map((frame, i) => ({ key: `${name}n${i}`, frame, x: i * 700, y: 0, w: frame.startsWith('app/') ? 390 : 640, h: frame.startsWith('app/') ? 844 : 360 }))
+const board = (name: string, order: number, ids: string[]) => JSON.stringify({ version: 1, name, order, nodes: nodes(ids, name) })
 const DECK = ['deck/01-red', 'deck/02-green', 'deck/03-blue', 'deck/04-slow', 'deck/05-broken', 'deck/06-late']
 
 let root = ''
@@ -49,8 +50,17 @@ beforeAll(async () => {
     'design/boards/deck.json': board('deck', 1, DECK),
     'design/boards/app.json': board('app', 2, ['app/home', 'app/next', 'app/crash', 'app/slow']),
     'design/boards/two.json': board('two', 3, ['two/01-pink', 'two/02-grey']),
+    // one that presses a key and follows its own link as it opens; one that never finishes loading; one to be mended
+    'design/scenes/self/keys.tsx': page('self/keys', '', `import { useEffect } from 'react'`).replace('return <main', `useEffect(() => { dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight' })); dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape' })) }, [])\n return <main`),
+    'design/scenes/self/moves.tsx': page('self/moves', `<a id="on" data-goto="self/end">on</a>`, `import { useEffect } from 'react'`).replace('return <main', `useEffect(() => { document.getElementById('on').click() }, [])\n return <main`),
+    'design/scenes/self/end.tsx': page('self/end'),
+    'design/scenes/self/never.tsx': page('self/never', '', `await new Promise(() => {})`),
+    'design/scenes/mend/01-me.tsx': `throw new Error('not yet')\nexport const meta = { slide: true }\nexport default function F() { return null }\n`,
+    'design/boards/self.json': board('self', 5, ['self/end', 'self/keys', 'self/moves', 'self/never']),
+    'design/boards/mend.json': board('mend', 6, ['mend/01-me', 'deck/01-red']),
+    'design/boards/locked.json': board('locked', 7, ['two/01-pink', 'two/02-grey']),
     'design/boards/bad.json': board('bad', 4, ['deck/05-broken', 'deck/01-red']),
-    'design/publish.json': JSON.stringify({ version: 2, boards: { deck: { max: 'read', type: 'slides' }, two: { max: 'read', type: 'slides' }, bad: { max: 'read', type: 'slides' } } }),
+    'design/publish.json': JSON.stringify({ version: 2, boards: { deck: { max: 'read', type: 'slides' }, two: { max: 'read', type: 'slides' }, bad: { max: 'read', type: 'slides' }, self: { max: 'read', type: 'slides' }, mend: { max: 'read', type: 'slides' }, locked: { max: 'read', type: 'slides', open: 'slides', lock: true } } }),
   })
   dev = await startDev(root)
   browser = await Browser.launch()
@@ -62,7 +72,7 @@ async function canvas(name: string): Promise<void> {
   if (s) await browser!.closeTab(s)
   s = await browser!.tab({ width: 1280, height: 800 })
   await browser!.go(s, `${dev!.origin}/#/b/${name}`)
-  await until(`window.__mvStore?.getState().nodes.length > 0 && window.__mvStore.getState().nodes.filter((n) => n.status === 'ready').length >= ${name === 'bad' ? 1 : 2}`, 60_000)
+  await until(`window.__mvStore?.getState().nodes.length > 0 && window.__mvStore.getState().nodes.filter((n) => n.status === 'ready').length >= ${name === 'bad' || name === 'mend' ? 1 : 2}`, 60_000)
   await sleep(500)
   await ev(`import(performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/shell/play-ops.ts'))).then((m) => {
     window.ops = m.playOps
@@ -172,6 +182,87 @@ describe('a person in play: the view never goes blank', () => {
     const order = await seen()
     expect(order).not.toContain('blank'); expect(order).not.toContain('ground'); expect(order.at(-1)).toBe('two/02-grey')
     expect(await play()).toMatchObject({ at: 'two/02-grey', docs: 1 })
+  })
+
+  real('Esc while a board picked in play is still read: out, and it stays out', async () => {
+    await canvas('deck')
+    await key('p', 'KeyP'); await has('deck/01-red')
+    await ev(`(() => { const base = window.fetch; window.gate = new Promise((r) => { window.open_ = r }); window.fetch = async (u, o) => { if (String(u).includes('/boards/two')) { window.asked = true; await window.gate } return base(u, o) }; return 1 })()`)
+    await ev(`import(performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/shell/play-ops.ts'))).then((m) => { void m.switchPlayBoard('two'); return 1 })`)
+    await until(`window.asked`)
+    await key('Escape')
+    await until(`!window.__mvStore.getState().play`)
+    await ev(`(window.open_(), 1)`)
+    await sleep(900)
+    expect(await play()).toMatchObject({ board: 'deck', at: null, next: false, docs: 0 })
+    expect((await play()).hash).toMatch(/^#\/b\/deck/)
+  })
+
+  real('Back from one deck to another: the stage stays until the older one is there, and Forward still leads on', async () => {
+    await canvas('deck')
+    // a press first, each time: Chrome's Back passes over an entry a page added with no person's input before it
+    await key('x', 'KeyX')
+    await ev(`run(ops.enter({ frame: 'deck/04-slow' }, ctx()))`)
+    await key('x', 'KeyX')
+    await ev(`import(performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/shell/play-ops.ts'))).then((m) => m.switchPlayBoard('two')).then(() => 1)`)
+    await has('two/01-pink')
+    const n = await ev(`history.length`)
+    await watch()
+    await ev(`(() => { window.urls = []; for (const k of ['pushState', 'replaceState']) { const f = history[k]; history[k] = function (a, b, u) { window.urls.push(k + ' ' + u); return f.call(this, a, b, u) } } return 1 })()`)
+    await ev(`history.back(), 1`)
+    await has('deck/04-slow')
+    await sleep(200)
+    expect(await seen()).toEqual(['two/01-pink', 'deck/04-slow'])
+    expect(await ev(`window.urls`)).toEqual([])
+    expect(await play()).toMatchObject({ board: 'deck', at: 'deck/04-slow', docs: 1 })
+    await ev(`history.forward(), 1`)
+    await has('two/01-pink')
+    await sleep(100)
+    expect(await ev(`window.urls`)).toEqual([])
+    expect(await ev(`history.length`)).toBe(n)
+    expect(await play()).toMatchObject({ board: 'two', at: 'two/01-pink' })
+    // and the next slide is an entry of its own again
+    await sleep(100)
+    await key('ArrowRight'); await has('two/02-grey')
+    expect(await ev(`window.urls`)).toEqual([expect.stringMatching(/^pushState #\/p\/two\?at=two%2F02-grey/)])
+  })
+
+  real('Esc onto a board that only just came: the stage waits for the frame it lands on, never for long - and not at all for one that is there', async () => {
+    const leave = `(async () => { const t = performance.now(); const p = ops.leave({ fit: true }, ctx()); const key = window.__mvStore.getState().nodes.find((n) => n.frame === window.__mvStore.getState().play?.at)?.key; const at = new Promise((r) => { const f = () => (document.querySelector('.sh-play') ? requestAnimationFrame(f) : r({ ms: performance.now() - t, status: window.__mvStore.getState().nodes.find((n) => n.key === key).status })); f() }); await p; return at })()`
+    await canvas('two')
+    await ev(`run(ops.enter({ board: 'app', frame: 'app/next' }, ctx()))`)
+    const soon = await ev(leave)
+    expect(soon.status).toBe('ready'); expect(soon.ms).toBeLessThan(700)
+    await sleep(600)
+    // its frame is there now: gone at once
+    await ev(`run(ops.enter({ frame: 'app/next' }, ctx()))`)
+    expect((await ev(leave)).ms).toBeLessThan(60)
+    // one that takes its time: 600 ms at most
+    await canvas('two')
+    await ev(`run(ops.enter({ board: 'deck', frame: 'deck/04-slow' }, ctx()))`)
+    const late = await ev(leave)
+    expect(late.ms).toBeGreaterThan(400); expect(late.ms).toBeLessThan(900)
+  })
+
+  real('Try again after a first entry that failed opens a fresh stage: the frame mended meanwhile shows', async () => {
+    await canvas('mend')
+    await key('p', 'KeyP')
+    await until(`!!window.__mvStore.getState().playStage.failed`)
+    writeFileSync(join(root, 'design/scenes/mend/01-me.tsx'), page('mend/01-me'))
+    await sleep(600)
+    await ev(`(() => { const b = document.querySelector('.sh-play-failed button'); window.tried = b.textContent; b.click(); return 1 })()`)
+    await has('mend/01-me')
+    expect(await ev(`[window.tried, ${doc}.getElementById('f').dataset.id]`)).toEqual(['Try again', 'mend/01-me'])
+    expect((await play()).failed).toBe(null)
+  })
+
+  real('marver show on a board locked to its deck: the deck stays, and the CLI is told why', async () => {
+    await canvas('locked')
+    await key('p', 'KeyP'); await has('two/01-pink')
+    const headers = { 'content-type': 'application/json', 'x-mv-work': JSON.parse(readFileSync(join(root, 'design/.local/dev.json'), 'utf8')).token }
+    const { seq } = await (await fetch(`${dev!.origin}/__mv/api/show`, { method: 'POST', headers, body: JSON.stringify({ board: 'deck' }) })).json()
+    await expect.poll(async () => (await fetch(`${dev!.origin}/__mv/api/show/acks?seq=${seq}`, { headers })).json(), { timeout: 5000 }).toEqual({ shown: 0, notice: 0, locked: 1 })
+    expect(await play()).toMatchObject({ board: 'locked', at: 'two/01-pink' })
   })
 
   real('Back out of play with its UI hidden: the canvas, with its UI', async () => {
@@ -420,14 +511,59 @@ describe('playOps: the same moves, awaited and called off', () => {
     expect(await ev(t)).toBe(was)
   })
 
-  real('a key the stage forwards says whether the person pressed it', async () => {
+  real('a key a frame makes up is not the person\'s: told apart, and nothing moves', async () => {
     await canvas('deck')
     await ev(`run(ops.enter({}, ctx()))`)
     await ev(`(window.keys = [], addEventListener('message', (e) => { if (/^sh:(stage-)?key$/.test(e.data?.type)) window.keys.push([e.data.key, e.data.trusted]) }), 1)`)
     await ev(`(() => { const w = document.querySelector('.sh-play-stage iframe').contentWindow; w.focus(); w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true })); return 1 })()`)
+    await until(`window.keys.length === 1`)
+    await sleep(300)
+    expect(await play()).toMatchObject({ at: 'deck/01-red' })
+    await key('ArrowRight')
     await has('deck/02-green')
-    await key('ArrowLeft')
-    await has('deck/01-red')
-    expect(await ev(`window.keys`)).toEqual([['ArrowRight', false], ['ArrowLeft', true]])
+    expect(await ev(`window.keys`)).toEqual([['ArrowRight', false], ['ArrowRight', true]])
+  })
+
+  real('what a frame does before it is seen: its keys are lost, its own link is followed - and the shell knows where it got to', async () => {
+    await canvas('self')
+    expect(await ev(`run(ops.enter({ frame: 'self/keys' }, ctx()))`)).toMatchObject({ ok: true, at: 'self/keys' })
+    await sleep(400)
+    expect(await play()).toMatchObject({ at: 'self/keys' })
+    await ev(`run(ops.leave({ fit: false }, ctx()))`)
+    expect(await ev(`run(ops.enter({ frame: 'self/moves' }, ctx()))`)).toMatchObject({ ok: true, at: 'self/end' })
+    expect(await play()).toMatchObject({ at: 'self/end' })
+  })
+
+  real('a frame warmed ahead that never loads is let go of on time', async () => {
+    await canvas('self')
+    await ev(`(() => { const t = window.setTimeout; window.setTimeout = (f, ms, ...a) => t(f, ms === 120000 ? 400 : ms, ...a); return 1 })()`)
+    await ev(`(void ops.prepare('self/never'), 1)`)
+    expect((await play()).docs).toBe(1)
+    await until(`!window.__mvStore.getState().playStage.next && !document.querySelector('.sh-play-stage iframe')`, 3000)
+  })
+
+  real('the person\'s Next to a slide still loading: the pill moves at once, an agent reads the slide on screen', async () => {
+    await canvas('deck')
+    await ev(`run(ops.enter({ frame: 'deck/03-blue' }, ctx()))`)
+    await key('ArrowRight')
+    const r = await ev(`(async () => { const pill = document.querySelector('.sh-play-nav .pos'); await null; await new Promise((r) => setTimeout(r, 0)); return { at: window.__mvStore.getState().play.at, pill: pill.textContent.split('/')[0], on: ops.surface().at, i: ops.list().i, drawn: ${doc}.getElementById('f').dataset.id } })()`)
+    expect(r).toEqual({ at: 'deck/04-slow', pill: '4', on: 'deck/03-blue', i: 2, drawn: 'deck/03-blue' })
+    await has('deck/04-slow')
+    expect(await ev(`[ops.surface().at, ops.list().i]`)).toEqual(['deck/04-slow', 3])
+  })
+
+  real('a slide on disk the page has not heard of yet is found, not put back out by the older list', async () => {
+    await canvas('two')
+    await ev(`run(ops.enter({}, ctx()))`)
+    // the manifest the page knew before, whatever the server pushed since (its board, an autosave would write back)
+    await ev(`(window.old = window.__mvStore.getState().manifest, 1)`)
+    writeFileSync(join(root, 'design/scenes/two/05-new.tsx'), page('two/05-new'))
+    writeFileSync(join(root, 'design/boards/two.json'), board('two', 3, ['two/01-pink', 'two/02-grey', 'two/05-new']))
+    await until(`window.__mvStore.getState().nodes.some((n) => n.frame === 'two/05-new' && !n.missing)`)
+    await sleep(400)
+    await ev(`(window.__mvStore.setState({ manifest: window.old }), 1)`)
+    const found = await ev(`run(ops.enter({ frame: 'two/05-new' }, ctx()))`)
+    expect(found).toMatchObject({ ok: true, at: 'two/05-new' })
+    expect(await ev(`window.__mvStore.getState().nodes.find((n) => n.frame === 'two/05-new').missing ?? false`)).toBe(false)
   })
 })

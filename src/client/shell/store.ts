@@ -1294,6 +1294,9 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
   /** `tidied`: this load laid the rows out itself (no positions, a cramped note) - every position is the recipe's, made
    *  around the sizes it read */
   /** `arranged`: read the board as arranged whatever its file says (a rebase makes it so: its load moves nothing) */
+  /** The page's manifest, when one was pushed since a load began - that one outranks the file the load read. One the page
+   *  already had is older than the file: put back over it, it would lose a frame made a moment ago. */
+  const newerThan = (framesAtStart: FrameEntry[] | undefined): Manifest | null => { const m = get().manifest; return m && m.frames !== framesAtStart ? m : null }
   const loadBoardState = async (boardName: string, arrangedNow = false): Promise<{ state: Partial<State>; sizes: SizeRead | null; tidied: boolean; tidiedBy?: Tidied } | null> => {
     clearNoteHeights()                     // heights are per column drawn; a key shared by two board files carries none across
     loadErrors.delete(boardName)
@@ -1528,13 +1531,13 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       // the recorder's request (spec 28 A1.7): the page's first load, else the open board read from disk again
       const request = bootRequest = recorderHooks.request(boardName, firstLoad ? 'boot' : 'disk-reload', firstLoad ? 'first' : trigger, writer)
       firstLoad = false
-      const revAtStart = editRev, scenesAtStart = scenesRev
+      const revAtStart = editRev, scenesAtStart = scenesRev, framesAtStart = get().manifest?.frames
       const loaded = await loadBoardState(boardName, !!rebase && layoutOn())
       if (seq !== loadSeq) { recorderHooks.cut(request, 'superseded'); return false }   // a newer load superseded this one
       if (!loaded) { recorderHooks.cut(request, 'error'); get().toast(`board "${boardName}" failed to load${whyNot(boardName)}`); return false }
       // the user kept editing while we fetched - their newer state wins over the reload
       if (get().board !== boardName || editRev !== revAtStart || (mayCommit && !mayCommit())) { recorderHooks.cut(request, 'edited'); return false }
-      const live = get().manifest             // a WS manifest update may have landed mid-fetch
+      const live = newerThan(framesAtStart)   // a WS manifest update may have landed mid-fetch
       recorderHooks.handover(request)         // the load that was up ends by its own sizes
       installSizes(loaded.sizes)              // the sizes this load read are the page's from its commit
       // after the install: which frames measure is this load's word
@@ -1566,7 +1569,7 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       const mySwitch = ++switchSeq             // also cancels any pending switch (incl. re-clicking the current board)
       switchCalls++
       recorderHooks.cut(switchRequest, 'superseded')
-      const scenesAtStart = scenesRev
+      const scenesAtStart = scenesRev, framesAtStart = get().manifest?.frames
       if (name === get().board) return
       // the recorder's request (spec 28 A1.7): the wait starts here, the flush included; the board still mounted
       // owns the geometry until this one commits
@@ -1599,7 +1602,7 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       clearTimeout(saveTimer)                  // a scheduled-but-clean timer must not fire against the new board
       ++loadSeq                                // invalidate any in-flight boot of the old board
       recorderHooks.cut(bootRequest, 'superseded')
-      const live = get().manifest              // a WS manifest update may have landed mid-load
+      const live = newerThan(framesAtStart)    // a WS manifest update may have landed mid-load
       recorderHooks.handover(request)          // the load that was up ends by its own sizes
       installSizes(loaded.sizes)               // the sizes this load read are the page's from its commit
       recorderHooks.commit(request, next.nodes as Node[], next.manifest as Manifest)   // before the set: mounting is not a move

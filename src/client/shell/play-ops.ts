@@ -12,10 +12,11 @@ import { canvasCtl } from './canvas/ctl.ts'
 import { cmd, endAfterFrames, endOnStage, type CmdHandle, type CmdOpts } from './commands.ts'
 import type { Ctx, Done, Fail, PlayOps } from './drive/contract.ts'
 import { isLatest, navigated, navNow, revealFrame } from './goto.ts'
+import type { HashState } from './hash.ts'
 import { deckOrder } from './play-order.ts'
-import { bring, canvasUp, dropNext, ended, fail, followStage, liveIframe, liveStage, park, postWalk, postStage, recordOf, showInStage, stageUp, surfaceNow } from './play-stage.ts'
+import { addressWaits, bring, canvasUp, dropNext, ended, fail, followStage, holdAddress, liveIframe, liveStage, park, postWalk, postStage, recordOf, showInStage, stageUp, surfaceNow } from './play-stage.ts'
 import { perfSeams } from './recorder-seams.ts'
-import { boardLabel, boardLocked, bumpManifestRev, CONFIG, fetchBoardNames, frameById, modeAllowed, NO_STAGE, playHooks, playsAsSlides, PUBLISHED, sameStage, stageFor, useStore, type Play, type PlayBoard } from './store.ts'
+import { boardLabel, boardLocked, bumpManifestRev, CONFIG, fetchBoardNames, frameById, landingMode, modeAllowed, NO_STAGE, playHooks, playsAsSlides, PUBLISHED, sameStage, stageFor, useStore, type Play, type PlayBoard } from './store.ts'
 import { isHideUI, toggleHideUI } from './Toolbar.tsx'
 
 const get = useStore.getState
@@ -81,8 +82,8 @@ function go(play: Play, deck: string[] | null = null): void {
   if (!s.play && !canvasUp()) { useStore.setState({ play, playStage: { ...NO_STAGE, live: stageFor(s.board, play, { deck }) } }); return }
   void bring({ ctx: hand(), retry: () => go(play, deck), open: (b) => ({ ok: true, stage: stageFor(b.board, play, { deck }) }) })
 }
-/** An entry is on its way: play is not on screen yet, and the address waits for what comes of it. */
-export const playEntering = (): boolean => { const { next } = get().playStage; return !!next && !next.parked }
+/** Something is on its way onto the stage, or off it: the address waits for the view it ends on. */
+export const playEntering = addressWaits
 
 const sayDeck = ({ deck, excluded }: ReturnType<typeof deckIn>) => {
   if (!deck.length) get().toast('no slide: true frames on this board - playing it as a prototype')
@@ -130,19 +131,50 @@ export function enterFocus(at?: string, over?: { device?: string; theme?: string
   if (play) go(play); else s.toast('nothing to focus here')
 }
 
-/** Switch boards WITHOUT leaving play: the deck on screen stays until the new board's first frame is there, and the board
- *  changes with it. */
+/** A view of play as a link names it, or the pill picks it. */
+export interface PlayLink extends Over { as: PlayAs }
+/** What a link shows in play on the board it names - or null: its canvas. Published, a locked board has its one mode,
+ *  whatever the link asks: the canvas under it is not for this visitor, by any address. (In dev the visitor is the owner.) */
+export function playLink(h: Pick<HashState, 'play' | 'f' | 'focus'>, board: string): PlayLink | null {
+  const asked: PlayLink | null = h.focus ? null : h.play ? { as: h.play.slides ? 'slides' : 'prototype', at: h.play.at, device: h.play.device, theme: h.play.theme } : null
+  if (h.focus || !PUBLISHED || !boardLocked(board)) return asked
+  const mode = landingMode(board)
+  if (mode === 'canvas' || mode === 'board') return null
+  const as: PlayAs = mode === 'present' ? 'prototype' : mode
+  return asked?.as === as ? asked : { as, at: asked?.at ?? h.f?.[0] }
+}
+/** Enters as a link says, on the open board; the stage already showing it that way steps to its frame. */
+export function enterLink(to: PlayLink): void {
+  const p = get().play
+  if (p && !!p.slides === (to.as === 'slides') && !!p.focus === (to.as === 'focus')) { playCtl.sync(to); useStore.setState((s) => ({ play: s.play && { ...s.play } })) }   // its address, even when nothing moved
+  else if (to.as === 'slides') enterSlides(to)
+  else if (to.as === 'focus') enterFocus(to.at, to)
+  else enterPlay(to)
+}
+/** From play on one board to play on another - the pill, a link, Back: the deck on screen stays until the other's first
+ *  frame is there, and the board changes with it. As a link is: a frame it cannot show gives way to the first. */
+export async function playAcross(name: string, to: PlayLink, nav: number): Promise<Done> {
+  const r = await bring({
+    board: name, ctx: hand(nav), retry: () => void playAcross(name, to, navigated()),
+    open: (b) => {
+      const { deck } = deckIn(b)
+      const slides = to.as === 'slides' && deck.length > 0
+      // a deck with no slides plays as a prototype whatever its lock says (0.13.0)
+      if (!modeAllowed(b.board, to.as === 'prototype' ? 'present' : to.as)) return fail('locked', `"${boardLabel(b.board)}" is locked to another view`)
+      const play = slides ? slidesPlay(b, deck, to) : to.as === 'focus' ? focusPlay(b, to.at, to) : presentPlay(b, to)
+      return play ? opened(b, { ok: true, play, deck: slides ? deck : null }) : fail('missing', 'nothing to play on this board')
+    },
+  })
+  if (r.ok && to.as === 'slides') sayDeck(deckIn(get()))
+  return r
+}
+/** The pill's: the device is the viewer's choice - it survives the switch. */
 export async function switchPlayBoard(name: string, h?: CmdHandle): Promise<void> {
   const s = get()
   if (name === s.board) { h?.cancel('same-board'); return }
-  const device = s.play?.device               // the device is the viewer's choice - it survives the switch
   // a navigation like any other: a link still reading its board gives way to it, and it to a newer one
-  const r = await bring({
-    board: name, ctx: hand(navigated()), retry: () => void switchPlayBoard(name),
-    // the deck's own size does not follow to a prototype
-    open: (b) => opened(b, resolve(b, { ...(device ? { device: device === 'slide' && !deckIn(b).deck.length ? undefined : device } : {}) }, true)),
-  })
-  if (r.ok) { if (playsAsSlides(name)) sayDeck(deckIn(get())); return }
+  const r = await playAcross(name, { as: playsAsSlides(name) ? 'slides' : 'prototype', device: s.play?.device }, navigated())
+  if (r.ok) return
   if (r.code === 'superseded') { h?.cancel('superseded'); return }
   h?.fail('stage-error')
   if (r.code !== 'failed') get().toast(r.message)
@@ -164,22 +196,23 @@ export function playFrames(): string[] {
   const { play } = get()
   return !play ? [] : play.focus ? [play.at] : play.slides ? currentDeck() : playable(get())
 }
+/** Where `at` is in what plays, from 0 - the one rule, for the arrows, the pill and an agent's `list()`. A variant swap
+ *  can put a frame off the frozen deck: its group's place, not the top. -1: it has none. */
+export function playPlace(at: string): number {
+  const s = get(), list = playFrames(), i = list.indexOf(at)
+  const group = i === -1 && s.play?.slides ? frameIn(s, at)?.variantGroup : undefined
+  return group ? list.findIndex((id) => frameIn(s, id)?.variantGroup === group) : i
+}
 /** Where an arrow leads from here; null: nowhere. */
 function stepTo(dir: 1 | -1): string | null {
-  const s = get(), p = s.play
+  const p = get().play
   if (!p || p.focus) return null                 // focus is one frame - no walking
   const list = playFrames()
   if (!list.length) return null
-  let i = list.indexOf(p.at)
+  const i = playPlace(p.at)
   let to: string
-  if (p.slides) {
-    // a deck never wraps: past the last slide is the end, before the first is
-    // the start. A variant swap can put `at` off the frozen deck - step from
-    // its group's deck position, not from the top
-    const group = i === -1 ? frameIn(s, p.at)?.variantGroup : undefined
-    if (group) i = list.findIndex((id) => frameIn(s, id)?.variantGroup === group)
-    to = i === -1 ? list[0] : list[Math.min(list.length - 1, Math.max(0, i + dir))]
-  }
+  // a deck never wraps: past the last slide is the end, before the first is the start
+  if (p.slides) to = i === -1 ? list[0] : list[Math.min(list.length - 1, Math.max(0, i + dir))]
   // an off-board frame has no position: → restarts, ← goes to the last board frame
   else to = i === -1 ? (dir === 1 ? list[0] : list[list.length - 1]) : list[(i + dir + list.length) % list.length]
   return to === p.at ? null : to                 // a board of one frame
@@ -282,18 +315,46 @@ useStore.subscribe((s, p) => {
  *  way back to the canvas stays. */
 export const noWayOut = (): boolean => { const s = get(); return !!s.play && (boardLocked(s.playStage.live?.board ?? s.board) || (!!s.play.deep && PUBLISHED)) }
 
+/** A board picked in play and still being read goes no further: it would open in play again over where the person went. */
+const stopSwitch = () => { if (get().board) void get().switchBoard(get().board) }
 /** Play torn down, nothing more: false where there is no way out */
 function leave(): boolean {
   if (!get().play || noWayOut()) return false
+  stopSwitch()
   if (isHideUI()) toggleHideUI()             // never strand the canvas with its chrome hidden
   get().setPlay(null)
   return true
 }
+/** The canvas behind the stage, made ready to be seen: the camera on `keys` - on the board, with none - and the frame it
+ *  lands on up. One with nothing to show yet (its board only just came) keeps the stage in front of it, this long at
+ *  most; one that is there is no wait at all. */
+const BEHIND_MS = 600
+let uncovering = false
+async function behind(keys: string[], key: string | undefined, ctx: Ctx): Promise<void> {
+  const n = get().nodes.find((x) => x.key === key)
+  // asked again meanwhile - Esc twice: now
+  if (!n || n.missing || n.status !== 'loading' || uncovering || !get().play || document.visibilityState === 'hidden') return
+  uncovering = true
+  const settle = holdAddress()
+  if (keys.length) canvasCtl.fitNodes(keys); else canvasCtl.fitAll()
+  const late = new AbortController(), stop = () => late.abort()
+  const timer = setTimeout(stop, BEHIND_MS)
+  ctx.signal.addEventListener('abort', stop, { once: true })
+  const off = useStore.subscribe((s) => { if (!s.play) stop() })
+  try { await canvasCtl.frameReady(n.key, { signal: late.signal }) } finally {
+    off(); clearTimeout(timer); ctx.signal.removeEventListener('abort', stop)
+    uncovering = false
+    // the address is written once the stage has gone, right after this - or for the stage, when the move ended here
+    setTimeout(() => settle(true), 0)
+  }
+}
 /** Out, and back on the canvas at the frame you ended on - unless something newer has the camera by then. */
 async function exit(ctx: Ctx): Promise<boolean> {
   const at = get().play?.at
-  if (!leave()) return false
+  if (!at || noWayOut()) return false
   const n = get().nodes.find((x) => x.frame === at && !x.missing)
+  if (n) { await behind([n.key], n.key, ctx); if (ended(ctx)) return false }
+  if (!leave()) return false
   if (n) {
     get().select(n.key)
     await new Promise((r) => setTimeout(r, 30))
@@ -309,7 +370,7 @@ export function exitPlay(how: CmdOpts): void {
   void exit(hand())
 }
 /** Esc while the stage still loads behind the canvas: it was not wanted after all. */
-export function cancelPlayEntry(how: CmdOpts): void { cmd('play-exit', how); dropNext() }
+export function cancelPlayEntry(how: CmdOpts): void { cmd('play-exit', how); stopSwitch(); dropNext() }
 
 /** Control channel for history restores and the canvas: each does nothing while play is closed. */
 export const playCtl = {
@@ -325,6 +386,12 @@ export const playCtl = {
   },
   /** Leave play as its own Esc does: then back on the canvas at the frame you ended on */
   exit: (): void => { void exit(hand()) },
+  /** A link to this board's canvas, Back to it: false once it is ready behind the stage and something newer came. */
+  async behind(keys: string[], nav: number): Promise<boolean> {
+    const at = get().play?.at
+    await behind(keys, keys[0] ?? get().nodes.find((n) => n.frame === at && !n.missing)?.key, hand(nav))
+    return isLatest(nav)
+  },
   /** Leave play and nothing more - no way back to its frame (no fit, no board switch): a notice's click opening something
    *  on the canvas owns what moves next (spec 28 A4.6 r4 #1; code review r2 P1). False on a board with no way out. */
   leave,
@@ -333,12 +400,11 @@ export const playCtl = {
 // ---- the same moves, for an agent ------------------------------------------------------------------------------------
 
 type Ask = { frame?: string; as?: PlayAs; device?: string; theme?: string }
-/** What an ask opens on a board, or why nothing: a frame named is never swapped for another. `legacy`: a person's own
- *  switch, where a deck with no slides plays as a prototype whatever its lock says (0.13.0). */
-function resolve(b: PlayBoard, o: Ask, legacy = false): Done<{ play: Play; deck: string[] | null }> {
+/** What an ask opens on a board, or why nothing: a frame named is never swapped for another. */
+function resolve(b: PlayBoard, o: Ask): Done<{ play: Play; deck: string[] | null }> {
   const { deck } = deckIn(b)
   const as = o.as ?? (playsAsSlides(b.board) && deck.length ? 'slides' : 'prototype')
-  if (!modeAllowed(b.board, as === 'prototype' ? 'present' : as) && !(legacy && as === 'prototype' && playsAsSlides(b.board))) return fail('locked', `"${boardLabel(b.board)}" is locked to another view`)
+  if (!modeAllowed(b.board, as === 'prototype' ? 'present' : as)) return fail('locked', `"${boardLabel(b.board)}" is locked to another view`)
   if (o.device !== undefined && o.device !== 'fill' && o.device !== 'slide' && !CONFIG.viewports[o.device]) return fail('bad', `no device "${o.device}" - there is ${Object.keys(CONFIG.viewports).join(', ')}, fill`)
   if (o.theme !== undefined && !CONFIG.themes.includes(o.theme)) return fail('bad', `no theme "${o.theme}" - there is ${CONFIG.themes.join(', ')}`)
   const list = as === 'slides' ? deck : playable(b)
@@ -369,7 +435,8 @@ export const playOps: PlayOps = {
     const p = get().play
     if (!p) return null
     const frames = playFrames()
-    return { frames: [...frames], i: frames.indexOf(p.at) }
+    // the slide on screen: the one a person's Next has only asked for is not there yet
+    return { frames: [...frames], i: playPlace(surfaceNow()?.at ?? p.at) }
   },
   async enter(o, ctx) {
     if (ended(ctx)) return over_
@@ -397,7 +464,7 @@ export const playOps: PlayOps = {
     const play: Play = { ...t.play, at: o.frame ?? s.play.at, device: o.device !== undefined ? t.play.device : s.play.device, theme: o.theme ?? s.play.theme }
     const frozen = play.slides ? currentDeck() : null
     if (!(await stageUp(ctx))) return over_
-    if (knows(play.at) && (!frozen || frozen.includes(play.at))) {
+    if (knows(play.at) && !recordOf(liveIframe())?.broken(play.at) && (!frozen || frozen.includes(play.at))) {
       const r = await showInStage(play.at, ctx)
       const now = get().play
       if (r.ok && now && (now.device !== play.device || now.theme !== play.theme || !!now.focus !== !!play.focus)) {
@@ -406,7 +473,7 @@ export const playOps: PlayOps = {
       }
       return r
     }
-    // made after the stage was served: a fresh one, with the deck as it is now
+    // made after the stage was served, or failed in it: a fresh one, with the deck as it is now
     bumpManifestRev()
     return bring({ ...rest, open: () => ({ ok: true, stage: stageFor(board, play, { deck: frozen?.includes(play.at) ? frozen : t.deck, fresh: true }) }) })
   },
@@ -424,7 +491,7 @@ export const playOps: PlayOps = {
     if (!get().play) return { ok: true }
     if (noWayOut()) return fail('locked', `"${boardLabel(get().board)}" is locked to this view`)
     if (o.fit) await exit(ctx); else leave()
-    return { ok: true }
+    return get().play ? over_ : { ok: true }
   },
   followed: followStage,
   async prepare(frame) {

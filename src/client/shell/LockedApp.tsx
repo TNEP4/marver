@@ -11,7 +11,7 @@
  */
 import { Component, useEffect, useRef, type ReactNode } from 'react'
 import { useStore, landingBoard, landingMode, tabTitle } from './store.ts'
-import { enterFocus, enterPlay, enterSlides, PlayOverlay, playCtl } from './Play.tsx'
+import { enterFocus, enterPlay, enterSlides, playAcross, playCtl, playEntering, playLink, PlayOverlay } from './Play.tsx'
 import { UNPLACED, bootHash, parseHash, retargetBoot, routedHash, writeHash } from './hash.ts'
 import { isLegacyLink, landLegacy } from './legacy-links.ts'
 import { useComments } from './comments-store.ts'
@@ -96,7 +96,7 @@ export function App() {
   // the URL projection, minimal: stage state only (there is no selection here)
   const urlReady = useRef(false)
   useEffect(() => {
-    if (!urlReady.current || !play) return
+    if (!urlReady.current || !play || playEntering()) return   // a stage on its way: the address is written for the view it ends on
     if (play.focus && play.deep) writeHash({ focus: { at: play.at, device: play.device, theme: play.theme } })
     else if (!play.focus) writeHash({ board: useStore.getState().board, play })
   })
@@ -127,6 +127,13 @@ export function App() {
       if (h.c) pendingThread = h.c
       if (board && board !== s.board) {
         if (nav_) endOnLoad(nav_, board)                 // another board: its load's way ends it (#49)
+        const to = playLink(h, board)
+        if (s.play && to) {
+          // the stage on screen stays until the other board's first frame is there
+          const r = await playAcross(board, to, nav)
+          if (r.ok || r.code === 'failed') return openPending()
+          if (r.code === 'superseded' || !isLatest(nav)) return giveUp()
+        }
         if (!await switchFor(board, nav)) return giveUp()   // failed, or a newer navigation's board and stage by now
         useStore.getState().setPlay(null)                // the stage restarts on the board the link names, at its frame
         if (h.play?.slides) enterSlides(h.play)

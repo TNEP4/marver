@@ -7,7 +7,7 @@ import { JamButton } from './jam-session.tsx'
 import { useJamCapture } from './jam-capture.ts'
 import { useJamQueue } from './jam-queue.ts'
 import { Component, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
-import { useStore, BOARD_GONE, CONFIG, frameById, CANVAS_NAME, DISK_WON, LOCKED_SHELL, PUBLISHED, SOURCE_REVEALED, stoppedFor, logReload, takeReloadCause, addToBoard, boardLabel, cap, humanize, fetchBoardNames, landingBoard, tabTitle, hydrateBoardPolicy, landingMode, playsAsSlides, sceneLabel, switchCount, type FrameEntry } from './store.ts'
+import { useStore, BOARD_GONE, CONFIG, frameById, CANVAS_NAME, DISK_WON, LOCKED_SHELL, PUBLISHED, SOURCE_REVEALED, stoppedFor, logReload, takeReloadCause, addToBoard, boardLabel, boardLocked, cap, humanize, fetchBoardNames, landingBoard, tabTitle, hydrateBoardPolicy, landingMode, playsAsSlides, sceneLabel, switchCount, type FrameEntry } from './store.ts'
 import { AddToBoard, BoardList } from './BoardList.tsx'
 import { ContextMenu, copyToClipboard, framePath, useContextMenu, type MenuItem } from './ContextMenu.tsx'
 import { TOP } from './inset.ts'
@@ -23,7 +23,8 @@ import { recorder } from './recorder.ts'
 import { perfSeams } from './recorder-seams.ts'
 import { takeNavToken } from './recorder-reloads.ts'
 import { cmd, endAfterFrames, endOnCamera, endOnLoad, endOnStage, foldsIntoSave, keysOf, shellReload, type CmdHandle, type CmdOpts } from './commands.ts'
-import { enterFocus, enterPlay, enterSlides, playCtl, playEntering, PlayOverlay } from './Play.tsx'
+import { enterFocus, enterLink, enterPlay, enterSlides, playAcross, playCtl, playEntering, playLink, PlayOverlay } from './Play.tsx'
+import { holdAddress } from './play-stage.ts'
 import { PdfNotice } from './pdf-export.tsx'
 import { bootHash, linkTargets, parseHash, retargetBoot, routedHash, UNPLACED, writeHash } from './hash.ts'
 import { isLegacyLink, landLegacy } from './legacy-links.ts'
@@ -499,8 +500,7 @@ export function App() {
         // (01-sharing §6.1 step 3) - the stage mounts any manifest frame, so no
         // board lookup is needed
         enterFocus(bootHash.focus.at, { ...bootHash.focus, deep: true })
-      } else if (ok && bootHash.play?.slides) enterSlides(bootHash.play)
-      else if (ok && bootHash.play) enterPlay(bootHash.play)     // #/p/<board> alone = board start
+      } else if (ok && bootHash.play) { const to = playLink(bootHash, useStore.getState().board); if (to) enterLink(to) }   // #/p/<board> alone = board start
       else if (ok && PUBLISHED) {
         // published landing: explicit `open` beats the type default; canvas and
         // board land on the canvas surface (board-scoped already); a lock will
@@ -521,6 +521,7 @@ export function App() {
   // every in-play navigation push, so browser back walks the flow
   const playState = useStore((s) => s.play)
   const prevPlay = useRef(playState)
+  const popped = useRef(false)                 // Back or Forward is restoring a play: what it lands on is that entry, never a new one
   const urlReady = useRef(false)               // never clobber a deep link before boot restores it
   useEffect(() => {
     if (!urlReady.current || playEntering()) return   // a stage on its way: the address is written for the view it ends on
@@ -529,7 +530,7 @@ export function App() {
       // a deep-link focus visit keeps its frame URL - the shareable form
       writeHash({ focus: { at: playState.at, device: playState.device, theme: playState.theme } })
     } else if (playState && !playState.focus) {
-      const push = !prevPlay.current || prevPlay.current.at !== playState.at
+      const push = !popped.current && (!prevPlay.current || prevPlay.current.at !== playState.at)
       writeHash({ board: s.board, play: playState }, push)
     } else {
       // type-default focus keeps the board URL the visitor arrived on
@@ -588,13 +589,33 @@ export function App() {
         h = { ...h, board }
       }
       let s = useStore.getState()
+      const want = h.board ? playLink(h, h.board) : null
+      if (h.board && h.board !== s.board && want) {
+        // play on another board: the view on screen - a deck, the canvas - stays until its first frame is there, and the
+        // board comes with it. Nothing is written to the history meanwhile, so Forward keeps what it had
+        if (nav_) endOnLoad(nav_, h.board)
+        popped.current = true
+        const going = playAcross(h.board, want, nav)
+        const mine = routing = { hash: raw, switches: switchCount() }
+        const r = await going
+        if (routing === mine) routing = null
+        setTimeout(() => { popped.current = false }, 0)   // after the render that wrote the address
+        if (r.ok || r.code === 'failed') return           // failed: the view stayed, the error is said on it
+        if (r.code === 'superseded' || !isLatest(nav)) return giveUp()
+        if (PUBLISHED && boardLocked(h.board)) return toast(r.message)   // never its canvas
+        s = useStore.getState()                           // nothing there to play: its canvas, as any link to it
+      }
       if (h.board && h.board !== s.board) {
-        if (s.play && !playCtl.leave()) s.setPlay(null)   // a stale overlay must never survive into another board, nor a hidden UI
+        // a stale overlay must never survive into another board, nor a hidden UI. A board with no way out keeps its stage
+        // until the other is there: its canvas is not shown on the way
+        const shut = s.play && !playCtl.leave() ? holdAddress() : null
         if (nav_) endOnLoad(nav_, h.board)     // another board: its load's way ends it (#49)
         const switched = switchFor(h.board, nav)
         const mine = routing = { hash: raw, switches: switchCount() }
         const landed = await switched
         if (routing === mine) routing = null
+        shut?.(!landed)
+        if (shut && landed) useStore.getState().setPlay(null)
         // the switch failed (the projection effect re-syncs the URL), or a newer navigation came while this one's board
         // was read - a link, a goto, a board picked - and may have landed on this same board first: the board is the
         // newer one's then, and so are the selection, the mode and the camera
@@ -605,18 +626,17 @@ export function App() {
       const here = nav_ && h.board === at ? nav_ : null
       // the thread an old link names (Comments.tsx opens every other link's): now, or once the new board's comments load
       if (legacy && h.c) { if (s.board !== at) parkThread(h.c); else revealThread(h.c) }
-      if (here) { if (h.focus || h.play) endOnStage(here, h.play?.at ?? h.focus?.at); else endOnCamera(here) }
+      if (here) { if (h.focus || want) endOnStage(here, want?.at ?? h.focus?.at); else endOnCamera(here) }
       if (h.focus) {
         enterFocus(h.focus.at, { ...h.focus, deep: true })
-      } else if (h.play) {
+      } else if (want) {
         // sync only holds WITHIN a mode: a slides hash over a present stage (or
         // the reverse) re-enters, which remounts the stage with the right src
-        if (s.play && !!h.play.slides === !!s.play.slides) playCtl.sync(h.play)
-        else if (h.play.slides) enterSlides(h.play)
-        else enterPlay(h.play)
+        enterLink(want)
       } else {
-        if (s.play && !playCtl.leave()) s.setPlay(null)
         const keys = linkTargets(h, s.nodes)
+        if (s.play && !await playCtl.behind(keys, nav)) return giveUp()
+        if (s.play && !playCtl.leave()) s.setPlay(null)
         useStore.setState({ selection: keys })
         s.look(keys)   // a link opened is a look
         if (!keys.length && h.f?.length) void revealFrame(h.f[0])   // not on this board - where it lives
