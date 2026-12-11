@@ -40,6 +40,11 @@ beforeAll(async () => {
     'design/scenes/late/01-a.tsx': slide('late a'), 'design/scenes/late/02-fails.tsx': `${SLOW}\nthrow new Error('it failed late')\nexport const meta = { slide: true }\nexport default () => null\n`,
     'design/boards/late.json': row('late', 5, ['late/01-a', 'late/02-fails'], { type: 'slides' }),
     // a board whose nodes have no key in the file
+    // a board with nothing on it, its file naming no nodes; an auto board whose file still lists a deleted frame
+    'design/boards/empty.json': JSON.stringify({ version: 1, name: 'empty', order: 7, auto: false }),
+    'design/boards/autob.json': JSON.stringify({ version: 1, name: 'autob', order: 8, auto: true, nodes: [{ frame: 'gone/x', x: 0, y: 0, w: 390, h: 844 }, { frame: 'app/form', x: 500, y: 0, w: 390, h: 844 }] }),
+    // a slide there from the start, on no deck
+    'design/scenes/deck/05-kept.tsx': slide('kept'),
     'design/boards/keyless.json': JSON.stringify({ version: 1, name: 'keyless', order: 6, auto: false, nodes: [{ frame: 'app/form', x: 0, y: 0, w: 390, h: 844 }] }),
     'design/scenes/b/one.tsx': app('B one', '', SLOW), 'design/boards/bb.json': row('bb', 2, ['b/one']),
     'design/scenes/c/one.tsx': app('C one', '', SLOW), 'design/boards/cc.json': row('cc', 3, ['c/one']),
@@ -132,11 +137,27 @@ describe('play', () => {
     writeFileSync(join(root, 'design/scenes/deck/04-new.tsx'), slide('new'))
     writeFileSync(join(root, 'design/boards/pitch.json'), row('pitch', 0, ['deck/01-a', 'deck/02-b', 'deck/03-pic', 'deck/04-new'], { type: 'slides' }))
     await t.until(`__mvStore.getState().nodes.some((n) => n.frame === 'deck/04-new') && __mvStore.getState().manifest.frames.some((f) => f.id === 'deck/04-new' && f.slide)`)
-    await t.ev(`(location.hash = '#/p/pitch?at=deck%2F04-new&slides=1', 1)`)
+    await t.ev(`(location.hash = '#/p/pitch?at=deck%2F04-new&slides=1&theme=dark&device=fill', 1)`)
     await t.until(`${AT} === 'deck/04-new'`, 10_000)
+    // the address's look, on the fresh document too
+    expect(await t.ev(`[__mvStore.getState().play.theme, __mvStore.getState().play.device]`)).toEqual(['dark', 'fill'])
     // and the deck is the board's now: its number, and `go` to it
     expect(await drive([{ do: 'state' }])).toMatchObject({ state: { slide: { n: 4, of: 4 } } })
     expect(await drive([{ do: 'go', n: 1 }, { do: 'go', n: 4 }])).toMatchObject({ ok: true, state: { frame: 'deck/04-new' } })
+  })
+  test('a slide the stage already has, added to the running deck: walked to in the same document, with the address\'s look', async () => {
+    const t = await open('#/b/pitch')
+    writeFileSync(join(root, 'design/boards/pitch.json'), row('pitch', 0, ['deck/01-a', 'deck/02-b', 'deck/03-pic'], { type: 'slides' }))
+    await t.until(`!__mvStore.getState().nodes.some((n) => n.frame === 'deck/04-new')`)
+    await drive([{ do: 'play', frame: 'deck/02-b' }])
+    await t.ev(`(document.querySelector('.sh-play-stage iframe').contentWindow.__edited = 1, 1)`)
+    writeFileSync(join(root, 'design/boards/pitch.json'), row('pitch', 0, ['deck/01-a', 'deck/02-b', 'deck/03-pic', 'deck/05-kept'], { type: 'slides' }))
+    await t.until(`__mvStore.getState().nodes.some((n) => n.frame === 'deck/05-kept')`)
+    await t.ev(`(location.hash = '#/p/pitch?at=deck%2F05-kept&slides=1&theme=dark&device=fill', 1)`)
+    await t.until(`${AT} === 'deck/05-kept'`, 10_000)
+    expect(await t.ev(`[document.querySelector('.sh-play-stage iframe').contentWindow.__edited, __mvStore.getState().play.theme, __mvStore.getState().play.device]`)).toEqual([1, 'dark', 'fill'])
+    expect(await drive([{ do: 'state' }])).toMatchObject({ state: { slide: { n: 4, of: 4 } } })
+    writeFileSync(join(root, 'design/boards/pitch.json'), row('pitch', 0, ['deck/01-a', 'deck/02-b', 'deck/03-pic'], { type: 'slides' }))
   })
   test('a configured viewport on a slide of the frozen deck is the slide\'s fit, as from the canvas', async () => {
     await open('#/b/pitch')
@@ -176,6 +197,24 @@ describe('open, checked before anything is left', () => {
     expect(await drive([{ do: 'open', board: '~unplaced', node: 'nope' }])).toMatchObject({ ok: false, error: { code: 'missing' }, state: { mode: 'drawing' } })
     expect(await t.ev(`__mvShow.showTarget({ board: 'pad', n: ['nope'], s: ['nowhere'], seq: 1 }, 'server')`)).toBe('missing')
     expect(await t.ev(`!!document.querySelector('.dk-playhost') && !!__mvStore.getState().board`)).toBe(true)
+  })
+  test('a node on a board whose file names no nodes: missing, and Focus stays up', async () => {
+    const t = await open('#/b/empty', undefined, `__mvStore.getState().board === 'empty'`)
+    // a frame on no board here, in Focus by its address
+    await t.ev(`(location.hash = '#/f/app/form', 1)`)
+    await t.until(`!!__mvStore.getState().play?.focus`)
+    expect(await drive([{ do: 'state' }])).toMatchObject({ state: { mode: 'focus', board: 'empty' } })
+    expect(await drive([{ do: 'open', node: 'nope' }])).toMatchObject({ ok: false, error: { code: 'missing' }, state: { mode: 'focus', board: 'empty' } })
+  })
+  test('a deleted frame\'s node an auto board still lists, or a Not on a board view that cannot be read: missing, and the drawing stays', async () => {
+    const t = await open('#/b/pad')
+    await playDrawing(t)
+    const key = await t.ev(`import(performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/shared/board-geometry.ts'))).then((m) => m.boardNodeKeys('autob', [{ frame: 'gone/x' }])[0])`)
+    expect(await drive([{ do: 'open', board: 'autob', node: key }])).toMatchObject({ ok: false, error: { code: 'missing' }, state: { mode: 'drawing', board: 'pad' } })
+    await t.ev(`(() => { const real = window.fetch; window.__realFetch = real; window.fetch = (u, i) => String(u.url ?? u).split('?')[0].endsWith('/membership') ? Promise.resolve(new Response('{}', { status: 500 })) : real(u, i); return 1 })()`)
+    const r = await drive([{ do: 'open', board: '~unplaced', node: 'deck-05-kept-0' }])
+    await t.ev(`(window.fetch = window.__realFetch, 1)`)
+    expect(r).toMatchObject({ ok: false, error: { code: 'missing' }, state: { mode: 'drawing', board: 'pad' } })
   })
   test('a board whose nodes have no key: the key the page gives them is the one open takes', async () => {
     const t = await open('#/b/keyless')
