@@ -2109,6 +2109,51 @@ describe('V (0.44): Marver keeps the version a run starts from', () => {
     }
   })
 
+  it('a `_` folder is no scene of the run\'s; nor is a scene added while the daemon was down: both are "Also changed"', async () => {
+    const { root, dir, done } = setup()
+    scene(root)
+    let tries = 0
+    const add = ['design/scenes/_shared/tokens.css', 'design/scenes/added/_kit.tsx', 'design/scenes/deck/_parts.tsx']
+    const a: JamAdapter = { ...agent('ok'), spawnArgs: (goal) => agent('ok', tries++ ? { touch: add } : { hang: true }).spawnArgs(goal) }
+    const first = createJam(root, CFG, a)
+    say(root, dir, '@marver a deck about A', { frame: 'demo/a' })
+    void first.tick()
+    for (let i = 0; i < 200 && !packets(root).length; i++) await wait(25)
+    first.stop()
+    put(root, 'design/scenes/added/_kit.tsx', 'by the owner, meanwhile')
+    await wait(20)
+    const second = createJam(root, CFG, a)
+    await second.tick()
+    for (let i = 0; i < 200 && !agentReplies(dir).length; i++) await wait(25)
+    second.stop()
+    expect(tries).toBe(2)
+    expect(agentReplies(dir).at(-1)!.alsoChanged).toEqual(add.slice(0, 2))   // the scene it made after the restart is its own
+    done()
+  }, 20_000)
+
+  it('a Retry after a failed run that moved the thread to another frame: the agent\'s re-pin is skipped, as in that run', async () => {
+    for (const moved of [true, false]) {
+      const { root, dir, done } = setup()
+      scene(root)
+      let ok = false, out = ''
+      const says = (t: CommentEvent) => JSON.stringify({ result: `Done.\n\`\`\`marver-reanchor\n[{"thread":"${t.commentId}","on":"B"}]\n\`\`\`` })
+      const a: JamAdapter = { name: 'claude', supportsSubagents: true, parse: claudeAdapter.parse, spawnArgs: () => ({ cmd: process.execPath, args: ['-e', ok ? `process.stdout.write(${JSON.stringify(out)})` : 'process.exit(1)'] }) }
+      const jam = createJam(root, CFG, a)
+      const t = say(root, dir, '@marver archive this', { frame: 'demo/a' })
+      out = says(t)
+      await jam.tick()
+      const c = cardOf(jam, t)!
+      expect(c.state).toBe('failed')
+      if (moved) appendEvents(dir, 'home', [{ id: `jam-${c.batch}-off-1`, ts: tick(), type: 'reanchor', commentId: t.commentId!, board: 'home', frame: 'demo/b', author: OWNER, agent: true }])
+      ok = true
+      expect((await jam.act(c.id, c.rev, 'retry')).ok).toBe(true)
+      await jam.tick(); jam.stop()
+      expect(agentReplies(dir).map((r) => r.body)).toEqual(['Done.'])
+      expect(readLog(dir, 'home').filter((e) => e.type === 'reanchor' && !e.id.includes('-off-')).length).toBe(moved ? 0 : 1)
+      done()
+    }
+  })
+
   it('a tag whose run edits its frame and a shared file of another scene: both lines', async () => {
     const { root, dir, done } = setup()
     scene(root)

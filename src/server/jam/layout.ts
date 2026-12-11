@@ -159,7 +159,7 @@ export function createLayout(d: LayoutDeps): Layout {
    *  change (reopened first when it was resolved), resolved with "Layout looks right." when there are none. Nothing
    *  is written while the words are the ones it already says. Returns whether it wrote. */
   const writeNote = (board: string, owner: readonly string[]): boolean => {
-    const lines = owner.map((t) => t.replace(/\s+/g, ' ').trim().slice(0, 600)).filter(Boolean).slice(0, NOTE_MAX)
+    const lines = [...new Set(owner.map((t) => t.replace(/\s+/g, ' ').trim().slice(0, 600)).filter(Boolean))].slice(0, NOTE_MAX)
     const text = lines.map((t, i) => `${i + 1}. ${t}`).join('\n')
     const rec = readNoteRecord(root, board)
     const log = readLog(commentsDir, board)
@@ -394,8 +394,9 @@ export function createLayout(d: LayoutDeps): Layout {
           writeNote(board, [
             ...(why ? [why] : []),
             ...found.filter((f) => f.who === 'owner').map((f) => f.text),
-            // (the recipe gaps a tidy never fills: a scene or frame it does not name, a band break, a variant run's space)
-            ...found.filter((f) => f.who === 'session' && (f.check === 'recipe' || f.check === 'band-gap' || f.check === 'variant-space')).map((f) => `A tidy would still leave this: ${f.text}`),
+            // (what a tidy never fixes and the owner sees: a band break, a variant run's space - the recipe's own mechanics
+            // are for agents, in `boards check`)
+            ...found.filter((f) => f.who === 'session' && (f.check === 'band-gap' || f.check === 'variant-space')).map((f) => `A tidy would still leave this: ${f.text}`),
           ])
         } catch (e) { d.log(`  jam: the Layout check note on ${board} could not be written - ${(e as Error).message}`) }
       }

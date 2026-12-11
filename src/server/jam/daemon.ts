@@ -606,8 +606,9 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       const events = readLog(commentsDir, board), threads = replay(events)
       const t = threads.find((t) => t.id === r.thread)
       if (!t?.frame) { log(`  jam: re-pin skipped - no thread ${r.thread} on ${board}`); continue }
-      // the run took its frame off the board, and the thread went to one that stays: the element named is not there
-      if (events.some((e) => e.commentId === t.id && e.id.startsWith(offId(b.batchId)))) { log(`  jam: re-pin skipped - the frame of ${t.id} left ${board}`); continue }
+      // the run took its frame off the board, and the thread went to one that stays: the element named is not there (the
+      // run before it too, when that one failed and this is its Retry)
+      if (events.some((e) => e.commentId === t.id && q.j.batches.some((x) => (x.batchId === b.batchId || x.state === 'failed' && cards.some((c) => c.thread === t.id && c.ran?.at(-1) === x.batchId)) && e.id.startsWith(offId(x.batchId))))) { log(`  jam: re-pin skipped - the frame of ${t.id} left ${board}`); continue }
       const others = threads.filter((o) => !o.resolved && o.frame === t.frame && o.id !== t.id).map((o) => ({ key: o.id, anchor: o.anchor }))
       let drawing: ReturnType<typeof readDrawing>
       try {
@@ -1051,6 +1052,8 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     })
     const sharedBefore = b.exclusive ? null : sharedMtimes(root)
     const sceneOf = (f: string) => /^design\/scenes\/([^/]+)\//.exec(f)?.[1]
+    /** the scenes there were as this process began the run (after a restart, with any added while it was down) */
+    const startScenes = new Set([...[...sharedBefore?.keys() ?? []].flatMap((f) => sceneOf(f) ?? []), ...[...startMtimes.keys()].map((f) => f.split('/')[0])])
     // what a try before a restart left, read first: `before` takes it in just below
     const resumed = b.attempts > 0 && b.before ? new Set(b.before) : undefined
     const leftBefore = resumed ? [...startMtimes.keys()].filter((f) => !resumed.has(f)) : []
@@ -1071,7 +1074,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     await q.lock(() => {
       const made = new Set(b.created ?? [])
       b.before = [...new Set([...(b.before ?? []), ...[...startMtimes.keys()].filter((f) => !made.has(f))])]
-      if (sharedBefore && !b.scenes) b.scenes = [...new Set([...[...sharedBefore.keys()].flatMap((f) => sceneOf(f) ?? []), ...[...startMtimes.keys()].map((f) => f.split('/')[0])])]
+      if (sharedBefore && !b.scenes) b.scenes = [...startScenes]
       q.persist()
     })
     if (crowded || !aloneAtStart) await q.lock(() => { b.crowded = true; q.persist() })
@@ -1320,8 +1323,8 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       // (a scene this run made is its own whole: its `_` files, a helper or a note, are not shared files it changed - one
       // another run made is not, though it was not there when this one began; F5, Codex's review)
       // (a tag's run too: a scene not there when it began is its own when nothing ran beside it - `madeScenes` is found
-      // for captures, or said with --run)
-      const ownScene = (sc: string) => !!b.madeScenes?.includes(sc) || !b.crowded && !!b.scenes && !b.scenes.includes(sc)
+      // for captures, or said with --run; a `_` folder is shared by every scene, never one)
+      const ownScene = (sc: string) => !!b.madeScenes?.includes(sc) || !b.crowded && !startScenes.has(sc) && !sc.startsWith('_')
       // (a session record's file, written beside this run, is that record's - never this run's "Also changed", R14)
       const changedShared = sharedBefore ? [...sharedMtimes(root)].filter(([f, mt]) => { const sc = sceneOf(f); return sharedBefore.get(f) !== mt && !(sc && ownScene(sc)) && !recordFiles.has(f) }).map(([f]) => f) : []
       for (const f of changedDrawings) if (!b.frames.includes(f)) { const file = drawingFile(root, f); if (file) changedShared.push(file) }

@@ -257,6 +257,8 @@ export async function checkOutcome(root: string, ask: Ask, mode: Mode, before: S
     for (const f of off) {
       // (a variant run's spaces are a recipe change, `boards tidy --recipe` - the same verb chat lacks)
       if (mode === 'chat' && ['drift', 'band-gap', 'variant-space'].includes(f.check)) said(`chat-${f.check}`, `${f.text} (chat has no boards tidy)`)
+      // (the recipe's own mechanics are for agents, in `boards check`: the note never says them)
+      else if (mode === 'spawn' && f.check === 'recipe') said('spawn-recipe', `${f.text} (boards check says it)`)
       else if (mode === 'spawn' && note?.text) said(`spawn-${f.check}`, `${f.text} (the Layout check note on home says: ${note.text.replace(/\s+/g, ' ').slice(0, 160)})`)
       else fail(`lint-${f.check}`, mode === 'spawn' ? `${f.text} - and no Layout check note on home says why` : f.text)
     }
