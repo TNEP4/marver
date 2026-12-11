@@ -14,7 +14,7 @@ import type { Ctx, Done, Fail, PlayOps } from './drive/contract.ts'
 import { isLatest, navigated, navNow, revealFrame } from './goto.ts'
 import type { HashState } from './hash.ts'
 import { deckOrder } from './play-order.ts'
-import { addressWaits, bring, canvasUp, dropNext, ended, fail, followStage, holdAddress, liveIframe, liveStage, park, postWalk, postStage, recordOf, showInStage, stageUp, surfaceNow } from './play-stage.ts'
+import { addressWaits, bring, canvasUp, dropNext, ended, fail, followStage, markStage, holdAddress, liveIframe, liveStage, park, postWalk, postStage, recordOf, showInStage, stageUp, surfaceNow } from './play-stage.ts'
 import { perfSeams } from './recorder-seams.ts'
 import { boardLabel, boardLocked, bumpManifestRev, CONFIG, fetchBoardNames, frameById, landingMode, modeAllowed, NO_STAGE, playHooks, playsAsSlides, PUBLISHED, sameStage, stageFor, useStore, type Play, type PlayBoard } from './store.ts'
 import { isHideUI, toggleHideUI } from './Toolbar.tsx'
@@ -523,6 +523,7 @@ export const playOps: PlayOps = {
     if (o.fit) await exit(ctx); else leave()
     return get().play ? over_ : { ok: true }
   },
+  mark: markStage,
   followed: followStage,
   async prepare(frame) {
     try {

@@ -31,8 +31,8 @@ const IMAGES_MS = 300
 
 export const fail = (code: Fail['code'], message: string): Fail => ({ ok: false, code, message })
 const OVER = fail('superseded', 'something newer took the stage')
-/** The ask has ended: nothing of it may show. */
-export const ended = (ctx: Ctx): boolean => ctx.signal.aborted || !ctx.alive()
+/** The ask has ended - called off, or past its deadline by the clock, whatever timer has not fired yet. */
+export const ended = (ctx: Ctx): boolean => ctx.signal.aborted || (ctx.by !== undefined && Date.now() >= ctx.by) || !ctx.alive()
 
 // ---- the documents ---------------------------------------------------------------------------------------------------
 
@@ -311,16 +311,18 @@ export async function showInStage(at: string, ctx: Ctx): Promise<Done<{ surface:
   ctx.signal.removeEventListener('abort', off)
   return r.ok ? landing(at, ctx) : r
 }
-/** The navigation a click inside the stage just started, waited for (drive/contract.ts `followed`). The stage says itself
- *  what it is doing: `went`, read straight off its record. */
-let followedLast: StageRecord['went'] = null
+/** The navigation a click inside the stage makes, waited for (drive/contract.ts `mark`, `followed`): the stage's own record
+ *  of the last one (`went`) as it was before the click, and only a newer one counts - a person's under way is never taken
+ *  for it, nor called off. */
+let marked: { f: HTMLIFrameElement | null; went: StageRecord['went'] } | null = null
+export function markStage(): void { const f = liveIframe(); marked = { f, went: recordOf(f)?.went ?? null } }
 export async function followStage(ctx: Ctx): Promise<Done<{ surface: Surface }> | null> {
+  const m = marked
+  marked = null
   const f = liveIframe(), went = recordOf(f)?.went ?? null
-  // under way - or so quick it is there already: one of the last second that nobody followed yet
-  if (!went || went === followedLast || went.state === 'over' || (went.state === 'shown' && Date.now() - went.t > 1000)) return null
-  followedLast = went
+  if (!m || m.f !== f || !went || went === m.went) return null
   const now = (): string => went.state   // the stage moves it on
-  const off = () => recordOf(f)?.stay()
+  const off = () => recordOf(f)?.stay(went)
   ctx.signal.addEventListener('abort', off, { once: true })
   try {
     for (;;) {

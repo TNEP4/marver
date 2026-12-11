@@ -40,6 +40,7 @@ function world() {
     return true
   }
   const play: PlayOps = {
+    mark: () => {},
     followed: async (ctx) => w.follow ? w.follow(ctx) : null,
     surface: () => (w.frame ? surface(w.frame) : null),
     list: () => (w.frame ? { frames: DECK, i: DECK.indexOf(w.frame) } : null),

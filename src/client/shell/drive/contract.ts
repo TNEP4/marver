@@ -18,6 +18,9 @@ export interface Ctx {
   still: boolean
   /** aborts when the command ends for any reason: call off a posted swap, a pending import, a timer */
   signal: AbortSignal
+  /** the command's absolute deadline (`Date.now()` ms): checked where the effect happens - in the stage's own commit too -
+   *  so a renderer that slept through the deadline commits nothing when it wakes, whatever timer has not fired yet */
+  by?: number
 }
 
 /** The stage the person sees now - never a candidate. `boot`, `seq`, `at` are its own record (`__mvStage`). */
@@ -35,9 +38,12 @@ export interface PlayOps {
   step(dir: 1 | -1, ctx: Ctx): Promise<Done<{ surface: Surface; edge?: true }>>
   /** false where there is no way out (a locked board). `fit`: back at the frame it ended on, as Esc does */
   leave(o: { fit: boolean }, ctx: Ctx): Promise<Done>
-  /** Called right after a click or an Enter inside the stage: null when the stage started no navigation, else resolves once
-   *  that navigation's frame is on screen, or with its error. If the ctx ends first the pending swap is called off: the old
-   *  frame stays. */
+  /** Called right BEFORE a click or an Enter inside the stage: notes the stage's navigation as it stands, so `followed`
+   *  takes only one that action makes - never the person's. */
+  mark(): void
+  /** Called right after that click or Enter: null when it started no navigation, else resolves once that navigation's
+   *  frame is on screen, or with its error. If the ctx ends first that swap alone is called off: the old frame stays. With
+   *  no `mark` before it: null. */
   followed(ctx: Ctx): Promise<Done<{ surface: Surface }> | null>
   /** imports a frame's modules ahead; never throws, shows nothing */
   prepare(frame: string): Promise<void>
