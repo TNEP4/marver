@@ -588,7 +588,7 @@ export function App() {
       }
       let s = useStore.getState()
       if (h.board && h.board !== s.board) {
-        if (s.play) s.setPlay(null)            // a stale overlay must never survive into another board
+        if (s.play && !playCtl.leave()) s.setPlay(null)   // a stale overlay must never survive into another board, nor a hidden UI
         if (nav_) endOnLoad(nav_, h.board)     // another board: its load's way ends it (#49)
         const switched = switchFor(h.board, nav)
         const mine = routing = { hash: raw, switches: switchCount() }
@@ -614,7 +614,7 @@ export function App() {
         else if (h.play.slides) enterSlides(h.play)
         else enterPlay(h.play)
       } else {
-        if (s.play) s.setPlay(null)
+        if (s.play && !playCtl.leave()) s.setPlay(null)
         const keys = linkTargets(h, s.nodes)
         useStore.setState({ selection: keys })
         s.look(keys)   // a link opened is a look

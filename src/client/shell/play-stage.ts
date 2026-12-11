@@ -6,7 +6,7 @@
  * frame shown, the board, the pill, the address, what a capture and the recorder read. What the candidate said meanwhile
  * is kept and heard then (`takeSaid`, Play.tsx); a stage let go of is no longer listened to.
  *
- * Within one document the stage swaps frames itself: `show` asks it to, and can call the ask off until it commits.
+ * Within one document the stage swaps frames itself: `showInStage` asks it to, and can call the ask off until it commits.
  *
  * Every ask carries a `Ctx` (drive/contract.ts): read right before each visible effect, so an ask that ended - a newer
  * one, a newer navigation, a command's deadline - changes nothing after.
@@ -262,13 +262,13 @@ let posted: { set: number; at: string; end: (r: Done) => void } | null = null
 const letGo = (r: Done = OVER) => { const p = posted; posted = null; p?.end(r) }
 
 /** The person's own walk: the shell follows at once, the stage as soon as it can. */
-export function post(at: string): void {
+export function postWalk(at: string): void {
   letGo()
   postStage({ type: 'sh:stage-set', at, set: ++setSeq })
 }
 /** Asks the open stage for `at` and waits for it to be on screen; the shell moves with it, not before. A frame that
  *  cannot load leaves the one on screen. */
-export async function show(at: string, ctx: Ctx): Promise<Done<{ surface: Surface }>> {
+export async function showInStage(at: string, ctx: Ctx): Promise<Done<{ surface: Surface }>> {
   if (ended(ctx)) return OVER
   if (recordOf(liveIframe())?.at === at) { letGo(); moveTo(at); return landing(at, ctx) }
   letGo()

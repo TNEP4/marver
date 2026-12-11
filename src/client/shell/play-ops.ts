@@ -13,7 +13,7 @@ import { cmd, endAfterFrames, endOnStage, type CmdHandle, type CmdOpts } from '.
 import type { Ctx, Done, Fail, PlayOps } from './drive/contract.ts'
 import { isLatest, navigated, navNow, revealFrame } from './goto.ts'
 import { deckOrder } from './play-order.ts'
-import { bring, canvasUp, dropNext, ended, fail, liveIframe, liveStage, park, post, postStage, recordOf, show, stageUp, surfaceNow } from './play-stage.ts'
+import { bring, canvasUp, dropNext, ended, fail, liveIframe, liveStage, park, postWalk, postStage, recordOf, showInStage, stageUp, surfaceNow } from './play-stage.ts'
 import { perfSeams } from './recorder-seams.ts'
 import { boardLabel, boardLocked, bumpManifestRev, CONFIG, fetchBoardNames, frameById, modeAllowed, NO_STAGE, playHooks, playsAsSlides, PUBLISHED, sameStage, stageFor, useStore, type Play, type PlayBoard } from './store.ts'
 import { isHideUI, toggleHideUI } from './Toolbar.tsx'
@@ -74,7 +74,7 @@ function go(play: Play, deck: string[] | null = null): void {
   const s = get(), live = s.playStage.live
   if (s.play && live && sameStage(live, s.board, play) && knows(play.at)) {
     if (play.theme !== s.play.theme) postTheme(play.theme)
-    if (play.at !== s.play.at) post(play.at)
+    if (play.at !== s.play.at) postWalk(play.at)
     s.setPlay(play)
     return
   }
@@ -185,7 +185,7 @@ function stepTo(dir: 1 | -1): string | null {
   return to === p.at ? null : to                 // a board of one frame
 }
 /** The frames a step away, next first: the stage imports them ahead. */
-export const neighbours = (): string[] => [...new Set([stepTo(1), stepTo(-1)].filter((f): f is string => f !== null))]
+export const playNeighbours = (): string[] => [...new Set([stepTo(1), stepTo(-1)].filter((f): f is string => f !== null))]
 
 /** Walk to a frame: the stage swaps silently; state + URL follow via the projection. */
 function walk(at: string): void {
@@ -193,17 +193,17 @@ function walk(at: string): void {
   if (!p) return
   if (!knows(at) && frameIn(s, at)?.kind === 'tsx') { renew(at); return }
   if (s.playStage.failed) useStore.setState({ playStage: { ...s.playStage, failed: null } })
-  post(at)
+  postWalk(at)
   if (p.at !== at) s.setPlay({ ...p, at })
 }
-export function step(dir: 1 | -1, how: CmdOpts): void {
+export function stepPlay(dir: 1 | -1, how: CmdOpts): void {
   const h = cmd(dir === 1 ? 'play-next' : 'play-prev', how)
   const to = stepTo(dir)
   if (to === null) { h.noop('end'); return }
   endOnStage(h, to)
   walk(to)
 }
-export function restart(how: CmdOpts): void {
+export function restartPlay(how: CmdOpts): void {
   const h = cmd('play-restart', how)
   const p = get().play
   const list = playFrames()
@@ -215,7 +215,7 @@ export function restart(how: CmdOpts): void {
 /** Variant siblings of the CURRENT frame present on this board: the
  *  review question is "which direction is better on THIS screen" - switch in place,
  *  device and theme preserved, each variant's own data-goto links drive after. */
-export function variantList() {
+export function playVariants() {
   const s = get()
   const cur = s.play ? frameIn(s, s.play.at) : undefined
   if (!cur?.variantGroup) return []
@@ -225,22 +225,22 @@ export function variantList() {
     .filter((f) => f.variantGroup === cur.variantGroup && f.kind === 'tsx' && onBoard.has(f.id))
     .sort((a, b) => (a.variant ?? '').localeCompare(b.variant ?? ''))
 }
-export function switchVariant(dir: 1 | -1, how: CmdOpts): void {
+export function switchPlayVariant(dir: 1 | -1, how: CmdOpts): void {
   const h = cmd('play-variant', how)
-  const at = get().play?.at, vs = variantList()
+  const at = get().play?.at, vs = playVariants()
   if (vs.length < 2) { h.noop('no-variants'); return }
   const to = vs[(vs.findIndex((f) => f.id === at) + dir + vs.length) % vs.length].id
   endOnStage(h, to)
   walk(to)
 }
-export function pickVariant(id: string, how: CmdOpts): void {
+export function pickPlayVariant(id: string, how: CmdOpts): void {
   const h = cmd('play-variant', how)
   if (id === get().play?.at) { h.noop('no-variants'); return }
   endOnStage(h, id)
   walk(id)
 }
 
-export function setDevice(name: string): void {
+export function setPlayDevice(name: string): void {
   const s = get(), p = s.play
   if (!p) return
   // slides: the stage fit to the window or edge to edge - a viewport preset has no meaning
@@ -249,7 +249,7 @@ export function setDevice(name: string): void {
   if (CONFIG.viewports[name] || name === 'fill') s.setPlay({ ...p, device: name })
 }
 const postTheme = (t: string) => postStage({ type: 'sh:set-theme', theme: t, t: perfSeams.transition('theme') })
-export function setTheme(t: string, how?: CmdOpts): void {
+export function setPlayTheme(t: string, how?: CmdOpts): void {
   const s = get(), p = s.play
   if (!p) return
   if (how) cmd('theme', how)
@@ -280,11 +280,11 @@ useStore.subscribe((s, p) => {
 /** No way out of play here: a locked board (the lock caps disclosure), and a frame deep link on a PUBLISHED canvas,
  *  whose surface carries no door (01-sharing §3.5). In dev the visitor is the owner, who followed an agent's link: the
  *  way back to the canvas stays. */
-export const noDoor = (): boolean => { const s = get(); return !!s.play && (boardLocked(s.playStage.live?.board ?? s.board) || (!!s.play.deep && PUBLISHED)) }
+export const noWayOut = (): boolean => { const s = get(); return !!s.play && (boardLocked(s.playStage.live?.board ?? s.board) || (!!s.play.deep && PUBLISHED)) }
 
 /** Play torn down, nothing more: false where there is no way out */
 function leave(): boolean {
-  if (!get().play || noDoor()) return false
+  if (!get().play || noWayOut()) return false
   if (isHideUI()) toggleHideUI()             // never strand the canvas with its chrome hidden
   get().setPlay(null)
   return true
@@ -303,13 +303,13 @@ async function exit(ctx: Ctx): Promise<boolean> {
   return true
 }
 /** Open in canvas, or an Esc with nothing live (spec 30 `play-exit`): a board with no way out stays. */
-export function exitFrom(how: CmdOpts): void {
+export function exitPlay(how: CmdOpts): void {
   const h = cmd('play-exit', how)
-  if (noDoor()) h.noop('no-door')
+  if (noWayOut()) h.noop('no-door')
   void exit(hand())
 }
 /** Esc while the stage still loads behind the canvas: it was not wanted after all. */
-export function cancelEntry(how: CmdOpts): void { cmd('play-exit', how); dropNext() }
+export function cancelPlayEntry(how: CmdOpts): void { cmd('play-exit', how); dropNext() }
 
 /** Control channel for history restores and the canvas: each does nothing while play is closed. */
 export const playCtl = {
@@ -319,8 +319,8 @@ export const playCtl = {
   sync(p: Over): void {
     const cur = get().play
     if (!cur) return
-    if (p.device && p.device !== cur.device) setDevice(p.device)
-    if (p.theme && p.theme !== cur.theme) setTheme(p.theme)
+    if (p.device && p.device !== cur.device) setPlayDevice(p.device)
+    if (p.theme && p.theme !== cur.theme) setPlayTheme(p.theme)
     if (p.at && p.at !== cur.at) walk(p.at)
   },
   /** Leave play as its own Esc does: then back on the canvas at the frame you ended on */
@@ -398,7 +398,7 @@ export const playOps: PlayOps = {
     const frozen = play.slides ? currentDeck() : null
     if (!(await stageUp(ctx))) return over_
     if (knows(play.at) && (!frozen || frozen.includes(play.at))) {
-      const r = await show(play.at, ctx)
+      const r = await showInStage(play.at, ctx)
       const now = get().play
       if (r.ok && now && (now.device !== play.device || now.theme !== play.theme || !!now.focus !== !!play.focus)) {
         if (now.theme !== play.theme) postTheme(play.theme)
@@ -415,14 +415,14 @@ export const playOps: PlayOps = {
     if (!(await stageUp(ctx))) return over_
     const to = stepTo(dir)
     if (to !== null && !knows(to)) return playOps.enter({ frame: to, as: get().play!.slides ? 'slides' : 'prototype' }, ctx)
-    const r = await show(to ?? get().play!.at, ctx)
+    const r = await showInStage(to ?? get().play!.at, ctx)
     return r.ok && to === null ? { ...r, edge: true } : r
   },
   async leave(o, ctx) {
     if (ended(ctx)) return over_
     dropNext()
     if (!get().play) return { ok: true }
-    if (noDoor()) return fail('locked', `"${boardLabel(get().board)}" is locked to this view`)
+    if (noWayOut()) return fail('locked', `"${boardLabel(get().board)}" is locked to this view`)
     if (o.fit) await exit(ctx); else leave()
     return { ok: true }
   },

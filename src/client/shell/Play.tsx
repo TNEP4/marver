@@ -32,7 +32,7 @@ import { recorder } from './recorder.ts'
 import { perfSeams } from './recorder-seams.ts'
 import { cmd, endAfterFrames, endOnStage, keysOf, type CmdOpts } from './commands.ts'
 import { navigatedByHand } from './goto.ts'
-import { cancelEntry, exitFrom, neighbours, noDoor, pickVariant, playCtl, playFrames, restart, setDevice, setTheme, step, switchPlayBoard, switchVariant, variantList } from './play-ops.ts'
+import { cancelPlayEntry, exitPlay, playNeighbours, noWayOut, pickPlayVariant, playCtl, playFrames, restartPlay, setPlayDevice, setPlayTheme, stepPlay, switchPlayBoard, switchPlayVariant, playVariants } from './play-ops.ts'
 import { dismissFailed, holdIframe, iframeLoaded, liveIframe, postStage, recordOf, sayFailed, SLOW_MS, stageSaid, takeSaid } from './play-stage.ts'
 import { Tip } from './Tip.tsx'
 import { keyAllowed } from '../frame-host/keys.js'
@@ -209,7 +209,7 @@ export function PlayOverlay() {
   const entering = !!next && !next.parked && !live
   useEffect(() => {
     if (!entering) return
-    const back = (e: KeyboardEvent) => { if (e.key === 'Escape' && keyAllowed(e)) cancelEntry({ via: 'key', in: 'shell', keys: 'Escape' }) }
+    const back = (e: KeyboardEvent) => { if (e.key === 'Escape' && keyAllowed(e)) cancelPlayEntry({ via: 'key', in: 'shell', keys: 'Escape' }) }
     window.addEventListener('keydown', back)
     return () => window.removeEventListener('keydown', back)
   }, [entering])
@@ -358,7 +358,7 @@ function PlayView({ play, live, next }: { play: Play | null; live: Stage | null;
           // background advance: never on controls, links, media, comments, or goto targets
           const t = e.target as Element
           if (t.closest('a, button, input, textarea, select, video, [contenteditable], [data-goto], .cm-card, .cm-pin, .cm-stack, .sh-pill')) return
-          step(1, { via: 'click', in: 'stage' })
+          stepPlay(1, { via: 'click', in: 'stage' })
         } : undefined}>
         {/* the live one first, always: what reads the stage by its place (a live picture, the recorder) finds it */}
         {live && play && <StageDoc key={live.id} stage={live} play={play} next={false} at={here!} away={away} setAway={setAway} />}
@@ -393,7 +393,7 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
   const deckChrome = chromeOf(board)
   const trimmed = slides && deckChrome !== 'full'   // minimal|none: strip the present tools
   const locked = boardLocked(board)
-  const shut = noDoor()
+  const shut = noWayOut()
   const applyUpdate = () => { cmd('play-update', { via: 'click', in: 'pill' }); useStore.getState().applyPlayUpdate() }
 
   // laser / comment ride the same rail as canvas frames, broadcast to the stage iframe.
@@ -403,7 +403,7 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
   useEffect(() => { postStage({ type: 'sh:pick', on: commentMode, quiet: !useComments.getState().showAnchor, t: perfSeams.transition('mode') }) }, [commentMode, playShowAnchor])
 
   // a step away, imported ahead: the next frame lands in a frame or two
-  const near = shown?.at === play.at ? neighbours() : []
+  const near = shown?.at === play.at ? playNeighbours() : []
   useEffect(() => { if (near.length) recordOf(liveIframe())?.near(near) }, [near.join('|'), live.id])
 
   // messages from the stage on screen - never from one loading behind it, or one let go of
@@ -524,16 +524,16 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
         endAfterFrames(h)
       }
       // spec 32 C7: a board with no way out (locked, a published deep link) - Escape with nothing live shows the UI again
-      else if (noDoor() && isHideUI()) { cmd('hide-ui', how); toggleHideUI() }
-      else exitFrom(how)
+      else if (noWayOut() && isHideUI()) { cmd('hide-ui', how); toggleHideUI() }
+      else exitPlay(how)
       return
     }
-    if (key === 'ArrowRight') { step(1, how); return }
-    if (key === 'ArrowLeft') { step(-1, how); return }
-    if (key === ' ' && useStore.getState().play?.slides) { step(1, how); return }
-    if (key === '[') { switchVariant(-1, how); return }
-    if (key === ']') { switchVariant(1, how); return }
-    if (key === 'r') { restart(how); return }
+    if (key === 'ArrowRight') { stepPlay(1, how); return }
+    if (key === 'ArrowLeft') { stepPlay(-1, how); return }
+    if (key === ' ' && useStore.getState().play?.slides) { stepPlay(1, how); return }
+    if (key === '[') { switchPlayVariant(-1, how); return }
+    if (key === ']') { switchPlayVariant(1, how); return }
+    if (key === 'r') { restartPlay(how); return }
     if (key === 'h') { cmd('hide-ui', how); toggleHideUI(); return }
     // T: the Target (spec 40: today's "laser" renamed - `laser` is its plumbing name); ⌥T: inspect. L is the laser's
     // L: the laser (spec 40 section 6) - in play, slides and presentations, published too: a tap toggles, a hold draws
@@ -551,14 +551,14 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
       const names = Object.keys(CONFIG.viewports)
       const idx = Number(code.slice(5))
       const h = cmd('device', how)
-      if (idx <= names.length) setDevice(names[idx - 1])
-      else if (idx === names.length + 1) setDevice('fill')
+      if (idx <= names.length) setPlayDevice(names[idx - 1])
+      else if (idx === names.length + 1) setPlayDevice('fill')
       else h.noop('unknown-device')
     }
     if (key === 'd') {
       if (CONFIG.themes.length > 1) {
         const p = useStore.getState().play!
-        setTheme(CONFIG.themes[(CONFIG.themes.indexOf(p.theme) + 1) % CONFIG.themes.length], how)
+        setPlayTheme(CONFIG.themes[(CONFIG.themes.indexOf(p.theme) + 1) % CONFIG.themes.length], how)
       } else cmd('theme', how).noop('one-theme')
     }
   }
@@ -586,7 +586,7 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
   const names = Object.keys(CONFIG.viewports)
   const list = playFrames()
   const pos = list.indexOf(play.at)
-  const variants = variantList()
+  const variants = playVariants()
   const title = focus ? (useStore.getState().manifest?.frames.find((f) => f.id === play.at)?.title ?? (play.at.split('/').pop() ?? play.at).replace(/-/g, ' ')) : boardLabel(board)
   const deviceHint = at.stage ? `${vp.width} × ${vp.height} stage · ${fill ? 'edge to edge' : 'fit to the window'}`
     : fill ? 'Fill window' : `${CONFIG.viewports[play.device] ? `${deviceLabel(play.device)} · ` : ''}${vp.width} × ${vp.height} · keys 1-${names.length + 1}`
@@ -646,8 +646,8 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
           <LaserPenButton />
           {!PUBLISHED && CONFIG.jam && <JamButton inPlay />}
           <i className="sep" />
-          {!docPreset && <DevicePicker value={fill ? 'fill' : play.device} onSelect={(n) => { if (!n) return; cmd('device', { via: 'click', in: 'pill', arg: n }); setDevice(n) }} includeFill includeSlide={slides} stageOnly={slides} hint={deviceHint} dark />}
-          <ThemePicker value={play.theme} onSelect={(t) => setTheme(t, { via: 'click', in: 'pill' })} hint="D" dark />
+          {!docPreset && <DevicePicker value={fill ? 'fill' : play.device} onSelect={(n) => { if (!n) return; cmd('device', { via: 'click', in: 'pill', arg: n }); setPlayDevice(n) }} includeFill includeSlide={slides} stageOnly={slides} hint={deviceHint} dark />}
+          <ThemePicker value={play.theme} onSelect={(t) => setPlayTheme(t, { via: 'click', in: 'pill' })} hint="D" dark />
         </>}
         {playUpdateRevision && <>
           <i className="sep" />
@@ -674,7 +674,7 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
             deep link (the link's chrome) - not hidden, not rendered */}
         {!shut && (
           <Tip side="bottom" label={<><b>Open in canvas</b><span>Esc</span></>}>
-            <button className="sh-pill-btn" data-play-exit="" onClick={() => exitFrom({ via: 'click', in: 'pill' })}><GridIcon size={16} /></button>
+            <button className="sh-pill-btn" data-play-exit="" onClick={() => exitPlay({ via: 'click', in: 'pill' })}><GridIcon size={16} /></button>
           </Tip>
         )}
         {BRANDING && PUBLISHED && !trimmed && (
@@ -695,21 +695,21 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
 
       {!focus && !trimmed && <div className="sh-play-nav">
         <Tip inv label={<><b>Restart</b><span className="k">R</span></>}>
-          <button onClick={() => restart({ via: 'click', in: 'pill' })}><ReloadIcon size={14} /></button>
+          <button onClick={() => restartPlay({ via: 'click', in: 'pill' })}><ReloadIcon size={14} /></button>
         </Tip>
         <i className="sep" />
         <Tip inv label={<><b>Previous frame</b><span className="k">←</span></>}>
-          <button onClick={() => step(-1, { via: 'click', in: 'pill' })}><ArrowLeftIcon size={14} /></button>
+          <button onClick={() => stepPlay(-1, { via: 'click', in: 'pill' })}><ArrowLeftIcon size={14} /></button>
         </Tip>
         <span className="pos">{pos === -1 ? '·' : pos + 1}<em>/</em>{list.length}</span>
         <Tip inv label={<><b>Next frame</b><span className="k">→</span></>}>
-          <button onClick={() => step(1, { via: 'click', in: 'pill' })}><ArrowRightIcon size={14} /></button>
+          <button onClick={() => stepPlay(1, { via: 'click', in: 'pill' })}><ArrowRightIcon size={14} /></button>
         </Tip>
         {variants.length > 1 && <>
           <i className="sep" />
           {variants.map((v) => (
             <Tip inv key={v.id} label={<><b>{v.title ?? v.id}</b><span className="k">[ ]</span></>}>
-              <button className={`vchip${v.id === play.at ? ' on' : ''}`} onClick={() => pickVariant(v.id, { via: 'click', in: 'pill' })}>
+              <button className={`vchip${v.id === play.at ? ' on' : ''}`} onClick={() => pickPlayVariant(v.id, { via: 'click', in: 'pill' })}>
                 {(v.variant ?? '?').toUpperCase()}
               </button>
             </Tip>
