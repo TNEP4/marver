@@ -2,6 +2,43 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
+## Unreleased
+
+### Highlights
+
+- **Your agent can run the canvas you are looking at.** Ask it to walk you through a deck and point at the price, to
+  hide everything but the frame, or to click through a prototype: it moves your open canvas, with nothing for you to
+  press and no reload. It speaks of a slide once that slide is on your screen. You always win: a click, a key or a
+  scroll of yours stops it, and while you have words not sent or a capture recording it cannot move anything. See
+  [docs/agent-drive.md](docs/agent-drive.md).
+- **A stuck view, put right.** "My sidebar is gone", "I can't get out of this": ask your agent. It leaves play, search,
+  reviews and every tool, brings the UI back and fits the board, without a reload and without losing what you had.
+- **Play no longer flashes.** The canvas, or the slide you were on, stays on screen until the next one is ready: when
+  you press Play, change board in play, go from a deck to a prototype or take an Update.
+
+### Added
+
+- `npx marver drive`: `play`, `go 6`, `next`, `back`, `open`, `zoom`, `pan`, `scroll`, `click`, `type`, `spotlight`, `ui`,
+  `reset`, `state`, `elements`, or several steps at once with `run`. It answers in one line once you can see the result;
+  `npx marver drive` alone lists it all.
+- The spotlight: everything dimmed but one element, in play or on the canvas. It follows as you scroll and zoom, and lets
+  your clicks through.
+- A local page that embeds your canvas can drive it, once you allow that page: `npx marver drive allow <origin>`, with
+  `--hands` to let it click and type. `npx marver drive disallow <origin>` is a no that stays.
+- The agent guide has `drive.md`: how to present a deck, walk a board, demo a prototype, draw while talking, and rescue a
+  stuck view. Run `npx marver init` to get it.
+
+### Changed
+
+- A slide that cannot load leaves the one before it on screen and says what went wrong, with **Try again**.
+- The slides next to the one you are on load ahead, so the arrows answer at once.
+- The toolbar you folded in play stays folded the next time you play, until you reload the page.
+
+### Fixed
+
+- `marver show`, the browser's Back button and a link to another board left play with the UI still hidden, if you had
+  hidden it there. The UI comes back now, and `marver show` says so when a board is locked to its view.
+
 ## 0.46.0 - 2026-12-11
 
 ### Highlights

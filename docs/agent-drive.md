@@ -85,7 +85,9 @@ Add `?view=<name>` before the `#` to give the page a name of its own for
 - `ok` comes once the last step is on screen. `visible: false` means the
   canvas is in the background: do not speak on it yet.
 - A failure stops the command there. `done` steps were applied, `step` (from
-  0) failed, and `state` is how things stand. Nothing is undone.
+  0) failed, and `state` is how things stand. Nothing is undone. A slide that
+  throws answers `failed`: the slide before it stays, or the canvas shows the
+  error with a way to try again when there was none.
 - Use a new `id` for each command. The same one sent again gets the same
   answer and runs nothing.
 - One command runs at a time. A newer one ends the one before (`superseded`).
@@ -109,7 +111,8 @@ Add `?view=<name>` before the `#` to give the page a name of its own for
 | `{do:"state"}`, `{do:"elements", frame? \| node?, find?}` | Reads, alone in their command |
 
 `on` and `in` name an element: its `data-part`, then its `data-testid`, its
-label, or the words it shows; `{name, nth}` picks one of several.
+label, or the words it shows; `{name, nth}` picks one of several, and
+`elements` gives each its `nth` when a name is shared.
 
 ### Over HTTP
 
