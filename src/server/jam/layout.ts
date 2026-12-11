@@ -393,9 +393,10 @@ export function createLayout(d: LayoutDeps): Layout {
           const why = refused ? settledRefusalLine(refused) : null
           writeNote(board, [
             ...(why ? [why] : []),
-            // (what a tidy never fixes and the owner sees, in the owner's words - the recipe's own mechanics are for agents,
-            // in `boards check`)
-            ...found.flatMap((f) => (f.who === 'owner' ? f.text : f.say) ?? []),
+            ...found.filter((f) => f.who === 'owner').map((f) => f.text),
+            // (last: what a tidy never fixes and the owner sees, in the owner's words - the recipe's own mechanics are for
+            // agents, in `boards check`)
+            ...found.flatMap((f) => f.say ?? []),
           ])
         } catch (e) { d.log(`  jam: the Layout check note on ${board} could not be written - ${(e as Error).message}`) }
       }

@@ -202,7 +202,7 @@ export function lintBoard(g: GeoInput, ctx: LintContext): LayoutFinding[] {
           }
         }
         if (!isolated) out.push({ check: 'variant-space', who: 'session', frames: members.filter((n) => byId.get(n.frame)?.variantGroup === gr).map((n) => n.frame), text: `the variant run ${rel(gr)} in ${s} has no space around it - give it {space:2} on each side in ${s}'s recipe`,
-          say: `The variants of ${rel(gr)} sit as close to the frames beside them as to each other, so they do not read as a group. Ask your agent in chat to give them more room.` })
+          say: `The variants of ${rel(gr)} in ${s} sit as close to the frames beside them as to each other, so they do not read as a group. Ask your agent in chat to give them more room.` })
       }
     }
   }
