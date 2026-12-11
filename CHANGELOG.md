@@ -35,8 +35,9 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 
 - `npx marver boards unpin <board> <scene/frame | scene ...>`: takes frames off a board, keeps their files, prints
   the commands that put each frame back - beside its neighbour where the layout allows, else at the end. Refused for
-  a frame with an open thread (resolve it first; a Live Jam run's own request moves to a frame that stays), a frame another run or your agent in chat is working on, an auto
-  board, an archive board, and a board in a device view. A board that lays itself out keeps its layout.
+  a frame with an open thread (resolve it first), a frame another run or your agent in chat is working on, an auto
+  board, an archive board, and a board in a device view. A Live Jam run's own request does not block it: that thread
+  moves to the nearest frame that stays. A board that lays itself out keeps its layout.
 - `npx marver boards archive <board> <scene ...>`: pins each scene as a band on the board's archive board, then takes
   it off `<board>`. The same open-thread rule holds. If the second half cannot be done, it says what is
   where and that running it again finishes the job.
