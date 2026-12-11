@@ -144,13 +144,16 @@ const like = (word: string) => {
   return (store().manifest?.frames ?? []).filter((f) => f.id.toLowerCase().includes(w)).slice(0, 10).map((f) => ({ name: f.id, ...(f.title ? { text: f.title } : {}) }))
 }
 
-/** A board's node keys as the page gives them (`boardNodeKeys`: a keyless node's too); the Not on a board view's from its
- *  frames. Null when it cannot be read (then the move itself says). */
+/** A board's node keys as the page will show them (`boardNodeKeys`: a keyless node's too; an auto board sheds a deleted
+ *  frame's); the Not on a board view's from its frames. Null when it cannot be read. */
 async function nodesOf(board: string): Promise<string[] | null> {
   if (board === UNPLACED) { const m = await fetchMembership().catch(() => null); return m && boardNodeKeys(UNPLACED, m.unplaced.map((frame) => ({ frame }))) }
   const r = await api(`boards/${encodeURIComponent(board)}`).catch(() => null)
-  const body = r?.ok ? await r.json().catch(() => null) as { board?: { nodes?: unknown[] } } | null : null
-  return body?.board?.nodes ? boardNodeKeys(board, body.board.nodes) : null
+  const body = r?.ok ? await r.json().catch(() => null) as { board?: { nodes?: unknown; auto?: unknown } } | null : null
+  if (!body?.board) return null
+  const nodes = (Array.isArray(body.board.nodes) ? body.board.nodes : []).filter((n) => typeof (n as { frame?: unknown } | null)?.frame === 'string') as { frame: string }[]
+  const keys = boardNodeKeys(board, nodes), frames = new Set((store().manifest?.frames ?? []).map((f) => f.id))
+  return body.board.auto === true ? keys.filter((_, i) => frames.has(nodes[i]!.frame)) : keys
 }
 
 /** Where `open` goes, worked out before anything moves: the board named, else this one when it shows it, else the first
@@ -166,7 +169,9 @@ async function target(o: Extract<Step, { do: 'open' }>): Promise<Done<{ to: Show
     // checked where it is going, before anything is left: a played drawing is not closed for a node that is not there
     // the board on screen as loaded - unless its load failed: then as it is on disk, which the move loads again
     const on = o.board ?? s.board, keys = on === s.board && s.nodes.length ? s.nodes.map((n) => n.key) : await nodesOf(on)
-    if (keys && !keys.includes(o.node)) return fail('missing', `no node "${o.node}" on ${boardLabel(on)} - "state" lists them`)
+    // one that cannot be confirmed is not gone to: nothing is left for it
+    if (!keys) return fail('missing', `${boardLabel(on)} could not be read for node "${o.node}"`)
+    if (!keys.includes(o.node)) return fail('missing', `no node "${o.node}" on ${boardLabel(on)} - "state" lists them`)
     return { ok: true, to: { board: on, n: [o.node] } }
   }
   const shows = (frames: string[]) => frames.some((f) => (o.frame ? f === o.frame : f.startsWith(`${o.scene}/`)))
