@@ -333,12 +333,13 @@ last run it started there ends (0.46).
   come back.
 - **With no session (0.46).** When a run Marver started ends and no other run works on its board, Marver tidies the
   board once, as if you had pressed `U`, and writes the Layout check note from the board as it now is. If the tidy
-  was refused, the note leads with why ("Marver did not tidy this board: <reason>. Press U to tidy.") and lists what
-  a tidy would still leave. Its limits:
+  was refused, the note leads with why ("Marver did not tidy this board: <reason>. Press U to tidy."). It also lists a
+  band break or a variant run's space a tidy would still leave. Its limits:
   - Best effort. If the last try is refused (a capture open, the board locked, a run that must run alone, a board
     you arranged, an archive board, a device view), nothing tries again: the note says so, and `U` tidies.
-  - It re-applies the board's recipe. It never changes the recipe and never looks at pictures: a scene missing from
-    the recipe, a band gap or a variant run with no space round it stays for your session to judge, and is listed on the note.
+  - It re-applies the board's recipe. It never changes the recipe and never looks at pictures. What is wrong with the
+    recipe itself (a scene missing from it, a spacer it cannot use) is for an agent: `npx marver boards check <board>`
+    lists it, the note does not.
   - A board can be tidied more than once in a round of runs that follow one another; a tidy that would move nothing
     writes nothing. Undo covers the newest.
   - A board that reloads while you pan is not held in place, as for any tidy.

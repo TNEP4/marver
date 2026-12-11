@@ -492,14 +492,24 @@ describe('spec 46 D1: the tail tidy - a spawned run leaves, Marver tidies its bo
     expect(existsSync(noteRecordFile(s.root, 'deck'))).toBe(false)
   }, SLOW)
 
-  it('what a tidy would still leave goes on the note: a scene missing from the recipe', async () => {
+  it('the recipe\'s own mechanics never go on the note (an owner cannot act on them): boards check says them; nothing else left, no note', async () => {
     const s = await setup({ adapter: agent() })
-    const b = JSON.parse(text(s.root, 'deck')); b.nodes.push({ key: 'n4', frame: 'demo/hero', x: 0, y: 3000 })
+    const b = JSON.parse(text(s.root, 'deck'))
+    b.layout = { rows: [['deck'], [{ space: 400 }], [{ space: 400 }]] }
     writeBoard(s.root, 'deck', b)
+    const checks = (await boardsCheck(s.root, 'deck', {}, { running: () => false } as unknown as LayoutTransport)).session.filter((f) => f.check === 'recipe').map((f) => f.text).join('\n')
+    expect(checks).toContain('{space:400}')
     await runOn(s)
-    expect(await until(() => existsSync(noteRecordFile(s.root, 'deck')), 8_000)).toBe(true)
-    expect(thread(s.root, 'deck').body).toContain("A tidy would still leave this: scenes missing from the board's recipe: demo")
+    expect(await until(() => said(s.logs, NO_TIDY) === 1, 8_000)).toBe(true)
+    await settle()
+    expect(existsSync(noteRecordFile(s.root, 'deck'))).toBe(false)
   }, SLOW)
+
+  it('the same line twice is said once', async () => {
+    const s = await setup()
+    await s.ask({ board: 'deck', mode: 'check', notes: ['one thing', 'one  thing', 'two'] })
+    expect(thread(s.root, 'deck').body).toBe('Layout check\n1. one thing\n2. two')
+  })
 
   it('what a tidy would still leave goes on the note: a band break that reads as "next"', async () => {
     const s = await setup({ adapter: agent() })
