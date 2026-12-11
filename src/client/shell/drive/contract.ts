@@ -28,9 +28,9 @@ export interface PlayOps {
   /** the frozen deck or the prototype's order, and where the surface is in it (0-based, -1: not in it) */
   list(): { frames: string[]; i: number } | null
   /** From any state. The open stage swaps when it plays that board that way; else a candidate replaces it, or the canvas,
-   *  in one commit. `beforeReveal` runs on a candidate at its final size, before it is seen (the spotlight). Resolves once
+   *  in one commit - with `board` (the open one by default), so never switch board first. `beforeReveal` runs on a candidate at its final size, before it is seen (the spotlight). Resolves once
    *  the surface shows the frame: committed, its on-screen images decoded (300 ms at most), two frames painted if visible. */
-  enter(o: { frame?: string; board?: string; as?: PlayAs; device?: string; theme?: string; beforeReveal?: (s: Surface) => void }, ctx: Ctx): Promise<Done<{ surface: Surface }>>
+  enter(o: { board?: string; frame?: string; as?: PlayAs; device?: string; theme?: string; beforeReveal?: (s: Surface) => void }, ctx: Ctx): Promise<Done<{ surface: Surface }>>
   /** as the arrows: `edge` when there was nowhere to go */
   step(dir: 1 | -1, ctx: Ctx): Promise<Done<{ surface: Surface; edge?: true }>>
   /** false where there is no way out (a locked board). `fit`: back at the frame it ended on, as Esc does */

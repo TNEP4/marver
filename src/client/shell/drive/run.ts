@@ -365,8 +365,8 @@ export function createDrive({ play, els, spot, ui, shell, person }: Parts): Driv
    *  then the whole board. What could not be is said once the rest is done. */
   async function reset(f: Flight): Promise<Act> {
     spot.off()
+    ui.clear()     // first: what the person set shows again, then what they are stuck in is put right
     shell.clear()
-    ui.clear()
     const { sidebar, toolbar } = ui.read()
     if (!sidebar || !toolbar) ui.set({ sidebar: true, toolbar: true })
     let no: Fail | undefined

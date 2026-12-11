@@ -117,8 +117,9 @@ function over(): string | null {
   return jam.focus ? 'review' : jam.sheet ? 'session' : null
 }
 
-/** The camera's landing, as an answer. */
-const landed = async (ctx: Ctx): Promise<Done> => ((await cameraLanded(ctx.alive)) ? OK : fail('timeout', 'the camera did not come to rest'))
+/** The camera at rest where this command sent it. */
+const camera = (ctx: Ctx) => cameraLanded(ctx.alive)
+const landed = async (ctx: Ctx): Promise<Done> => ((await camera(ctx)) ? OK : fail('timeout', 'the camera did not come to rest'))
 
 /** Frames whose id holds a word of the one asked for: what to say when it is not there. */
 const like = (word: string) => {
@@ -146,7 +147,7 @@ async function target(o: Extract<Step, { do: 'open' }>): Promise<Done<{ to: Show
 }
 
 async function move(to: ShowTarget, nav: number, leave: () => Promise<boolean>, ctx: Ctx): Promise<Done> {
-  const r = await moveTo(to, { nav, alive: ctx.alive, leave })
+  const r = await moveTo(to, { nav, alive: ctx.alive, leave, landed: () => camera(ctx) })
   if (r === 'shown') return OK
   if (r === 'locked') return fail('locked', `${boardLabel(store().board)} is locked to this view: there is no way out of it here`)
   if (r === 'missing') return shell.stopped() ?? fail('missing', to.n ? `no node "${to.n[0]}" on ${boardLabel(to.board)} - "state" lists them` : `${boardLabel(to.board)} did not open`)

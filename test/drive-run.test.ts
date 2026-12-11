@@ -366,7 +366,7 @@ describe('the boot, a stopped server, a locked board', () => {
     w.locked = true; w.log.length = 0
     expect(await run([{ do: 'open', board: 'x' }])).toMatchObject({ error: { code: 'locked', message: 'locked to this view' } })
     expect(await run([{ do: 'reset' }])).toMatchObject({ error: { code: 'locked' } })
-    expect(w.log.filter((x) => x !== 'took the camera')).toEqual(['clear', 'ui clear'])
+    expect(w.log.filter((x) => x !== 'took the camera')).toEqual(['ui clear', 'clear'])
     w.locked = false
     expect(await run([{ do: 'reset' }])).toMatchObject({ ok: true, state: { mode: 'canvas' } })
     expect(w.log.slice(-2)).toEqual(['left play', 'refit'])

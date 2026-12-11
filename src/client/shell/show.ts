@@ -99,6 +99,8 @@ export interface Mover {
   alive: () => boolean
   /** out of play; false where there is no way out (a locked board) */
   leave: () => Promise<boolean>
+  /** the camera's landing, for a mover with its own (a command that takes no flight, or calls one off) */
+  landed?: () => Promise<boolean>
 }
 
 /** A show's way out of play: the one play gives itself, so Hide UI goes with it - never `setPlay(null)`, which strands the
@@ -133,7 +135,7 @@ async function go(t: ShowTarget | 'landing', n: number, force: boolean): Promise
  * `shown` only once the camera has landed for this owner: a newer navigation, or a board that went, is never counted
  * shown (`ended`). One path for `marver show`, a link into the app's open tab and an agent's `open` (spec 47).
  */
-export async function moveTo(t: ShowTarget | 'landing', { nav, alive, leave }: Mover): Promise<'shown' | 'missing' | 'locked' | 'ended'> {
+export async function moveTo(t: ShowTarget | 'landing', { nav, alive, leave, landed = () => cameraLanded(alive) }: Mover): Promise<'shown' | 'missing' | 'locked' | 'ended'> {
   if (!alive()) return 'ended'
   // the camera is this move's from here: every boot reveal still to come gives way (the boot camera, its frame fallback,
   // its thread). After a failed boot it owns the camera for good - if its own board then fails too, the canvas is a
@@ -168,7 +170,7 @@ export async function moveTo(t: ShowTarget | 'landing', { nav, alive, leave }: M
     // the thread where it can be seen - pins turned on, a resolved one in its panel - under the same request, and
     // waited for: a thread that never shows is no "shown"
     if (!await openThreadAt(target.board, target.c, { alive })) return alive() ? 'missing' : 'ended'
-    return (await fitOwn(alive)) ? 'shown' : 'ended'
+    return (await fitOwn(alive, landed)) ? 'shown' : 'ended'
   }
   if (!keys.length && target.f?.length) {
     // not on this board's nodes: where it lives, under the same request - shown once it is selected there and the
@@ -177,7 +179,7 @@ export async function moveTo(t: ShowTarget | 'landing', { nav, alive, leave }: M
     await revealFrame(f, nav, alive)
     for (let i = 0; i < 40 && alive(); i++) {
       const now = useStore.getState()
-      if (now.selection.some((k) => now.nodes.find((x) => x.key === k)?.frame === f)) return (await fitOwn(alive)) ? 'shown' : 'ended'
+      if (now.selection.some((k) => now.nodes.find((x) => x.key === k)?.frame === f)) return (await fitOwn(alive, landed)) ? 'shown' : 'ended'
       await new Promise((r) => setTimeout(r, 50))
     }
     return alive() ? 'missing' : 'ended'
@@ -187,17 +189,17 @@ export async function moveTo(t: ShowTarget | 'landing', { nav, alive, leave }: M
   if (document.visibilityState !== 'hidden') await new Promise((r) => setTimeout(r, 60))
   if (!alive()) return 'ended'
   if (keys.length) canvasCtl.fitNodes(keys); else canvasCtl.fitAll()
-  return (await cameraLanded(alive)) ? 'shown' : 'ended'
+  return (await landed()) ? 'shown' : 'ended'
 }
 
 /** The move's own fit to what the helper selected (revealFrame's and revealThread's fits run on their timers, which a
  *  newer show may cancel): this command's camera, then its landing - in a background tab at once. */
-async function fitOwn(alive: () => boolean): Promise<boolean> {
+async function fitOwn(alive: () => boolean, landed: () => Promise<boolean>): Promise<boolean> {
   if (!alive()) return false
   const sel = useStore.getState().selection
   // a thread with no node to fit (a resolved one, in its panel): the board it is on, fitted all the same
   if (sel.length) canvasCtl.fitNodes([...sel]); else canvasCtl.fitAll()
-  return cameraLanded(alive)
+  return landed()
 }
 
 /** The camera came to rest (the commands' own rule, commands.ts `cameraDone`: it flew and stopped, or rested 250 ms),
