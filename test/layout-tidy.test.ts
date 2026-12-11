@@ -520,7 +520,7 @@ describe('spec 46 D1: the tail tidy - a spawned run leaves, Marver tidies its bo
     writeBoard(s.root, 'deck', b)
     await runOn(s)
     expect(await until(() => existsSync(noteRecordFile(s.root, 'deck')), 8_000)).toBe(true)
-    expect(thread(s.root, 'deck').body).toMatch(/A tidy would still leave this: the band break before demo is \d+ px, under twice the \d+ px between frames in a row/)
+    expect(thread(s.root, 'deck').body).toMatch(/demo sits so close to the row above that it reads as the same part of the board\. Ask your agent in chat to give it more room\./)
   }, SLOW)
 
   it('a wrap-up that starts as the run leaves is no run that settles the board: refused busy, and the note says so', async () => {

@@ -16,6 +16,8 @@ export interface LayoutFinding {
   text: string
   /** the frames it is about, when it is about frames */
   frames?: string[]
+  /** a session finding the owner sees on the board and a tidy never fixes: the same thing in the owner's words */
+  say?: string
 }
 
 export interface LintContext {
@@ -167,7 +169,8 @@ export function lintBoard(g: GeoInput, ctx: LintContext): LayoutFinding[] {
         const below = extentOf((rowsRaw[i + 1] as unknown[]).filter((a): a is string => typeof a === 'string'))
         if (!above || !below || !median) continue
         const gap = below.top - above.bottom
-        if (gap < 2 * median) out.push({ check: 'band-gap', who: 'session', text: `the band break before ${list((rowsRaw[i + 1] as unknown[]).filter((a): a is string => typeof a === 'string'), 2)} is ${Math.round(gap)} px, under twice the ${Math.round(median)} px between frames in a row - it reads as "next", not "below"; raise its {space}` })
+        if (gap < 2 * median) out.push({ check: 'band-gap', who: 'session', text: `the band break before ${list((rowsRaw[i + 1] as unknown[]).filter((a): a is string => typeof a === 'string'), 2)} is ${Math.round(gap)} px, under twice the ${Math.round(median)} px between frames in a row - it reads as "next", not "below"; raise its {space}`,
+          say: `${list((rowsRaw[i + 1] as unknown[]).filter((a): a is string => typeof a === 'string'), 2)} sits so close to the row above that it reads as the same part of the board. Ask your agent in chat to give it more room.` })
       }
     }
   }
@@ -198,7 +201,8 @@ export function lintBoard(g: GeoInput, ctx: LintContext): LayoutFinding[] {
             isolated = alone || (before && after)
           }
         }
-        if (!isolated) out.push({ check: 'variant-space', who: 'session', frames: members.filter((n) => byId.get(n.frame)?.variantGroup === gr).map((n) => n.frame), text: `the variant run ${rel(gr)} in ${s} has no space around it - give it {space:2} on each side in ${s}'s recipe` })
+        if (!isolated) out.push({ check: 'variant-space', who: 'session', frames: members.filter((n) => byId.get(n.frame)?.variantGroup === gr).map((n) => n.frame), text: `the variant run ${rel(gr)} in ${s} has no space around it - give it {space:2} on each side in ${s}'s recipe`,
+          say: `The variants of ${rel(gr)} sit as close to the frames beside them as to each other, so they do not read as a group. Ask your agent in chat to give them more room.` })
       }
     }
   }

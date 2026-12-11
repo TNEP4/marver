@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { boardsArchive, boardsPin, boardsPlace, boardsPlaceAt, boardsUnpin } from '../src/cli/boards.ts'
-import { BoardChanged, unpinFrames } from '../src/server/boards.ts'
+import { nearestStaying, BoardChanged, unpinFrames } from '../src/server/boards.ts'
 import { archiveDestination, archiveScenes } from '../src/server/versions.ts'
 import { appendEvents, readLog, replay } from '../src/server/comments.ts'
 import { boardNodeKeys, composedBoard, layoutBoard } from '../src/shared/board-geometry.ts'
@@ -443,21 +443,29 @@ describe('a run asked on the very thing that leaves (D4): its own request moves 
   }
   const at = (id: string) => { const t = replay(readLog(join(root, 'design', 'comments'), 'home')).find((x) => x.id === id)!; return { frame: t.frame, nodeKey: t.nodeKey } }
 
-  it('archive, then unpin: on the nearest frame that stays before it in reading order, with that node\'s key - a board with no keys too; a run again finds it done', async () => {
+  it('the nearest by distance: the frame above the tagged one, never the far end of the row above; equally near or not placed, the board\'s order', () => {
+    const b = { nodes: [N('s/left', 0), N('s/mid', 1900), N('s/right', 7900), N('g/a', 0, 1100), N('g/b', 1900, 1100), N('i/low', 0, 2600)] }
+    const to = (f: string, gone: string[], on: unknown = b) => nearestStaying('home', on, { frame: f }, gone)?.frame
+    expect([to('g/a', ['g/a', 'g/b']), to('g/b', ['g/a', 'g/b']), to('s/right', ['s/right']), to('i/low', ['i/low', 'g/a', 'g/b'])]).toEqual(['s/left', 's/mid', 's/mid', 's/left'])
+    const unplaced = { nodes: b.nodes.map(({ frame }) => ({ frame })) }
+    expect([to('g/a', ['g/a', 'g/b'], unplaced), to('s/left', ['s/left'], unplaced), to('s/left', b.nodes.map((n) => n.frame))]).toEqual(['s/right', 's/mid', undefined])
+  })
+
+  it('archive, then unpin: on the nearest frame that stays, with that node\'s key - a board with no keys too; a run again finds it done', async () => {
     const id = asked('old/02')
-    expect((await boardsArchive(root, 'home', ['old'])).moved).toEqual(['the request on old/02 is on demo/outro now - the owner reads the reply there'])
-    expect(at(id)).toEqual({ frame: 'demo/outro', nodeKey: 'demo-outro' })
+    expect((await boardsArchive(root, 'home', ['old'])).moved).toEqual(['the request on old/02 is on other/x now - the owner reads the reply there'])
+    expect(at(id)).toEqual({ frame: 'other/x', nodeKey: 'other-x' })
     // the same request run again (a Retry: another batch, the same card)
     put(JOBS, { cards: [{ id: `c-${id}`, thread: id }], batches: [{ batchId: B, state: 'claimed', frames: ['old/02'], members: [{ id: 'm1', card: `c-${id}` }] }] })
     process.env.MARVER_JAM_RUN = `r-${B.slice(0, 8)}.0`
     expect(await boardsArchive(root, 'home', ['old'])).toEqual({ archived: [{ scene: 'old', archive: 'archive', frames: [], already: true }], putBack: [] })
-    expect(at(id).frame).toBe('demo/outro')
-    // the frame it went to leaves in its turn, with every one before it: the nearest after
+    expect(at(id).frame).toBe('other/x')
+    // the frame it went to leaves in its turn: the one above it
     const h = board('home')
     for (const n of h.nodes) delete n.key
     put('design/boards/home.json', h)
-    await boardsUnpin(root, 'home', ['demo'])
-    expect(at(id)).toEqual({ frame: 'other/x', nodeKey: boardNodeKeys('home', [{ frame: 'other/x' }])[0] })
+    await boardsUnpin(root, 'home', ['other'])
+    expect(at(id)).toEqual({ frame: 'demo/hero-b', nodeKey: boardNodeKeys('home', [{ frame: 'demo/hero-b' }])[0] })
   })
 
   it('someone else\'s thread there still refuses, named, and so does the run\'s own with no frame left to show it: nothing written; the owner\'s own command is refused as before', async () => {

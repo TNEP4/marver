@@ -1010,14 +1010,15 @@ function unpinRefusal(root: string, board: string, b: Record<string, unknown>, f
 }
 
 type OpenThread = { id: string; frame: string; nodeKey?: string }
-/** Where a run's own request goes when its frame leaves the board: the nearest node that stays before it in the board's
- *  reading order (top to bottom, left to right), else the nearest after - of a frame on disk. */
+/** Where a run's own request goes when its frame leaves the board: the node nearest to it that stays, of a frame on disk -
+ *  by distance on the board, then (equally near, or nothing placed yet) by the board's order. */
 export function nearestStaying(board: string, b: unknown, t: { frame: string; nodeKey?: string }, gone: readonly string[], live: (f: string) => boolean = () => true): { frame: string; nodeKey: string } | null {
   const nodes = frameNodes(b), keys = boardNodeKeys(board, nodes), at = (v: unknown) => (isNum(v) ? v : 0)
-  const order = nodes.map((n, i) => ({ frame: n.frame, nodeKey: keys[i], x: at(n.x), y: at(n.y) })).sort((p, q) => p.y - q.y || p.x - q.x)
-  const mine = order.findIndex((n) => n.frame === t.frame && n.nodeKey === t.nodeKey), i = mine < 0 ? order.findIndex((n) => n.frame === t.frame) : mine
-  const stays = (n: { frame: string }) => !gone.includes(n.frame) && live(n.frame)
-  const to = order.slice(0, i).reverse().find(stays) ?? order.slice(i).find(stays)
+  const all = nodes.map((n, i) => ({ frame: n.frame, nodeKey: keys[i], i, x: at(n.x), y: at(n.y) }))
+  const me = all.find((n) => n.frame === t.frame && n.nodeKey === t.nodeKey) ?? all.find((n) => n.frame === t.frame)
+  if (!me) return null
+  const far = (n: typeof me) => Math.hypot(n.x - me.x, n.y - me.y)
+  const to = all.filter((n) => !gone.includes(n.frame) && live(n.frame)).sort((p, q) => far(p) - far(q) || Math.abs(p.i - me.i) - Math.abs(q.i - me.i))[0]
   return to ? { frame: to.frame, nodeKey: to.nodeKey } : null
 }
 
