@@ -1,4 +1,4 @@
-<!-- marver:managed a06ecf47e446e71c078b345ae87c1153d0157e302ded6ac1f7787ef4f7db766a - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
+<!-- marver:managed 29fff7346cf382448c21730bd36a9d9a8c845fac0611c0b71003d0a9b7833f49 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
 # Live Jam - acting on @marver comments
 
 The owner leaves a comment on the canvas and tags `@marver`. While `npx marver dev` runs,

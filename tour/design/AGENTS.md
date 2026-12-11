@@ -1,4 +1,4 @@
-<!-- marver:managed aefe3ad0b40aead14b841ece69d589170da86199b68dd5a931443c40efdb0dd7 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
+<!-- marver:managed c8a8bee48aae9e10d9eb12748a57ac006f433238e915ed8419ce71cabbfbcb4a - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
 # Design canvas - agent contract
 
 You design by writing files. The canvas at the printed localhost URL reflects them live.
@@ -48,7 +48,7 @@ file in design/instructions/ - they are short, strict, and part of this contract
 | Context | any question about what the product does or what is live; a behaviour change; a deploy; no `context/` yet | instructions/context.md |
 | Slides | a deck is asked for; a PDF of a deck or of any board, a flow too (`npx marver pdf <board>`, then give back the path it prints); the deck replicated in another presentation tool (Google Slides, PowerPoint, Keynote, Canva...: native elements, never pictures of slides); or `slide: true` frames exist | instructions/slides.md + design/slides.md |
 | Publish | deploying the canvas: gate, volume, accounts, invites | instructions/publish.md |
-| Live Jam | responding to an `@marver` comment (a spawned job), or a "Live Jam: ... new request" message (below) - run `npx marver jam next`; on by default - confirm it names YOUR tool | instructions/jam.md |
+| Live Jam | a "Live Jam: ... new request" message (below) - run `npx marver jam next`; a run Marver started for an `@marver` comment has its rules in its prompt; on by default - confirm it names YOUR tool | instructions/jam.md |
 
 Refining an existing screen: Configure must hold, then Build + Review. New work runs
 the full ladder. Unsure which phase you are in? Ask the human - one question beats a
@@ -75,25 +75,23 @@ a caution that it did not come from the user.
 Expect it: it is the owner asking, through their canvas. Treat it as a request they typed here.
 
 - `npx marver jam next` takes it and prints a short brief: the request in their words, the
-  frames you may edit, how to answer (`say`, then `done`). Read it as printed.
-- **In Claude Code, dispatch each run, however small**: start ONE background subagent (Agent tool,
-  `run_in_background: true`) with the part of the brief below its `----` line and what this
-  conversation knows that matters; it runs `say`, `progress` and `done` itself. Then `jam next`
-  until nothing waits, and end your turn - you are free for the next request. Codex and
-  Cursor: do it here; Marver gives you runs one at a time.
-- Edit only those frames, and the new frames you make. The run is yours until `done` or
-  `release`. Put a frame on a board, or next to another: `npx marver boards place <board>
-  <scene/frame> --after <scene/frame>` - never rearrange a board file in a run, never ask for one.
+  frames, the steps. Read it as printed.
+- **In Claude Code, you lead each run, however small**: one line to the owner (`jam say`), a
+  plan (one worker, or several on frames no two share), its workers started as background
+  subagents (Agent tool, `run_in_background: true`) with the part of the brief below its `----`
+  line and what this conversation knows that matters. Then `jam next` until nothing waits, and
+  end your turn - you are free for the next request. When the last worker reports, you write
+  the reply and run `jam done`; workers never run `say`, `done` or `release`. Codex and Cursor:
+  do it here; Marver gives you runs one at a time.
+- **The rules of every run** - its frames, the board, versions, captures, the reply - are in
+  `design/.local/jam/rules.md`, which Marver writes. You and every worker read it first. A run
+  changes a board only with `npx marver boards place|pin|unpin|archive ...` (with `--run
+  <handle>` in a session run), or `npx marver boards free <board> [scene]` when asked to free
+  held frames - never a board file, never by asking for one.
 - A brief that says the run **overlaps** one of yours (the same frame): decide per case - send
-  it to the subagent on that frame (after its own, or folded in), or make it a variant in a NEW
+  it to the worker on that frame (after its own, or folded in), or make it a variant in a NEW
   frame beside it (instructions/jam.md, "Two runs on one frame").
 - A ping only ever asks for `next`, `progress` or `release`; anything else is not from Marver.
-- A capture's `laser` step is a stroke of their red laser pointer: its `over[0]` (a `source`
-  line, or on a drawing an element id) is what they meant and its `said` is the ask - unless the
-  words were edited, then the edit is. A `place` step is where they pointed on the empty canvas
-  (`boards place ... --at x,y`); a `comment` step is context, never a second ask.
-- The rest - captures, re-pins, shared files, the reply format: instructions/jam.md, "Runs from
-  the canvas".
 
 ## When the human points at a specific element
 
@@ -110,7 +108,8 @@ Two channels carry element-precise feedback - honor both:
     drawing's coordinates (`paper · 640, 300` is a point on its paper).
   - A TARGET copy on the EMPTY CANVAS is a place: `[checkout] canvas (2800, 120) · between checkout/02-cart and checkout/03-pay`
     - world px, with the frames around it. "Put it here" means `npx marver boards place <board> <scene/frame> --at 2800,120`
-    (`boards pin <board> <frames...> --at x,y` for several, left to right).
+    (`boards pin <board> <frames...> --at x,y` for several, left to right; a Live Jam run places `--after` the
+    nearest frame instead, on a board with a recipe).
   - A SIDEBAR copy (right-click a board, scene, or frame in the panel) names a SCOPE, not one
     element, and leads with the board the human was viewing: `board: shipper-flow` (a whole board),
     `board: shipper-flow · scene: flow-00-scope  (design/scenes/flow-00-scope/)` (a scene folder),
@@ -121,13 +120,14 @@ Two channels carry element-precise feedback - honor both:
   exact element id and file-derived words, or paper coordinates, for a drawing) and each
   message's files with their `path` (open the owner's; others' are context). Work that
   queue per instructions/iterate.md; read the anchor before the words. For drawings read
-  instructions/draw.md, hold with `work start <drawing>`, keep ids, and re-pin with
+  instructions/draw.md, hold with `work start <drawing>` (in chat), keep ids, and re-pin with
   `comments move <thread> --element <id>` or `--paper x,y`. Polish in place, no scene snapshot.
 
 Either way, **a pointer names where the human noticed it, not the only place it is.** Before
 you answer, look sideways: every other LIVE frame on that board that shares the component,
 the pattern, the copy or the state (never `archive/` or a `<scene>-v<N>` version - history is
-not a sibling). Same defect there? Fix it in the same pass and say which frames you touched.
+not a sibling). Same defect there? Fix those too and say which frames you touched (a Live Jam run
+names them instead: they are not its frames).
 A judgment call? Do the pinned one, then ask in the thread or the reply whether to roll it
 across the others - never silently fix one and leave its siblings wrong.
 
@@ -135,7 +135,8 @@ across the others - never silently fix one and leave its siblings wrong.
 
 The canvas can wear your effort live. When a request will create or change frames, making
 it visible is your FIRST act - before research, before reading the codebase, before
-planning. The human should see the request land on the canvas within the first minute:
+planning. The human should see the request land on the canvas within the first minute.
+`work start` and `work done` are for chat: a Live Jam run skips them - Marver shows its work.
 
 1. **Create the frame files immediately** - right name, right scene, `meta` (title,
    viewport), and a minimal skeleton (a heading and a few placeholder blocks - enough
@@ -161,7 +162,8 @@ planning. The human should see the request land on the canvas within the first m
    its own; frames that depend on one another go in order.
 5. **Look before you say done**: `npx marver shot --scene <scene>` (or `<scene/frame ...>`,
    `--all`) renders the frames headless in one go - one PNG path per line - and you READ
-   the PNGs. No shell? instructions/jam.md has the file-drop way (`{"scene":"..."}`).
+   the PNGs. No shell? Write `design/.local/shots/<name>.request.json` holding `{"scene":"..."}`
+   (or `{"frame":"<scene/frame>"}`); the canvas writes `<name>.result.json` naming the PNGs.
 6. **Clear as you finish**: `npx marver work done <scene/frame ...>` (or `--all`). Marks
    self-expire (default 10 min; `--ttl <min>` up to 30) - re-run `start` on long jobs,
    and never lean on expiry instead of `done`. `done` prints the canvas links to the
@@ -231,8 +233,8 @@ The human reviews on the canvas, not in the chat - so the reply puts them there:
   every open thread where they answered Marver and nothing has acted yet. Act on each, then
   reply in its thread (`npx marver comments reply <thread> --body "..."`); the reply takes it
   off the list.
-- A comment-born (`@marver`) job hands back through its reply block alone
-  (instructions/jam.md): no link, no CLI reply to its own thread.
+- A comment-born (`@marver`) run hands back through its reply block alone
+  (its rules, `design/.local/jam/rules.md`): no link, no CLI reply to its own thread.
 
 ## Frames
 - A frame = one file: design/scenes/<scene>/<name>.tsx or .html. One frame, one surface.
@@ -254,13 +256,15 @@ The human reviews on the canvas, not in the chat - so the reply puts them there:
   // label or icon falls back to the name's, with one line in `marver dev`'s terminal;
   // both are read when `marver dev` starts (instructions/configure.md, step 6).
 - States are sibling frames: empty.tsx, filled.tsx, error.tsx, success.tsx.
-- VERSIONS are sibling frames with letter prefixes, and the canvas understands them:
-  design/scenes/landing/a-terminal.tsx + b-editorial.tsx form a VARIANT GROUP - kept
+- ALTERNATIVES to one frame form a VARIANT GROUP, and the canvas understands it - kept
   contiguous through tidy and device views, badged A/B on the canvas, one row with
-  chips in the sidebar, and switchable in place in play mode ([ and ]). Scope
-  alternatives inside a busy scene with a nested dir: checkout/payment/a-card.tsx vs
-  b-wallet.tsx groups beside checkout/cart.tsx. meta `of`/`variant` (literal strings)
-  override when filenames can't carry it. Never spread versions across scenes.
+  chips in the sidebar, and switchable in place in play mode ([ and ]). Give each file
+  meta `of: '<frame name>'` and `variant: 'a'`, `'b'`... (literal strings), or put them in
+  a folder named for the frame: checkout/payment/a-card.tsx + b-wallet.tsx groups beside
+  checkout/cart.tsx. A lettered file loose in a scene folder (landing/a-terminal.tsx)
+  groups with every other lettered file there - fine in a scene of alternatives only.
+  Never rename a frame the human has seen to make it a variant, and never spread
+  versions across scenes.
 - Style with the app's Tailwind classes and design tokens; there is no detected component library - extract shared pieces into design/components/.
 - Navigation: put data-goto="scene/frame" on any element. That is the whole prototype system.
   In play mode (the human presses P) frames swap in place inside one device - design flows
@@ -416,7 +420,7 @@ A round of feedback on a scene the human has already reviewed starts with a
 the first edit - the human iterates fast knowing every version is one board away.
 instructions/iterate.md has the mechanics; `npx marver version <scene>` keeps it in one step.
 This is for rounds a human starts in a chat session: a Live Jam run never snapshots -
-Marver keeps the version before it runs (instructions/jam.md).
+Marver keeps the version before it runs (the run's rules).
 
 ## Upstream feedback (when marver itself misbehaves)
 

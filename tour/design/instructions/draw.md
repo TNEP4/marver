@@ -1,4 +1,4 @@
-<!-- marver:managed 8c24eb0b9b5c4420bb8ce8198175247db09a4f42e1c21268b9535ed7f3354067 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
+<!-- marver:managed 5aeb7b56fa1942f84170a50e83f527dfb5fc6847325912a2cecf6ea29e7e4e09 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
 # Draw together
 
 A drawing frame shows a `.excalidraw` file in `design/scenes/<scene>/`. The person
@@ -10,9 +10,9 @@ localhost (a draw command says it cannot reach the canvas) and you cannot run
 it outside the sandbox, edit the `.excalidraw` file directly instead - the
 canvas merges your edit the same way, its element ids kept. `npx marver shot
 <frame>` checks the result from a sandbox that can still write
-`design/.local/shots` (Codex's). A Claude Code run spawned by the canvas can
-do neither - its sandbox has no network and `design/.local` is closed to it:
-there, edit the file directly and say in your reply that you could not look.
+`design/.local/shots` (Codex's). A Claude Code run spawned by the canvas cannot
+draw - its sandbox has no network and `design/.local` is closed to it - so it
+edits the file directly, and looks at the result with its look tool.
 
 1. Read the current drawing: `npx marver draw describe <frame>`. Add `--since <rev>`
    to see changes since your last read.
@@ -96,7 +96,8 @@ threads it strands. Re-pin only when needed with
 Polish a drawing in place, with no scene snapshot, including rounds begun in
 chat. Its revisions and git preserve the before.
 
-**Answer every comment in its thread, and never resolve the owner's.** For each
+**In chat, answer every comment in its thread, and never resolve the owner's.**
+(A Live Jam run answers in its reply blocks and resolves nothing.) For each
 thread you addressed, run `npx marver comments reply <thread> --body "..."`
 naming what changed and the revision. The owner's own threads stay open - they
 resolve them after looking at the drawing. Only a collaborator's thread is
