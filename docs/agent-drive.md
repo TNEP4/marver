@@ -83,11 +83,17 @@ Add `?view=<name>` before the `#` to give the page a name of its own for
 ```
 
 - `ok` comes once the last step is on screen. `visible: false` means the
-  canvas is in the background: do not speak on it yet.
+  canvas is in the background, or something covers it (`state.over`): do not
+  speak on it yet. `over` also names the tool the person has on: `comment`,
+  `target`, `inspect` or `laser`.
 - A failure stops the command there. `done` steps were applied, `step` (from
   0) failed, and `state` is how things stand. Nothing is undone. A slide that
   throws answers `failed`: the slide before it stays, or the canvas shows the
-  error with a way to try again when there was none.
+  error with a way to try again when there was none. Its own words stay on the
+  canvas: they may hold what the person typed.
+- A click that leads to another screen answers once that screen is shown.
+- Your page's rights are read again as a command runs: after a `disallow`, or
+  `--hands` taken away, what it would still do is refused.
 - Use a new `id` for each command. The same one sent again gets the same
   answer and runs nothing.
 - One command runs at a time. A newer one ends the one before (`superseded`).
@@ -100,13 +106,13 @@ Add `?view=<name>` before the `#` to give the page a name of its own for
 | `{do:"open", board?, scene?, frame?, node?}` | Goes to a place on the canvas |
 | `{do:"zoom", to:"all" \| "selection" \| 0.1-4}`, `{do:"zoom", on, frame? \| node?}` | The camera, on a place or on one element |
 | `{do:"pan", x?, y?}` | The camera, in views |
-| `{do:"play", frame?, board?, as?, device?, theme?}` | Plays at a frame, from anywhere; `as` is `slides`, `prototype` or `focus` |
+| `{do:"play", frame?, board?, as?, device?, theme?}` | Plays at a frame, from anywhere; `as` is `slides`, `prototype` or `focus`. A slide (`slide: true`) plays as slides without it |
 | `{do:"next"}`, `{do:"back"}`, `{do:"go", n \| label \| frame}`, `{do:"exit"}` | Moves in what plays, or leaves it |
 | `{do:"prepare", frame}` | Loads a frame ahead; nothing moves |
 | `{do:"scroll", to}`, `{do:"scroll", by, in?}` | To an element, `"top"` or `"bottom"`, or by screens |
 | `{do:"click", on}`, `{do:"type", on, text, enter?}` | Needs `--hands` |
 | `{do:"spotlight", on, frame? \| node?}`, `{do:"spotlight", off:true}` | Dims everything but one element |
-| `{do:"ui", all?, sidebar?, toolbar?, pins?, notes?, folders?}` | Shows or hides, each `true` or `false` |
+| `{do:"ui", all?, sidebar?, toolbar?, pins?, notes?, folders?}` | Shows or hides, each `true` or `false`. What it hides stays hidden through `exit` and `open`, until `all:true`, `reset`, the person leaving play or pressing Esc, or your page losing its grant |
 | `{do:"reset"}` | Puts a stuck view right, without a reload |
 | `{do:"state"}`, `{do:"elements", frame? \| node?, find?}` | Reads, alone in their command |
 

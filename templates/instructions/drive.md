@@ -12,7 +12,7 @@ npx marver drive state                 # where they are, what is on screen
 npx marver drive play deck/01-cover    # play at a frame, from anywhere
 npx marver drive go 6                  # slide 6 (next, back, exit)
 npx marver drive spotlight "price"     # dim all but one element (--off)
-npx marver drive ui --hide all         # the frame alone (--show all)
+npx marver drive ui --hide all         # the frame alone, until --show all
 npx marver drive reset                 # put a stuck view right
 ```
 
@@ -49,7 +49,10 @@ npx marver drive run '[{"do":"go","n":6},{"do":"spotlight","on":"price"}]'
    slide, or with `spotlight --off`.
 4. A question the deck does not answer: make the slide (`06b-<name>.tsx`, on
    the board after slide 6), then `play` it. The other numbers do not move.
-5. `exit`, and `ui --show all`.
+5. `exit`, and `ui --show all`. What you hid stays hidden until then, through
+   `exit` and `open` - unless the person leaves play themselves, or presses Esc.
+
+A frame with `slide: true` plays as slides, with its number, on any board.
 
 ## Walk a board
 
@@ -73,7 +76,8 @@ says which frame you are on.
 ## Rescue a stuck person
 
 "My sidebar is gone", "I can't get out of this": read `state` - what covers
-the view (`over`), the mode, the UI. A hidden sidebar is `ui --show sidebar`.
+the view (`over`: search, a review, the lightbox - or the tool they have on:
+comment, target, inspect, laser), the mode, the UI. A hidden sidebar is `ui --show sidebar`.
 For the rest, `reset`: it leaves play, search, reviews and every tool, shows
 the UI, and fits the board. No reload, nothing lost. What it could not put
 right is in its answer: a locked board, words not sent, a canvas that stopped.
