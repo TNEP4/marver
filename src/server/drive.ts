@@ -15,7 +15,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { NAME } from '../cli/name.ts'
-import { checkCommand, refusal, timeoutOf, type Answer, type DriveError, type PageInfo } from '../shared/drive.ts'
+import { checkCommand, refusal, timeoutOf, type Answer, type Code, type DriveError, type PageInfo } from '../shared/drive.ts'
 import { readJson, takeExclusive } from './exclusive.ts'
 import { writeAtomic } from './jam/conn.ts'
 import { marverHome } from './slots.ts'
@@ -57,7 +57,7 @@ export function pickPage<P extends PageInfo>(pages: P[], want: string | undefine
 
 export function createDrive(ws: DriveSocket, o: { link: () => string; graceMs?: number }): Drive {
   const pages = new Map<DriveClient, PageInfo>()
-  const running = new Map<string, { client: DriveClient; end: (a: unknown) => void }>()
+  const running = new Map<string, { client: DriveClient; answer(a: unknown): void; lost(): void }>()
 
   const hello = (data: unknown, client: DriveClient) => {
     const d = isRecord(data) ? data : {}
@@ -67,11 +67,11 @@ export function createDrive(ws: DriveSocket, o: { link: () => string; graceMs?: 
   }
   const answered = (data: unknown, client: DriveClient) => {
     const r = isRecord(data) && typeof data.req === 'string' ? running.get(data.req) : undefined
-    if (r && r.client === client) r.end((data as { answer?: unknown }).answer)
+    if (r?.client === client) r.answer((data as { answer?: unknown }).answer)
   }
   const gone = (_: unknown, client: DriveClient) => {
     pages.delete(client)
-    for (const r of running.values()) if (r.client === client) r.end(null)
+    for (const r of running.values()) if (r.client === client) r.lost()
   }
   const origin = (data: unknown, client: DriveClient) => {
     if (isRecord(data)) client.send('sh:drive-origin', { origin: data.origin, ask: data.ask, ...originRights(data.origin) })
@@ -91,16 +91,15 @@ export function createDrive(ws: DriveSocket, o: { link: () => string; graceMs?: 
       const picked = pickPage([...pages].map(([client, p]) => ({ ...p, client })), want, o.link())
       if ('error' in picked) return refusal(command.id, picked.error)
       const { client } = picked.page
-      const no = (error: DriveError) => refusal(command.id, error, Date.now() - from)
       const req = randomUUID()
       return new Promise<Answer>((done) => {
         const finish = (a: Answer) => { clearTimeout(late); running.delete(req); done(a) }
-        const late = setTimeout(() => finish(no({ code: 'timeout', message: 'the page did not answer in time' })), timeoutOf(command) + (o.graceMs ?? GRACE_MS))
+        const no = (code: Code, message: string) => finish(refusal(command.id, { code, message }, Date.now() - from))
+        const late = setTimeout(() => no('timeout', 'the page did not answer in time'), timeoutOf(command) + (o.graceMs ?? GRACE_MS))
         running.set(req, {
           client,
-          end: (a) => finish(a === null ? no({ code: 'no-page', message: 'the page closed, or loaded again, before it answered' })
-            : isRecord(a) && a.marver === 'answer' && a.id === command.id ? a as unknown as Answer
-              : no({ code: 'failed', message: 'the page gave no answer that can be read' })),
+          answer: (a) => (isRecord(a) && a.marver === 'answer' && a.id === command.id ? finish(a as unknown as Answer) : no('failed', 'the page gave no answer that can be read')),
+          lost: () => no('no-page', 'the page closed, or loaded again, before it answered'),
         })
         client.send('sh:drive', { req, command, hands: true })
       })
@@ -108,7 +107,7 @@ export function createDrive(ws: DriveSocket, o: { link: () => string; graceMs?: 
     stop() {
       for (const [event, fn] of Object.entries(heard)) ws.off(event, fn)
       pages.clear()
-      for (const r of [...running.values()]) r.end(null)
+      for (const r of running.values()) r.lost()
     },
   }
 }

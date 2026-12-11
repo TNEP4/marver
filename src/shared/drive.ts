@@ -101,7 +101,10 @@ export const refusal = (id: string, error: DriveError, ms = 0): Answer => ({ mar
 export type Checked = { ok: true; command: Command } | { ok: false; error: DriveError; id?: string }
 
 /** Anything off its shape; `checkCommand` alone catches it, and adds the step. */
-class Bad extends Error { constructor(message: string, readonly code: Code = 'bad') { super(message) } }
+class Bad extends Error {
+  code: Code
+  constructor(message: string, code: Code = 'bad') { super(message); this.code = code }
+}
 const bad = (message: string): never => { throw new Bad(message) }
 
 type Raw = Record<string, unknown>
