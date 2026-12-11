@@ -14,7 +14,8 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 - **Runs can clear the board down to the latest.** Two new commands do the end of an iteration round:
   `npx marver boards unpin <board> <frames or scenes>` takes frames off a board (their files stay), and
   `npx marver boards archive <board> <scenes>` moves older scenes, such as a kept version or a superseded deck, to
-  their archive board. A frame with an open thread, or one another run is working on, is never taken off. See
+  their archive board. Tag the very scene you want gone if you like: your request's thread moves to a frame that stays,
+  with the reply in it. A frame with any other open thread, or one another run is working on, is never taken off. See
   [docs/boards-and-folders.md](docs/boards-and-folders.md). Live Jam
   runs, your session and your agent in chat all use them; the agent guide's iterate playbook is now written in them.
 - **Your session splits a capture between workers.** A Claude Code session that takes Live Jam runs now leads each
@@ -34,10 +35,10 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 
 - `npx marver boards unpin <board> <scene/frame | scene ...>`: takes frames off a board, keeps their files, prints
   the commands that put each frame back - beside its neighbour where the layout allows, else at the end. Refused for
-  a frame with an open thread (resolve it first), a frame another run or your agent in chat is working on, an auto
+  a frame with an open thread (resolve it first; a Live Jam run's own request moves to a frame that stays), a frame another run or your agent in chat is working on, an auto
   board, an archive board, and a board in a device view. A board that lays itself out keeps its layout.
 - `npx marver boards archive <board> <scene ...>`: pins each scene as a band on the board's archive board, then takes
-  it off `<board>`. In a Live Jam run it refuses the scene the run is changing. If the second half cannot be done, it says what is
+  it off `<board>`. The same open-thread rule holds. If the second half cannot be done, it says what is
   where and that running it again finishes the job.
 - The tidy toast's **Undo** button (10 s), for a tidy by Marver or by your session.
 - A spawned Claude run's `look` tool: up to 4 frames a call, 30 a run, light or dark.

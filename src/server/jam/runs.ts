@@ -533,7 +533,7 @@ export function createRuns(d: RunsDeps): Runs {
     }
     if (req.op === 'holds') {
       // spec 46: may this run take these frames off a board? Answered from the daemon's own state - nothing is given to
-      // the run, nothing changes. A run released, stopping or handed to another runner is refused, whatever its generation
+      // the run, nothing changes. With what is its own: the threads its requests came from. A run released, stopping or handed to another runner is refused, whatever its generation
       const frames = Array.isArray(req.args.frames) ? req.args.frames.filter((f): f is string => typeof f === 'string') : []
       return await q.lock((): Out => {
         const f = claimOf(conn, req.args.handle)
@@ -542,7 +542,7 @@ export function createRuns(d: RunsDeps): Runs {
         if (c.stopping) return { ok: false, error: moved(conn, req) }
         if (c.result !== undefined) return { ok: false, error: 'it is already handed back' }
         const why = d.holds?.(f.b, frames) ?? null
-        return why ? { ok: false, error: why } : { ok: true, frames: [...f.b.frames] }
+        return why ? { ok: false, error: why } : { ok: true, batchId: f.b.batchId, threads: f.b.members.flatMap((m) => q.j.cards.find((c) => c.id === m.card)?.thread ?? []) }
       })
     }
     if (req.op === 'next') {

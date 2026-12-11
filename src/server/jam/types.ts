@@ -233,6 +233,9 @@ export type Result =
   | { missing: true }
   | { shared: string[] }
 
+/** The ids of the events that moved a run's own request off a frame it took off the board (`boards unpin|archive`). */
+export const offId = (batchId: string) => `jam-${batchId}-off-`
+
 export interface Batch {
   batchId: string
   members: Member[]

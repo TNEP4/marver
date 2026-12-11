@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { boardsArchive, boardsPin, boardsPlace, boardsPlaceAt, boardsUnpin } from '../src/cli/boards.ts'
 import { BoardChanged, unpinFrames } from '../src/server/boards.ts'
 import { archiveDestination, archiveScenes } from '../src/server/versions.ts'
-import { appendEvents } from '../src/server/comments.ts'
-import { composedBoard, layoutBoard } from '../src/shared/board-geometry.ts'
+import { appendEvents, readLog, replay } from '../src/server/comments.ts'
+import { boardNodeKeys, composedBoard, layoutBoard } from '../src/shared/board-geometry.ts'
 import { loadGeoContext, readGeoBoard } from '../src/server/board-geometry.ts'
 import { lintBoard } from '../src/shared/board-lint.ts'
 import { boardsCheck } from '../src/cli/boards-layout.ts'
@@ -396,7 +396,7 @@ describe('boards archive: three steps, each under its own lock', () => {
     const drop = () => { const h = board('home'); h.nodes = h.nodes.filter((n: { frame: string }) => n.frame !== 'old/02'); put('design/boards/home.json', h) }
     await expect(archiveScenes(root, 'home', ['old'], {}, { afterPin: drop })).rejects.toThrow('archived on archive; home changed meanwhile, nothing was taken off it - run the command again')
     expect(board('home').nodes.map((n: { frame: string }) => n.frame)).toContain('old/01')
-    expect((await archiveScenes(root, 'home', ['old'])).archived).toEqual([{ scene: 'old', archive: 'archive', frames: ['old/01'] }])
+    expect(await archiveScenes(root, 'home', ['old'])).toEqual([{ scene: 'old', archive: 'archive', frames: ['old/01'] }])
     expect(board('home').nodes.map((n: { frame: string }) => n.frame)).not.toContain('old/01')
     expect(board('archive').layout.rows).toEqual([['old']])
   })
@@ -425,19 +425,62 @@ describe('boards archive: three steps, each under its own lock', () => {
     expect(board('home').nodes.map((n: { frame: string }) => n.frame)).not.toContain('old/01')
   })
 
-  it('refused: a scene on neither board ("not on"), an archive board as the source, a name that is no scene, a scene a run was given a frame of', async () => {
-    const was = raw('home')
+  it('refused: a scene on neither board ("not on"), an archive board as the source, a name that is no scene', async () => {
     await expect(boardsArchive(root, 'home', ['nowhere'])).rejects.toThrow('nowhere is not on home')
     put('design/boards/archive.json', { version: 1, name: 'archive', type: 'archive', layout: { rows: [['old']] }, nodes: [{ frame: 'old/01' }] })
     await expect(boardsArchive(root, 'archive', ['old'])).rejects.toThrow('archive is an archive board - boards archive takes a scene from a live board to its archive')
     await expect(boardsArchive(root, 'home', ['old/01'])).rejects.toThrow('"old/01" is not a scene')
-    put(JOBS, { batches: [{ batchId: A, state: 'claimed', frames: ['old/01'], gen: 0 }] })
-    process.env.MARVER_JAM_RUN = `r-${A.slice(0, 8)}.0`
-    const arch = raw('archive')
-    await expect(boardsArchive(root, 'home', ['old'])).rejects.toThrow('old holds old/01, a frame this run was given to edit - archive the older scenes, never the one you iterate')
-    expect([raw('home'), raw('archive')]).toEqual([was, arch])
-    // another scene is fine for that run - archiving writes the archive board for it
-    expect((await boardsArchive(root, 'home', ['solo'])).archived[0]).toMatchObject({ scene: 'solo', archive: 'archive', frames: ['solo/s'] })
+  })
+})
+
+describe('a run asked on the very thing that leaves (D4): its own request moves to a frame that stays', () => {
+  const asked = (f: string, batch = A) => {
+    const id = thread('home', f)
+    put(JOBS, { cards: [{ id: `c-${id}`, thread: id }], batches: [{ batchId: batch, state: 'claimed', frames: [f], members: [{ id: 'm1', card: `c-${id}` }] }] })
+    process.env.MARVER_JAM_RUN = `r-${batch.slice(0, 8)}.0`
+    return id
+  }
+  const at = (id: string) => { const t = replay(readLog(join(root, 'design', 'comments'), 'home')).find((x) => x.id === id)!; return { frame: t.frame, nodeKey: t.nodeKey } }
+
+  it('archive, then unpin: beside its put-back neighbour (past the frames that left with it), with that node\'s key - a board with no keys too; a run again finds it done', async () => {
+    const id = asked('old/02')
+    expect((await boardsArchive(root, 'home', ['old'])).moved).toBe('this run\'s request is on other/x now - the owner reads the reply there')
+    expect(at(id)).toEqual({ frame: 'other/x', nodeKey: 'other-x' })
+    // the same request run again (a Retry: another batch, the same card)
+    put(JOBS, { cards: [{ id: `c-${id}`, thread: id }], batches: [{ batchId: B, state: 'claimed', frames: ['old/02'], members: [{ id: 'm1', card: `c-${id}` }] }] })
+    process.env.MARVER_JAM_RUN = `r-${B.slice(0, 8)}.0`
+    expect(await boardsArchive(root, 'home', ['old'])).toEqual({ archived: [{ scene: 'old', archive: 'archive', frames: [], already: true }], putBack: [] })
+    expect(at(id).frame).toBe('other/x')
+    // the frame it went to leaves in its turn, beside nothing: the first that stays, in reading order
+    const h = board('home')
+    for (const n of h.nodes) delete n.key
+    put('design/boards/home.json', h)
+    await boardsUnpin(root, 'home', ['other/x'])
+    expect(at(id)).toEqual({ frame: 'demo/intro', nodeKey: boardNodeKeys('home', [{ frame: 'demo/intro' }])[0] })
+  })
+
+  it('someone else\'s thread there still refuses, named, and so does the run\'s own with no frame left to show it: nothing written; the owner\'s own command is refused as before', async () => {
+    const id = asked('old/01'), theirs = thread('home', 'old/02')
+    const files = () => [raw('home'), existsSync(join(root, 'design/boards/archive.json')), readLog(join(root, 'design', 'comments'), 'home').length]
+    const was = files()
+    await expect(boardsArchive(root, 'home', ['old'])).rejects.toThrow(`an open thread on home: old/02 (${theirs}) - resolve them first`)
+    expect(files()).toEqual(was)
+    resolve('home', theirs)
+    put('design/boards/home.json', { version: 1, name: 'home', nodes: [N('old/01', 0), N('old/02', 1500), N('gone/file', 3000)] })
+    const alone = files()
+    await expect(boardsArchive(root, 'home', ['old'])).rejects.toThrow('old/01 holds this run\'s own request, and no other frame would stay on home to show the reply - nothing was taken off: ask the owner which frame to put on home first')
+    delete process.env.MARVER_JAM_RUN
+    await expect(boardsUnpin(root, 'home', ['old/01'])).rejects.toThrow(`an open thread on home: old/01 (${id}) - resolve them first`)
+    expect(files()).toEqual(alone)
+  })
+
+  it('a thread that cannot be moved is said; the board is changed all the same', async () => {
+    const id = asked('demo/outro')
+    const log = join(root, 'design', 'comments', 'home.jsonl')
+    chmodSync(log, 0o444)
+    const r = await boardsUnpin(root, 'home', ['demo/outro']).finally(() => chmodSync(log, 0o644))
+    expect(r).toMatchObject({ removed: ['demo/outro'], moved: expect.stringMatching(/^this run's request could not be moved to demo\/intro \(.+\) - the board is changed all the same$/) })
+    expect(at(id).frame).toBe('demo/outro')
   })
 })
 

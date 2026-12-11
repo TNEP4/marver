@@ -125,7 +125,8 @@ because no session could take it says why on its tile: "no session open here", "
   <scene/frame> --after|--before <scene/frame>` (`--run <handle>`: the new frame is that run's, and its review pictures
   it), takes frames off a board with `boards unpin`, and moves older scenes to their archive board with `boards
   archive` (0.46: "archive the old checkout and leave only the latest" is a run like any other) - never by editing the
-  board file. Neither takes off a frame with an open thread: the reply says so, and which threads to resolve first. A request that still needs a file no run is given (a board file, the comment
+  board file. You can tag the frame or scene that is to go: your request's thread moves to a frame that stays, with the reply in it. A frame with
+  another open thread stays: the reply says so, and which threads to resolve first. A request that still needs a file no run is given (a board file, the comment
   logs, local state, a frame outside its run) comes back to you as a question saying which and why, never as "the
   agent did not answer".
 - **Who works** shows in the start sheet - with several sessions open, the newest takes the work and one click picks
