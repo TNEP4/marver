@@ -23,6 +23,7 @@ import { shell } from './shell.ts'
 
 // ---- the person --------------------------------------------------------------------------------------------------
 
+const TEXT = 'textarea, input, select, [contenteditable=""], [contenteditable="true"]'
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn'])
 
 /**
@@ -30,22 +31,32 @@ const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn'])
  * stage's and a played drawing's too), which the shell never hears. Trusted events only - what a command clicks or types
  * is a script's, and never counts - plus a choice in the Mac app's menu, told as `go`. A held key repeats: one input.
  */
-export function watchPerson(win: Window = window): Person & { stop(): void } {
-  const heard = new Set<(kind: Input) => void>(), seen = new WeakSet<Document>(), offs: (() => void)[] = []
+export function watchPerson(win: Window = window, escape: () => boolean = () => false): Person & { stop(): void; listening(): number } {
+  const heard = new Set<(kind: Input) => void>(), offs = new Map<Document, () => void>()
   let count = 0, last: number | null = null
   const did = (kind: Input) => { count++; last = performance.now(); for (const fn of [...heard]) fn(kind) }
   const press = (e: Event) => { if (e.isTrusted) did('press') }
-  const key = (e: KeyboardEvent) => { if (e.isTrusted && !e.repeat && !MODIFIERS.has(e.key)) did('key') }
+  const key = (e: KeyboardEvent) => {
+    // their Esc may be for the UI an agent hid (run.ts `escape`): then it does only that - never one that leaves a field
+    if (e.isTrusted && !e.repeat && e.key === 'Escape' && !(e.composedPath()[0] as Element).matches?.(TEXT) && escape()) { e.preventDefault(); e.stopImmediatePropagation() }
+    if (e.isTrusted && !e.repeat && !MODIFIERS.has(e.key)) did('key')
+  }
   const wheel = (e: Event) => { if (e.isTrusted) did('wheel') }
   /** one document's input, ahead of its own handlers; once per document - a frame that loads again is a new one */
   const listen = (w: Window | null | undefined) => {
     try {
-      if (!w || seen.has(w.document)) return
-      seen.add(w.document)
+      const doc = w?.document
+      if (!w || !doc || offs.has(doc)) return
       w.addEventListener('pointerdown', press, { capture: true, passive: true })
-      w.addEventListener('keydown', key, { capture: true, passive: true })
+      w.addEventListener('keydown', key, true)
       w.addEventListener('wheel', wheel, { capture: true, passive: true })
-      offs.push(() => { try { w.removeEventListener('pointerdown', press, true); w.removeEventListener('keydown', key, true); w.removeEventListener('wheel', wheel, true) } catch { /* it went elsewhere */ } })
+      const off = () => {
+        offs.delete(doc)
+        try { w.removeEventListener('pointerdown', press, true); w.removeEventListener('keydown', key, true); w.removeEventListener('wheel', wheel, true) } catch { /* it went elsewhere */ }
+      }
+      offs.set(doc, off)
+      // the document goes - its frame left the page, or loads another: nothing of it is kept here
+      if (w !== win) w.addEventListener('pagehide', off, { once: true })
     } catch { /* a frame that left this origin: nothing of it is ours to hear */ }
   }
   listen(win)
@@ -55,12 +66,17 @@ export function watchPerson(win: Window = window): Person & { stop(): void } {
   const loaded = (e: Event) => { if (e.target instanceof HTMLIFrameElement) listen(e.target.contentWindow) }
   win.addEventListener('message', spoke)
   win.document.addEventListener('load', loaded, true)
-  offs.push(onMenuRelay(() => did('go')), () => win.removeEventListener('message', spoke), () => win.document.removeEventListener('load', loaded, true))
+  const offMenu = onMenuRelay(() => did('go'))
   return {
     count: () => count,
     since: () => (last === null ? null : Math.round(performance.now() - last)),
     on(fn) { heard.add(fn); return () => { heard.delete(fn) } },
-    stop() { for (const off of offs.splice(0)) off(); heard.clear() },
+    listening: () => offs.size,
+    stop() {
+      for (const off of [...offs.values()]) off()
+      offMenu(); win.removeEventListener('message', spoke); win.document.removeEventListener('load', loaded, true)
+      heard.clear()
+    },
   }
 }
 
@@ -79,7 +95,7 @@ export function socketDoor(o: { ws: Socket; drive: Drive; label: string; visible
   ws.on('vite:ws:connect', hello)   // a server that started again knows no page
   ws.on('sh:drive-page', (m) => { if (typeof m?.id === 'string') o.named?.(m.id) })
   ws.on('sh:drive', (m) => {
-    void drive.run(m?.command, { hands: m?.hands === true, door: 'server' }).then((answer) => ws.send('sh:drive-answer', { req: m?.req, answer }))
+    void drive.run(m?.command, { hands: () => m?.hands === true, door: 'server', ...(typeof m?.by === 'number' ? { by: m.by } : {}) }).then((answer) => ws.send('sh:drive-answer', { req: m?.req, answer }))
   })
   ws.on('sh:drive-origin', (m) => asked.get(m?.ask)?.({ allowed: m.allowed === true, hands: m.allowed === true && m.hands === true }))
   hello()
@@ -105,13 +121,13 @@ export function parentDoor(o: { win: Window; drive: Drive; person: Person; ask: 
   const { win, drive, person } = o, parent = win.parent
   if (parent === win) return () => {}
   /** the origin let in, as the server last said; `sure` false while the server is silent: nothing is told then */
-  let grant: { origin: string; sure: boolean } | null = null
+  let grant: { origin: string; hands: boolean; sure: boolean } | null = null
   let greeting: string | null = null
   const say = (origin: string, m: ToParent) => parent.postMessage(m, origin)
 
   async function rights(origin: string): Promise<Rights | null> {
     const r = await o.ask(origin)
-    if (r?.allowed) grant = { origin, sure: true }
+    if (r?.allowed) grant = { origin, hands: r.hands, sure: true }   // a command under way reads `hands` off it: less now is less for it too
     else if (grant?.origin === origin) {
       if (r) { grant = null; drive.close(origin) } else grant.sure = false
     }
@@ -128,19 +144,21 @@ export function parentDoor(o: { win: Window; drive: Drive; person: Person; ask: 
       if (!r) return
       if (!r.allowed) return refused(origin)
       await o.booted
-      if (grant?.origin === origin) say(origin, { marver: 'ready', v: 1, version: o.version, steps: STEP_NAMES, hands: r.hands, state: drive.state() })
+      const now = await rights(origin)   // the boot may have taken a while
+      if (now?.allowed) say(origin, { marver: 'ready', v: 1, version: o.version, steps: STEP_NAMES, hands: now.hands, state: drive.state() })
     } finally { greeting = null }
   }
   async function command(origin: string, raw: { id?: unknown }): Promise<void> {
-    const r = await rights(origin)
-    if (!r) {
-      // only one let in before hears that the canvas stopped
-      if (grant?.origin === origin) say(origin, refusal(String(raw.id ?? ''), { code: 'stopped', message: 'this canvas stopped - npx marver dev brings it back' }))
-      return
+    /** may it hear what comes next - asked of the server each time; a canvas that stopped is said only to one let in before */
+    const heard = async (): Promise<boolean> => {
+      const r = await rights(origin)
+      if (r && !r.allowed) refused(origin)
+      else if (!r && grant?.origin === origin) say(origin, refusal(String(raw.id ?? ''), { code: 'stopped', message: 'this canvas stopped - npx marver dev brings it back' }))
+      return !!r?.allowed
     }
-    if (!r.allowed) return refused(origin)
-    const answer = await drive.run(raw, { hands: r.hands, door: origin })
-    if (grant?.origin === origin) say(origin, answer)
+    if (!await heard()) return
+    const answer = await drive.run(raw, { hands: () => grant?.origin === origin && grant.hands, confirm: () => rights(origin), door: origin })
+    if (await heard()) say(origin, answer)   // it holds where the person is: never to one the owner said no to meanwhile
   }
   const onMessage = (e: MessageEvent) => {
     // its direct parent alone, from an origin that can be answered (a sandboxed page has none)
@@ -177,11 +195,11 @@ export function startDrive(): void {
   // a headless perf run is nobody's page
   if (started || !ws || PERF_RUN) return
   started = true
-  const person = watchPerson()
+  const person = watchPerson(window, () => drive.escape())
   // the server's name for this connection, the last it gave: what `--page` takes is what `state` says. It comes before any
   // answer about an origin, so no embedding page ever hears the one before it
   let page = ''
-  const drive = createDrive({ ...parts, shell, person, page: () => page })
+  const drive: Drive = createDrive({ ...parts, shell, person, page: () => page })
   const { hello, ask } = socketDoor({ ws, drive, label: label(), visible: shell.visible, named: (id) => { page = id } })
   document.addEventListener('visibilitychange', hello)
   onAppSays(hello)

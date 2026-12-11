@@ -107,5 +107,6 @@ export const ui: UiOps = {
     mask = { ...mask, ...named }
     apply()
   },
+  hides: () => (Object.keys(mask) as Part[]).some((part) => mask[part] === false && !theirs.has(part)),
   clear() { mask = {}; theirs.clear(); apply() },
 }

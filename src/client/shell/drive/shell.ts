@@ -6,7 +6,7 @@
 import type { DriveState, NodeRef, Step } from '../../../shared/drive.ts'
 import type { ShowTarget } from '../../../shared/deep-link.ts'
 import { canvasStopped, STOPPED_WAY } from '../api.ts'
-import { appState } from '../app-bridge.ts'
+import { appState, onAppSays } from '../app-bridge.ts'
 import { cancelBoot, canvasCtl } from '../canvas/ctl.ts'
 import { useComments } from '../comments-store.ts'
 import { useDrawPlay } from '../draw/play-state.ts'
@@ -14,13 +14,14 @@ import { useBars } from '../folded.ts'
 import { isLatest, navigated, navNow } from '../goto.ts'
 import { UNPLACED } from '../hash.ts'
 import { letGoOfTile, useJamUi } from '../jam-state.ts'
-import { laserOff } from '../laser.ts'
+import { laserOff, laserOn } from '../laser.ts'
+import { playEntering } from '../Play.tsx'
 import { toggleSearch, useSearch } from '../search/Search.tsx'
 import { booted, heldBy, moveTo } from '../show.ts'
-import { boardLabel, fetchBoardNames, fetchMembership, frameById, useStore, type Node } from '../store.ts'
+import { boardLabel, fetchBoardNames, fetchMembership, frameById, modeAllowed, useStore, type Node } from '../store.ts'
 import { setHideUI } from '../Toolbar.tsx'
 import type { Ctx, Done, Fail } from './contract.ts'
-import { visibleBox } from './elements.ts'
+import { fieldOf, reach, visibleBox } from './elements.ts'
 import { toScreen } from './spotlight.ts'
 
 /** A frame's document on the canvas. */
@@ -35,14 +36,24 @@ export interface Shell {
   where(): Where
   view(): View
   titleOf(frame: string): string | null
+  /** is it a slide (`slide: true`)? null: this page does not know the frame yet */
+  isSlide(frame: string): boolean | null
+  /** may this board play as slides */
+  slidesOn(board: string): boolean
   /** told when `where` may say something else */
   onChange(fn: () => void): () => void
   /** the canvas is what the person sees: nothing plays over it */
   canvas(): boolean
+  /** play is on its way: the canvas, or the old stage, is still the view */
+  entering(): boolean
   visible(): boolean
+  /** something lies over the canvas and play alike: search, a review, the lightbox, a sheet */
+  covered(): boolean
   held(): DriveState['held']
-  /** why nothing may move here any more, or null */
+  /** why nothing may move here now, or null: the app's tab is out of sight, or no longer trusted */
   shut(): Fail | null
+  /** told when `shut` may say something else */
+  onShut(fn: () => void): void
   stopped(): Fail | null
   /** the board, the camera and the mode the boot restores have landed */
   booted: Promise<unknown>
@@ -73,16 +84,19 @@ export interface Shell {
   fitTo(live: Live, el: Element, ctx: Ctx): Promise<Done>
   /** the element is on the person's screen, not only in its frame's */
   inSight(live: Live, el: Element): boolean
+  /** nothing of the shell's lies over it where a press would land */
+  reaches(live: Live, el: Element): boolean
 
   /** a played drawing closed its own way, its last stroke saved; a drawing or a prototype the person is inside of on the
-   *  canvas let go of */
-  leaveFrame(ctx: Ctx): Promise<void>
+   *  canvas let go of. A drawing that could not be saved in time is said: it is kept, and still tried */
+  leaveFrame(ctx: Ctx): Promise<Done>
   /** search, reviews, sheets and every mode, each through its own exit; the chrome and the sidebar shown */
   clear(): void
 }
 
 const fail = (code: Fail['code'], message: string, options?: Fail['options']): Fail => ({ ok: false, code, message, ...(options?.length ? { options } : {}) })
 const OK = { ok: true } as const
+const ERROR = 'shows an error - its card on the canvas says which'
 const store = () => useStore.getState()
 
 /** `cond` true, looked at every 50 ms, while the command lives and for `ms` at most. */
@@ -106,12 +120,17 @@ const drawingHere = (): string | null => {
   return n && s.frameFor(n)?.kind === 'draw' ? n.frame : null
 }
 
-/** What covers the view, if anything does. */
-function over(): string | null {
-  if (useSearch.getState().open) return 'search'
+/** What covers the view. */
+function covers(): string | null {
   if (document.querySelector('[data-lightbox]')) return 'lightbox'
+  if (useSearch.getState().open) return 'search'
   const jam = useJamUi.getState()
   return jam.focus ? 'review' : jam.sheet ? 'session' : null
+}
+/** The tool that takes the person's clicks: what they are stuck in when nothing covers the view. */
+function tool(): string | null {
+  const s = store()
+  return useComments.getState().commentMode ? 'comment' : s.laser ? (s.laserInspect ? 'inspect' : 'target') : laserOn() ? 'laser' : null
 }
 
 /** The camera at rest where this command sent it. */
@@ -162,16 +181,22 @@ export const shell: Shell = {
       selected: s.nodes.filter((n) => s.selection.includes(n.key)).map(ref),
       visible: playing() ? [] : onScreen().map(ref),
       zoom: Math.round((canvasCtl.transform()?.s ?? s.scale) * 1000) / 1000,
-      over: over(), held: heldBy(),
+      over: covers() ?? tool(), held: heldBy(),
     }
   },
   titleOf: (frame) => { const m = store().manifest; return (m && frameById(m.frames, frame)?.title) ?? null },
+  isSlide(frame) { const m = store().manifest, f = m && frameById(m.frames, frame); return f ? f.slide === true : null },
+  slidesOn: (board) => modeAllowed(board, 'slides'),
   onChange(fn) { const a = useStore.subscribe(fn), b = useDrawPlay.subscribe(fn); return () => { a(); b() } },
   canvas: () => !playing(),
+  entering: playEntering,
   // an app tab out of sight keeps running, and says so over the bridge; a frame of no size shows nothing (an embedder hid it)
   visible: () => document.visibilityState === 'visible' && innerWidth > 0 && innerHeight > 0 && appState() !== 'hidden',
+  covered: () => covers() !== null,
   held: heldBy,
-  shut: () => (appState() === 'untrusted' ? fail('not-here', 'the Marver app no longer trusts this tab - open the canvas again') : null),
+  shut: () => (appState() === 'untrusted' ? fail('not-here', 'the Marver app no longer trusts this tab - open the canvas again')
+    : appState() === 'hidden' ? fail('not-here', 'the person has another tab of the Marver app in front - ask them to come back to this one') : null),
+  onShut: (fn) => { onAppSays(fn) },
   stopped: () => (canvasStopped() ? fail('stopped', `this canvas stopped - ${STOPPED_WAY}`) : null),
   booted,
   takeCamera: cancelBoot,
@@ -189,7 +214,8 @@ export const shell: Shell = {
     const node = () => { const s = store(); return s.nodes.find((n) => s.selection.includes(n.key)) }
     await holds(() => node()?.status !== 'loading', ctx, Infinity)
     const n = node()
-    return n?.status === 'error' ? fail('failed', `${n.frame} has an error: ${n.error ?? 'it did not render'}`) : OK
+    // the error itself stays on its card: a prototype's own words may hold what the person typed
+    return n?.status === 'error' ? fail('failed', `${n.frame} ${ERROR}`) : OK
   },
   refit: (nav, leave, ctx) => move({ board: store().board }, nav, leave, ctx),
   async zoom(to, ctx) {
@@ -222,7 +248,7 @@ export const shell: Shell = {
     const iframe = await canvasCtl.frameReady(node, o)
     if (iframe?.contentDocument) return { ok: true, iframe, doc: iframe.contentDocument }
     const n = store().nodes.find((x) => x.key === node), name = n?.frame ?? node
-    return fail('failed', n?.status === 'error' ? `${name} has an error: ${n.error ?? 'it did not render'}` : `${name} is still loading - try again in a moment`)
+    return fail('failed', n?.status === 'error' ? `${name} ${ERROR}` : `${name} is still loading - try again in a moment`)
   },
   async fitTo({ iframe }, el, ctx) {
     const box = visibleBox(el)
@@ -235,11 +261,23 @@ export const shell: Shell = {
     const r = toScreen(iframe, box)
     return r.left >= c.left && r.top >= c.top && r.right <= c.right && r.bottom <= c.bottom
   },
+  reaches({ iframe }, el) {
+    const p = reach(fieldOf(el) ?? el)
+    if (!p) return true   // under something of the frame's own: the click says so
+    const b = toScreen(iframe, { left: p.x, right: p.x, top: p.y, bottom: p.y })
+    return document.elementFromPoint(b.left, b.top) === iframe
+  },
 
   async leaveFrame(ctx) {
     const play = useDrawPlay.getState()
-    if (play.at) { play.leave?.(); await holds(() => !useDrawPlay.getState().at, ctx, 3500) }   // its own wait for the last save
+    if (play.at) {
+      play.leave?.()
+      const saved = await holds(() => !useDrawPlay.getState().at, ctx, 3500)   // its own wait for the last save
+      if (!saved && ctx.alive()) return fail('failed', 'the drawing\'s last stroke is not saved yet - it is kept, try again in a moment')
+    }
+    if (!ctx.alive()) return fail('superseded', '')
     if (store().interact) store().setInteract(null)
+    return OK
   },
   clear() {
     const s = store(), c = useComments.getState(), jam = useJamUi.getState()

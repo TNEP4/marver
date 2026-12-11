@@ -46,8 +46,11 @@ export const nextFrame = (): Promise<void> => new Promise((done) => {
 
 // ---- what an element is called
 
+/** What it holds, the person typed: a field, an editable, or anything inside one. Never a name, whoever points at it
+ *  (`aria-labelledby`, a label) - and never said. */
+const written = (el: Element): boolean => !!(el as HTMLElement).isContentEditable || !!el.closest(`${FIELD}, ${EDITABLE}`)
 /** The words shown in it; fields and editables inside are skipped. */
-const wordsOf = (el: Element): string => norm(sensitive(el) ? safeText(el) : (el as HTMLElement).innerText ?? el.textContent)
+const wordsOf = (el: Element): string => written(el) ? '' : norm(sensitive(el) ? safeText(el) : (el as HTMLElement).innerText ?? el.textContent)
 /** Something the person typed, inside an editable: no name of the design's. */
 const typed = (el: Element): boolean => !!(el as HTMLElement).isContentEditable && !el.matches(EDITABLE)
 
@@ -337,7 +340,7 @@ function disabled(el: Element): boolean {
 
 /** A point of it that a press would reach, and what is there: its middle, else the middle of one of its lines (a link
  *  wrapped over two). Null: something lies over it. */
-function reach(el: Element): { x: number; y: number; on: Element } | null {
+export function reach(el: Element): { x: number; y: number; on: Element } | null {
   const own = el.closest(CONTROL) ?? el
   const mine = (h: Element) => own.contains(h) || ((el as HTMLInputElement).labels && [...(el as HTMLInputElement).labels!].some((l) => l.contains(h)))
   for (const b of [visibleBox(el), ...el.getClientRects()]) {
@@ -412,7 +415,7 @@ async function click(el: Element, ctx: Ctx): Promise<Done> {
 
 const WRITABLE = `textarea, ${EDITABLE}, input:not(${['hidden', 'submit', 'button', 'reset', 'image', 'checkbox', 'radio', 'file', 'range', 'color', 'date', 'time', 'datetime-local', 'month', 'week'].map((t) => `[type="${t}" i]`).join(', ')})`
 /** The text field meant: the element, the one its label is for, or the only one inside it (a part around a field). */
-function fieldOf(el: Element): HTMLElement | null {
+export function fieldOf(el: Element): HTMLElement | null {
   const own = [el, (el as HTMLLabelElement).control].find((x) => x?.matches(WRITABLE))
   if (own) return own as HTMLElement
   const inside = el.querySelectorAll<HTMLElement>(WRITABLE)
@@ -424,6 +427,7 @@ async function type(el: Element, text: string, o: { enter?: boolean }, ctx: Ctx)
   if (!field) return fail('failed', `${said(el)} is not a text field`)
   const no = refused(field, ctx)
   if (no) return no
+  if (!reach(field)) return fail('failed', `something covers ${said(field)}`)
   const win = realm(field), input = field as HTMLInputElement | HTMLTextAreaElement
   const plain = field.matches(FIELD)
   if ((plain && input.readOnly) || field.getAttribute('aria-readonly') === 'true') return fail('failed', `${said(field)} is read only`)

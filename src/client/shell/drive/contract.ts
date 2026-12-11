@@ -66,6 +66,8 @@ export interface Spotlight {
 
 export interface UiOps {
   read(): UiState
+  /** the layer hides something now that the person has not taken back */
+  hides(): boolean
   /** the temporary layer; `folders` is kept as a person's folds are */
   set(part: Partial<Omit<UiState, 'folders'>> & { folders?: boolean }): void
   /** the layer goes, the person's own settings show again */

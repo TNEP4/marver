@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Answer, DriveState, Input, Step } from '../src/shared/drive.ts'
 import type { Ctx, ElementOps, PlayOps, Spotlight, Surface, UiOps } from '../src/client/shell/drive/contract.ts'
-import { createDrive, type Parts } from '../src/client/shell/drive/run.ts'
+import { createDrive, type Caller, type Parts } from '../src/client/shell/drive/run.ts'
 import type { Shell } from '../src/client/shell/drive/shell.ts'
 
 /**
@@ -25,6 +25,8 @@ function world() {
     /** awaited by every move in play, before it lands */
     gate: null as Promise<unknown> | null, cameraGate: null as Promise<unknown> | null, candidate: false,
     boot: Promise.resolve() as Promise<unknown>,
+    follow: null as PlayOps['followed'] | null, shut: null as ReturnType<Shell['shut']>, tellShut: () => {}, paint: null as Promise<void> | null,
+    covered: false, covers: null as string | null, entering: false, drawing: null as string | null, unsaved: false, slides: new Set(DECK), plain: new Set<string>(), hides: false,
     changed: [] as (() => void)[], person: new Set<(k: Input) => void>(),
     did(kind: Input) { w.input++; for (const fn of [...w.person]) fn(kind) },
     changes() { for (const fn of w.changed) fn() },
@@ -38,7 +40,7 @@ function world() {
     return true
   }
   const play: PlayOps = {
-    followed: async () => null,
+    followed: async (ctx) => w.follow ? w.follow(ctx) : null,
     surface: () => (w.frame ? surface(w.frame) : null),
     list: () => (w.frame ? { frames: DECK, i: DECK.indexOf(w.frame) } : null),
     async enter(o, ctx) {
@@ -76,15 +78,16 @@ function world() {
   }
   const spot: Spotlight = { on: (o) => { w.lit = o.name; w.log.push(`lit ${o.name}`) }, off: () => { if (w.lit) w.log.push('unlit'); w.lit = null }, name: () => w.lit }
   const UI = { all: true, sidebar: true, toolbar: true, pins: true, notes: true, folders: true as const }
-  const ui: UiOps = { read: () => UI, set: (p) => { w.log.push(`ui ${JSON.stringify(p)}`) }, clear: () => { w.log.push('ui clear') } }
+  const ui: UiOps = { read: () => UI, hides: () => w.hides, set: (p) => { w.hides = p.all === false; w.log.push(`ui ${JSON.stringify(p)}`) }, clear: () => { w.hides = false; w.log.push('ui clear') } }
   const camera = async (what: string, ctx: Ctx) => { w.ctxs.push(ctx); await w.cameraGate; if (ctx.alive()) w.log.push(what); return ok }
   const shell: Shell = {
-    where: () => ({ board: w.board, mode: w.frame ? 'slides' : 'canvas', drawing: null }),
-    view: () => ({ selected: w.selected, visible: [], zoom: 1, over: null, held: w.held }),
+    where: () => ({ board: w.board, mode: w.drawing ? 'drawing' : w.frame ? 'slides' : 'canvas', drawing: w.drawing }),
+    isSlide: (f) => w.slides.has(f) ? true : w.plain.has(f) ? false : null, slidesOn: (b) => b !== 'locked', entering: () => w.entering, covered: () => w.covered, reaches: () => !w.covers, onShut: (fn) => { w.tellShut = fn },
+    view: () => ({ selected: w.selected, visible: [], zoom: 1, over: w.covered ? 'search' : null, held: w.held }),
     titleOf: () => null, onChange: (fn) => { w.changed.push(fn); return () => {} },
-    canvas: () => !w.frame, visible: () => w.visible, held: () => w.held, shut: () => null,
+    canvas: () => !w.frame && !w.drawing, visible: () => w.visible, held: () => w.held, shut: () => w.shut,
     stopped: () => (w.stopped ? { ok: false, code: 'stopped', message: 'stopped' } : null),
-    get booted() { return w.boot }, takeCamera: () => { w.log.push('took the camera') }, navigate: () => ++w.nav, navNow: () => w.nav, isLatest: (n) => n === w.nav, painted: async () => {},
+    get booted() { return w.boot }, takeCamera: () => { w.log.push('took the camera') }, navigate: () => ++w.nav, navNow: () => w.nav, isLatest: (n) => n === w.nav, painted: async () => { await w.paint },
     async open(s, _nav, leave, ctx) {
       if (s.frame === 'no/where') return { ok: false, code: 'missing', message: 'no frame' }
       if (!await leave()) return { ok: false, code: 'locked', message: '' }
@@ -96,14 +99,14 @@ function world() {
     copies: (o) => (o.node ? w.nodes.filter((n) => n.node === o.node) : o.frame ? w.nodes.filter((n) => n.frame === o.frame) : w.selected),
     load: async (n) => (n === 'n-heavy' ? { ok: false, code: 'failed', message: 'still loading' } : (w.log.push(`load ${n}`), { ok: true, iframe: {} as HTMLIFrameElement, doc: { at: w.nodes.find((x) => x.node === n)!.frame } as unknown as Document })),
     fitTo: (_l, el, ctx) => camera(`fit ${(el as unknown as { name: string }).name}`, ctx), inSight: () => false,
-    leaveFrame: async () => {}, clear: () => { w.log.push('clear') },
+    leaveFrame: async () => { if (w.drawing) { if (w.unsaved) return { ok: false, code: 'failed', message: 'not saved yet' }; w.drawing = null; w.log.push('left the drawing'); w.changes() } return ok }, clear: () => { w.log.push('clear') },
   }
   const parts: Parts = { page: () => 'p1', play, els, spot, ui, shell, person: { count: () => w.input, since: () => null, on: (fn) => { w.person.add(fn); return () => { w.person.delete(fn) } } } }
   const drive = createDrive(parts)
   let n = 0
-  const run = (steps: unknown[], o: { hands?: boolean; door?: string; id?: string } & Record<string, unknown> = {}): Promise<Answer> => {
-    const { hands = false, door = 'a', id = `c${++n}`, ...more } = o
-    return drive.run({ marver: 'drive', v: 1, id, steps, ...more }, { hands, door })
+  const run = (steps: unknown[], o: { hands?: boolean | (() => boolean); door?: string; id?: string } & Record<string, unknown> = {}): Promise<Answer> => {
+    const { hands = false, door = 'a', id = `c${++n}`, by, confirm, ...more } = o as typeof o & Partial<Caller>
+    return drive.run({ marver: 'drive', v: 1, id, steps, ...more }, { hands: typeof hands === 'function' ? hands : () => hands, door, by, confirm })
   }
   return { w, drive, run, says: async (steps: Step[], o = {}) => { const a = await run(steps, o); return a.ok ? `ok ${a.done}` : `${a.error.code} at ${a.error.step} after ${a.done}` } }
 }
@@ -150,7 +153,7 @@ describe('order', () => {
     const { w, run } = world()
     const a = await run([{ do: 'ui', all: false }, { do: 'play', frame: 'deck/06-price' }, { do: 'spotlight', on: 'nothing' }, { do: 'next' }])
     expect(a).toMatchObject({ ok: false, done: 2, error: { code: 'missing', step: 2 }, state: { frame: 'deck/06-price', slide: { n: 3, of: 5, label: '6' }, spotlight: null } })
-    expect(w.log).toEqual(['took the camera', 'ui {"all":false}', 'enter - deck/06-price -', 'on deck/06-price'])
+    expect(w.log).toEqual(['took the camera', 'ui {"all":false}', 'enter - deck/06-price slides', 'on deck/06-price'])
   })
 
   it('a slide by its place, by its label and by its frame; none, with the deck', async () => {
@@ -202,7 +205,7 @@ describe('the spotlight', () => {
     const { w, says } = world()
     w.candidate = true
     expect(await says([{ do: 'play', frame: 'deck/06-price' }, { do: 'spotlight', on: 'price' }])).toBe('ok 2')
-    expect(w.log).toEqual(['took the camera', 'enter - deck/06-price -', 'lit price', 'on deck/06-price'])
+    expect(w.log).toEqual(['took the camera', 'enter - deck/06-price slides', 'lit price', 'on deck/06-price'])
   })
   it('in a deck already open: once the slide has landed; and the old one never stays over a slide without it', async () => {
     const { w, says } = world()
@@ -382,7 +385,7 @@ describe('the boot, a stopped server, a locked board', () => {
     expect(w.log.filter((x) => x !== 'took the camera')).toEqual(['ui clear', 'clear'])
     w.locked = false
     expect(await run([{ do: 'reset' }])).toMatchObject({ ok: true, state: { mode: 'canvas' } })
-    expect(w.log.slice(-3)).toEqual(['left play', 'ui clear', 'refit'])
+    expect(w.log.slice(-3)).toEqual(['clear', 'left play', 'refit'])
   })
 })
 
@@ -404,13 +407,6 @@ describe('inside a frame, and from behind', () => {
     expect(await says([{ do: 'elements', node: 'n-heavy' }])).toBe('failed at 0 after 0')
     expect(w.log).toEqual(['load n1'])
   })
-  it('what was hidden for a presentation is back when it ends, the person\'s Esc too', async () => {
-    const { w, says } = world()
-    await says([{ do: 'ui', all: false }, { do: 'play' }, { do: 'next' }])
-    expect(w.log).not.toContain('ui clear')
-    w.frame = null; w.changes()
-    expect(w.log.filter((x) => x === 'ui clear')).toHaveLength(1)
-  })
   it('a page in the background: done, and visible false', async () => {
     const { w, run } = world()
     w.visible = false
@@ -426,5 +422,200 @@ describe('inside a frame, and from behind', () => {
     await run([{ do: 'next' }])
     expect(w.ctxs.at(-1)!.still).toBe(true)
     vi.unstubAllGlobals()
+  })
+})
+
+describe('rights, and time, while it runs', () => {
+  const slow = async (steps: unknown[], o: Record<string, unknown>, mid: (t: ReturnType<typeof world>) => void) => {
+    const t = world(), g = gate()
+    await t.run([{ do: 'play', frame: 'deck/01-open' }])
+    t.w.gate = g.p
+    const a = t.run([{ do: 'go', label: '6' }, ...steps], o)
+    await wait(20); mid(t); g.open()
+    return { t, a: await a }
+  }
+  it('hands taken back before its click: the click never runs', async () => {
+    let hands = true
+    const { t, a } = await slow([{ do: 'click', on: 'price' }], { hands: () => hands }, () => { hands = false })
+    expect(a).toMatchObject({ ok: false, error: { code: 'no-hands' } })
+    expect(t.w.log).not.toContain('click')
+  })
+  it('... and asked again right before it, where only the asking finds out', async () => {
+    let hands = true
+    const { t, a } = await slow([{ do: 'click', on: 'price' }], { hands: () => hands, confirm: async () => { hands = false } }, () => {})
+    expect(a).toMatchObject({ ok: false, done: 1, error: { code: 'no-hands', step: 1 } })
+    expect(t.w.log).not.toContain('click')
+  })
+  it('a command delivered too late never starts; one whose time passes while the page slept goes no further', async () => {
+    const { w, run } = world()
+    expect(await run([{ do: 'play' }], { by: Date.now() - 1 })).toMatchObject({ ok: false, done: 0, error: { code: 'timeout' } })
+    expect(w.log).toEqual([])
+    const now = vi.spyOn(Date, 'now')
+    try {
+      const at = performance.timeOrigin + performance.now()
+      now.mockImplementation(() => at)
+      const { t, a } = await slow([{ do: 'click', on: 'price' }], { hands: true, by: at + 60_000 }, () => { now.mockImplementation(() => at + 61_000) })
+      expect(a).toMatchObject({ ok: false, error: { code: 'timeout' } })
+      expect(t.w.log).not.toContain('click')
+    } finally { now.mockRestore() }
+  })
+  it('the app\'s tab goes out of sight: what is left stops, and nothing starts until it is back', async () => {
+    const shut = { ok: false as const, code: 'not-here' as const, message: 'another tab' }
+    const { t, a } = await slow([{ do: 'ui', all: false }], {}, ({ w }) => { w.shut = shut; w.tellShut() })
+    expect(a).toMatchObject({ ok: false, done: 0, error: { code: 'not-here' } })
+    expect(t.w.log).not.toContain('ui {"all":false}')
+    expect(await t.says([{ do: 'next' }])).toBe('not-here at 0 after 0')
+    expect(await t.says([{ do: 'state' }])).toBe('ok 1')
+  })
+  it('stopped while its last step is being painted: done, and it says what stopped it', async () => {
+    const { w, run } = world(), g = gate()
+    w.paint = g.p
+    const a = run([{ do: 'ui', all: false }])
+    await wait(10); w.did('key')
+    expect(await a).toMatchObject({ ok: false, done: 1, error: { code: 'interrupted', input: 'key', step: 0 } })
+    g.open()
+  })
+})
+
+describe('an id runs once, for the page\'s life', () => {
+  it('hundreds of commands later, what came of it - with the state as it is now', async () => {
+    const { w, run } = world(), steps = [{ do: 'ui', all: false }]
+    await run(steps, { id: 'first' })
+    for (let i = 0; i < 250; i++) await run([{ do: i % 2 ? 'state' : 'ui', ...(i % 2 ? {} : { all: true }) }])
+    const ran = w.log.filter((x) => x === 'ui {"all":false}').length
+    expect(await run(steps, { id: 'first' })).toMatchObject({ ok: true, done: 1, id: 'first', state: { board: 'main' } })
+    expect(w.log.filter((x) => x === 'ui {"all":false}')).toHaveLength(ran)
+    expect(await run([{ do: 'ui', all: true }], { id: 'first' })).toMatchObject({ error: { code: 'bad' } })
+  })
+  it('one still running is joined, whatever was asked meanwhile', async () => {
+    const { w, run } = world(), g = gate()
+    await run([{ do: 'play' }])
+    w.gate = g.p
+    const steps = [{ do: 'go', n: 3 }], a = run(steps, { id: 'slow' })
+    for (let i = 0; i < 250; i++) await run([{ do: 'state' }])
+    const b = run(steps, { id: 'slow' })
+    g.open()
+    expect(await b).toBe(await a)
+    expect(w.log.filter((x) => x === 'on deck/06-price')).toHaveLength(1)
+  })
+})
+
+describe('where a click leads', () => {
+  const lead = async (follow: PlayOps['followed'], o = {}, step: object = { do: 'click', on: 'price' }) => {
+    const t = world()
+    await t.run([{ do: 'play', frame: 'deck/06-price' }])
+    t.w.follow = follow
+    return { t, a: await t.run([step], { hands: true, door: 'http://room', ...o }) }
+  }
+  it('is waited for; its error is the step\'s; and the command\'s end is its end', async () => {
+    const there = gate()
+    setTimeout(there.open, 60)
+    const ok_ = await lead(async () => { await there.p; return { ok: true, surface: null as unknown as Surface } })
+    expect(ok_.a).toMatchObject({ ok: true }); expect(ok_.a.ms).toBeGreaterThan(50)
+    expect((await lead(async () => ({ ok: false, code: 'failed', message: 'threw: hunter2' }))).a).toMatchObject({ ok: false, error: { code: 'failed', step: 0 } })
+    let ended = false
+    const never: PlayOps['followed'] = (ctx) => new Promise(() => { ctx.signal.addEventListener('abort', () => { ended = true }) })
+    expect((await lead(never, { timeout: 150 })).a).toMatchObject({ ok: false, error: { code: 'timeout' } })
+    expect(ended).toBe(true)
+  })
+  it('after typing, only an Enter leads anywhere', async () => {
+    const follow = vi.fn(async () => null)
+    await lead(follow, {}, { do: 'type', on: 'price', text: 'x' })
+    expect(follow).not.toHaveBeenCalled()
+    await lead(follow, {}, { do: 'type', on: 'price', text: 'x', enter: true })
+    expect(follow).toHaveBeenCalledTimes(1)
+  })
+  it('a frame\'s own error is told to the token\'s holder, never to an embedding page', async () => {
+    const { run } = world()
+    expect(await run([{ do: 'play', frame: 'deck/broken' }], { door: 'server' })).toMatchObject({ error: { code: 'failed', message: 'it threw' } })
+    const a = await run([{ do: 'play', frame: 'deck/broken' }], { door: 'http://room' })
+    expect(a).toMatchObject({ error: { code: 'failed' } })
+    expect(JSON.stringify(a)).not.toContain('threw')
+  })
+})
+
+describe('what lies over it', () => {
+  it('done behind something that covers the view is not visible; nothing is clicked or typed there', async () => {
+    const { w, run, says } = world()
+    await run([{ do: 'play', frame: 'deck/06-price' }])
+    w.covered = true
+    expect(await run([{ do: 'next' }, { do: 'back' }])).toMatchObject({ ok: true, visible: false })
+    expect(await says([{ do: 'click', on: 'price' }], { hands: true })).toBe('failed at 0 after 0')
+    w.covered = false; w.covers = 'a bar'
+    expect(await says([{ do: 'type', on: 'price', text: 'x' }], { hands: true })).toBe('failed at 0 after 0')
+    expect(w.log.filter((x) => /^click|^type/.test(x))).toEqual([])
+  })
+})
+
+describe('the UI an agent hid', () => {
+  const hidden = async (o = {}) => { const t = world(); await t.run([{ do: 'ui', all: false }, { do: 'play' }], o); t.w.log.length = 0; return t }
+  const leaves = (w: ReturnType<typeof world>['w']) => { w.frame = null; w.changes() }
+  it('stays hidden through the agent\'s own exit, open and the next deck', async () => {
+    const { w, says } = await hidden()
+    for (const steps of [[{ do: 'exit' }], [{ do: 'play', frame: 'deck/02-why' }], [{ do: 'open', board: 'other' }]] as Step[][]) expect(await says(steps)).toBe('ok 1')
+    expect(w.log).not.toContain('ui clear')
+    expect(w.hides).toBe(true)
+  })
+  it('is back when the person leaves play, with nothing running or over what runs', async () => {
+    const a = await hidden()
+    leaves(a.w)
+    expect(a.w.hides).toBe(false)
+    const b = await hidden(), g = gate()
+    b.w.gate = g.p
+    const going = b.run([{ do: 'go', n: 3 }])
+    await wait(10); b.w.did('key'); leaves(b.w); g.open()
+    await going
+    expect(b.w.hides).toBe(false)
+  })
+  it('their Esc on the canvas brings it back and does only that; on a play still loading it does both; elsewhere it is theirs', async () => {
+    const { w, drive, run } = await hidden()
+    expect(drive.escape()).toBe(false)                        // in play: play's own way out
+    expect(w.hides).toBe(true)
+    await run([{ do: 'exit' }])
+    w.covered = true
+    expect([drive.escape(), w.hides]).toEqual([false, true])   // search's, a review's
+    w.covered = false
+    expect([drive.escape(), w.hides]).toEqual([true, false])
+    expect(drive.escape()).toBe(false)                        // nothing hidden: an Esc like any other
+    await run([{ do: 'ui', all: false }])
+    w.entering = true
+    expect([drive.escape(), w.hides]).toEqual([false, false])
+  })
+  it('goes with the page that hid it, and only with that one', async () => {
+    const { w, drive } = await hidden({ door: 'http://room' })
+    drive.close('http://other')
+    expect(w.hides).toBe(true)
+    drive.close('http://room')
+    expect(w.hides).toBe(false)
+  })
+})
+
+describe('a drawing that is playing', () => {
+  it('closes only once what comes next is there; one that cannot be saved is said, by reset too', async () => {
+    const { w, run } = world()
+    w.drawing = 'pad/sketch'
+    expect(await run([{ do: 'play', frame: 'deck/broken' }])).toMatchObject({ ok: false, error: { code: 'failed' } })
+    expect(w.drawing).toBe('pad/sketch')
+    w.unsaved = true
+    expect(await run([{ do: 'reset' }])).toMatchObject({ ok: false, error: { code: 'failed', message: 'not saved yet' } })
+    expect(w.log).toContain('refit')                          // the rest is put right all the same
+    expect(await run([{ do: 'open', board: 'x' }])).toMatchObject({ ok: false, error: { message: 'not saved yet' } })
+    w.unsaved = false
+    expect(await run([{ do: 'play', frame: 'deck/02-why' }])).toMatchObject({ ok: true })
+    expect(w.log.slice(-2)).toEqual(['on deck/02-why', 'left the drawing'])
+  })
+})
+
+describe('`play` with no `as`', () => {
+  it('a slide plays as a slide on any board that allows it; another frame as the board does', async () => {
+    const { w, run } = world(), as = () => w.log.filter((x) => x.startsWith('enter')).at(-1)
+    w.plain.add('demo/one')
+    await run([{ do: 'play', frame: 'deck/02-why' }]); expect(as()).toBe('enter - deck/02-why slides')
+    await run([{ do: 'play', frame: 'demo/one' }]); expect(as()).toBe('enter - demo/one -')
+    await run([{ do: 'play', frame: 'deck/02-why', as: 'prototype' }]); expect(as()).toBe('enter - deck/02-why prototype')
+    await run([{ do: 'play', frame: 'deck/02-why', board: 'locked' }]); expect(as()).toBe('enter locked deck/02-why -')
+    // made a moment ago, not known here yet: as the deck it joins
+    await run([{ do: 'play', frame: 'deck/02-why' }])
+    await run([{ do: 'play', frame: 'deck/07-new' }]); expect(as()).toBe('enter - deck/07-new slides')
   })
 })

@@ -105,7 +105,9 @@ describe('the pages of a canvas', () => {
     const a = page('browser'), b = page('room', false)
     const run = drive.run(next())
     const sent = a.last('sh:drive')
-    expect(sent).toEqual({ req: expect.any(String), command: next(), hands: true })
+    expect(sent).toEqual({ req: expect.any(String), by: expect.any(Number), command: next(), hands: true })
+    // the moment nobody waits for it any more: the command's own timeout from now, 12 s by default
+    expect(Math.abs(sent.by - Date.now() - 12_000)).toBeLessThan(500)
     expect(b.commands()).toBe(0)
     b.say('sh:drive-answer', { req: sent.req, answer: done('c1', { ms: 1 }) })
     a.say('sh:drive-answer', { req: sent.req, answer: done() })

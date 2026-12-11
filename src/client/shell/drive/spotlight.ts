@@ -16,7 +16,9 @@ const PAD = 8, RADIUS = 10
 /** the fade (styles.css `.sh-spot`), and a little over */
 const FADE_MS = 200
 
-interface Lit { iframe: HTMLIFrameElement; el: Element; doc: Document; name: string; host: HTMLElement; dim: HTMLElement; hole: HTMLElement; drawn: string; frame: number }
+interface Lit { iframe: HTMLIFrameElement; el: Element; doc: Document; name: string; host: HTMLElement; dim: HTMLElement; hole: HTMLElement; drawn: string; frame: number
+  /** on the stage: the slide it belongs to - a layout that stays from one slide to the next keeps its element, not its light */
+  at: string | null }
 let lit: Lit | null = null
 
 /** A box in a frame's own px, where it is on the screen: through the camera's zoom, or play's scale. */
@@ -26,17 +28,24 @@ export function toScreen(iframe: HTMLIFrameElement, b: Box): Box {
   return { left: f.left + b.left * kx, top: f.top + b.top * ky, right: f.left + b.right * kx, bottom: f.top + b.bottom * ky }
 }
 
+/** The frame the stage shows; null on the canvas, and between two. */
+const slideOf = (iframe: HTMLIFrameElement): string | null => (iframe.contentWindow as (Window & { __mvStage?: { at: string | null } }) | null)?.__mvStage?.at ?? null
 const gone = (l: Lit): boolean => {
-  try { return !l.el.isConnected || !l.iframe.isConnected || l.iframe.contentDocument !== l.doc } catch { return true }   // navigated off this origin
+  try {
+    const at = slideOf(l.iframe)
+    l.at ??= at
+    return !l.el.isConnected || !l.iframe.isConnected || l.iframe.contentDocument !== l.doc || (!!at && at !== l.at)
+  } catch { return true }   // navigated off this origin
 }
 
-/** The hole on the screen, with its air, never past its frame; null while none of the element shows. */
+/** The hole on the screen, with its air, never past its frame nor the surface that shows it (a frame panned out of view);
+ *  null while none of the element shows. */
 function holeOf(l: Lit): (Box & { radius: number }) | null {
   const own = visibleBox(l.el)
   if (!own) return null
-  const f = l.iframe.getBoundingClientRect(), b = toScreen(l.iframe, own)
-  const left = Math.max(f.left, b.left - PAD), top = Math.max(f.top, b.top - PAD)
-  const right = Math.min(f.right, b.right + PAD), bottom = Math.min(f.bottom, b.bottom + PAD)
+  const f = l.iframe.getBoundingClientRect(), h = l.host.getBoundingClientRect(), b = toScreen(l.iframe, own)
+  const left = Math.max(f.left, h.left, b.left - PAD), top = Math.max(f.top, h.top, b.top - PAD)
+  const right = Math.min(f.right, h.right, b.right + PAD), bottom = Math.min(f.bottom, h.bottom, b.bottom + PAD)
   if (right <= left || bottom <= top) return null
   // around a pill, a pill
   const corner = l.doc.defaultView!.getComputedStyle(l.el).borderTopLeftRadius
@@ -82,7 +91,7 @@ export const spotlight: Spotlight = {
     const host = iframe.closest<HTMLElement>('.sh-play-stage, .sh-canvas') ?? iframe.parentElement!
     if (was) cancelAnimationFrame(was.frame)
     const same = !!was && was.host === host && was.dim.isConnected
-    lit = { iframe, el, doc: el.ownerDocument, name, host, drawn: '', frame: 0, ...(same ? { dim: was.dim, hole: was.hole } : layer()) }
+    lit = { iframe, el, doc: el.ownerDocument, name, host, drawn: '', frame: 0, at: slideOf(iframe), ...(same ? { dim: was.dim, hole: was.hole } : layer()) }
     lit.dim.classList.toggle('still', still)
     if (!same) host.append(lit.dim)
     place(lit)

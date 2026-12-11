@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Answer, DriveState, Input } from '../src/shared/drive.ts'
-import type { Drive, Person } from '../src/client/shell/drive/run.ts'
+import type { Caller, Drive, Person } from '../src/client/shell/drive/run.ts'
 
 /**
  * Agent drive's two doors in the page (spec 47), on a fake dev socket and a fake embedding page: who is answered, where the
@@ -23,7 +23,7 @@ function fakeDrive() {
   const ran: { raw: unknown; o: unknown }[] = [], closed: string[] = []
   const d: Drive = {
     run: async (raw, o) => { ran.push({ raw, o }); return { marver: 'answer', v: 1, id: (raw as { id: string }).id, ok: true } as Answer },
-    state: () => STATE, close: (door) => { closed.push(door) },
+    state: () => STATE, close: (door) => { closed.push(door) }, escape: () => false,
   }
   return { ...d, ran, closed }
 }
@@ -43,9 +43,9 @@ describe('the dev socket', () => {
     expect(sent).toEqual([true, false, false].map((v) => ['sh:drive-hello', { label: 'room', visible: v }]))
     hear('sh:drive-page', { id: 'ab12', label: 'room' })
     expect(ids).toEqual(['ab12'])
-    hear('sh:drive', { req: 'r1', command: { id: 'a' }, hands: true })
+    hear('sh:drive', { req: 'r1', command: { id: 'a' }, hands: true, by: 123 })
     await wait(0)
-    expect(drive.ran).toEqual([{ raw: { id: 'a' }, o: { hands: true, door: 'server' } }])
+    expect(drive.ran).toEqual([{ raw: { id: 'a' }, o: { hands: expect.any(Function), door: 'server', by: 123 } }])
     expect(sent.at(-1)).toEqual(['sh:drive-answer', { req: 'r1', answer: expect.objectContaining({ id: 'a' }) }])
   })
   it('asks what an origin may do: each question its own answer, none from a server that went', async () => {
@@ -79,7 +79,7 @@ describe('the page that embeds this one', () => {
     const t = embedded({ hands: true, booted: new Promise<void>((r) => { boot = r }) })
     t.says(HELLO); t.says(HELLO); await wait(10); t.says(HELLO)
     expect(t.got).toEqual([])
-    boot(); await wait(5)
+    boot(); await wait(8)
     expect(t.got).toEqual([{ to: ROOM, m: expect.objectContaining({ marver: 'ready', v: 1, version: '0.47.0', hands: true, state: STATE }) }])
     expect(t.got[0]!.m.steps).toContain('spotlight')
   })
@@ -102,8 +102,14 @@ describe('the page that embeds this one', () => {
     t.says(HELLO); await wait(5)
     t.rights.now = { allowed: true, hands: true }
     t.says(command('a')); await wait(5)
-    expect(t.drive.ran).toEqual([{ raw: command('a'), o: { hands: true, door: ROOM } }])
-    expect(t.got.at(-1)).toEqual({ to: ROOM, m: expect.objectContaining({ marver: 'answer', id: 'a' }) })
+    expect(t.drive.ran).toEqual([{ raw: command('a'), o: expect.objectContaining({ door: ROOM }) }])
+    const may = (t.drive.ran[0]!.o as Caller).hands
+    expect(may()).toBe(true)
+    // less now: a command under way has less too, as soon as the server says so
+    t.rights.now = { allowed: true, hands: false }
+    t.says(HELLO); await wait(8)
+    expect(may()).toBe(false)
+    expect(t.got.find((x) => x.m.marver === 'answer')).toEqual({ to: ROOM, m: expect.objectContaining({ id: 'a' }) })
   })
   it('a disallow ends what it runs and what it hears, without a word from it', async () => {
     const t = embedded({ againMs: 20 })
@@ -113,6 +119,14 @@ describe('the page that embeds this one', () => {
     expect(t.drive.closed).toEqual([ROOM])
     expect(t.kinds()).toEqual(['ready', 'refused'])
     t.did('press'); await wait(5)
+    expect(t.kinds()).toEqual(['ready', 'refused'])
+  })
+  it('a no that comes while a command runs: its answer, which says where the person is, is never sent', async () => {
+    const t = embedded()
+    t.says(HELLO); await wait(8)
+    const ran = t.drive.run
+    t.drive.run = async (...a) => { t.rights.now = { allowed: false, hands: false }; return ran(...a) }
+    t.says(command('a')); await wait(10)
     expect(t.kinds()).toEqual(['ready', 'refused'])
   })
   it('a server that stopped: one let in before is told so, and hears nothing of the person meanwhile', async () => {

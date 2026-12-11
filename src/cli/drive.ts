@@ -176,12 +176,14 @@ function where(s: DriveState): string {
   return `board ${s.board}${frames.length ? ` - ${frames.slice(0, 3).join(', ')}${frames.length > 3 ? ` and ${frames.length - 3} more` : ''}` : ''}, zoom ${Math.round(s.zoom * 100)}%`
 }
 
+/** A tool the person has on, as they know it. */
+const TOOLS: Record<string, string> = { comment: 'comment mode is on', target: 'the Target is on', inspect: 'Inspect is on', laser: 'the laser is on' }
 /** What `state` says beyond the place: only what is not as usual. */
 function unusual(s: DriveState): string[] {
   const hidden = s.ui.all ? (['sidebar', 'toolbar', 'pins', 'notes'] as const).filter((k) => !s.ui[k]) : ['all of the UI']
   return [
     ...(hidden.length ? [`hidden: ${hidden.join(', ')}`] : []),
-    ...(s.over ? [`covered by ${s.over}`] : []),
+    ...(s.over ? [TOOLS[s.over] ?? `covered by ${s.over}`] : []),
     ...(s.held ? [s.held === 'words' ? 'the person has words not sent yet' : 'a capture is recording'] : []),
   ]
 }
@@ -198,7 +200,7 @@ export function doneLine(a: Extract<Answer, { ok: true }>, action?: string): str
     ...(a.edge ? ['nothing further that way'] : []),
     ...(a.state.spotlight ? [`pointing at "${a.state.spotlight}"`] : []),
     ...(action === 'state' ? [...unusual(a.state), `page #${a.state.page}`] : [`${Math.round(a.ms)} ms`]),
-    ...(a.visible ? [] : ['this page is in the background: the person does not see it yet']),
+    ...(a.visible ? [] : [a.state.over && !TOOLS[a.state.over] ? `${a.state.over} covers it: the person does not see it yet` : 'this page is in the background: the person does not see it yet']),
   ].join(', ')
 }
 

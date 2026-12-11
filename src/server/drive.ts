@@ -5,7 +5,7 @@
  * Over Vite's own socket - the one each shell page already has:
  * - page -> server `sh:drive-hello { label, visible }`, at load and whenever either changes; back comes
  *   `sh:drive-page { id, label }`, the id this connection keeps;
- * - server -> page `sh:drive { req, command, hands }`, to that page alone; page -> server `sh:drive-answer { req, answer }`,
+ * - server -> page `sh:drive { req, command, hands, by }`, to that page alone; page -> server `sh:drive-answer { req, answer }`,
  *   heard from that page alone, once;
  * - page -> server `sh:drive-origin { origin, ask }`; back comes `sh:drive-origin { origin, ask, allowed, hands }`.
  * A page is its socket: it goes when the socket closes, and so does the command it was running. A Vite restart closes every
@@ -101,7 +101,8 @@ export function createDrive(ws: DriveSocket, o: { link: () => string; graceMs?: 
           answer: (a) => (isRecord(a) && a.marver === 'answer' && a.id === command.id ? finish(a as unknown as Answer) : no('failed', 'the page gave no answer that can be read')),
           lost: () => no('no-page', 'the page closed, or loaded again, before it answered'),
         })
-        client.send('sh:drive', { req, command, hands: true })
+        // `by`: past it nobody waits here - a page that slept meanwhile must not act on it when it wakes
+        client.send('sh:drive', { req, command, hands: true, by: from + timeoutOf(command) })
       })
     },
     stop() {
