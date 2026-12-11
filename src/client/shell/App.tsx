@@ -741,6 +741,10 @@ export function App() {
     })
   }, [])
 
+  // agent drive (spec 47): an agent moves this canvas for the person looking at it - on a dev canvas only. The gate is
+  // compile-time: a build drops the import, and no chunk of it is made
+  useEffect(() => { if (import.meta.env.DEV) void import('./drive/doors.ts').then((m) => m.startDrive()) }, [])
+
   // frame -> shell messages; source validated against known iframes
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {

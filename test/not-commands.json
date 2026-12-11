@@ -684,5 +684,19 @@
     "prop": "onFiles",
     "label": "",
     "reason": "0.42: the Quick fix draft's chips as they change - the composer records file-attach, file-remove and file-retry itself; Send records jam-more-send"
+  },
+  {
+    "file": "src/client/shell/drive/doors.ts",
+    "fn": "listen",
+    "prop": "addEventListener:pointerdown",
+    "label": "",
+    "reason": "agent drive's count of the person's input (spec 47): it stops a command under way; the handlers the press reaches record it"
+  },
+  {
+    "file": "src/client/shell/drive/doors.ts",
+    "fn": "listen",
+    "prop": "addEventListener:keydown",
+    "label": "",
+    "reason": "agent drive's count of the person's input (spec 47): it stops a command under way; the handlers the key reaches record it"
   }
 ]
