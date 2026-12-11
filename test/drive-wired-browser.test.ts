@@ -38,6 +38,10 @@ beforeAll(async () => {
     'design/scenes/link/1-a.tsx': slide('l1'), 'design/scenes/link/2-b.tsx': slide('l2', '<button data-goto="link/home">See it</button>'),
     'design/scenes/link/3-c.tsx': slide('l3', '<button data-goto="link/home">Again</button>'), 'design/scenes/link/home.tsx': app('Home', '<p data-part="hello">Hi</p>'),
     'design/boards/linked.json': board('linked', 3, ['1-a', '2-b', '3-c', 'home'].map((f, i) => ({ key: `l${i}`, frame: `link/${f}`, x: i * 1400, y: 0, w: 1280, h: 720 }))),
+    // two slides that are alternatives for one place, and a design frame beside them in their group
+    ...Object.fromEntries([['01-one', 'slide: true'], ['02-two', "slide: true, of: 'v/pair', variant: 'a'"], ['03-three', "slide: true, of: 'v/pair', variant: 'b'"], ['04-alt', "of: 'v/pair', variant: 'c'"], ['05-five', 'slide: true']]
+      .map(([f, meta]) => [`design/scenes/v/${f}.tsx`, `export const meta = { title: 'v ${f}', ${meta} }\nexport default () => <main style={{ height: '100vh' }}><h1>v ${f}</h1></main>\n`])),
+    'design/boards/vars.json': board('vars', 4, ['01-one', '02-two', '03-three', '04-alt', '05-five'].map((f, i) => ({ key: `v${i}`, frame: `v/${f}`, x: i * 1400, y: 0, w: 1280, h: 720 }))),
     'design/boards/shop.json': board('shop', 1, [{ key: 'c', frame: 'shop/cart', x: 0, y: 0, w: 390, h: 844 }, { key: 'p', frame: 'shop/pay', x: 2400, y: 0, w: 390, h: 844 }, { key: 'p2', frame: 'shop/pay', x: 4800, y: 0, w: 390, h: 844 }]),
     'design/publish.json': JSON.stringify({ version: 2, boards: { pitch: { max: 'read', type: 'slides', open: 'canvas' } } }),
   })
@@ -228,6 +232,41 @@ describe('a slide that links to a design frame', () => {
     expect(await drive([{ do: 'back' }])).toMatchObject({ ok: true, state: { frame: 'link/3-c', slide: { n: 3 } } })
     await drive([{ do: 'click', on: 'Again' }])
     expect(await drive([{ do: 'go', n: 1 }])).toMatchObject({ ok: true, state: { frame: 'link/1-a', slide: { n: 1 } } })
+  }, 90_000)
+})
+
+describe('the place off the deck, as the person walks it', () => {
+  const h1 = `document.querySelector('.sh-play-stage iframe')?.contentDocument?.querySelector('h1')?.textContent`
+  const POS = `document.querySelector('.sh-play-nav .pos')?.textContent`
+  const at = (t: Awaited<ReturnType<typeof open>>, h: string, pos: string) => t.until(`${h1} === '${h}' && ${POS} === '${pos}'`)
+  const key = async (t: Awaited<ReturnType<typeof open>>, k: string) => { for (const type of ['keyDown', 'keyUp']) await t.send('Input.dispatchKeyEvent', { type, key: k, code: k }) }
+  const settle = () => wait(500)
+
+  it('Back over a design frame met twice takes the slide it was left from that time', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await open('#/p/linked?at=link%2F2-b&slides=1', `${dev!.origin}/#/p/linked?at=link%2F2-b&slides=1`)
+    await at(t, 'l2', '2/3')
+    const press = () => t.ev(`(document.querySelector('.sh-play-stage iframe').contentDocument.querySelector('button').click(), 1)`)
+    await press(); await at(t, 'Home', '2/3'); await settle()
+    await key(t, 'ArrowRight'); await at(t, 'l3', '3/3'); await settle()
+    await press(); await at(t, 'Home', '3/3'); await settle()
+    await t.ev('history.go(-2), 1')
+    await at(t, 'Home', '2/3'); await settle()
+    await key(t, 'ArrowLeft'); await at(t, 'l2', '2/3')
+  }, 90_000)
+
+  it('a variant that is no slide keeps the place of the slide left, through a refresh; ← the slide before, → the one after', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await open('#/p/vars?at=v%2F03-three&slides=1', `${dev!.origin}/#/p/vars?at=v%2F03-three&slides=1`)
+    await at(t, 'v 03-three', '3/4'); await settle()
+    await key(t, ']'); await at(t, 'v 04-alt', '3/4'); await settle()
+    expect(await t.ev('location.hash')).toContain('from=v%2F03-three')
+    await t.ev('location.reload(), 1'); await settle()
+    await at(t, 'v 04-alt', '3/4')
+    await key(t, 'ArrowLeft'); await at(t, 'v 02-two', '2/4'); await settle()
+    await key(t, ']'); await at(t, 'v 03-three', '3/4'); await settle()
+    await key(t, ']'); await at(t, 'v 04-alt', '3/4'); await settle()
+    await key(t, 'ArrowRight'); await at(t, 'v 05-five', '4/4')
   }, 90_000)
 })
 

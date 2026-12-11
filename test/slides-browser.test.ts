@@ -133,20 +133,11 @@ beforeAll(async () => {
   writeFileSync(join(boards, 'share.json'), JSON.stringify({ version: 1, name: 'share', order: 4, nodes }))
   const row = (...frames: string[]) => frames.map((frame, i) => ({ key: `t${i}`, frame, x: i * 700, y: 0, w: 640, h: 400 }))
   writeFileSync(join(boards, 'talk.json'), JSON.stringify({ version: 1, name: 'talk', order: 5, nodes: row('talk/01-hello', 'talk/02-demo', 'talk/03-next') }))
-  // two slides that are alternatives for one place, and a design frame beside them in their group
-  const vslide = (n: string, more = '') => `export const meta = { title: 'V ${n}', ${more} }\nexport default () => <main style={{ height: '100vh' }}><h1>v ${n}</h1></main>\n`
-  for (const [f, src] of [['01-one', vslide('1', 'slide: true')], ['02-two', vslide('2', "slide: true, of: 'v/pair', variant: 'a'")], ['03-three', vslide('3', "slide: true, of: 'v/pair', variant: 'b'")],
-    ['04-alt', vslide('alt', "of: 'v/pair', variant: 'c'")], ['05-five', vslide('5', 'slide: true')]] as const) {
-    mkdirSync(join(root, 'design', 'scenes', 'v'), { recursive: true })
-    writeFileSync(join(root, 'design', 'scenes', 'v', `${f}.tsx`), src)
-  }
-  writeFileSync(join(boards, 'vars.json'), JSON.stringify({ version: 1, name: 'vars', order: 8, nodes: row('v/01-one', 'v/02-two', 'v/03-three', 'v/04-alt', 'v/05-five') }))
   writeFileSync(join(boards, 'app.json'), JSON.stringify({ version: 1, name: 'app', order: 6, nodes: row('app/home', 'app/detail') }))
   writeFileSync(join(root, 'design', 'publish.json'), JSON.stringify({
     version: 2,
     boards: {
-      show: { max: 'read', type: 'slides' },
-      vars: { max: 'read', type: 'slides' },                    // lands in slides, FULL chrome (default)
+      show: { max: 'read', type: 'slides' },                    // lands in slides, FULL chrome (default)
       rest: { max: 'read', type: 'slides', open: 'canvas' },    // the board surface - the resting state
       trim: { max: 'read', type: 'slides', chrome: 'minimal' }, // the publish-time trim
       share: { max: 'read', type: 'slides', open: 'slides', lock: true },  // the deck-only share link
@@ -323,34 +314,6 @@ describe('slides in a real published browser', () => {
     expect(await browser!.eval(tab, POS)).toBe('3/3')
     await key('ArrowLeft')(tab)
     await browser!.until(tab, `${heading} === 'talk 3'`)
-  })
-
-  skippable('the place off the deck: Back over a frame met twice, a variant through a refresh, the one of two slides left', async () => {
-    const tab = await browser!.tab({ width: 1600, height: 1000 })
-    const doc = `document.querySelector('.sh-play iframe').contentDocument`
-    const at = (h: string, pos: string) => browser!.until(tab, `${doc}?.querySelector('h1')?.textContent === '${h}' && ${POS} === '${pos}'`)
-    const press = (sel: string) => browser!.eval(tab, `${doc}.querySelector('${sel}').click(), 1`)
-    const settle = () => new Promise((r) => setTimeout(r, 500))
-    // slide 2 -> the design frame, then slide 3 -> the same frame; two entries back is the frame as left from slide 2
-    await browser!.go(tab, `${base}/#/p/talk?at=talk%2F02-demo&slides=1`)
-    await at('talk 2', '2/3')
-    await press('button'); await at('home', '2/3'); await settle()
-    await key('ArrowRight')(tab); await at('talk 3', '3/3'); await settle()
-    await press('button'); await at('home', '3/3'); await settle()
-    await browser!.eval(tab, 'history.go(-2), 1')
-    await at('home', '2/3'); await settle()
-    await key('ArrowLeft')(tab); await at('talk 2', '2/3')
-    // a variant of slide 3 that is no slide: its place is 3, through a refresh too; → the slide after, ← the one before
-    await browser!.go(tab, `${base}/#/p/vars?at=v%2F03-three&slides=1`)
-    await at('v 3', '3/4'); await settle()
-    await key(']')(tab); await at('v alt', '3/4'); await settle()
-    expect(await browser!.eval(tab, 'location.hash')).toContain('from=v%2F03-three')
-    await browser!.eval(tab, 'location.reload(), 1'); await settle()
-    await at('v alt', '3/4')
-    await key('ArrowLeft')(tab); await at('v 2', '2/4'); await settle()
-    await browser!.go(tab, `${base}/#/p/vars?at=v%2F04-alt&from=v%2F03-three&slides=1`)
-    await at('v alt', '3/4')
-    await key('ArrowRight')(tab); await at('v 5', '4/4')
   })
 
   skippable('back/forward walks the deck in place, and crossing canvas↔slides re-enters the mode', async () => {
