@@ -91,6 +91,13 @@
     "reason": "the same button by key; opens the name field"
   },
   {
+    "file": "src/client/shell/drive/elements.ts",
+    "fn": "heldBack",
+    "prop": "addEventListener:click",
+    "label": "",
+    "reason": "agent drive (spec 47): hears only the click an agent's command makes inside a frame, to keep it from leaving the canvas - no person's input"
+  },
+  {
     "file": "src/client/shell/file-chips.tsx",
     "fn": "SentFiles",
     "prop": "onMissing",
