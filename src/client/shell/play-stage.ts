@@ -1,0 +1,331 @@
+/**
+ * The stage's one owner (spec 47, "One moment makes a slide the slide"). A stage is a document in an iframe; the person
+ * sees the `live` one. Anything that needs another document - entering play, another board, slides <-> prototype, an
+ * Update, a frame made after the stage was served - loads it as a candidate behind the view, hidden and at its final
+ * size, and nothing on screen changes until its first frame has committed. Then one store commit moves everything: the
+ * frame shown, the board, the pill, the address, what a capture and the recorder read. What the candidate said meanwhile
+ * is kept and heard then (`takeSaid`, Play.tsx); a stage let go of is no longer listened to.
+ *
+ * Within one document the stage swaps frames itself: `show` asks it to, and can call the ask off until it commits.
+ *
+ * Every ask carries a `Ctx` (drive/contract.ts): read right before each visible effect, so an ask that ended - a newer
+ * one, a newer navigation, a command's deadline - changes nothing after.
+ */
+import { flushSync } from 'react-dom'
+import type { StageRecord } from '../stage/main.tsx'
+import type { Ctx, Done, Fail, Surface } from './drive/contract.ts'
+import { stranded } from './api.ts'
+import { bootCancelled, bootLanded, canvasCtl } from './canvas/ctl.ts'
+import { perfSeams } from './recorder-seams.ts'
+import { recorder } from './recorder.ts'
+import { useStore, type PlayBoard, type Stage, type StoreState } from './store.ts'
+
+type Msg = Record<string, unknown>
+
+/** Past this a stage still loading is said to be, with a way to try again; it is shown all the same if it comes. */
+export const SLOW_MS = 12_000
+/** On-screen images get this long to decode before a frame counts as shown: best effort. */
+const IMAGES_MS = 300
+
+export const fail = (code: Fail['code'], message: string): Fail => ({ ok: false, code, message })
+const OVER = fail('superseded', 'something newer took the stage')
+/** The ask has ended: nothing of it may show. */
+export const ended = (ctx: Ctx): boolean => ctx.signal.aborted || !ctx.alive()
+
+// ---- the documents ---------------------------------------------------------------------------------------------------
+
+const iframes = new Map<number, HTMLIFrameElement>()
+export function holdIframe(id: number, el: HTMLIFrameElement | null): void { if (el) iframes.set(id, el); else iframes.delete(id) }
+
+export const liveStage = (): Stage | null => useStore.getState().playStage.live
+export const liveIframe = (): HTMLIFrameElement | null => iframes.get(liveStage()?.id ?? -1) ?? null
+/** A stage document's own record (null while it loads, or when it is no page of ours). */
+export function recordOf(f: HTMLIFrameElement | null | undefined): StageRecord | null {
+  try { return (f?.contentWindow as { __mvStage?: StageRecord } | null | undefined)?.__mvStage ?? null } catch { return null }
+}
+const surfaceIn = (f: HTMLIFrameElement | null | undefined, at?: string | null): Surface | null => {
+  const r = recordOf(f), on = at ?? r?.at
+  return f && r && on && f.contentWindow && f.contentDocument ? { iframe: f, win: f.contentWindow, doc: f.contentDocument, at: on, boot: r.boot, seq: r.seq } : null
+}
+/** What the person sees now: while a swap loads, still the frame it will leave. */
+export const surfaceNow = (): Surface | null => {
+  const s = useStore.getState()
+  return s.play ? surfaceIn(liveIframe(), recordOf(liveIframe())?.at ?? s.stageShown?.at) : null
+}
+/** The stage is same-origin (/__mv/stage/); a fixed target origin keeps anchor bundles from leaking if a link ever
+ *  navigates the iframe cross-origin. */
+export const postStage = (msg: Msg): void => { liveIframe()?.contentWindow?.postMessage(msg, location.origin) }
+
+// ---- a new document --------------------------------------------------------------------------------------------------
+
+/** The candidate loading now - one at a time - and whose it is: an ask for the same thing takes it over. */
+let candidate: { stage: Stage; owner: object; said: Msg[]; up: Promise<Done>; end: (r: Done) => void } | null = null
+/** What a candidate said before it was the stage, for the player to hear once it is. */
+let toHear: { id: number; said: Msg[] } | null = null
+export function takeSaid(id: number): Msg[] {
+  const said = toHear?.id === id ? toHear.said : []
+  toHear = null
+  return said
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('message', (e: MessageEvent) => {
+    const c = candidate, d = e.data as Msg | null
+    if (!c || typeof d?.type !== 'string' || e.source !== iframes.get(c.stage.id)?.contentWindow || (e.origin && e.origin !== location.origin)) return
+    c.said.push(d)
+    if (d.type === 'sh:stage-shown') c.end({ ok: true })
+    else if (d.type === 'sh:stage-error' && d.fatal) c.end(fail('failed', String(d.message ?? 'the frame failed')))
+  })
+  // let go of without its ask: play left, or another stage asked for
+  useStore.subscribe((s, p) => {
+    const id = candidate?.stage.id
+    if (id === undefined || s.playStage === p.playStage || s.playStage.next?.id === id || s.playStage.live?.id === id) return
+    candidate!.end(OVER)
+    candidate = null
+  })
+}
+/** A stage iframe's `load`: a document with no stage in it (nothing answered, another project's page) never shows a frame. */
+export function iframeLoaded(stage: Stage, f: HTMLIFrameElement): void {
+  if (recordOf(f)) return
+  const why = fail('failed', stranded(f) ? 'another canvas answers at this address' : 'the stage did not load')
+  if (candidate?.stage.id === stage.id) candidate.end(why)
+  else if (liveStage()?.id === stage.id && !stage.up && !stranded(f)) sayFailed(why.message)
+}
+
+/** What could not be opened, over what is still on screen. `retry`: by default, a fresh stage at the same place. */
+export function dismissFailed(): void {
+  useStore.setState((s) => ({ playStage: { ...s.playStage, failed: null } }))
+  dropNext()
+}
+export function sayFailed(message: string, retry: () => void = () => { useStore.getState().applyPlayUpdate() }): void {
+  useStore.setState((s) => ({ playStage: { ...s.playStage, failed: { message, retry } } }))
+}
+/** The candidate goes, unseen. `play` or `selection` is set again as it was so the shell renders: the address follows the
+ *  view on screen, and it was left alone while the candidate loaded (App.tsx's projection). */
+function drop(id: number): void {
+  if (candidate?.stage.id === id) candidate = null
+  useStore.setState((s) => (s.playStage.next?.id !== id ? {} : { playStage: { ...s.playStage, next: null }, ...(s.play ? { play: { ...s.play } } : { selection: [...s.selection] }) }))
+}
+
+/** Whatever is loading behind the view is not wanted any more. */
+export function dropNext(): void {
+  const { next } = useStore.getState().playStage
+  if (next) { candidate?.end(OVER); drop(next.id) }
+}
+
+/** Loads `stage` behind the view until its first frame is there to see, whole. The ask may have lost it to a newer one. */
+async function load(stage: Stage, ctx: Ctx): Promise<Done<{ stage: Stage }>> {
+  const owner = {}
+  const same = candidate && candidate.stage.board === stage.board && !!candidate.stage.play.slides === !!stage.play.slides && candidate.stage.play.at === stage.play.at
+    && candidate.stage.play.theme === stage.play.theme && !stage.src.includes('&r=') && current(candidate.said)
+  if (same) {
+    // pressed twice, or warmed ahead: the same document, for this ask
+    const { id, src } = candidate!.stage
+    stage = { ...stage, id, src }
+    Object.assign(candidate!, { stage, owner })
+  } else {
+    let end!: (r: Done) => void
+    const up = new Promise<Done>((r) => { end = r })
+    candidate?.end(OVER)
+    candidate = { stage, owner, said: [], up, end }
+  }
+  const c = candidate!
+  useStore.setState((s) => ({ playStage: { ...s.playStage, next: stage, failed: null } }))
+  const off = () => { if (c.owner === owner) c.end(OVER) }
+  ctx.signal.addEventListener('abort', off, { once: true })
+  const r = ctx.signal.aborted ? OVER : await c.up
+  ctx.signal.removeEventListener('abort', off)
+  if (!r.ok) return c.owner === owner ? r : OVER
+  await imagesIn(iframes.get(stage.id))
+  return candidate === c && c.owner === owner && !ended(ctx) ? { ok: true, stage } : OVER
+}
+/** No edit has reached the frame since this document was served. */
+function current(said: Msg[]): boolean {
+  const shown = said.find((d) => d.type === 'sh:stage-shown'), m = useStore.getState().marks
+  return !shown || !m || (shown.epoch === m.epoch && Number(shown.doc) >= (m.doc[String(shown.at)] ?? 0))
+}
+
+let landed = false
+void bootLanded.then(() => { landed = true })
+/** The canvas is on screen, at its own camera: a view to keep. Not while the page opens, nor on a locked bundle, which
+ *  has none - there play's dark ground is the view, and the stage's box is drawn once it has something to show. */
+export const canvasUp = (): boolean => (landed || bootCancelled()) && canvasCtl.view() !== null
+
+/**
+ * A new document for the person to see. `open` reads the board - the one given, read fresh and committed with the stage -
+ * and says what to open on it. Resolves once the frame is on screen, or with why the old view stayed.
+ */
+export async function bring(o: {
+  board?: string
+  open: (b: PlayBoard) => Done<{ stage: Stage }>
+  ctx: Ctx
+  beforeReveal?: (s: Surface) => void
+  retry: () => void
+  /** the same play in a fresh document: the device and the theme are whatever the person has by then */
+  keep?: boolean
+}): Promise<Done<{ surface: Surface }>> {
+  const { ctx } = o
+  const first = useStore.getState()
+  const taken = first.playUpdateRevision
+  const over = !first.play                                                   // the canvas is what stays behind it
+  const board = o.board !== first.board ? o.board : undefined                // another board: committed with the stage
+  let why: Fail | null = null
+  let stage: Stage | null = null
+  const slow = setTimeout(() => { if (stage && useStore.getState().playStage.next?.id === stage.id) sayFailed('This is taking a while to load', () => { drop(stage!.id); o.retry() }) }, SLOW_MS)
+
+  const ready = async (b: PlayBoard): Promise<Partial<StoreState> | null> => {
+    const t = o.open(b)
+    if (!t.ok) { why = t; return null }
+    const r = await load(stage = t.stage, ctx)
+    if (r.ok) { stage = r.stage; return shows(stage) }
+    why = r
+    return null
+  }
+  /** What the one commit sets, for play. */
+  const shows = (st: Stage, failed: StoreState['playStage']['failed'] = null): Partial<StoreState> => {
+    const s = useStore.getState()
+    return {
+      play: o.keep && s.play ? { ...s.play, at: st.play.at } : st.play, stageShown: null,
+      playStage: { live: { ...st, up: true, cut: !over || ctx.still, parked: undefined }, next: null, failed },
+      // an edit that landed while it loaded is still to take
+      playUpdateRevision: s.playUpdateRevision === taken ? null : s.playUpdateRevision,
+    }
+  }
+  /** Read last, in the commit's own turn. */
+  const mayCommit = (): boolean => {
+    if (!stage || ended(ctx) || candidate?.stage.id !== stage.id) return false
+    const f = iframes.get(stage.id), s = surfaceIn(f)
+    if (!s) return false
+    toHear = { id: stage.id, said: candidate.said }
+    o.beforeReveal?.(s)
+    recordOf(f)?.live({ still: ctx.still })
+    return true
+  }
+
+  if (board !== undefined) await first.switchBoard(board, mayCommit, ready)
+  else {
+    const patch = await ready(first)
+    if (patch && mayCommit()) useStore.setState(patch)
+  }
+  clearTimeout(slow)
+  const st = stage as Stage | null
+  if (st && liveStage()?.id === st.id) {
+    candidate = null
+    flushSync(() => {})   // drawn now: what it said is heard before anyone is told it landed
+    return landing(st.play.at, ctx)
+  }
+  const said = st && candidate?.stage.id === st.id ? candidate.said : []
+  const gone = ended(ctx) || (st && candidate?.stage.id !== st.id) || (why as Fail | null)?.code === 'superseded'
+  // with no word from here: the frame went as it was about to show, or the board's own switch refused (the open one
+  // could not be saved, this one could not be read) - which has said so
+  const r: Fail = gone ? OVER : why ?? fail('failed', board === undefined ? 'the frame crashed' : useStore.getState().dirty ? 'the open board could not be saved' : `could not open "${board}"`)
+  if (st && !gone && r.code === 'failed' && (why || board === undefined)) {
+    if (over && board === undefined && recordOf(iframes.get(st.id))) {
+      // a first entry: its own error card is shown, and the rest of the deck can be walked from there
+      toHear = { id: st.id, said }
+      candidate = null
+      useStore.setState(shows(st, { message: r.message, retry: o.retry }))
+      return r
+    }
+    // the view stays, the error said: to the recorder too (the command behind it ends failed)
+    for (const d of said) if (d.type === 'sh:stage-error') { perfSeams.stageMessage.emit(d); recorder.error({ source: 'stage', message: d.message }) }
+    sayFailed(r.message, o.retry)
+  }
+  if (st) drop(st.id)
+  return r
+}
+
+/** Loads a stage nobody asked to see yet, for the ask that comes; let go of after two minutes. */
+export async function park(stage: Stage): Promise<void> {
+  if (candidate) return
+  const ctx: Ctx = { alive: () => true, still: true, signal: new AbortController().signal }
+  const r = await load({ ...stage, parked: true }, ctx)
+  const idle = () => { if (useStore.getState().playStage.next?.parked) drop(stage.id) }
+  if (r.ok) setTimeout(idle, 120_000); else idle()
+}
+
+// ---- the open document -----------------------------------------------------------------------------------------------
+
+let setSeq = 0
+/** The swap the open stage was last asked for by someone who waits for it. */
+let posted: { set: number; at: string; end: (r: Done) => void } | null = null
+const letGo = (r: Done = OVER) => { const p = posted; posted = null; p?.end(r) }
+
+/** The person's own walk: the shell follows at once, the stage as soon as it can. */
+export function post(at: string): void {
+  letGo()
+  postStage({ type: 'sh:stage-set', at, set: ++setSeq })
+}
+/** Asks the open stage for `at` and waits for it to be on screen; the shell moves with it, not before. A frame that
+ *  cannot load leaves the one on screen. */
+export async function show(at: string, ctx: Ctx): Promise<Done<{ surface: Surface }>> {
+  if (ended(ctx)) return OVER
+  if (recordOf(liveIframe())?.at === at) { letGo(); moveTo(at); return landing(at, ctx) }
+  letGo()
+  const set = ++setSeq
+  const done = new Promise<Done>((end) => { posted = { set, at, end } })
+  const off = () => { if (posted?.set === set) { postStage({ type: 'sh:stage-drop', set }); letGo() } }
+  ctx.signal.addEventListener('abort', off, { once: true })
+  postStage({ type: 'sh:stage-set', at, set, still: ctx.still, keep: true })
+  const r = await done
+  ctx.signal.removeEventListener('abort', off)
+  return r.ok ? landing(at, ctx) : r
+}
+/** The stage on screen has something to show: an entry of the page's own may still be loading it. False: the ask ended. */
+export function stageUp(ctx: Ctx): Promise<boolean> {
+  const up = () => { const l = liveStage(); return !l || l.up }
+  return new Promise((done) => {
+    if (ended(ctx) || up()) return done(!ended(ctx))
+    const end = () => { off(); ctx.signal.removeEventListener('abort', end); done(!ended(ctx)) }
+    const off = useStore.subscribe(() => { if (up()) end() })
+    ctx.signal.addEventListener('abort', end, { once: true })
+  })
+}
+const moveTo = (at: string) => { const s = useStore.getState(); if (s.play && s.play.at !== at) s.setPlay({ ...s.play, at }) }
+
+/** The open stage said something (Play.tsx hears it first): the swap waited for has committed, or failed. A `set` is
+ *  echoed, so the shell follows the newest one wherever it got to, and an older one's word moves nothing. */
+export function stageSaid(d: Msg): void {
+  const live = liveStage()
+  // one the page opened straight into: its box is drawn from the first thing it has to show, its error card included
+  if (live && !live.up && (d.type === 'sh:stage-shown' || (d.type === 'sh:stage-error' && d.fatal))) {
+    useStore.setState((s) => ({ playStage: { ...s.playStage, live: { ...live, up: true }, failed: null } }))
+    if (d.type === 'sh:stage-error') sayFailed(String(d.message ?? 'the frame failed'))
+  }
+  if (d.type === 'sh:stage-at') { letGo(); return }   // the person walked on from inside the frame
+  if (d.type !== 'sh:stage-shown' && !(d.type === 'sh:stage-error' && d.fatal)) return
+  if (d.set !== setSeq || typeof d.at !== 'string') return
+  if (!d.kept) moveTo(d.at)
+  if (posted?.set === d.set) letGo(d.type === 'sh:stage-shown' ? { ok: true } : fail('failed', String(d.message ?? 'the frame failed')))
+}
+useStore.subscribe((s, p) => { if (s.playStage.live?.id !== p.playStage.live?.id) letGo() })
+
+// ---- landed ----------------------------------------------------------------------------------------------------------
+
+/** The images a frame shows now, decoded, in `IMAGES_MS` at most. */
+async function imagesIn(f: HTMLIFrameElement | null | undefined): Promise<void> {
+  const win = f?.contentWindow, doc = f?.contentDocument
+  if (!win || !doc || document.visibilityState === 'hidden') return
+  const shown = [...doc.images].filter((i) => {
+    const r = i.getBoundingClientRect()
+    return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < win.innerHeight && r.left < win.innerWidth
+  })
+  if (shown.length) await Promise.race([Promise.allSettled(shown.map((i) => i.decode())), new Promise((r) => setTimeout(r, IMAGES_MS))])
+}
+/** Two animation frames of the shell's, or at once where none are drawn. */
+const painted = (): Promise<void> => new Promise((done) => {
+  if (document.visibilityState === 'hidden') return done()
+  const end = () => { document.removeEventListener('visibilitychange', end); done() }
+  document.addEventListener('visibilitychange', end)   // hidden meanwhile: no frame comes
+  requestAnimationFrame(() => requestAnimationFrame(end))
+})
+/** The frame the person has: the stage's own record names it, its images are in, two frames are drawn - and it is still
+ *  the same showing after all that. */
+async function landing(at: string, ctx: Ctx): Promise<Done<{ surface: Surface }>> {
+  const was = surfaceIn(liveIframe())
+  if (!was || was.at !== at) return OVER
+  await imagesIn(was.iframe)
+  await painted()
+  const now = surfaceIn(liveIframe())
+  return now && !ended(ctx) && now.at === at && now.boot === was.boot && now.seq === was.seq ? { ok: true, surface: now } : OVER
+}
