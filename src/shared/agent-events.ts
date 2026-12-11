@@ -1,4 +1,15 @@
 import type { AgentMeta, CommentEvent } from './events.ts'
+import { ALL_SCENES, isBoardName } from './board-tree.ts'
+
+const MOVE_KEYS = new Set(['id', 'ts', 'type', 'commentId', 'board', 'frame', 'nodeKey', 'author', 'agent', 'agentMeta'])
+const plain = (v: unknown, max: number): v is string => typeof v === 'string' && !!v.trim() && v.length <= max && !/[\u0000-\u001f\u007f-\u009f\\]/.test(v)
+/** Marver's move of a request to another frame of its own board (0.46: `boards unpin|archive` took its frame off): that
+ *  frame and its node there, and nothing else - no anchor, no words. The one move to another frame that leaves this
+ *  machine: a capture hosted on the frame its run made (daemon.ts hostOnNew) names no node, and stays here. */
+export const isThreadMove = (e: CommentEvent): boolean => e.type === 'reanchor' && e.agent === true
+  && Object.entries(e).every(([k, v]) => v === undefined || MOVE_KEYS.has(k)) && /^[\w-]{8,64}$/.test(e.id)
+  && typeof e.board === 'string' && isBoardName(e.board) && e.board !== ALL_SCENES && plain(e.nodeKey, 128)
+  && plain(e.frame, 200) && e.frame.includes('/') && e.frame.split('/').every((s) => !!s && s !== '.' && s !== '..')
 
 /** One eligibility rule for published intake, sync and build seeds. The caller supplies only
  *  the log the canvas holds (or is about to hold); authentication remains at the transport. */
@@ -10,7 +21,7 @@ export function publishableAgentEvent(e: CommentEvent, log: readonly CommentEven
   if (!root || root.type !== 'create' || root.agent || root.capture) return false
   if (e.type === 'reply') return target === root
   if (e.type === 'edit' || e.type === 'delete') return target?.type === 'reply' && target.agent === true
-  return e.type === 'reanchor' && target === root && e.frame === undefined && e.anchor != null
+  return e.type === 'reanchor' && target === root && (isThreadMove(e) || (e.frame === undefined && e.anchor != null))
 }
 
 /** Only these provenance fields may leave the machine, including historical build seeds. */

@@ -53,8 +53,8 @@ goes on both.** A board shows the frames its nodes hold, or every frame when it 
 - Neither takes a frame with an open thread off a board (the thread would vanish with it): they
   name the threads to resolve first, and write nothing. Both refuse a device view and an auto board.
   A Live Jam run uses them too, never on an archive board and never on another run's frames. Tag the
-  very thing ("@marver archive this"): your request's thread moves to a frame that stays on the board,
-  beside where it was, and the reply lands there. With no frame left to show it, the run asks you.
+  very thing ("@marver archive this"): your request's thread moves to the nearest frame that stays on
+  the board, and the reply lands there. With no frame left to show it, the run asks you.
 - A frame on no board is never lost: the sidebar shows **Not on a board** when there are some - a
   temporary view of just those frames, never saved, where right-click a frame's row, **Add to
   board…**, puts it on one. Comments need a board to live on, so new ones are off there. The dev log

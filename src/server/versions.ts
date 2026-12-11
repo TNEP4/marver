@@ -577,9 +577,11 @@ export interface ArchivedScene { scene: string; archive: string; frames: string[
  *  recipe there - with unpin's guards as a dry run; (2) pinned on the archive, the destination checked again inside
  *  its lock (`bandRefusal`); (3) exactly those frames unpinned, fenced on the rev of (1). A board changed in between
  *  keeps the scene on both boards, and says so; run again, it finishes. A scene no longer on `<board>` is done only
- *  when its archive board shows it. (`t`: tests, a writer after the read and after the pin.) */
+ *  when its archive board shows it. A run's own request moves off the scene first thing in (3), before the board is
+ *  written (`unpinFrames`): stopped anywhere, its thread is on a frame the board shows.
+ *  (`t`: tests, a writer after the read and after the pin.) */
 export async function archiveScenes(root: string, board: string, scenes: readonly string[],
-  o: Pick<UnpinOpts, 'run' | 'groupOf' | 'live' | 'off'> = {},
+  o: Pick<UnpinOpts, 'run' | 'groupOf' | 'live' | 'voice' | 'off'> = {},
   t: { afterRead?: () => void | Promise<void>; afterPin?: () => void | Promise<void>; afterUnpin?: () => void | Promise<void> } = {}): Promise<ArchivedScene[]> {
   if (!scenes.length) throw new Error('name the scenes: boards archive <board> <scene ...>')
   for (const s of scenes) if (!SCENE_NAME.test(s)) throw new Error(`"${s}" is not a scene - name a scene (its folder); to take single frames off: npx marver boards unpin`)

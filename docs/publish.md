@@ -281,6 +281,8 @@ keeps them local until you publish again; `marver comments sync` says why when i
   messages, and nobody can edit or delete them from a browser.
 - Marver's re-pins follow an element it moved or replaced, on any thread. A published drawing is a snapshot of the
   last publish: a pin on an element the snapshot does not have yet parks as "changed since this was published".
+- A request whose frame a Live Jam run took off the board moves to a frame that stays (0.46), there too. A canvas
+  published by an older Marver does not take the move: it waits on your machine until you publish again.
 - Threads Marver starts itself (its notes) stay on your machine, as before.
 > It is a deployment variable rather than something a page hands out, and that is
 > deliberate. A browser-approved sign-in for the CLI was built for this and then

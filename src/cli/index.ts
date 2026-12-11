@@ -354,7 +354,7 @@ cli
         const u = await boardsUnpin(resolve(opts.root), name, frames, opts)
         for (const f of u.removed) console.log(`  - ${f} off ${name}`)
         if (u.unplaced.length) console.log(`  now on no board: ${u.unplaced.join(', ')} - their files stay (npx ${NAME} boards lists them)`)
-        if (u.moved) console.log(`  ${u.moved}`)
+        for (const l of u.moved ?? []) console.log(`  ${l}`)
         for (const l of putBackText(u.putBack)) console.log(l)
       } else if (action === 'archive') {
         // spec 46: whole scenes from a live board to their archive board, as a band of their own
@@ -364,7 +364,7 @@ cli
           if (s.already) console.log(`  = ${s.scene} is on ${s.archive} already, and no longer on ${name}`)
           else console.log(`  > ${s.scene} (${s.frames.length} frame${s.frames.length === 1 ? '' : 's'}) on ${s.archive}, off ${name}`)
         }
-        if (a.moved) console.log(`  ${a.moved}`)
+        for (const l of a.moved ?? []) console.log(`  ${l}`)
         for (const l of putBackText(a.putBack)) console.log(l)
       } else if (action === 'new') {
         if (!name) throw new Error('name the board: `boards new <name>`')

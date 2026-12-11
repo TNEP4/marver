@@ -11,6 +11,7 @@ import { appendEvents, readLog, replay } from '../src/server/comments.ts'
 import { boardNodeKeys, composedBoard, layoutBoard } from '../src/shared/board-geometry.ts'
 import { loadGeoContext, readGeoBoard } from '../src/server/board-geometry.ts'
 import { lintBoard } from '../src/shared/board-lint.ts'
+import { publishableAgentEvent } from '../src/shared/agent-events.ts'
 import { boardsCheck } from '../src/cli/boards-layout.ts'
 
 /**
@@ -442,21 +443,21 @@ describe('a run asked on the very thing that leaves (D4): its own request moves 
   }
   const at = (id: string) => { const t = replay(readLog(join(root, 'design', 'comments'), 'home')).find((x) => x.id === id)!; return { frame: t.frame, nodeKey: t.nodeKey } }
 
-  it('archive, then unpin: beside its put-back neighbour (past the frames that left with it), with that node\'s key - a board with no keys too; a run again finds it done', async () => {
+  it('archive, then unpin: on the nearest frame that stays before it in reading order, with that node\'s key - a board with no keys too; a run again finds it done', async () => {
     const id = asked('old/02')
-    expect((await boardsArchive(root, 'home', ['old'])).moved).toBe('this run\'s request is on other/x now - the owner reads the reply there')
-    expect(at(id)).toEqual({ frame: 'other/x', nodeKey: 'other-x' })
+    expect((await boardsArchive(root, 'home', ['old'])).moved).toEqual(['the request on old/02 is on demo/outro now - the owner reads the reply there'])
+    expect(at(id)).toEqual({ frame: 'demo/outro', nodeKey: 'demo-outro' })
     // the same request run again (a Retry: another batch, the same card)
     put(JOBS, { cards: [{ id: `c-${id}`, thread: id }], batches: [{ batchId: B, state: 'claimed', frames: ['old/02'], members: [{ id: 'm1', card: `c-${id}` }] }] })
     process.env.MARVER_JAM_RUN = `r-${B.slice(0, 8)}.0`
     expect(await boardsArchive(root, 'home', ['old'])).toEqual({ archived: [{ scene: 'old', archive: 'archive', frames: [], already: true }], putBack: [] })
-    expect(at(id).frame).toBe('other/x')
-    // the frame it went to leaves in its turn, beside nothing: the first that stays, in reading order
+    expect(at(id).frame).toBe('demo/outro')
+    // the frame it went to leaves in its turn, with every one before it: the nearest after
     const h = board('home')
     for (const n of h.nodes) delete n.key
     put('design/boards/home.json', h)
-    await boardsUnpin(root, 'home', ['other/x'])
-    expect(at(id)).toEqual({ frame: 'demo/intro', nodeKey: boardNodeKeys('home', [{ frame: 'demo/intro' }])[0] })
+    await boardsUnpin(root, 'home', ['demo'])
+    expect(at(id)).toEqual({ frame: 'other/x', nodeKey: boardNodeKeys('home', [{ frame: 'other/x' }])[0] })
   })
 
   it('someone else\'s thread there still refuses, named, and so does the run\'s own with no frame left to show it: nothing written; the owner\'s own command is refused as before', async () => {
@@ -474,13 +475,50 @@ describe('a run asked on the very thing that leaves (D4): its own request moves 
     expect(files()).toEqual(alone)
   })
 
-  it('a thread that cannot be moved is said; the board is changed all the same', async () => {
-    const id = asked('demo/outro')
+  it('a thread that cannot be moved: nothing is taken off, and a run again does both - archive too', async () => {
+    const id = asked('old/01'), was = raw('home')
     const log = join(root, 'design', 'comments', 'home.jsonl')
-    chmodSync(log, 0o444)
-    const r = await boardsUnpin(root, 'home', ['demo/outro']).finally(() => chmodSync(log, 0o644))
-    expect(r).toMatchObject({ removed: ['demo/outro'], moved: expect.stringMatching(/^this run's request could not be moved to demo\/intro \(.+\) - the board is changed all the same$/) })
+    const locked = async (f: () => Promise<unknown>, why: RegExp) => { chmodSync(log, 0o444); try { await expect(f()).rejects.toThrow(why) } finally { chmodSync(log, 0o644) } }
+    await locked(() => boardsUnpin(root, 'home', ['old/01']), /^this run's request could not be moved to demo\/outro first \(.+\) - nothing was taken off$/)
+    await locked(() => boardsArchive(root, 'home', ['old']), /^archived on archive; nothing was taken off home: this run's request could not be moved to demo\/outro first \(.+\) - nothing was taken off - run the command again$/)
+    expect([raw('home'), at(id).frame]).toEqual([was, 'old/01'])
+    expect((await boardsArchive(root, 'home', ['old'])).archived[0].frames).toEqual(['old/01', 'old/02'])
     expect(at(id).frame).toBe('demo/outro')
+  })
+
+  it('archive stopped at each point: the thread is always on a frame the board shows, and a run again finishes', async () => {
+    const id = asked('old/01')
+    const stop = () => { throw new Error('stopped') }
+    const run = { check: () => ({ batchId: A, threads: [id] }) }
+    const shown = () => board('home').nodes.some((n: { frame: string }) => n.frame === at(id).frame)
+    const after = async (t: Parameters<typeof archiveScenes>[4], why: string, frame: string, o: Parameters<typeof archiveScenes>[3] = { run }) => {
+      await expect(archiveScenes(root, 'home', ['old'], o, t)).rejects.toThrow(why)
+      expect([at(id).frame, shown()]).toEqual([frame, true])
+    }
+    await after({ afterRead: stop }, 'stopped', 'old/01')
+    await after({ afterPin: stop }, 'stopped', 'old/01')
+    // the board is not written once the thread has moved (here another writer got in between; a crash leaves the same):
+    // the scene is on both boards, the thread on one that stays
+    const voice = { get author() { put('design/boards/home.json', { ...board('home'), title: 'Edited' }); return { email: 'nic@local', name: 'Nic' } } }
+    await after({}, 'home changed meanwhile, nothing was taken off it', 'demo/outro', { run, voice })
+    expect(board('home').nodes.some((n: { frame: string }) => n.frame === 'old/01')).toBe(true)
+    await after({ afterUnpin: stop }, 'stopped', 'demo/outro')
+    expect(await archiveScenes(root, 'home', ['old'], { run })).toEqual([{ scene: 'old', archive: 'archive', frames: [], already: true }])
+    expect(readLog(join(root, 'design', 'comments'), 'home').filter((e) => e.type === 'reanchor')).toHaveLength(1)
+  })
+
+  it('a frame on the board twice (Neon): it ends, from the very node that was tagged; two requests of one run each say where they went; an id the published canvas takes', async () => {
+    put('design/boards/home.json', { version: 1, name: 'home', layout: { rows: [['demo']] }, nodes: [N('demo/intro', 0), N('old/01', 1500), N('other/x', 3000), { ...N('old/01', 4500), key: 'second' }, N('demo/outro', 6000)] })
+    const one = thread('home', 'old/01'), two = randomUUID()
+    appendEvents(join(root, 'design', 'comments'), 'home', [{ id: two, ts: ++clock, type: 'create', commentId: two, board: 'home', frame: 'old/01', nodeKey: 'second', author: { email: 'nic@local', name: 'Nic' }, body: 'and this' }])
+    put(JOBS, { cards: [one, two].map((t) => ({ id: `c-${t}`, thread: t })), batches: [{ batchId: A, state: 'claimed', frames: ['old/01'], members: [one, two].map((t) => ({ card: `c-${t}` })) }] })
+    process.env.MARVER_JAM_RUN = `r-${A.slice(0, 8)}.0`
+    const r = await boardsUnpin(root, 'home', ['old/01'])
+    expect(r.moved).toEqual(['the request on old/01 is on demo/intro now - the owner reads the reply there', 'the request on old/01 is on other/x now - the owner reads the reply there'])
+    expect([at(one).frame, at(two).frame]).toEqual(['demo/intro', 'other/x'])
+    const log = readLog(join(root, 'design', 'comments'), 'home'), moves = log.filter((e) => e.type === 'reanchor')
+    expect(moves.map((e) => e.id).every((x) => x.startsWith(`jam-${A}-off-`) && x.length <= 64)).toBe(true)
+    expect(moves.every((e) => publishableAgentEvent(e, log))).toBe(true)
   })
 })
 

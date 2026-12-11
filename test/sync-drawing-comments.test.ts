@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { appendEvents, readLog, replay, type CommentEvent } from '../src/server/comments.ts'
+import { appendEvents, readLog, replay, shareable, type CommentEvent } from '../src/server/comments.ts'
 import { heldWords, readHeld, syncOnce } from '../src/server/sync.ts'
 import { validateEvents } from '../src/server/collab.ts'
 import { activityJobs } from '../src/server/notify.ts'
@@ -26,7 +26,7 @@ async function canvas(caps: Record<string, boolean>, operator = true) {
       const incoming = JSON.parse(String(options.body)).events as CommentEvent[]
       batches.push(incoming)
       // 0.38 refuses provenance even from the operator, including the rest of its batch.
-      const bad = !caps.agentEvents && incoming.some((e) => e.agent) ? 'agent provenance is daemon-only' : validateEvents(incoming, events, owner, 'main', { operator })
+      const bad = !caps.agentEvents && incoming.some((e) => e.agent) || !caps.threadMoves && incoming.some((e) => e.type === 'reanchor' && e.frame) ? 'agent provenance is daemon-only' : validateEvents(incoming, events, owner, 'main', { operator })
       if (bad) return send(400, { error: bad })
       events.push(...incoming); return send(200, { accepted: incoming.length })
     }
@@ -48,6 +48,26 @@ describe('drawing and agent sync capabilities', () => {
       expect(heldWords(readHeld(root).main)[0]).toMatch(/older marver - publish it again/)
       expect(JSON.stringify(readLog(dir, 'main'))).toBe(before)
     } finally { await remote.close(); rmSync(root, { recursive: true, force: true }) }
+  })
+  it('a thread moved to another frame: sent, and read by another machine; held alone by a canvas before 0.46, sync after sync - the rest goes, nothing fails', async () => {
+    const move: CommentEvent = { id: `jam-${crypto.randomUUID()}-off-0123456789ab`, type: 'reanchor', commentId: 'thread01', ts: now - 100, author: owner, agent: true, agentMeta: { devUser: 'private machine' }, board: 'main', frame: 'shop/cart', nodeKey: 'n_1' }
+    // a capture hosted on the frame its run made: no node named - never sent, anywhere
+    const hosted: CommentEvent = { ...move, id: `jam-${crypto.randomUUID()}-m1-host`, nodeKey: undefined }
+    for (const threadMoves of [true, false]) {
+      const root = mkdtempSync(join(tmpdir(), 'mv-sync-move-')), other = mkdtempSync(join(tmpdir(), 'mv-sync-move-b-'))
+      const remote = await canvas({ delete: true, agentEvents: true, drawAnchors: true, threadMoves })
+      const sync = (at: string) => syncOnce(at, { url: remote.url, token: 'token', email: owner.email, operator: true })
+      try {
+        appendEvents(join(root, 'design/comments'), 'main', [rootEvent, hosted, move, reply])
+        expect((await sync(root)).main).toMatchObject(threadMoves ? { pushed: 2 } : { pushed: 1, held: 1 })
+        expect((await sync(root)).main).toMatchObject({ pushed: 0 })
+        expect(remote.batches.flat().map((e) => e.id).sort()).toEqual((threadMoves ? [move.id, reply.id] : [reply.id]).sort())
+        expect(readHeld(root).main?.map((h) => [h.id, h.why]) ?? []).toEqual(threadMoves ? [] : [[move.id, 'old-canvas']])
+        await sync(other)
+        expect(replay(readLog(join(other, 'design/comments'), 'main'))[0]).toMatchObject({ replies: [{ body: 'Fixed' }], ...(threadMoves ? { frame: 'shop/cart', nodeKey: 'n_1' } : {}) })
+        expect(shareable(readLog(join(root, 'design/comments'), 'main')).map((e) => e.id)).toEqual([rootEvent.id, move.id, reply.id])   // a build seeds it
+      } finally { await remote.close(); for (const d of [root, other]) rmSync(d, { recursive: true, force: true }) }
+    }
   })
   it('holds events for password connections with the --token instruction', async () => {
     const root = mkdtempSync(join(tmpdir(), 'mv-sync-draw-password-')), remote = await canvas({ delete: true }, false)

@@ -21,7 +21,7 @@ import { blobPath, LocalStoreError, localStore, storeExpected, validBoard, verif
 import { deletedMessages, replay } from '../shared/events.ts'
 import { AS_HEADER, FILE_ID, FILES_CAP_QUERY, FILE_LIMITS, hasContent, parseFilesCap, sameStored, TOUCH_HEADER, validFileRef, validFileRefs, type FileRef, type FilesCap } from '../shared/files.ts'
 import { isDrawAnchor, validDrawAnchor } from '../shared/anchor.ts'
-import { operatorId, publicCommentEvent, publishableAgentEvent, reservedMarverName } from '../shared/agent-events.ts'
+import { isThreadMove, operatorId, publicCommentEvent, publishableAgentEvent, reservedMarverName } from '../shared/agent-events.ts'
 import { CLI_TOKEN_CHARS, MIN_CLI_TOKEN } from './auth.ts'
 import { marverHome } from './slots.ts'
 
@@ -364,7 +364,7 @@ export interface Held { id: string; type: string; why: 'another-account' | 'mess
  *  `remote` (0.42): the events the server already holds, for the prospective replay there (default: `log` less `events`).
  *  `pre` (0.43, plan specs/43 section 7): holds decided outside this pure judgement - a file not on this machine, a file
  *  the canvas refused, a run no request can carry - so that what depends on them follows by the same rules. */
-export function unauthorized(events: CommentEvent[], log: CommentEvent[], account?: string | { email?: string; id?: string }, caps?: { operator?: boolean; agentEvents?: boolean; drawAnchors?: boolean; files?: FilesCap }, remote?: CommentEvent[], pre?: ReadonlyMap<string, Held['why']>): Held[] {
+export function unauthorized(events: CommentEvent[], log: CommentEvent[], account?: string | { email?: string; id?: string }, caps?: { operator?: boolean; agentEvents?: boolean; drawAnchors?: boolean; threadMoves?: boolean; files?: FilesCap }, remote?: CommentEvent[], pre?: ReadonlyMap<string, Held['why']>): Held[] {
   const acct = typeof account === 'string' ? { email: account } : account ?? {}
   const myEmail = (acct.email ?? '').toLowerCase(), myId = acct.id ?? ''
   // mine: my address, or - where this transport carries opaque ids (a password or invite session) - my id; unknown
@@ -406,7 +406,7 @@ export function unauthorized(events: CommentEvent[], log: CommentEvent[], accoun
     else if (draw && !validDrawAnchor(e.anchor)) why = 'anchor-refused'
     else if (e.body !== undefined && (typeof e.body !== 'string' || e.body.length > 10_000)) why = 'body-refused'
     else if ((e.agent || draw) && caps && caps.operator === false) why = 'needs-operator'
-    else if ((e.agent && caps && !caps.agentEvents) || (draw && caps && !caps.drawAnchors)) why = 'old-canvas'
+    else if ((e.agent && caps && !caps.agentEvents) || (draw && caps && !caps.drawAnchors) || (caps && !caps.threadMoves && isThreadMove(e))) why = 'old-canvas'
     else if ((e.agent !== undefined || e.agentMeta !== undefined) && !publishableAgentEvent(e, context)) why = 'agent-refused'
     else if ((e.type === 'edit' || e.type === 'delete') && original?.agent && !e.agent) why = 'agent-refused'
     else if (caps?.operator === false && (operatorId(e.id) || operatorId(e.commentId))) why = 'needs-operator'
@@ -566,14 +566,14 @@ export function notSentWords(files: FileNotSent[]): string[] {
 
 /** What a server's comment API takes (`GET /__mv/api/capabilities`, 0.31): anything but a JSON answer that says so
  *  (an older server's 404, its gate page) is an older server - nothing new is sent to it. */
-export async function serverCapabilities(base: string, headers: Record<string, string> = {}): Promise<{ delete: boolean; agentEvents?: true; drawAnchors?: true; files?: FilesCap }> {
+export async function serverCapabilities(base: string, headers: Record<string, string> = {}): Promise<{ delete: boolean; agentEvents?: true; drawAnchors?: true; threadMoves?: true; files?: FilesCap }> {
   try {
     const r = await fetch(`${base.replace(/\/+$/, '')}/__mv/api/capabilities?${FILES_CAP_QUERY}`, { headers })
     if (!r.ok || !(r.headers.get('content-type') ?? '').includes('application/json')) return { delete: false }
-    const b = await r.json() as { delete?: unknown; agentEvents?: unknown; drawAnchors?: unknown; files?: unknown }
+    const b = await r.json() as { delete?: unknown; agentEvents?: unknown; drawAnchors?: unknown; threadMoves?: unknown; files?: unknown }
     // the one parser the shell uses too (0.43): `uploads` and `gen` kept, anything malformed is a server without files
     const files = parseFilesCap(b?.files)
-    return { delete: b?.delete === true, ...(b?.agentEvents === true ? { agentEvents: true } : {}), ...(b?.drawAnchors === true ? { drawAnchors: true } : {}), ...(files ? { files } : {}) }
+    return { delete: b?.delete === true, ...(b?.agentEvents === true ? { agentEvents: true } : {}), ...(b?.drawAnchors === true ? { drawAnchors: true } : {}), ...(b?.threadMoves === true ? { threadMoves: true } : {}), ...(files ? { files } : {}) }
   } catch { return { delete: false } }
 }
 

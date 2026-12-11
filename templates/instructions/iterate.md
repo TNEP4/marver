@@ -121,7 +121,8 @@ The human picks a direction; then, in one pass:
    own source frame: `npx marver boards unpin <board> <scene/frame ...>`. Their
    files stay (`npx marver boards` lists frames on no board). Delete one only when
    a kept version holds it and the human said so. A frame with an open thread is
-   refused: answer it first; the human resolves it.
+   refused: answer it first; the human resolves it. (A Live Jam run's own request is not
+   refused: its thread moves to a frame that stays.)
 4. **Older versions and superseded decks on a live board** go to their archive
    board: `npx marver boards archive <board> <scene ...>` - never the scene you iterate, unless
    the human asks for that scene itself (in a session or chat, `npx marver boards check

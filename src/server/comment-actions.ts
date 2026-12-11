@@ -145,7 +145,7 @@ export function threadEvents(events: readonly CommentEvent[], thread: string): C
 }
 /** A time after everything the thread holds - what this clock says, or later when another clock ran ahead (replay
  *  orders by time: the write must come last to take effect). */
-export const after = (events: readonly CommentEvent[], thread: string, now: number) => Math.max(now, (threadEvents(events, thread).at(-1)?.ts ?? 0) + 1)
+const after = (events: readonly CommentEvent[], thread: string, now: number) => Math.max(now, (threadEvents(events, thread).at(-1)?.ts ?? 0) + 1)
 
 /** The open threads a scope covers, each with its own log - shown threads only (a deleted one is not). */
 export function threadsIn(root: string, frames: Set<string> | null): { board: string; thread: string; frame?: string; stamp?: string }[] {

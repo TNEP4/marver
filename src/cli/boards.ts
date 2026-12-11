@@ -5,14 +5,9 @@
  * `design/boards/_folders.json`. `--json` gives the tree shape the shell uses.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { NAME } from './name.ts'
-import { addFolders, checkBoardsDir, checkRealDirs, boardFields, frameNodes, freeFrames, isRegularFile, listBoardFiles, parseAt, parseBoard, pinFrames, placeFrame, placeFramesAt, putBack, readMembership, readRegistry, runAtRefusal, staying, unpinFrames, EXCLUSIVE_HOLD, type Freed, type Pinned, type PlaceGeo, type Placed, type PlacedAt, type RunHold, type Unpinned, type UnpinOpts, type UnpinRun } from '../server/boards.ts'
-import { appendEvents, readLog } from '../server/comments.ts'
-import { after as tsAfter } from '../server/comment-actions.ts'
-import { offId } from '../server/jam/types.ts'
-import { boardNodeKeys } from '../shared/board-geometry.ts'
+import { addFolders, checkBoardsDir, checkRealDirs, boardFields, frameNodes, freeFrames, isRegularFile, listBoardFiles, parseAt, parseBoard, pinFrames, placeFrame, placeFramesAt, putBack, readMembership, readRegistry, runAtRefusal, unpinFrames, EXCLUSIVE_HOLD, type Freed, type Pinned, type PlaceGeo, type Placed, type PlacedAt, type RunHold, type Unpinned, type UnpinOpts, type UnpinRun } from '../server/boards.ts'
 import { annotateBoards } from '../server/board-status.ts'
 import { scanFrames, type Manifest } from '../server/manifest.ts'
 import { resolveTargets } from './link.ts'
@@ -345,34 +340,19 @@ export function putBackText(lines: readonly string[]): string[] {
     ...(lines.some((l) => !/ --(after|before|at) /.test(l)) ? ['  a frame pinned with no place comes back at the end - drag it or tidy'] : [])]
 }
 
-/** What follows the board's write, for both verbs: the put-back commands, and where a run's own request went. */
-interface After { putBack: string[]; moved?: string }
+/** What both verbs report once the board is written: the put-back commands, and where each of a run's own requests went. */
+interface After { putBack: string[]; moved?: string[] }
 
-/** Both verbs' options for `unpinFrames`, and what its `off` fills in. A run's own request thread on a frame that left
- *  goes to one that stays, so the owner sees the reply there (spec 46 D4): the neighbour that frame's put-back line
- *  names, else the first in reading order. The board is written by then: a move that fails is said, never thrown. */
-async function takingOff(root: string, manifest: Manifest, run: UnpinRun | undefined): Promise<{ o: UnpinOpts; after: After }> {
-  const { viewports, heights } = await writeContext(root, manifest)
-  const { marverAuthor } = await import('./comments.ts')
+/** Run `unpin` or `archive` on the server's side of it, then say what follows. */
+async function takeOff<T>(root: string, manifest: Manifest, run: UnpinRun | undefined, verb: (o: UnpinOpts) => Promise<T>): Promise<{ out: T; after: After }> {
   const byId = new Map(manifest.frames.map((f) => [f.id, f]))
-  const live = (f: string) => byId.has(f)
-  const after: After = { putBack: [] }
-  const off = ({ board, was, json, removed, own }: Unpinned) => {
-    const { lines, beside } = putBack(board, was, json, removed, manifest.frames, viewports, heights)
-    after.putBack = lines
-    if (!own) return
-    const dir = join(root, 'design', 'comments'), first = staying(json, removed, live)[0]
-    const keys = boardNodeKeys(board, frameNodes(json)), on = frameNodes(json).map((n) => n.frame)
-    for (const t of own.threads) {
-      let to = t.frame
-      while (removed.includes(to)) to = beside.get(to) ?? first
-      try {
-        appendEvents(dir, board, [{ id: `${offId(own.batchId)}${randomUUID()}`, ts: tsAfter(readLog(dir, board), t.id, Date.now()), type: 'reanchor', commentId: t.id, board, frame: to, nodeKey: keys[on.indexOf(to)], ...marverAuthor(root) }])
-        after.moved = `this run's request is on ${to} now - the owner reads the reply there`
-      } catch (e) { after.moved = `this run's request could not be moved to ${to} (${(e as Error).message}) - the board is changed all the same` }
-    }
-  }
-  return { o: { ...(run ? { run } : {}), groupOf: (f) => byId.get(f)?.variantGroup, live, off }, after }
+  const voice = run && (await import('./comments.ts')).marverAuthor(root)
+  let r: Unpinned | undefined
+  const out = await verb({ ...(run ? { run, voice } : {}), groupOf: (f) => byId.get(f)?.variantGroup, live: (f) => byId.has(f), off: (x) => { r = x } })
+  if (!r) return { out, after: { putBack: [] } }
+  const { viewports, heights } = await writeContext(root, manifest)
+  return { out, after: { putBack: putBack(r.board, r.was, r.json, r.removed, manifest.frames, viewports, heights),
+    ...(r.moved.length ? { moved: [...new Set(r.moved.map((m) => `the request on ${m.frame} is on ${m.to} now - the owner reads the reply there`))] } : {}) } }
 }
 
 export interface UnpinReport extends After { board: string; removed: string[]; unplaced: string[] }
@@ -396,8 +376,7 @@ export async function boardsUnpin(root: string, board: string, targets: string[]
     }))]
   }
   const run = await runGuard(root, opts, pick(boardNow(root, board)))
-  const { o, after } = await takingOff(root, manifest, run)
-  const r = await unpinFrames(root, board, pick, o)
+  const { out: r, after } = await takeOff(root, manifest, run, (o) => unpinFrames(root, board, pick, o))
   return { board, removed: r.removed, unplaced: readMembership(root, r.removed.filter((f) => live.includes(f))).unplaced, ...after }
 }
 
@@ -408,9 +387,9 @@ export async function boardsArchive(root: string, board: string, scenes: string[
   const names = scenes.map((s) => s.replace(/^design\/scenes\//, '').replace(/\/+$/, ''))
   const manifest = scanFrames(root)
   const run = await runGuard(root, opts, frameNodes(boardNow(root, board)).map((n) => n.frame).filter((f) => names.includes(f.split('/')[0])))
-  const { o, after } = await takingOff(root, manifest, run)
   const { archiveScenes } = await import('../server/versions.ts')
-  return { archived: await archiveScenes(root, board, names, o), ...after }
+  const { out: archived, after } = await takeOff(root, manifest, run, (o) => archiveScenes(root, board, names, o))
+  return { archived, ...after }
 }
 
 /** `marver folders add <module...>` - the shared sidebar's typed folders (spec 20): start, features,

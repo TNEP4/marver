@@ -28,7 +28,7 @@ import { deletedMessages, withoutDeletedWords, type Mention } from '../shared/ev
 import { ALL_SCENES } from '../shared/board-tree.ts'
 import { secureSuffix } from './secure-cookie.ts'
 import { isDrawAnchor, validDrawAnchor } from '../shared/anchor.ts'
-import { operatorId, publicCommentEvent, publishableAgentEvent, reservedMarverName } from '../shared/agent-events.ts'
+import { isThreadMove, operatorId, publicCommentEvent, publishableAgentEvent, reservedMarverName } from '../shared/agent-events.ts'
 
 const MONTH = 30 * 24 * 3600
 const MAX_BODY = 256 * 1024
@@ -233,12 +233,13 @@ export function validateEvents(incoming: CommentEvent[], log: CommentEvent[], u:
         break
       case 'reanchor': {
         // Live Jam: re-pin a thread (root) to a new element. Must target a real root, carry a
-        // non-null anchor, and only the thread's author may move its pin (not any commenter).
+        // non-null anchor (but for a thread move), and only the thread's author may move its pin (not any commenter).
         if (!creates.has(ev.commentId!) && !incoming.some((x) => x.type === 'create' && x.commentId === ev.commentId))
           return 'cannot reanchor a thread that does not exist'
+        // the operator's agent alone (the provenance check above) moves a thread to another frame of this board: its
+        // frame left the board (0.46). Any other move to a frame is refused
+        if (isThreadMove(ev)) break
         if (ev.anchor == null) return 'reanchor needs a new anchor'
-        // moving a thread to another frame is this Mac's own (a capture hosted on the frame its run made) -
-        // never through a shared canvas, where the frame decides who may comment
         if (ev.frame !== undefined) return 'a thread cannot move to another frame here'
         const owner = authors.get(ev.commentId!)
         if (owner && owner !== me && !ev.agent) return 'only the thread author can reanchor'
@@ -935,7 +936,7 @@ export function collabHandler(dataDir: string, distDir: string) {
           // uploads and would be refused every one (409 account), so it is never offered the +
           const u = currentUser(req), operator = rawTransport(req)
           const who = u ? { key: opaqueId(dataDir, u.email), exempt: operator || u.role === 'owner' } : undefined
-          return json(res, 200, { delete: true, ...(operator ? { agentEvents: true, drawAnchors: true } : {}), ...(asksFiles(url) ? filesCapability(fstore, who) : {}) }), true
+          return json(res, 200, { delete: true, ...(operator ? { agentEvents: true, drawAnchors: true, threadMoves: true } : {}), ...(asksFiles(url) ? filesCapability(fstore, who) : {}) }), true
         }
         if (path === 'me') {
           // the session response carries the viewer's OWN opaque id once -

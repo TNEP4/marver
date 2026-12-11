@@ -107,8 +107,8 @@ export function legacyExposure(events: CommentEvent[], rights: Record<string, 'r
 }
 
 /** What of a board's log may leave this machine (a published build's seeds): human threads and eligible
- *  agent replies, edits and re-pins. Notes Marver started and captures stay local, including every
- *  event naming a message in them. The rule
+ *  agent replies, edits, re-pins and moves to another frame of the board (agent-events.ts). Notes Marver started and
+ *  captures stay local, including every event naming a message in them. The rule
  *  `marver comments sync` starts from (sync.ts localOnlyThreads) - sync also pushes the owner's resolves and replies
  *  on such a thread once the canvas holds it (an older build seeded it; 0.37.1). */
 export function shareable(events: CommentEvent[]): CommentEvent[] {

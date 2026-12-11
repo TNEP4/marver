@@ -15,7 +15,8 @@ import { atomNodes, dropAtoms, parseLayout, tidy, type BoardLayout } from '../cl
 import { boardNodeKeys, boardRev, composedBoard, frameSize, insertBand, layoutBoard, NODE_HEADER, nodeSize, noteColumnKey, hostsSceneNote, noteReserve, parkNode, sceneNoteHost, type GeoFrame, type GeoInput, type GeoNode } from '../shared/board-geometry.ts'
 import { readArranged, readTidied, type Tidied } from '../shared/layout-fields.ts'
 import type { GeoCtx } from './board-geometry.ts'   // a type only: the loader imports this module
-import { readLog, replay } from './comments.ts'
+import { appendEvents, readLog, replay, type CommentEvent } from './comments.ts'
+import { offId } from './jam/types.ts'
 
 /** Does realpath(dir) stay inside realpath(root)? A symlinked design/boards can't escape. */
 export function underRoot(root: string, dir: string): boolean {
@@ -681,9 +682,9 @@ export const shellWord = (s: string): string => (/^[\w./][\w./@%+:,-]*$/.test(s)
  *  only when place's own check, run on a copy, keeps it there; a frame held where it was put, or on a board laid out by
  *  hand, goes back to its point (`boards pin --at`). Any other is pinned, and comes back at the end. A frame no
  *  longer on disk is not named. A spacer that left with a frame, a node's key and a scene recipe that went with its
- *  scene do not come back: "put back", never "undo". `beside`: the neighbour each placed frame goes next to. */
+ *  scene do not come back: "put back", never "undo". */
 export function putBack(board: string, was: unknown, now: unknown, removed: readonly string[], frames: readonly PlaceFrameInfo[],
-  viewports: Record<string, { width: number; height: number }> = {}, heights: Record<string, number> = {}): { lines: string[]; beside: Map<string, string> } {
+  viewports: Record<string, { width: number; height: number }> = {}, heights: Record<string, number> = {}): string[] {
   const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, unknown>
   const b = obj(was)
   const info = (id: string) => frames.find((f) => f.id === id)
@@ -693,7 +694,7 @@ export function putBack(board: string, was: unknown, now: unknown, removed: read
   const { composed, flow } = boardLayoutOf(b)
   const byHand = !composed || readArranged(b.arranged)
   const cmd = `npx marver boards`
-  const lines: string[] = [], rest: string[] = [], beside = new Map<string, string>()
+  const lines: string[] = [], rest: string[] = []
   for (const n of nodes) {
     if (!gone.has(n.frame) || !(byHand || n.placed === true)) continue
     if (isNum(n.x) && isNum(n.y)) lines.push(`${cmd} pin ${board} ${shellWord(n.frame)} --at ${n.x},${n.y}`)
@@ -717,7 +718,6 @@ export function putBack(board: string, was: unknown, now: unknown, removed: read
       const t = structuredClone(sim)
       try { placeOn(t, board, f, rel, anchor, frames, viewports, heights) } catch { return false }
       sim = t
-      beside.set(f, anchor)
       lines.push(`${cmd} place ${board} ${shellWord(f)} --${rel} ${shellWord(anchor)}`)
       return true
     }
@@ -735,7 +735,7 @@ export function putBack(board: string, was: unknown, now: unknown, removed: read
     }
   }
   for (const f of rest) lines.push(`${cmd} pin ${board} ${shellWord(f)}`)
-  return { lines, beside }
+  return lines
 }
 
 // ---- boards place / pin --at (spec 40 10.16): a frame at a point of the canvas ----------------------------------------
@@ -926,12 +926,15 @@ export interface UnpinOpts {
   still?: (frames: readonly string[]) => string | null
   /** is the frame on disk: only one that is can show a thread that moves */
   live?: (frame: string) => boolean
-  /** called once the board is written, under its lock: what came off. Never throws - the board is as it says */
+  /** who moves a run's own request (Marver's voice: the author and its provenance) */
+  voice?: Pick<CommentEvent, 'author' | 'agent' | 'agentMeta'>
+  /** called once the board is written: what came off (`boards archive` gives back its scenes) */
   off?: (r: Unpinned) => void
 }
 /** What `boards unpin` took off (or, `dry`, would), the rev it read the board at, the board written (`dry`: as read),
- *  and the board as read. `own`: a run's own request threads on the frames that left (spec 46 D4), to move to one that stays. */
-export interface Unpinned { board: string; removed: string[]; rev: string; json: Record<string, unknown>; was: Record<string, unknown>; own?: { batchId: string; threads: { id: string; frame: string }[] } }
+ *  and the board as read. `moved`: a run's own requests that were on the frames that
+ *  left, and the frame each is on now (spec 46 D4). */
+export interface Unpinned { board: string; removed: string[]; rev: string; json: Record<string, unknown>; was: Record<string, unknown>; moved: { frame: string; to: string }[] }
 
 type FrameNode = { frame: string; [k: string]: unknown }
 /** A board's frame nodes (any JSON: none when it is not a board). */
@@ -968,10 +971,18 @@ export async function unpinFrames(root: string, board: string, frames: readonly 
     const hold = await o.run?.check(fs) ?? null
     if (typeof hold === 'string') throw new Error(hold)
     // read after the run's guard: a thread opened or an archive changed while it waited changes no byte of the board
-    const open = replay(readLog(join(root, 'design', 'comments'), board)).flatMap((t) => (!t.resolved && t.frame && fs.includes(t.frame) ? [{ id: t.id, frame: t.frame }] : []))
-    const late = threadRefusal(board, b, fs, open, hold?.threads ?? [], o.live) ?? o.still?.(fs)
+    const comments = join(root, 'design', 'comments'), log = readLog(comments, board)
+    const open = replay(log).filter((t) => !t.resolved && !!t.frame && fs.includes(t.frame)) as OpenThread[]
+    const to = new Map(open.map((t) => [t.id, hold?.threads.includes(t.id) ? nearestStaying(board, b, t, fs, o.live) : null]))
+    const late = threadRefusal(board, open, hold?.threads ?? [], to) ?? o.still?.(fs)
     if (late) throw new Error(late)
-    if (o.dry || !fs.length) return { board, removed: fs, rev, json: b, was: b }
+    if (o.dry || !fs.length) return { board, removed: fs, rev, json: b, was: b, moved: [] }
+    // the run's own requests first, in one append: one that fails leaves the board as it was, and a board that is then not
+    // written leaves them on a frame that stays - a thread is never on a frame that is gone
+    const moves = open.map((t) => ({ t, at: to.get(t.id)! }))
+    if (moves.length) try {
+      appendEvents(comments, board, moves.map(({ t, at }): CommentEvent => ({ id: `${offId(hold!.batchId)}${randomBytes(6).toString('hex')}`, ts: Math.max(Date.now(), ...log.filter((e) => (e.parentId ?? e.commentId) === t.id).map((e) => e.ts + 1)), type: 'reanchor', commentId: t.id, board, ...at, ...o.voice })))
+    } catch (e) { throw new Error(`this run's request could not be moved to ${moves[0].at.frame} first (${(e as Error).message}) - nothing was taken off`) }
     const was = structuredClone(b)
     const gone = new Set(fs)
     if (Array.isArray(b.nodes)) b.nodes = b.nodes.filter((n) => !(n && typeof n === 'object' && gone.has((n as { frame?: unknown }).frame as string)))
@@ -981,7 +992,7 @@ export async function unpinFrames(root: string, board: string, frames: readonly 
     writeFileSync(tmp, text, { flag: 'wx' })
     if (readFileSync(file, 'utf8') !== content) { rmSync(tmp, { force: true }); throw new BoardChanged(`design/boards/${board}.json changed while unpinning - try again`) }
     renameSync(tmp, file)
-    const r: Unpinned = { board, removed: fs, rev: boardRev(text), json: b, was, ...(hold && open.length ? { own: { batchId: hold.batchId, threads: open } } : {}) }
+    const r: Unpinned = { board, removed: fs, rev: boardRev(text), json: b, was, moved: moves.map(({ t, at }) => ({ frame: t.frame, to: at.frame })) }
     o.off?.(r)
     return r
   } finally { release() }
@@ -998,22 +1009,28 @@ function unpinRefusal(root: string, board: string, b: Record<string, unknown>, f
   return null
 }
 
-/** The frames on disk a board keeps once `gone` leave it, in reading order. */
-export const staying = (b: unknown, gone: readonly string[], live: (f: string) => boolean = () => true): string[] => {
-  const at = (v: unknown) => (isNum(v) ? v : 0)
-  return frameNodes(b).filter((n) => !gone.includes(n.frame) && live(n.frame)).sort((p, q) => at(p.y) - at(q.y) || at(p.x) - at(q.x)).map((n) => n.frame)
+type OpenThread = { id: string; frame: string; nodeKey?: string }
+/** Where a run's own request goes when its frame leaves the board: the nearest node that stays before it in the board's
+ *  reading order (top to bottom, left to right), else the nearest after - of a frame on disk. */
+export function nearestStaying(board: string, b: unknown, t: { frame: string; nodeKey?: string }, gone: readonly string[], live: (f: string) => boolean = () => true): { frame: string; nodeKey: string } | null {
+  const nodes = frameNodes(b), keys = boardNodeKeys(board, nodes), at = (v: unknown) => (isNum(v) ? v : 0)
+  const order = nodes.map((n, i) => ({ frame: n.frame, nodeKey: keys[i], x: at(n.x), y: at(n.y) })).sort((p, q) => p.y - q.y || p.x - q.x)
+  const mine = order.findIndex((n) => n.frame === t.frame && n.nodeKey === t.nodeKey), i = mine < 0 ? order.findIndex((n) => n.frame === t.frame) : mine
+  const stays = (n: { frame: string }) => !gone.includes(n.frame) && live(n.frame)
+  const to = order.slice(0, i).reverse().find(stays) ?? order.slice(i).find(stays)
+  return to ? { frame: to.frame, nodeKey: to.nodeKey } : null
 }
 
 /** D4: a thread open on a frame that leaves the board would vanish with it - refused, but for a run's own request
- *  (`own`), which moves to a frame that stays; with none to show it, that is refused too. */
-function threadRefusal(board: string, b: unknown, frames: readonly string[], open: { id: string; frame: string }[], own: readonly string[], live?: (f: string) => boolean): string | null {
+ *  (`own`), which moves to a frame that stays (`to`); with none to show it, that is refused too. */
+function threadRefusal(board: string, open: readonly OpenThread[], own: readonly string[], to: ReadonlyMap<string, unknown>): string | null {
   const others = open.filter((t) => !own.includes(t.id))
   if (others.length) {
     const by = [...new Set(others.map((t) => t.frame))].map((f) => `${f} (${others.filter((t) => t.frame === f).map((t) => t.id).join(', ')})`)
     return `${others.length === 1 ? 'an open thread' : 'open threads'} on ${board}: ${by.join(', ')} - resolve them first: the thread would vanish with the frame`
   }
-  if (open.length && !staying(b, frames, live).length) return `${open[0].frame} holds this run's own request, and no other frame would stay on ${board} to show the reply - nothing was taken off: ask the owner which frame to put on ${board} first`
-  return null
+  const stuck = open.find((t) => !to.get(t.id))
+  return stuck ? `${stuck.frame} holds this run's own request, and no other frame would stay on ${board} to show the reply - nothing was taken off: ask the owner which frame to put on ${board} first` : null
 }
 
 /** The frames that left, out of the board's recipe (spec 46): a scene with no node left goes from the board's lanes and

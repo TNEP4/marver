@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { claimInvite, createInvite, issueDeviceSession } from '../src/server/auth.ts'
 import { collabHandler } from '../src/server/collab.ts'
-import { appendEvents, readLog, type CommentEvent } from '../src/server/comments.ts'
+import { appendEvents, readLog, replay, type CommentEvent } from '../src/server/comments.ts'
 import { FILES_CAP_QUERY } from '../src/shared/files.ts'
 
 let root: string, data: string, handler: ReturnType<typeof collabHandler>, owner: string, member: string, operator: string
@@ -43,8 +43,8 @@ describe('published drawing comments and the operator boundary', () => {
     const files = expect.objectContaining({ max: 10 * 2 ** 20, perMessage: 10 })
     // (files only to a caller that asks with FILES_CAP_QUERY, Codex code r1 #7)
     const caps = `capabilities?${FILES_CAP_QUERY}`
-    expect(await (await request(operator, caps)).json()).toEqual({ delete: true, agentEvents: true, drawAnchors: true, files })
-    expect(await (await request(operator, 'capabilities')).json()).toEqual({ delete: true, agentEvents: true, drawAnchors: true })
+    expect(await (await request(operator, caps)).json()).toEqual({ delete: true, agentEvents: true, drawAnchors: true, threadMoves: true, files })
+    expect(await (await request(operator, 'capabilities')).json()).toEqual({ delete: true, agentEvents: true, drawAnchors: true, threadMoves: true })
     for (const [session, browser] of [[owner, false], [owner, true], [member, false], [operator, true]] as const) {
       expect(await (await request(session, caps, undefined, browser)).json()).toEqual({ delete: true, files })
       expect(await (await request(session, 'capabilities', undefined, browser)).json()).toEqual({ delete: true })
@@ -70,6 +70,18 @@ describe('published drawing comments and the operator boundary', () => {
     expect((await post(operator, [edit])).status).toBe(200)
     expect((await post(operator, [event({ type: 'reanchor', commentId: rootEvent.commentId, author: ownerAuthor, agent: true, frame: undefined, anchor })])).status).toBe(200)
     expect(readLog(join(data, 'comments'), 'main').find((e) => e.id === reserved)?.agent).toBe(true)
+  })
+  it('takes Marver\'s move of a thread to another frame from the operator alone, in exactly that shape', async () => {
+    const rootEvent = event()
+    expect((await post(member, [rootEvent])).status).toBe(200)
+    const move = (o: Partial<CommentEvent> = {}): CommentEvent => ({ id: `jam-${id()}-off-0123456789ab`, ts: Date.now(), type: 'reanchor', commentId: rootEvent.commentId, board: 'main', frame: 'checkout/missing', nodeKey: 'n_1', author: ownerAuthor, agent: true, agentMeta: { harness: 'claude' }, ...o })
+    for (const [session, browser] of [[owner, false], [owner, true], [member, false], [operator, true]] as const) expect((await post(session, [move()], browser)).status).toBe(400)
+    // no agent: nobody's, the author included; no node (a capture's own move), an anchor, words, another board, a bad name: never
+    for (const [session, e] of [[member, move({ id: id(), agent: undefined, agentMeta: undefined, author: memberAuthor })], ...[{ nodeKey: undefined }, { anchor }, { body: 'hi' }, { board: 'other' }, { board: undefined }, { frame: '../x' }, { frame: 'x' }, { frame: 'a/b\nc' }, { nodeKey: ' ' }, { commentId: 'no-such-thread' }, { id: `jam-${id()}-off-${id()}` }].map((o) => [operator, move(o as Partial<CommentEvent>)] as const)] as const)
+      expect((await post(session, [e])).status, JSON.stringify(e)).toBe(400)
+    expect((await post(operator, [move()])).status).toBe(200)
+    const { events } = await (await request(member, 'comments/main')).json() as { events: CommentEvent[] }
+    expect(replay(events).find((t) => t.id === rootEvent.commentId)).toMatchObject({ frame: 'checkout/missing', nodeKey: 'n_1' })
   })
   it('refuses posed author, claim and profile names', async () => {
     expect((await post(member, [event({ author: { ...memberAuthor, name: '@Marver team' } })])).status).toBe(400)
