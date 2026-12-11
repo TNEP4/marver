@@ -413,7 +413,7 @@ describe('slides in a real published browser', () => {
     expect((await browser!.eval(tab, `[...window.seen]`)).filter((v: string) => v.includes('canvas'))).toEqual([])
     // out to a board that has its canvas, and back in by the bare address: never through the locked one's own
     await browser!.eval(tab, `(location.hash = '#/b/rest', 1)`)
-    await browser!.until(tab, `!document.querySelector('.sh-play') && !!document.querySelector('.sh-panel')`)
+    await browser!.until(tab, `[...window.seen].some((v) => /rest/i.test(v) && v.includes('canvas'))`)
     await browser!.eval(tab, `(location.hash = '#/b/share', 1)`)
     await browser!.until(tab, `location.hash.startsWith('#/p/share')`)
     const seen = await browser!.eval(tab, `[...window.seen]`) as string[]
