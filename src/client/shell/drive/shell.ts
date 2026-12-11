@@ -11,16 +11,19 @@ import { cancelBoot, canvasCtl } from '../canvas/ctl.ts'
 import { iframeOf } from '../canvas/frame-registry.ts'
 import { useComments } from '../comments-store.ts'
 import { useDrawPlay } from '../draw/play-state.ts'
+import { useBars } from '../folded.ts'
 import { isLatest, navigated, navNow } from '../goto.ts'
 import { UNPLACED } from '../hash.ts'
 import { letGoOfTile, useJamUi } from '../jam-state.ts'
 import { laserOff } from '../laser.ts'
 import { PAGE_ID } from '../recorder.ts'
 import { toggleSearch, useSearch } from '../search/Search.tsx'
-import { booted, cameraLanded, heldBy, moveTo } from '../show.ts'
+import { booted, heldBy, moveTo } from '../show.ts'
 import { boardLabel, fetchBoardNames, fetchMembership, frameById, useStore, type Node } from '../store.ts'
 import { isHideUI, toggleHideUI } from '../Toolbar.tsx'
 import type { Ctx, Done, Fail } from './contract.ts'
+import { visibleBox } from './elements.ts'
+import { toScreen } from './spotlight.ts'
 
 /** A frame's document on the canvas. */
 export interface Live { iframe: HTMLIFrameElement; doc: Document }
@@ -81,9 +84,6 @@ export interface Shell {
   clear(): void
 }
 
-/** The camera on a rect of the world: package 3's (canvas/ctl.ts). TODO(drive47): `canvasCtl.fitRect` once it is there. */
-const fitRect = (x: number, y: number, w: number, h: number) => (canvasCtl as typeof canvasCtl & { fitRect(x: number, y: number, w: number, h: number): void }).fitRect(x, y, w, h)
-
 const fail = (code: Fail['code'], message: string, options?: Fail['options']): Fail => ({ ok: false, code, message, ...(options?.length ? { options } : {}) })
 const OK = { ok: true } as const
 const store = () => useStore.getState()
@@ -118,7 +118,7 @@ function over(): string | null {
 }
 
 /** The camera at rest where this command sent it. */
-const camera = (ctx: Ctx) => cameraLanded(ctx.alive)
+const camera = (ctx: Ctx) => canvasCtl.settled({ still: ctx.still, signal: ctx.signal })
 const landed = async (ctx: Ctx): Promise<Done> => ((await camera(ctx)) ? OK : fail('timeout', 'the camera did not come to rest'))
 
 /** Frames whose id holds a word of the one asked for: what to say when it is not there. */
@@ -224,25 +224,23 @@ export const shell: Shell = {
   },
   live(node) {
     const iframe = iframeOf(node), n = store().nodes.find((x) => x.key === node)
-    try { return n?.status === 'ready' && iframe?.contentDocument ? { iframe, doc: iframe.contentDocument } : null } catch { return null }
+    return n?.status === 'ready' && iframe?.contentDocument ? { iframe, doc: iframe.contentDocument } : null
   },
   async wake(node, ctx) {
-    if (!shell.live(node)) {
-      canvasCtl.fitNodes([node])
-      await holds(() => store().nodes.find((n) => n.key === node)?.status !== 'loading', ctx, Infinity)
-    }
-    const live = shell.live(node)
-    return live ? { ok: true, ...live } : fail('failed', `${store().nodes.find((n) => n.key === node)?.frame ?? node} has nothing to show`)
+    if (!shell.live(node)) canvasCtl.fitNodes([node])   // a frame far from view may wait for the camera to load at all
+    const iframe = await canvasCtl.frameReady(node, { wake: true, signal: ctx.signal })
+    return iframe?.contentDocument ? { ok: true, iframe, doc: iframe.contentDocument } : fail('failed', `${store().nodes.find((n) => n.key === node)?.frame ?? node} has nothing to show`)
   },
-  async fitTo(live, el, ctx) {
-    const r = onGlass(live, el), t = canvasCtl.transform(), c = document.querySelector('.sh-canvas')?.getBoundingClientRect()
-    if (!t || !c) return fail('not-here', 'there is no canvas here')
-    fitRect((r.x - c.x - t.x) / t.s, (r.y - c.y - t.y) / t.s, r.width / t.s, r.height / t.s)
-    return landed(ctx)
+  async fitTo({ iframe }, el, ctx) {
+    const box = visibleBox(el)
+    if (!box) return fail('failed', 'it does not show in its frame')
+    return (await canvasCtl.fitRect(toScreen(iframe, box), { of: 'screen', max: 2, pad: 48, still: ctx.still, signal: ctx.signal })) ? OK : fail('timeout', 'the camera did not come to rest')
   },
-  inSight(live, el) {
-    const r = onGlass(live, el), c = document.querySelector('.sh-canvas')?.getBoundingClientRect()
-    return !!c && r.width > 0 && r.height > 0 && r.left >= c.left && r.top >= c.top && r.right <= c.right && r.bottom <= c.bottom
+  inSight({ iframe }, el) {
+    const box = visibleBox(el), c = document.querySelector('.sh-canvas')?.getBoundingClientRect()
+    if (!box || !c) return false
+    const r = toScreen(iframe, box)
+    return r.left >= c.left && r.top >= c.top && r.right <= c.right && r.bottom <= c.bottom
   },
 
   async leaveFrame(ctx) {
@@ -260,14 +258,6 @@ export const shell: Shell = {
     s.setLaser(false); laserOff()
     if (isHideUI()) toggleHideUI()
     if (!store().panelOpen) s.togglePanel()
+    useBars.setState({ canvas: true, play: true })
   },
-}
-
-/** An element's part that shows in its frame, where it is on the person's screen: the frame's scale, then the camera's. */
-function onGlass({ iframe, doc }: Live, el: Element): DOMRect {
-  const f = iframe.getBoundingClientRect(), r = el.getBoundingClientRect(), w = iframe.clientWidth || 1, h = iframe.clientHeight || 1
-  const view = doc.documentElement
-  const l = Math.max(0, r.left), t = Math.max(0, r.top), right = Math.min(view.clientWidth || w, r.right), bottom = Math.min(view.clientHeight || h, r.bottom)
-  const kx = f.width / w, ky = f.height / h
-  return new DOMRect(f.x + l * kx, f.y + t * ky, Math.max(0, right - l) * kx, Math.max(0, bottom - t) * ky)
 }
