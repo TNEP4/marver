@@ -50,6 +50,9 @@ const harmless = (s: Step): boolean => STEPS[s.do] === 'read' || STEPS[s.do] ===
 /** The steps a wheel stops: the ones it would fight with. A slide already on its way arrives. */
 const WHEEL_STOPS = new Set<Step['do']>(['open', 'zoom', 'pan', 'scroll', 'reset'])
 
+/** The steps that answer only once their frame is painted: play waits for it itself. */
+const PAINTED = new Set<Step['do']>(['play', 'go', 'next', 'back'])
+
 interface Flight { door: string; why: DriveError | null; step: number; ctx: Ctx; end(e: DriveError): void; ended: Promise<void>
   nav: number
   /** what the spotlight was put on before the new slide showed (`beforeReveal`) */
@@ -176,7 +179,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
         if (!r.ok) { f.end(error(r.code === 'failed' ? shell.stopped() ?? r : r)); break }
         if (r.edge) edge = true
       }
-      if (n === c.steps.length && shell.visible()) await shell.painted()
+      if (n === c.steps.length && shell.visible() && !PAINTED.has(c.steps[n - 1]!.do)) await shell.painted()
     } catch (e) {
       f.end(error(shell.stopped() ?? fail('failed', (e as Error).message)))
     } finally {
