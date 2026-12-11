@@ -35,6 +35,10 @@ export interface PlayOps {
   step(dir: 1 | -1, ctx: Ctx): Promise<Done<{ surface: Surface; edge?: true }>>
   /** false where there is no way out (a locked board). `fit`: back at the frame it ended on, as Esc does */
   leave(o: { fit: boolean }, ctx: Ctx): Promise<Done>
+  /** Called right after a click or an Enter inside the stage: null when the stage started no navigation, else resolves once
+   *  that navigation's frame is on screen, or with its error. If the ctx ends first the pending swap is called off: the old
+   *  frame stays. */
+  followed(ctx: Ctx): Promise<Done<{ surface: Surface }> | null>
   /** imports a frame's modules ahead; never throws, shows nothing */
   prepare(frame: string): Promise<void>
 }

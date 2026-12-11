@@ -281,6 +281,29 @@ export async function showInStage(at: string, ctx: Ctx): Promise<Done<{ surface:
   ctx.signal.removeEventListener('abort', off)
   return r.ok ? landing(at, ctx) : r
 }
+/** The navigation a click inside the stage just started, waited for (drive/contract.ts `followed`). The stage says itself
+ *  what it is doing: `went`, read straight off its record. */
+let followedLast: StageRecord['went'] = null
+export async function followStage(ctx: Ctx): Promise<Done<{ surface: Surface }> | null> {
+  const f = liveIframe(), went = recordOf(f)?.went ?? null
+  // under way - or so quick it is there already: one of the last second that nobody followed yet
+  if (!went || went === followedLast || went.state === 'over' || (went.state === 'shown' && Date.now() - went.t > 1000)) return null
+  followedLast = went
+  const now = (): string => went.state   // the stage moves it on
+  const off = () => recordOf(f)?.stay()
+  ctx.signal.addEventListener('abort', off, { once: true })
+  try {
+    for (;;) {
+      if (ended(ctx)) { off(); return OVER }
+      if (went.error !== undefined) return fail('failed', went.error)
+      if (now() === 'over' || liveIframe() !== f) return OVER
+      // on screen, and the shell has heard so
+      if (now() === 'shown' && recordOf(f)?.at === went.at && useStore.getState().play?.at === went.at) return await landing(went.at, ctx)
+      await new Promise((r) => setTimeout(r, 10))
+    }
+  } finally { ctx.signal.removeEventListener('abort', off) }
+}
+
 /** The stage on screen has something to show: an entry of the page's own may still be loading it. False: the ask ended. */
 export function stageUp(ctx: Ctx): Promise<boolean> {
   const up = () => { const l = liveStage(); return !l || l.up }
