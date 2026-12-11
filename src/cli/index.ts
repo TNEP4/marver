@@ -285,6 +285,22 @@ cli
   })
 
 cli
+  .command('drive [action] [...args]', 'Run the canvas the person has open (needs `dev` running): open, play, go to a slide, point, zoom, scroll, click, hide the UI, reset a stuck view - `drive` alone lists it all. The answer comes once they can see it')
+  .option('--root <dir>', 'Host repo root', { default: '.' })
+  .option('--page <page>', 'Which open page, by its label or #id (default: the one in sight)')
+  .option('--json', 'The whole answer as JSON')
+  .allowUnknownOptions()
+  .action(async (_action: string | undefined, _args: string[], opts) => {
+    const { driveCommand } = await import('./drive.ts')
+    // the words as typed: this parser makes numbers of names ("001") and drops what `drive` refuses by name
+    try { process.exitCode = await driveCommand(resolve(opts.root), process.argv.slice(process.argv.indexOf('drive') + 1)) }
+    catch (err) {
+      console.error(`[${NAME}] ${(err as Error).message}`)
+      process.exit(1)
+    }
+  })
+
+cli
   .command('boards [action] [...args]', 'The sidebar as files: every folder and board in reading order, with types and statuses, and the frames on no board · new <name>: a board in its type\'s starting layout · pin <board> <scene/frame ...>: put frames on a board · place <board> <scene/frame> --after|--before <scene/frame>: put a frame next to another, making room · place|pin ... --at x,y: at a canvas point (a Target copy) · free <board> [scene]: frames --at held go back to the board\'s layout · unpin <board> <scene/frame | scene ...>: take frames off a board (never their files) · archive <board> <scene ...>: move whole scenes from a live board to their archive board · check <board> [--shot] [--run <handle>]: the board\'s layout as your session sees it - its state, rev and findings · tidy <board> --base <rev> --why "...": tidy it once, guarded (tidy --undo <board> puts it back)')
   .option('--root <dir>', 'Host repo root', { default: '.' })
   .option('--json', 'The tree as JSON ({ tree, boards, landing, unplaced, registry })')
