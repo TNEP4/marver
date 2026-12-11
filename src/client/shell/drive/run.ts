@@ -447,6 +447,10 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     if (!at) return deckNow() ? BROKEN : NOT_PLAYING
     const r = els.find(at.doc, s.on, { hands: true })
     if (!r.ok) return r
+    // a slide still arriving takes no press: its view transition lies over the whole page until it is over
+    const moving = () => at.doc.getAnimations().some((a) => ((a.effect as KeyframeEffect | null)?.pseudoElement ?? '').startsWith('::view-transition'))
+    for (const by = performance.now() + LAND_MS; moving() && performance.now() < by && ctx.alive();) await wait(16)
+    if (!(await seen(r.el, ctx))) return ctx.alive() ? fail('timeout', `"${r.name}" does not show`) : OK
     if (!shell.reaches(at, r.el)) return fail('failed', `something on the canvas covers "${r.name}" - "ui" hides the bars, "reset" puts the rest away`)
     const did = s.do === 'click' ? await els.click(r.el, ctx) : await els.type(r.el, s.text, { enter: s.enter }, ctx)
     if (!did.ok) return did

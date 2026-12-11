@@ -34,6 +34,10 @@ beforeAll(async () => {
     'design/scenes/talk/app.tsx': app('App', '<button data-goto="talk/slow">Go</button>'),
     'design/scenes/talk/slow.tsx': `await new Promise((r) => setTimeout(r, 1500))\n${app('Slow', '')}`,
     'design/boards/talk.json': board('talk', 2, ['1-a', '2-b', 'app', 'slow'].map((f, i) => ({ key: `t${i}`, frame: `talk/${f}`, x: i * 1400, y: 0, w: 1280, h: 720 }))),
+    // a deck whose slides link to a design frame
+    'design/scenes/link/1-a.tsx': slide('l1'), 'design/scenes/link/2-b.tsx': slide('l2', '<button data-goto="link/home">See it</button>'),
+    'design/scenes/link/3-c.tsx': slide('l3', '<button data-goto="link/home">Again</button>'), 'design/scenes/link/home.tsx': app('Home', '<p data-part="hello">Hi</p>'),
+    'design/boards/linked.json': board('linked', 3, ['1-a', '2-b', '3-c', 'home'].map((f, i) => ({ key: `l${i}`, frame: `link/${f}`, x: i * 1400, y: 0, w: 1280, h: 720 }))),
     'design/boards/shop.json': board('shop', 1, [{ key: 'c', frame: 'shop/cart', x: 0, y: 0, w: 390, h: 844 }, { key: 'p', frame: 'shop/pay', x: 2400, y: 0, w: 390, h: 844 }, { key: 'p2', frame: 'shop/pay', x: 4800, y: 0, w: 390, h: 844 }]),
     'design/publish.json': JSON.stringify({ version: 2, boards: { pitch: { max: 'read', type: 'slides', open: 'canvas' } } }),
   })
@@ -209,6 +213,21 @@ describe('a plain board with slides on it', () => {
     expect(await drive([{ do: 'click', on: 'Go' }])).toMatchObject({ ok: false, error: { code: 'failed', message: expect.stringContaining('covers "Go"') }, state: { frame: 'talk/app' } })
     await t.ev(`(document.getElementById('cover').remove(), 1)`)
     expect(await drive([{ do: 'click', on: 'Go' }])).toMatchObject({ ok: true })
+  }, 90_000)
+})
+
+describe('a slide that links to a design frame', () => {
+  it('the agent sees the place the person sees, and its next and back do what the arrows do', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await open('#/b/linked')
+    expect(await drive([{ do: 'play', frame: 'link/2-b' }, { do: 'click', on: 'See it' }])).toMatchObject({ ok: true, state: { frame: 'link/home', mode: 'slides', slide: { n: 2, of: 3 } } })
+    expect(await drive([{ do: 'next' }])).toMatchObject({ ok: true, state: { frame: 'link/3-c', slide: { n: 3 } } })
+    // clicked while the slide still comes in: its transition is waited for, then the press lands
+    expect(await drive([{ do: 'click', on: 'Again' }])).toMatchObject({ ok: true, state: { frame: 'link/home', slide: { n: 3 } } })
+    expect(await drive([{ do: 'next' }])).toMatchObject({ ok: true, edge: true, state: { frame: 'link/home', slide: { n: 3 } } })
+    expect(await drive([{ do: 'back' }])).toMatchObject({ ok: true, state: { frame: 'link/3-c', slide: { n: 3 } } })
+    await drive([{ do: 'click', on: 'Again' }])
+    expect(await drive([{ do: 'go', n: 1 }])).toMatchObject({ ok: true, state: { frame: 'link/1-a', slide: { n: 1 } } })
   }, 90_000)
 })
 
