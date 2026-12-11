@@ -18,7 +18,7 @@ import { stranded } from './api.ts'
 import { bootCancelled, bootLanded, canvasCtl } from './canvas/ctl.ts'
 import { perfSeams } from './recorder-seams.ts'
 import { recorder } from './recorder.ts'
-import { useStore, type PlayBoard, type Stage, type StoreState } from './store.ts'
+import { playHooks, sameStage, switchCount, useStore, type PlayBoard, type PlayStage, type Stage, type StoreState } from './store.ts'
 
 type Msg = Record<string, unknown>
 
@@ -93,12 +93,12 @@ export function iframeLoaded(stage: Stage, f: HTMLIFrameElement): void {
 }
 
 /** What could not be opened, over what is still on screen. `retry`: by default, a fresh stage at the same place. */
+export function sayFailed(message: string, retry: () => void = () => playHooks.update()): void {
+  useStore.setState((s) => ({ playStage: { ...s.playStage, failed: { message, retry } } }))
+}
 export function dismissFailed(): void {
   useStore.setState((s) => ({ playStage: { ...s.playStage, failed: null } }))
   dropNext()
-}
-export function sayFailed(message: string, retry: () => void = () => { useStore.getState().applyPlayUpdate() }): void {
-  useStore.setState((s) => ({ playStage: { ...s.playStage, failed: { message, retry } } }))
 }
 /** The candidate goes, unseen. `play` or `selection` is set again as it was so the shell renders: the address follows the
  *  view on screen, and it was left alone while the candidate loaded (App.tsx's projection). */
@@ -113,31 +113,32 @@ export function dropNext(): void {
   if (next) { candidate?.end(OVER); drop(next.id) }
 }
 
-/** Loads `stage` behind the view until its first frame is there to see, whole. The ask may have lost it to a newer one. */
-async function load(stage: Stage, ctx: Ctx): Promise<Done<{ stage: Stage }>> {
-  const owner = {}
-  const same = candidate && candidate.stage.board === stage.board && !!candidate.stage.play.slides === !!stage.play.slides && candidate.stage.play.at === stage.play.at
-    && candidate.stage.play.theme === stage.play.theme && !stage.src.includes('&r=') && current(candidate.said)
-  if (same) {
+/** Loads `stage` behind the view, for `owner`, until its first frame is there to see, whole. */
+async function load(stage: Stage, owner: object, ctx: Ctx): Promise<Done> {
+  const c = candidate
+  if (c && sameStage(c.stage, stage.board, stage.play) && c.stage.play.at === stage.play.at && c.stage.play.theme === stage.play.theme
+    && !stage.src.includes('&r=') && current(c.said)) {
     // pressed twice, or warmed ahead: the same document, for this ask
-    const { id, src } = candidate!.stage
-    stage = { ...stage, id, src }
-    Object.assign(candidate!, { stage, owner })
+    c.stage = { ...stage, id: c.stage.id, src: c.stage.src }
+    c.owner = owner
   } else {
     let end!: (r: Done) => void
     const up = new Promise<Done>((r) => { end = r })
-    candidate?.end(OVER)
+    c?.end(OVER)
     candidate = { stage, owner, said: [], up, end }
   }
-  const c = candidate!
-  useStore.setState((s) => ({ playStage: { ...s.playStage, next: stage, failed: null } }))
-  const off = () => { if (c.owner === owner) c.end(OVER) }
+  const mine = candidate!
+  useStore.setState((s) => ({ playStage: { ...s.playStage, next: mine.stage, failed: null } }))
+  // called off: gone at once, whatever its document is still doing
+  const off = () => { if (mine.owner === owner && ended(ctx)) { mine.end(OVER); drop(mine.stage.id) } }
   ctx.signal.addEventListener('abort', off, { once: true })
-  const r = ctx.signal.aborted ? OVER : await c.up
+  const poll = setInterval(off, 200)   // a newer navigation sends no signal
+  const r = await mine.up
+  if (r.ok) await imagesIn(iframes.get(mine.stage.id))
+  clearInterval(poll)
   ctx.signal.removeEventListener('abort', off)
-  if (!r.ok) return c.owner === owner ? r : OVER
-  await imagesIn(iframes.get(stage.id))
-  return candidate === c && c.owner === owner && !ended(ctx) ? { ok: true, stage } : OVER
+  off()
+  return candidate === mine && mine.owner === owner ? r : OVER
 }
 /** No edit has reached the frame since this document was served. */
 function current(said: Msg[]): boolean {
@@ -169,78 +170,87 @@ export async function bring(o: {
   const taken = first.playUpdateRevision
   const over = !first.play                                                   // the canvas is what stays behind it
   const board = o.board !== first.board ? o.board : undefined                // another board: committed with the stage
+  const me = {}
+  /** The candidate, while it is this ask's. */
+  const mine = () => (candidate?.owner === me ? candidate : null)
   let why: Fail | null = null
-  let stage: Stage | null = null
-  const slow = setTimeout(() => { if (stage && useStore.getState().playStage.next?.id === stage.id) sayFailed('This is taking a while to load', () => { drop(stage!.id); o.retry() }) }, SLOW_MS)
+  let shown: Stage | null = null
+  const slow = setTimeout(() => {
+    const c = mine()
+    if (c) sayFailed('This is taking a while to load', () => { c.end(OVER); drop(c.stage.id); o.retry() })
+  }, SLOW_MS)
 
-  const ready = async (b: PlayBoard): Promise<Partial<StoreState> | null> => {
-    const t = o.open(b)
-    if (!t.ok) { why = t; return null }
-    const r = await load(stage = t.stage, ctx)
-    if (r.ok) { stage = r.stage; return shows(stage) }
-    why = r
-    return null
-  }
   /** What the one commit sets, for play. */
-  const shows = (st: Stage, failed: StoreState['playStage']['failed'] = null): Partial<StoreState> => {
+  const shows = (st: Stage, failed: PlayStage['failed'] = null): Partial<StoreState> => {
     const s = useStore.getState()
+    shown = st
     return {
       play: o.keep && s.play ? { ...s.play, at: st.play.at } : st.play, stageShown: null,
-      playStage: { live: { ...st, up: true, cut: !over || ctx.still, parked: undefined }, next: null, failed },
+      playStage: { live: { ...st, up: true, cut: !over || ctx.still }, next: null, failed },
       // an edit that landed while it loaded is still to take
       playUpdateRevision: s.playUpdateRevision === taken ? null : s.playUpdateRevision,
     }
   }
+  const ready = async (b: PlayBoard): Promise<Partial<StoreState> | null> => {
+    const t = o.open(b)
+    const r = t.ok ? await load(t.stage, me, ctx) : t
+    if (!r.ok) { why = r; return null }
+    return shows(mine()!.stage)
+  }
   /** Read last, in the commit's own turn. */
   const mayCommit = (): boolean => {
-    if (!stage || ended(ctx) || candidate?.stage.id !== stage.id) return false
-    const f = iframes.get(stage.id), s = surfaceIn(f)
-    if (!s) return false
-    toHear = { id: stage.id, said: candidate.said }
+    const c = mine(), f = iframes.get(c?.stage.id ?? -1), s = surfaceIn(f)
+    if (!c || !s || ended(ctx)) return false
+    toHear = { id: c.stage.id, said: c.said }
     o.beforeReveal?.(s)
     recordOf(f)?.live({ still: ctx.still })
     return true
   }
 
-  if (board !== undefined) await first.switchBoard(board, mayCommit, ready)
-  else {
+  let asked = false, overtaken = false
+  if (board !== undefined) {
+    const switching = first.switchBoard(board, mayCommit, (b) => { asked = true; return ready(b) })
+    const turn = switchCount()
+    await switching
+    overtaken = switchCount() !== turn
+  } else {
+    asked = true
     const patch = await ready(first)
     if (patch && mayCommit()) useStore.setState(patch)
   }
   clearTimeout(slow)
-  const st = stage as Stage | null
+  const st = shown as Stage | null
   if (st && liveStage()?.id === st.id) {
-    candidate = null
+    if (mine()) candidate = null
     flushSync(() => {})   // drawn now: what it said is heard before anyone is told it landed
     return landing(st.play.at, ctx)
   }
-  const said = st && candidate?.stage.id === st.id ? candidate.said : []
-  const gone = ended(ctx) || (st && candidate?.stage.id !== st.id) || (why as Fail | null)?.code === 'superseded'
+  const c = mine(), said = why as Fail | null
+  if (ended(ctx) || overtaken || said?.code === 'superseded' || (asked && !c && !said)) { if (c) drop(c.stage.id); return OVER }
   // with no word from here: the frame went as it was about to show, or the board's own switch refused (the open one
   // could not be saved, this one could not be read) - which has said so
-  const r: Fail = gone ? OVER : why ?? fail('failed', board === undefined ? 'the frame crashed' : useStore.getState().dirty ? 'the open board could not be saved' : `could not open "${board}"`)
-  if (st && !gone && r.code === 'failed' && (why || board === undefined)) {
-    if (over && board === undefined && recordOf(iframes.get(st.id))) {
+  const r = said ?? fail('failed', board === undefined ? 'the frame crashed' : useStore.getState().dirty ? 'the open board could not be saved' : `could not open "${board}"`)
+  if (c && r.code === 'failed' && (said || board === undefined)) {
+    if (over && board === undefined && recordOf(iframes.get(c.stage.id))) {
       // a first entry: its own error card is shown, and the rest of the deck can be walked from there
-      toHear = { id: st.id, said }
+      toHear = { id: c.stage.id, said: c.said }
       candidate = null
-      useStore.setState(shows(st, { message: r.message, retry: o.retry }))
+      useStore.setState(shows(c.stage, { message: r.message, retry: o.retry }))
       return r
     }
     // the view stays, the error said: to the recorder too (the command behind it ends failed)
-    for (const d of said) if (d.type === 'sh:stage-error') { perfSeams.stageMessage.emit(d); recorder.error({ source: 'stage', message: d.message }) }
+    for (const d of c.said) if (d.type === 'sh:stage-error') { perfSeams.stageMessage.emit(d); recorder.error({ source: 'stage', message: d.message }) }
     sayFailed(r.message, o.retry)
   }
-  if (st) drop(st.id)
+  if (c) drop(c.stage.id)
   return r
 }
 
 /** Loads a stage nobody asked to see yet, for the ask that comes; let go of after two minutes. */
 export async function park(stage: Stage): Promise<void> {
   if (candidate) return
-  const ctx: Ctx = { alive: () => true, still: true, signal: new AbortController().signal }
-  const r = await load({ ...stage, parked: true }, ctx)
-  const idle = () => { if (useStore.getState().playStage.next?.parked) drop(stage.id) }
+  const idle = () => { if (candidate?.stage.parked && candidate.stage.id === stage.id) drop(stage.id) }
+  const r = await load({ ...stage, parked: true }, {}, { alive: () => true, still: true, signal: new AbortController().signal })
   if (r.ok) setTimeout(idle, 120_000); else idle()
 }
 
