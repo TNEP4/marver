@@ -226,8 +226,9 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
       for (; n < c.steps.length && f.ctx.alive(); n++) {
         f.step = n
         const r = await Promise.race([act(c, n, f), f.ended])
-        // ended while it ran: what it answers then says nothing of what is on screen
-        if (!r || f.why) break
+        // ended while it ran - the stage may hear of its deadline before the timer here: what the step answers then is not
+        // what happened, the command's own end is
+        if (!r || !f.ctx.alive()) break
         if (!r.ok) { f.end(error(r.code === 'failed' ? shell.stopped() ?? r : r, o.door)); break }
         if (r.edge) edge = true
       }
