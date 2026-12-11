@@ -276,7 +276,8 @@ the request, the frames, how it looks, how it hands back - stays in its brief. `
 Before a run edits a frame of a scene, Marver copies the scene as it was to `design/scenes/<scene>-v<N>/` and pins
 it as its own band on the archive board: the board that already holds that scene's versions, else `archive`, which
 it makes the first time. Links inside the copy lead inside it, so it plays on its own, and its frame titles end
-" · v<N>". The reply says "Kept this scene as it was before, as v<N> on Archive"; click it to open the version there.
+" · v<N>". When the run changed the scene, the reply says "Kept this scene as it was before, as v<N> on Archive"; click
+it to open the version there.
 
 - **One version per round.** Runs on the same scene at the same time share one. A run after nothing changed since
   the newest version keeps none and starts from that one.

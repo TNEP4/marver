@@ -58,7 +58,7 @@ import { reqDir } from './transport.ts'
 import { hookBin } from './connectors.ts'
 import { onPath, AGENT_BIN, type JamAgent } from './agent.ts'
 import type { SpawnOpts } from './types.ts'
-import { frameFileOf, keepVersion, pinPending, releaseVersion, versionScenes } from '../versions.ts'
+import { frameFileOf, keepVersion, pinPending, releaseVersion, sameAsVersion, versionScenes } from '../versions.ts'
 import type { KeptVersion } from '../../shared/events.ts'
 
 /** How long one try of a spawned run may take. A run that splits a deck between workers, then looks at it, passed 10
@@ -907,8 +907,13 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
   /** A batch done with the versions it held: a run started after it keeps its own (best effort - only `marver version`
    *  reads a holder this daemon does not run). */
   const letGo = (b: Batch) => { for (const v of b.versions ?? []) void releaseVersion(root, v.scene, v.n, b.batchId).catch(() => {}) }
-  /** The line under a reply: the version each scene started from, with the frame it opens. */
-  const keptOf = (b: Batch): KeptVersion[] => (b.versions ?? []).flatMap((v) => (v.frame ? [{ frame: v.frame, board: v.board, n: v.n }] : []))
+  /** The line under a reply: the version each scene started from, with the frame it opens - not for a scene still as
+   *  that version has it: nothing to go back to (the version stays, the next round starts from it). */
+  const keptOf = async (b: Batch): Promise<KeptVersion[]> => {
+    const out: KeptVersion[] = []
+    for (const v of b.versions ?? []) if (v.frame && !await sameAsVersion(root, v.scene, v.n)) out.push({ frame: v.frame, board: v.board, n: v.n })
+    return out
+  }
 
   const runBatch = async (b: Batch) => {
     let unwatchDraw = () => {}
@@ -1312,16 +1317,20 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       const split = parseMembers(run.said ?? run.reply, b.members.map((m) => m.id))
       // (a scene this run made is its own whole: its `_` files, a helper or a note, are not shared files it changed - one
       // another run made is not, though it was not there when this one began; F5, Codex's review)
+      // (a tag's run too: a scene not there when it began is its own when nothing ran beside it - `madeScenes` is found
+      // for captures, or said with --run)
+      const ownScene = (sc: string) => !!b.madeScenes?.includes(sc) || !b.crowded && !!b.scenes && !b.scenes.includes(sc)
       // (a session record's file, written beside this run, is that record's - never this run's "Also changed", R14)
-      const changedShared = sharedBefore ? [...sharedMtimes(root)].filter(([f, mt]) => { const sc = sceneOf(f); return sharedBefore.get(f) !== mt && !(sc && b.madeScenes?.includes(sc)) && !recordFiles.has(f) }).map(([f]) => f) : []
+      const changedShared = sharedBefore ? [...sharedMtimes(root)].filter(([f, mt]) => { const sc = sceneOf(f); return sharedBefore.get(f) !== mt && !(sc && ownScene(sc)) && !recordFiles.has(f) }).map(([f]) => f) : []
       for (const f of changedDrawings) if (!b.frames.includes(f)) { const file = drawingFile(root, f); if (file) changedShared.push(file) }
+      const kept = await keptOf(b)
       const results: Record<string, Result> = {}
       for (const [id, r0] of Object.entries(split)) {
         let r = r0
         // what passed the words but not the disk (a case alias, a link elsewhere): none left, the owner is asked, told why
         if ('shared' in r) { const files = r.shared.map(realShared).filter((f): f is string => !!f); r = files.length ? { shared: files } : { body: refusedAsk(r.shared.map((f) => ({ file: f, why: canonicalSharedWhy(root, f) ?? 'it could not be read' }))), asks: true } }
         results[id] = 'body' in r ? { body: r.body, asks: r.asks, ...(run.model ? { model: run.model } : {}), reanchors: [], ...(changedShared.length ? { alsoChanged: changedShared } : {}),
-          ...(keptOf(b).length ? { kept: keptOf(b) } : {}), ...(b.keptFailed ? { keptFailed: b.keptFailed } : {}) } : r
+          ...(kept.length ? { kept } : {}), ...(b.keptFailed ? { keptFailed: b.keptFailed } : {}) } : r
       }
       await q.lock(() => {
         b.results = results

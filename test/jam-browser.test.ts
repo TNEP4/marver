@@ -33,7 +33,7 @@ const frame = (name: string) => `export default () => <main><h1>${name}</h1></ma
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const until = (expr: string, ms = 20_000) => browser!.until(s, expr, ms)
 /** how the fake agent behaves next: { delay, fail } */
-const agentMode = (m: { delay?: number; fail?: boolean }) => put('fake-agent.json', m)
+const agentMode = (m: { delay?: number; fail?: boolean; edit?: string }) => put('fake-agent.json', m)
 /** with MARVER_SHOT_DIR set, a picture of the open thread card (and what hangs off it) */
 const shot = async (name: string) => {
   if (!process.env.MARVER_SHOT_DIR) return
@@ -53,6 +53,7 @@ const file = (/design\\/\\.local\\/jam\\/packets\\/[\\w-]+\\.json/.exec(goal) ||
 let mode = {}; try { mode = JSON.parse(fs.readFileSync('fake-agent.json', 'utf8')) } catch {}
 if (!file || mode.fail) process.exit(1)
 const p = JSON.parse(fs.readFileSync(file, 'utf8'))
+if (mode.edit) fs.appendFileSync(mode.edit, '// edited\\n')
 const F = '\`\`\`'
 const out = p.members.map((m) => F + 'marver-reply ' + m.id + '\\nDone: ' + m.brief.asks.map((a) => a.body).join(' + ') + '\\n' + F).join('\\n')
 setTimeout(() => process.stdout.write(JSON.stringify({ type: 'result', result: out }) + '\\n'), mode.delay || 0)
@@ -232,7 +233,7 @@ describe('Jam V2 in the browser: a tag\'s card in its thread', () => {
 
 describe('0.44 (V) in the browser: the version Marver kept before a run', () => {
   skippable('the reply\'s Kept line opens the archive board at the version; the live board\'s camera never moved and it gained no node', async () => {
-    agentMode({ delay: 1500 })
+    agentMode({ delay: 1500, edit: 'design/scenes/spec/alpha.tsx' })   // it changes the scene: a run that leaves it as it was says no Kept line
     await open(null as unknown as string)
     await until(`window.__mvStore.getState().board === 'main' && !window.__mvJamCanvas.cameraBusy()`)
     const cam = () => browser!.eval(s, `JSON.stringify(window.__mvJamCanvas.transform())`)

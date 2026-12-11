@@ -67,6 +67,8 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 - `boards place --before` a frame wider than the ones in its row no longer leaves the next frame under it.
 - A plain board made with `npx marver boards new` is laid out by Marver from the start, with room for notes. It had no
   layout, so notes could sit over the slides before them and nothing tidied it.
+- A reply no longer says "Also changed" about a new scene its own run made, nor "Kept this scene as it was before" when
+  the run left that scene as it was. The version itself is still kept.
 
 ### Upgrading
 

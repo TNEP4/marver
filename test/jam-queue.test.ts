@@ -450,6 +450,7 @@ describe('Jam V2: shared files and exclusive jobs', () => {
 
   it('a job that changed a shared file anyway says so under its reply; comment logs, the journal, boards and the manifest are not shared files', async () => {
     const { root, dir, done } = setup()
+    mkdirSync(join(root, 'design/scenes/demo'), { recursive: true }); writeFileSync(join(root, 'design/scenes/demo/hero.tsx'), 'x')   // the scene was there
     const jam = createJam(root, CFG, agent('ok', { touch: 'design/scenes/demo/_kit.tsx' }))
     say(root, dir, '@marver tweak')
     await jam.tick()
@@ -961,6 +962,7 @@ describe('Jam V2: review round 2 fixes', () => {
 
   it('an early ack that is the whole reply still says which shared file the job changed', async () => {
     const { root, dir, done } = setup()
+    mkdirSync(join(root, 'design/scenes/demo'), { recursive: true }); writeFileSync(join(root, 'design/scenes/demo/hero.tsx'), 'x')   // the scene was there
     const script = `require('fs').mkdirSync('design/scenes/demo',{recursive:true});require('fs').writeFileSync('design/scenes/demo/_kit.tsx','x'+Date.now());process.stdout.write('FINAL\\n')`
     const oneShot: JamAdapter = {
       name: 'codex', supportsSubagents: false,
@@ -2048,7 +2050,7 @@ describe('V (0.44): Marver keeps the version a run starts from', () => {
   it('two batches on two frames of one scene at once keep ONE version - one takes it, the other joins; each reply says so', async () => {
     const { root, dir, done } = setup()
     scene(root)
-    const jam = createJam(root, CFG, agent('ok', { delay: 300 }))
+    const jam = createJam(root, CFG, agent('ok', { delay: 300, touch: 'design/scenes/demo/a.tsx' }))
     const a = say(root, dir, '@marver tighten A', { frame: 'demo/a' })
     const b = say(root, dir, '@marver tighten B', { frame: 'demo/b' })
     await jam.tick(); jam.stop()
@@ -2085,7 +2087,37 @@ describe('V (0.44): Marver keeps the version a run starts from', () => {
     await still.tick(); still.stop()
     expect(versions(root)).toEqual(['demo-v1', 'demo-v2'])
     expect(batchOf(still, t3).versions).toEqual([{ scene: 'demo', n: 2, board: 'archive', frame: 'demo-v2/a' }])
-    expect(agentReplies(dir).at(-1)!.kept).toEqual([{ frame: 'demo-v2/a', board: 'archive', n: 2 }])
+    // the run that changed the scene said its version; those that left it as it was say none (the version stays)
+    expect(agentReplies(dir).map((r) => r.kept)).toEqual([[{ frame: 'demo-v1/a', board: 'archive', n: 1 }], undefined, undefined])
+    done()
+  })
+
+  it('a tag whose run only makes a new scene: neither "Also changed" nor "Kept" - the version is kept all the same; with company, today\'s line', async () => {
+    const made = ['design/scenes/deck/01-a.tsx', 'design/scenes/deck/01-a.note.md', 'design/scenes/deck/_parts.tsx']
+    for (const company of [false, true]) {
+      const { root, dir, done } = setup()
+      scene(root)
+      const jam = createJam(root, CFG, agent('ok', { touch: made }), undefined, { anyHold: () => company })
+      const t = say(root, dir, '@marver a deck about A', { frame: 'demo/a' })
+      await jam.tick(); jam.stop()
+      const r = agentReplies(dir).at(-1)!
+      expect(r.alsoChanged).toEqual(company ? [...made.slice(1)].sort() : undefined)
+      expect(r.kept).toBeUndefined()
+      expect(versions(root)).toEqual(['demo-v1'])
+      expect(batchOf(jam, t).versions).toMatchObject([{ scene: 'demo', n: 1 }])
+      done()
+    }
+  })
+
+  it('a tag whose run edits its frame and a shared file of another scene: both lines', async () => {
+    const { root, dir, done } = setup()
+    scene(root)
+    put(root, 'design/scenes/other/_kit.tsx', 'export const K = 1\n')
+    const jam = createJam(root, CFG, agent('ok', { touch: ['design/scenes/demo/a.tsx', 'design/scenes/other/_kit.tsx'] }))
+    say(root, dir, '@marver tighten A', { frame: 'demo/a' })
+    await jam.tick(); jam.stop()
+    const r = agentReplies(dir).at(-1)!
+    expect([r.alsoChanged, r.kept]).toEqual([['design/scenes/other/_kit.tsx'], [{ frame: 'demo-v1/a', board: 'archive', n: 1 }]])
     done()
   })
 
@@ -2112,7 +2144,7 @@ describe('V (0.44): Marver keeps the version a run starts from', () => {
     scene(root)
     put(root, 'design/scenes/other/x.tsx', 'export default () => <i>x</i>\n')
     const lit: string[] = []
-    const jam = createJam(root, CFG, agent('ok', { delay: 2600 }), undefined, { work: (f, on) => { if (on && f) lit.push(f) } })
+    const jam = createJam(root, CFG, agent('ok', { delay: 2600, touch: 'design/scenes/other/x.tsx' }), undefined, { work: (f, on) => { if (on && f) lit.push(f) } })
     const first = say(root, dir, '@marver change x', { frame: 'other/x' })
     const run = jam.tick()
     await wait(300)

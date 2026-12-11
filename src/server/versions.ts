@@ -148,6 +148,11 @@ export async function sceneFingerprint(root: string, scene: string): Promise<str
   for (const f of await sceneFiles(join(scenesDir(root), scene))) { const b = await readFile(f.abs); rows.push({ rel: f.rel, size: b.length, hash: sha(b) }) }
   return fingerprintOf(rows)
 }
+/** Whether the live scene is still exactly what version `n` recorded. False when either cannot be read. */
+export async function sameAsVersion(root: string, scene: string, n: number): Promise<boolean> {
+  const was = readMarker(root, `${scene}-v${n}`)?.fingerprint
+  return !!was && was === await sceneFingerprint(root, scene).catch(() => null)
+}
 /** A version made without a marker (in chat, before 0.44): unchanged when its newest file is at least as new as the
  *  live scene's newest (iterate.md's rule). */
 async function unchangedByTime(root: string, scene: string, version: string): Promise<boolean> {
