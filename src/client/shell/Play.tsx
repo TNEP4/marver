@@ -68,7 +68,31 @@ function currentDeck(): string[] {
   return frozenDeck
 }
 
-export function enterSlides(over?: { at?: string; device?: string; theme?: string }) {
+type PlayState = NonNullable<ReturnType<typeof useStore.getState>['play']>
+
+/** Where play is in the deck: the slide's own place, its variant group's, else that of the slide it was left from
+ *  (`from`: a slide may link to a design frame, which has no place of its own). -1: none known. */
+function deckPlace(p: { at: string; from?: string }): number {
+  const deck = currentDeck()
+  const own = deck.indexOf(p.at)
+  if (own !== -1) return own
+  const frames = useStore.getState().manifest?.frames ?? []
+  const g = frames.find((f) => f.id === p.at)?.variantGroup
+  const twin = g ? deck.findIndex((id) => frames.find((f) => f.id === id)?.variantGroup === g) : -1
+  return twin !== -1 || !p.from ? twin : deck.indexOf(p.from)
+}
+/** Play, moved on to another frame: off the deck it keeps the slide it was left from - in the address too, so Back, a
+ *  refresh and a link know it. `from`: the one an address brings back. */
+function walked(p: PlayState, at: string, from?: string): PlayState {
+  const { from: _, ...rest } = p
+  if (!p.slides || deckPlace({ at }) !== -1) return { ...rest, at }
+  const left = from ?? currentDeck()[deckPlace(p)]
+  return { ...rest, at, ...(left ? { from: left } : {}) }
+}
+/** On a design frame a click and Space are the visitor's (the stage's own rule, stage/main.tsx): only a slide advances. */
+const onSlide = (at: string): boolean => !!useStore.getState().manifest?.frames.find((f) => f.id === at)?.slide
+
+export function enterSlides(over?: { at?: string; from?: string; device?: string; theme?: string }) {
   const s = useStore.getState()
   if (!modeAllowed(s.board, 'slides')) return
   const frames = new Map((s.manifest?.frames ?? []).map((f) => [f.id, f]))
@@ -82,13 +106,16 @@ export function enterSlides(over?: { at?: string; device?: string; theme?: strin
   }
   if (excluded.length) s.toast(`${excluded.length} non-slide frame${excluded.length === 1 ? '' : 's'} on this board won't play in slides mode`)
   frozenDeck = deck
-  const at = over?.at && deck.includes(over.at) ? over.at : deck[0]
+  // a design frame a slide led to (a refresh, a link): opened again with the slide it was left from
+  const from = over?.at && over.from && !deck.includes(over.at) && deck.includes(over.from)
+    && s.manifest?.frames.some((f) => f.id === over.at && f.kind === 'tsx') ? over.from : undefined
+  const at = over?.at && (from || deck.includes(over.at)) ? over.at : deck[0]
   const frame = s.manifest?.frames.find((f) => f.id === at)
   const theme = (over?.theme && CONFIG.themes.includes(over.theme) ? over.theme : undefined) ?? frame?.theme ?? s.viewTheme
   // a slide is a fixed stage: the deck shows it fit to the window ('slide') or edge to edge
   // ('fill'); a viewport a restored link carries is not a slide view, so it lands on the stage
   const device = over?.device === 'fill' ? 'fill' : 'slide'
-  s.setPlay({ at, device, theme, slides: true })
+  s.setPlay({ at, device, theme, slides: true, ...(from ? { from } : {}) })
 }
 
 /** Enter play on the current board: first selected node starts, else the first node.
@@ -162,9 +189,9 @@ async function switchPlayBoard(name: string, h: CmdHandle) {
 /** Control channel for history restores: the popstate handler steers the mounted stage
  *  without a remount. Assigned by PlayInner; a no-op while play is closed. */
 export const playCtl = {
-  setAt: (_at: string) => {},
+  setAt: (_at: string, _from?: string) => {},
   /** Apply a parsed play hash to the OPEN session - at, device, and theme alike. */
-  sync: (_p: { at?: string; device?: string; theme?: string }) => {},
+  sync: (_p: { at?: string; from?: string; device?: string; theme?: string }) => {},
   /** Leave play as its own Esc does: then back on the canvas at the frame you ended on */
   exit: () => {},
   /** Leave play and nothing more - no way back to its frame (no fit, no board switch): a notice's click opening something
@@ -422,16 +449,10 @@ function PlayInner() {
     if (!p || p.focus) { h.noop('end'); return }   // focus is one frame - no walking
     if (p.slides) {
       // a deck never wraps: past the last slide is the end, before the first is
-      // the start. A variant swap can put `at` off the frozen deck - step from
-      // its group's deck position, not from the top
+      // the start. From a frame off the deck, ← is the slide it was reached from and → the one after
       const deck = currentDeck()
-      let i = deck.indexOf(p.at)
-      if (i === -1) {
-        const frames = useStore.getState().manifest?.frames ?? []
-        const g = frames.find((f) => f.id === p.at)?.variantGroup
-        if (g) i = deck.findIndex((id) => frames.find((f) => f.id === id)?.variantGroup === g)
-      }
-      const next = i === -1 ? deck[0] : deck[Math.min(deck.length - 1, Math.max(0, i + dir))]
+      const i = deckPlace(p)
+      const next = i === -1 ? deck[0] : deck[dir === -1 && p.from === deck[i] ? i : i + dir]
       if (next && next !== p.at) { endOnStage(h, next); goTo(next) } else h.noop('end')
       return
     }
@@ -482,17 +503,17 @@ function PlayInner() {
 
   // history restores + walk: swap the stage silently (no sh:stage-at back) and track here
   useEffect(() => {
-    playCtl.setAt = (at: string) => {
+    playCtl.setAt = (at: string, from?: string) => {
       postStage({ type: 'sh:stage-set', at })
       const p = useStore.getState().play
-      if (p && p.at !== at) useStore.getState().setPlay({ ...p, at })
+      if (p && p.at !== at) useStore.getState().setPlay(walked(p, at, from))
     }
     playCtl.sync = (p) => {
       const cur = useStore.getState().play
       if (!cur) return
       if (p.device && p.device !== cur.device) setDevice(p.device)
       if (p.theme && p.theme !== cur.theme) setTheme(p.theme)
-      if (p.at && p.at !== cur.at) playCtl.setAt(p.at)
+      if (p.at && p.at !== cur.at) playCtl.setAt(p.at, p.from)
     }
     playCtl.exit = exit
     playCtl.leave = leave
@@ -532,7 +553,7 @@ function PlayInner() {
       } else if (data.type === 'sh:stage-at') {
         const p = s.play
         // a data-goto in the stage, handled there in place (stage/main.tsx:277)
-        if (p && typeof data.at === 'string') { endOnStage(cmd('goto', { via: 'click', in: 'stage', frame: data.at }), data.at); stageNavigated(data.at, () => s.setPlay({ ...p, at: data.at })) }
+        if (p && typeof data.at === 'string') { endOnStage(cmd('goto', { via: 'click', in: 'stage', frame: data.at }), data.at); stageNavigated(data.at, () => s.setPlay(walked(p, data.at))) }
       } else if (data.type === 'sh:stage-exit') {
         exit()
       } else if (data.type === 'sh:stage-error') {
@@ -609,7 +630,8 @@ function PlayInner() {
     }
     if (key === 'ArrowRight') { step(1, how); return }
     if (key === 'ArrowLeft') { step(-1, how); return }
-    if (key === ' ' && useStore.getState().play?.slides) { step(1, how); return }
+    const p = useStore.getState().play
+    if (key === ' ' && p?.slides) { if (onSlide(p.at)) step(1, how); return }
     if (key === '[') { switchVariant(-1, how); return }
     if (key === ']') { switchVariant(1, how); return }
     if (key === 'r') { restart(how); return }
@@ -752,7 +774,7 @@ function PlayInner() {
   fixedRef.current = !!stage || !(docPreset || fill)
   const names = Object.keys(CONFIG.viewports)
   const list = focus ? [play.at] : slides ? currentDeck() : playList()
-  const pos = list.indexOf(play.at)
+  const pos = slides ? deckPlace(play) : list.indexOf(play.at)
   const variants = variantList()
   const title = focus ? (frameEntry?.title ?? (play.at.split('/').pop() ?? play.at).replace(/-/g, ' ')) : boardLabel(board)
 
@@ -770,7 +792,8 @@ function PlayInner() {
           it (a sibling of the clipping .dev, so a thread card is never eaten by overflow) */}
       <div ref={stageRef} className="sh-play-stage" style={{ width: dw, height: dh }}
         onClick={slides ? (e) => {
-          // background advance: never on controls, links, media, comments, or goto targets
+          // background advance: never from a design frame, nor on controls, links, media, comments, or goto targets
+          if (!onSlide(play.at)) return
           const t = e.target as Element
           if (t.closest('a, button, input, textarea, select, video, [contenteditable], [data-goto], .cm-card, .cm-pin, .cm-stack, .sh-pill')) return
           step(1, { via: 'click', in: 'stage' })

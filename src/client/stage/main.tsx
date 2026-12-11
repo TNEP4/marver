@@ -233,6 +233,9 @@ function Stage() {
       if (document.startViewTransition && !skipVt) {
         const vt = document.startViewTransition(apply)
         vt.finished.then(entered, entered)
+        // dropped before it began to move - the shell gave this stage the new frame's size meanwhile: the frame is there,
+        // only its animation is not. No error to report
+        vt.ready.catch(() => {})
       } else if (skipVt) { apply(); entered() }
       else {
         // no view transitions here: a plain crossfade at the deck's tempo, so
@@ -275,6 +278,9 @@ function Stage() {
     const keys = createKeys({ post, trusted })
     const inspect = createInspect({ post, getId: () => current.current, getBoot: () => stageRecord.boot, onLaserPick: (el, e) => recorder.current?.pick(el, e) ?? false })
 
+    // a slide may link to a design frame (data-goto): that one is the visitor's to use, so no click or Space on it advances
+    const onSlide = () => slidesMode && document.documentElement.hasAttribute('data-mv-slide')
+
     // data-goto is handled HERE, in place - never posted up as sh:go (capture phase
     // beats any frame handler; preventDefault stops real <a href> navigations). A
     // laser/comment click owns the press instead - it must not navigate.
@@ -282,7 +288,7 @@ function Stage() {
       if (inspect.modeActive()) return
       // slides: a background click advances (posted as the Space key) - never
       // on anything interactive, and data-goto (below) always wins
-      if (slidesMode && e.target instanceof Element
+      if (onSlide() && e.target instanceof Element
         && !e.target.closest('a, button, input, textarea, select, video, .mv-video, [contenteditable], [data-goto]')) {
         post({ type: 'sh:stage-key', key: ' ', code: 'Space', origin: 'click' })   // spec 30 #50: a click, told apart from Space
       }
@@ -314,7 +320,7 @@ function Stage() {
         post({ type: 'sh:stage-key', key: e.key, code: e.code, repeat: e.repeat })
       }
       // slides: Space advances - but never stolen from anything interactive
-      if (slidesMode && e.key === ' ' && !(e.target instanceof Element && e.target.closest('button, input, textarea, select, video, .mv-video, a, [contenteditable]'))) {
+      if (onSlide() && e.key === ' ' && !(e.target instanceof Element && e.target.closest('button, input, textarea, select, video, .mv-video, a, [contenteditable]'))) {
         e.preventDefault()
         post({ type: 'sh:stage-key', key: ' ', code: e.code })
       }

@@ -95,10 +95,14 @@ export function App() {
 
   // the URL projection, minimal: stage state only (there is no selection here)
   const urlReady = useRef(false)
+  const wasAt = useRef<string | null>(null)
   useEffect(() => {
     if (!urlReady.current || !play) return
+    // every step is an entry, as on the canvas: browser back walks the deck
+    const push = wasAt.current !== null && wasAt.current !== play.at
+    wasAt.current = play.at
     if (play.focus && play.deep) writeHash({ focus: { at: play.at, device: play.device, theme: play.theme } })
-    else if (!play.focus) writeHash({ board: useStore.getState().board, play })
+    else if (!play.focus) writeHash({ board: useStore.getState().board, play }, push)
   })
 
   // back/forward + pasted links, within what the lock allows

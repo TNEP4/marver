@@ -742,7 +742,8 @@ interface State {
    *  fourth mode): no walking, doc reading preset when the board type is doc.
    *  `deep` = entered by a frame deep link - the chrome then carries no board
    *  name and no canvas door (presentation default of the link, 04 §2.35). */
-  play: { at: string; device: string; theme: string; focus?: boolean; deep?: boolean; slides?: boolean } | null
+  /** `from` (slides): the slide a design frame was reached from - it keeps the place in the deck */
+  play: { at: string; from?: string; device: string; theme: string; focus?: boolean; deep?: boolean; slides?: boolean } | null
   gesture: boolean                    // a frame drag/resize is in progress - canvas panning is disabled
   /** the node a person resized last (a new object each time) - a measurement never sets it */
   resized: { key: string } | null
