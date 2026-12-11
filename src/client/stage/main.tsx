@@ -109,8 +109,8 @@ export interface StageRecord { boot: string; seq: number; at: string | null; t: 
   near(ids: string[]): void
   /** the latest `data-goto` followed in here, and what came of it (a swap that gave way is `over`) */
   went: { at: string; t: number; state: 'going' | 'shown' | 'over'; error?: string } | null
-  /** that one goes no further, if it has not committed */
-  stay(): void
+  /** that one goes no further, if it has not committed - and if it is still the latest */
+  stay(went: StageRecord['went']): void
   /** this document is the one on screen now; `still`: with no entrance */
   live(o?: { still?: boolean }): void }
 const stageRecord: StageRecord = {
@@ -324,7 +324,7 @@ function Stage() {
     if (stageRecord.went?.state === 'going') stageRecord.went.state = 'over'
     transition?.skipTransition()
   }
-  stageRecord.stay = () => { if (stageRecord.went?.state === 'going') back() }
+  stageRecord.stay = (w) => { if (w && stageRecord.went === w && w.state === 'going') back() }
 
   // sh:stage-ready fires ONCE, after the first frame actually commits to the DOM (not when
   // goto is merely scheduled) - the shell re-drives the review highlight on it, which must
