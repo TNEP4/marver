@@ -24,19 +24,23 @@ const build = (publish: object) => {
 }
 /** Words only the drive modules hold: each is in their source, so a rename here fails rather than proves nothing. */
 const WORDS = ['sh:drive', '__mvDrive', 'a newer command took the canvas', 'this page may no longer drive']
+/** Play is in every build, the agent's way into it (play-ops.ts `playOps`) in none: words only that object says. */
+const PLAY = ['nothing is playing', 'no board "']
 
 describe('a build holds nothing of agent drive', () => {
   it('the words looked for are the modules\' own', () => {
     const dir = join(import.meta.dirname, '..', 'src', 'client', 'shell', 'drive')
     const source = readdirSync(dir).map((f) => readFileSync(join(dir, f), 'utf8')).join('')
     for (const w of WORDS) expect(source, w).toContain(w)
+    const play = readFileSync(join(dir, '..', 'play-ops.ts'), 'utf8')
+    for (const w of PLAY) expect(play.slice(play.indexOf('export const playOps')), w).toContain(w)
   })
   for (const [name, publish, shell] of [['an open canvas', { max: 'read' }, 'sh-world'], ['a canvas locked to its view', { max: 'read', open: 'present', lock: true }, 'sh-play']] as const) {
     it(`${name}, and its HTML frame`, () => {
       const files = build(publish)
       expect(files.some((x) => x.text.includes(shell)), 'the shell is there').toBe(true)
       expect(files.some((x) => /<h1>Page<\/h1>/.test(x.text)), 'the HTML frame is there').toBe(true)
-      for (const { f, text } of files) for (const w of WORDS) expect(text.includes(w), `${f}: ${w}`).toBe(false)
+      for (const { f, text } of files) for (const w of [...WORDS, ...PLAY]) expect(text.includes(w), `${f}: ${w}`).toBe(false)
     }, 180_000)
   }
 })

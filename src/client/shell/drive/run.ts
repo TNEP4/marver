@@ -280,7 +280,8 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     const on = next?.do === 'spotlight' && 'on' in next && !next.node && (!next.frame || next.frame === to.frame) ? next.on : null
     const beforeReveal = on === null ? undefined : (s: Surface) => {
       const r = els.find(s.doc, on)
-      if (r.ok && f.ctx.alive()) { spot.on({ iframe: s.iframe, el: r.el, name: r.name, still: f.ctx.still }); f.lit = r.el }
+      // it comes with the slide, in its first picture: a fade of its own would lag behind it
+      if (r.ok && f.ctx.alive()) { spot.on({ iframe: s.iframe, el: r.el, name: r.name, still: true }); f.lit = r.el }
     }
     return arrive(() => play.enter({ frame: to.frame, board: to.board, as: to.as, device: to.device, theme: to.theme, beforeReveal }, f.ctx), next, f)
   }

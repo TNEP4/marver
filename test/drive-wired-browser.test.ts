@@ -89,6 +89,43 @@ describe('go to slide 6 and point at the price', () => {
   }, 90_000)
 })
 
+describe('the stage before it is on screen', () => {
+  it('a slide entered from the canvas comes with its hole: the light is on the price in the first picture of it', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await open('#/b/pitch')
+    await t.ev(`(() => { const look = () => {
+      const d = [...document.querySelectorAll('.sh-play-stage .dev')].find((x) => getComputedStyle(x).visibility === 'visible'), f = d?.querySelector('iframe')
+      if (!f) return requestAnimationFrame(look)
+      const spot = document.querySelector('.sh-spot'), h = spot?.querySelector('i').getBoundingClientRect(), b = f.getBoundingClientRect(), k = b.width / f.offsetWidth
+      const p = f.contentDocument.querySelector('[data-part=price]').getBoundingClientRect()
+      window.first = { on: !!spot?.matches('.on:not(.away)'), opacity: spot && Number(getComputedStyle(spot).opacity), over: !!h && h.left <= b.left + p.left * k && h.right >= b.left + p.right * k - 1 && Math.abs(h.top + h.height / 2 - (b.top + (p.top + p.height / 2) * k)) < 30 }
+    }; look(); return 1 })()`)
+    expect(await drive([{ do: 'play', frame: 'deck/06-price' }, { do: 'spotlight', on: 'price' }])).toMatchObject({ ok: true, state: { ...at6, spotlight: 'price' } })
+    expect(await t.ev('window.first')).toEqual({ on: true, opacity: 1, over: true })
+  }, 90_000)
+
+  it('one kept warm by `prepare` is nowhere to be seen: not in the state, not in elements, not in the person\'s input', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await open('#/b/pitch')
+    await drive([{ do: 'zoom', to: 'all' }])
+    const before = (await drive([{ do: 'state' }])).state!
+    expect(await drive([{ do: 'prepare', frame: 'deck/06-price' }])).toMatchObject({ ok: true })
+    expect(await t.ev(`document.querySelectorAll('iframe[src*="/stage/"]').length`)).toBe(1)   // it is there
+    expect((await drive([{ do: 'state' }])).state).toEqual(before)
+    expect(await drive([{ do: 'elements' }])).toMatchObject({ ok: false, error: { code: 'missing' } })
+    const click = async () => { for (const type of ['mousePressed', 'mouseReleased']) await t.send('Input.dispatchMouseEvent', { type, x: 700, y: 860, button: 'left', clickCount: 1 }) }
+    await click()
+    expect((await drive([{ do: 'state' }])).state!.input).toBe(1)
+    const a = await drive([{ do: 'play', frame: 'deck/06-price' }])
+    expect(a).toMatchObject({ ok: true, state: at6 })
+    expect(await t.ev(`document.querySelectorAll('iframe[src*="/stage/"]').length`)).toBe(1)   // that one, taken
+    // and heard once it is on screen, once
+    const { x, y } = await t.ev(`(() => { const r = document.querySelector('.sh-play-stage iframe').getBoundingClientRect(); return { x: r.x + 30, y: r.y + 30 } })()`)
+    for (const type of ['mousePressed', 'mouseReleased']) await t.send('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 })
+    expect((await drive([{ do: 'state' }])).state!.input).toBe(2)
+  }, 90_000)
+})
+
 describe('a deck', () => {
   it('plays from the canvas and from another board, steps, stops at its ends, and takes a slide made during the talk', async (ctx) => {
     if (!browser) return ctx.skip()
