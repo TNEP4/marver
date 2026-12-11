@@ -1,0 +1,68 @@
+/**
+ * Agent drive (spec 47): what the packages promise each other inside the shell. Types only - frozen before the build.
+ *
+ *  - package 2 (Play.tsx, the stage) gives `PlayOps` as `playOps`: every way to move play, each cancellable.
+ *  - package 3 gives `drive/elements.ts` (`ElementOps`), `drive/spotlight.ts` (`Spotlight`), the camera's `fitRect`
+ *    (canvas/ctl.ts) and the UI mask (`ui-mask.ts`, `UiOps`).
+ *  - package 4 (`drive/run.ts`, `drive/doors.ts`) runs commands with them and owns admission, order and answers.
+ */
+import type { Code, DriveElement, El, Option, PlayAs, UiState } from '../../../shared/drive.ts'
+
+export type Fail = { ok: false; code: Code; message: string; options?: Option[] }
+export type Done<T = object> = ({ ok: true } & T) | Fail
+
+/** Carried by every effect of a command. `alive()` is read right before each visible effect; false: do nothing more. */
+export interface Ctx {
+  alive: () => boolean
+  /** no flight, no transition, no entrance */
+  still: boolean
+  /** aborts when the command ends for any reason: call off a posted swap, a pending import, a timer */
+  signal: AbortSignal
+}
+
+/** The stage the person sees now - never a candidate. `boot`, `seq`, `at` are its own record (`__mvStage`). */
+export interface Surface { iframe: HTMLIFrameElement; win: Window; doc: Document; at: string; boot: string; seq: number }
+
+export interface PlayOps {
+  surface(): Surface | null
+  /** the frozen deck or the prototype's order, and where the surface is in it (0-based, -1: not in it) */
+  list(): { frames: string[]; i: number } | null
+  /** From any state. The open stage swaps when it plays that board that way; else a candidate replaces it, or the canvas,
+   *  in one commit. `beforeReveal` runs on a candidate at its final size, before it is seen (the spotlight). Resolves once
+   *  the surface shows the frame: committed, its on-screen images decoded (300 ms at most), two frames painted if visible. */
+  enter(o: { frame?: string; as?: PlayAs; device?: string; theme?: string; beforeReveal?: (s: Surface) => void }, ctx: Ctx): Promise<Done<{ surface: Surface }>>
+  /** as the arrows: `edge` when there was nowhere to go */
+  step(dir: 1 | -1, ctx: Ctx): Promise<Done<{ surface: Surface; edge?: true }>>
+  /** false where there is no way out (a locked board). `fit`: back at the frame it ended on, as Esc does */
+  leave(o: { fit: boolean }, ctx: Ctx): Promise<Done>
+  /** imports a frame's modules ahead; never throws, shows nothing */
+  prepare(frame: string): Promise<void>
+}
+
+export interface ElementOps {
+  /** `hands`: labels and better only, and it must be enabled. One match, or why not (already redacted) */
+  find(doc: Document, el: El, o?: { hands?: boolean }): Done<{ el: Element; name: string }>
+  list(doc: Document, find?: string): DriveElement[]
+  /** is the person able to see it now: laid out, not transparent, inside the viewport and its scrollers */
+  seen(el: Element): boolean
+  /** resolves when it is seen (entrances done) or the signal aborts */
+  untilSeen(el: Element, ctx: Ctx): Promise<boolean>
+  scroll(doc: Document, o: { to: Element | 'top' | 'bottom' } | { by: number; in?: Element }, ctx: Ctx): Promise<Done>
+  click(el: Element, ctx: Ctx): Promise<Done>
+  type(el: Element, text: string, o: { enter?: boolean }, ctx: Ctx): Promise<Done>
+}
+
+export interface Spotlight {
+  /** `iframe`: the frame's own, on the canvas or the stage (a candidate's too). Replaces the one before */
+  on(o: { iframe: HTMLIFrameElement; el: Element; name: string }): void
+  off(): void
+  name(): string | null
+}
+
+export interface UiOps {
+  read(): UiState
+  /** the temporary layer; `folders` is kept as a person's folds are */
+  set(part: Partial<Omit<UiState, 'folders'>> & { folders?: boolean }): void
+  /** the layer goes, the person's own settings show again */
+  clear(): void
+}
