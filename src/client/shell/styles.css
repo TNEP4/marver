@@ -2834,6 +2834,7 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 .sh-spot { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; opacity: 0; transition: opacity 150ms ease }
 .sh-spot.on { opacity: 1 }
 .sh-spot.away { opacity: 0 }
+.sh-spot.still { transition: none }
 .sh-spot i { position: absolute; left: 0; top: 0; box-sizing: border-box; pointer-events: none; box-shadow: 0 0 0 200vmax rgba(16, 16, 22, .46) }
 .sh-spot.dark i { box-shadow: 0 0 0 1px rgba(255, 255, 255, .16), 0 0 0 200vmax rgba(4, 4, 8, .62) }
 @media (prefers-reduced-motion: reduce) { .sh-spot { transition: none } }

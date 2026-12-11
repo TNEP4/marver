@@ -68,7 +68,8 @@ export interface DriveState {
   held: 'words' | 'capture' | null
   hand: number | null
 }
-export interface DriveElement { name: string; by: 'part' | 'testid' | 'label' | 'words'; role: string; text: string; onScreen: boolean }
+/** `nth`: which of several with this name, as `{name, nth}` takes it. */
+export interface DriveElement { name: string; nth?: number; by: 'part' | 'testid' | 'label' | 'words'; role: string; text: string; onScreen: boolean }
 
 export type Answer =
   | { marver: 'answer'; v: 1; id: string; ok: true; done: number; ms: number; visible: boolean; state: DriveState; edge?: true; elements?: DriveElement[] }

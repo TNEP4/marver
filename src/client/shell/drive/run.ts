@@ -41,6 +41,7 @@ const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 const nameOf = (el: El) => (typeof el === 'string' ? el : el.name)
 const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 const NOT_PLAYING = fail('not-here', 'nothing is playing - "play" starts at any frame')
+const BROKEN = fail('failed', 'this frame shows an error, nothing in it can be reached - "go" to another, or mend it')
 const PLAYING = fail('not-here', 'the canvas is behind what plays - "open" or "exit" goes back to it')
 
 /** A step that only looks, or only takes something away from over the view: never held, and it ends nothing of the person's. */
@@ -60,17 +61,28 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
 
   // ---- what is on screen ------------------------------------------------------------------------------------
 
+  /** play is up: the deck and where it stands - with an error card on its stage too, which the next move leaves */
+  const deckNow = () => (shell.canvas() ? null : play.list())
+  /** the frame on stage, in reach */
   const playing = (): Surface | null => (shell.canvas() ? null : play.surface())
+  const frameNow = (): string | null => { const on = playing()?.at; if (on) return on; const deck = deckNow(); return deck?.frames[deck.i] ?? null }
   // `place` rises with the board, the mode or the frame on stage, whoever changed it - also between two reads
   let place = 0, stood = ''
   const look = () => {
-    const { board, mode, drawing } = shell.where(), frame = drawing ?? playing()?.at ?? null
+    const { board, mode, drawing } = shell.where(), frame = drawing ?? frameNow()
     const now = `${board} ${mode} ${frame}`
     if (now !== stood) { if (stood) place++; stood = now }
     return { board, mode, frame }
   }
   look()
-  shell.onChange(look)
+  // what an agent hid for a presentation is back when it ends, however it ends: the person's Esc too
+  let behind = !shell.canvas()
+  shell.onChange(() => {
+    look()
+    const was = behind
+    behind = !shell.canvas()
+    if (was && !behind) ui.clear()
+  })
 
   const state = (): DriveState => {
     const at = look(), { frame } = at
@@ -129,8 +141,9 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     if (s.do === 'elements') {
       const at = aim(s)
       if (!at.ok) return no({ ...error(at), step: 0 })
-      const live = 'node' in at ? shell.live(at.node) : at
-      if (!live) return no({ code: 'not-here', step: 0, message: 'that frame is not loaded yet - "open" it first' })
+      // a frame not up yet is loaded for it, and the read waits a moment only: it ends nothing, and holds nobody up
+      const live = 'node' in at ? await shell.load(at.node, { signal: AbortSignal.timeout(Math.min(LAND_MS, timeoutOf(c))) }) : at
+      if (!live.ok) return no({ ...error(live), step: 0 })
       return done(c, from, { elements: els.list(live.doc, s.find) })
     }
     await Promise.race([Promise.all(c.steps.map((p) => p.do === 'prepare' && play.prepare(p.frame))), wait(timeoutOf(c))])
@@ -215,15 +228,15 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
         return show({ ...s, board }, next, f)
       }
       case 'go': {
-        const deck = playing() && play.list()
+        const deck = deckNow()
         if (!deck) return NOT_PLAYING
         const at = slide(s, deck.frames)
         return at.ok ? show({ frame: at.frame, as: modeNow() }, next, f) : at
       }
-      case 'next': case 'back': return playing() ? arrive(() => play.step(s.do === 'next' ? 1 : -1, ctx), next, f) : NOT_PLAYING
+      case 'next': case 'back': return deckNow() ? arrive(() => play.step(s.do === 'next' ? 1 : -1, ctx), next, f) : NOT_PLAYING
       case 'exit':
         if (shell.canvas() && !shell.where().drawing) return OK
-        spot.off()
+        spot.off(ctx)
         await shell.leaveFrame(ctx)
         if (!shell.canvas()) { const r = await play.leave({ fit: true }, ctx); if (!r.ok) return r }
         return shell.rest(ctx)
@@ -236,10 +249,10 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
       case 'scroll': return scroll(s, ctx)
       case 'click': case 'type': return touch(s, ctx)
       case 'spotlight': {
-        if ('off' in s) { spot.off(); return OK }
+        if ('off' in s) { spot.off(ctx); return OK }
         const r = await point(s, f)
         // never the old hole over a new view - unless something newer has the spotlight by now
-        if (!r.ok && ctx.alive()) spot.off()
+        if (!r.ok && ctx.alive()) spot.off(ctx)
         return r
       }
       case 'ui': { const { do: _, ...part } = s; ui.set(part); return OK }
@@ -252,7 +265,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
 
   /** Out of play and of any frame the person is inside, as a move to the canvas starts; a refusal is kept to be said. */
   const out = (ctx: Ctx, refused: (f: Fail) => void) => async () => {
-    spot.off()
+    spot.off(ctx)
     await shell.leaveFrame(ctx)
     const r = await play.leave({ fit: false }, ctx)
     if (r.ok || shell.canvas()) return true
@@ -267,16 +280,16 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     const on = next?.do === 'spotlight' && 'on' in next && !next.node && (!next.frame || next.frame === to.frame) ? next.on : null
     const beforeReveal = on === null ? undefined : (s: Surface) => {
       const r = els.find(s.doc, on)
-      if (r.ok && f.ctx.alive()) { spot.on({ iframe: s.iframe, el: r.el, name: r.name }); f.lit = r.el }
+      if (r.ok && f.ctx.alive()) { spot.on({ iframe: s.iframe, el: r.el, name: r.name, still: f.ctx.still }); f.lit = r.el }
     }
     return arrive(() => play.enter({ frame: to.frame, board: to.board, as: to.as, device: to.device, theme: to.theme, beforeReveal }, f.ctx), next, f)
   }
   /** A move in play: the spotlight of the slide it left goes, unless the next step is about to place it. */
   async function arrive(go: () => Promise<Done<{ edge?: true }>>, next: Step | undefined, f: Flight): Promise<Act> {
-    const was = playing()?.at
+    const was = frameNow()
     const r = await go()
     if (!r.ok) return r
-    if (f.ctx.alive() && !f.lit && playing()?.at !== was && next?.do !== 'spotlight') spot.off()
+    if (f.ctx.alive() && !f.lit && frameNow() !== was && next?.do !== 'spotlight') spot.off(f.ctx)
     return r.edge ? { ok: true, edge: true } : OK
   }
 
@@ -297,6 +310,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
   function aim(s: { frame?: string; node?: string }): Done<Live> | Done<{ node: string }> {
     const at = playing()
     if (at) return !s.node && (!s.frame || s.frame === at.at) ? { ok: true, iframe: at.iframe, doc: at.doc } : fail('not-here', `${at.at} is what plays - "go" or "play" to another frame first`)
+    if (deckNow()) return BROKEN
     if (!shell.canvas()) return fail('not-here', 'a drawing is open: its shapes are read with `marver draw describe`')
     const copies = shell.copies(s)
     if (copies.length === 1) return { ok: true, node: copies[0]!.node }
@@ -308,7 +322,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
   async function reach(s: { on: El; frame?: string; node?: string }, ctx: Ctx): Promise<Done<{ live: Live; el: Element; name: string }>> {
     const at = aim(s)
     if (!at.ok) return at
-    const live = 'node' in at ? await shell.wake(at.node, ctx) : at
+    const live = 'node' in at ? await shell.load(at.node, { wake: true, signal: ctx.signal }) : at
     if (!live.ok) return live
     const r = els.find(live.doc, s.on)
     if (!r.ok) return r
@@ -326,7 +340,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     if (!r.ok) return r
     if (shell.canvas() && !shell.inSight(r.live, r.el)) { const there = await shell.fitTo(r.live, r.el, f.ctx); if (!there.ok) return there }
     if (!f.ctx.alive()) return OK   // ended: what ended it is the answer
-    if (f.lit !== r.el) spot.on({ iframe: r.live.iframe, el: r.el, name: r.name })
+    if (f.lit !== r.el) spot.on({ iframe: r.live.iframe, el: r.el, name: r.name, still: f.ctx.still })
     return (await seen(r.el, f.ctx)) ? OK : fail('timeout', `"${nameOf(s.on)}" is there, and does not show`)
   }
 
@@ -339,7 +353,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
 
   async function scroll(s: Extract<Step, { do: 'scroll' }>, ctx: Ctx): Promise<Act> {
     const at = playing()
-    if (!at) return NOT_PLAYING
+    if (!at) return deckNow() ? BROKEN : NOT_PLAYING
     const named = 'to' in s ? (s.to === 'top' || s.to === 'bottom' ? null : s.to) : s.in ?? null
     const r = named && els.find(at.doc, named)
     if (r && !r.ok) return r
@@ -348,7 +362,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
 
   async function touch(s: Extract<Step, { do: 'click' | 'type' }>, ctx: Ctx): Promise<Act> {
     const at = playing()
-    if (!at) return NOT_PLAYING
+    if (!at) return deckNow() ? BROKEN : NOT_PLAYING
     const r = els.find(at.doc, s.on, { hands: true })
     if (!r.ok) return r
     const did = s.do === 'click' ? await els.click(r.el, ctx) : await els.type(r.el, s.text, { enter: s.enter }, ctx)
@@ -367,11 +381,9 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
   /** Everything that can be put right is, in the order a person would: what covers the view, the modes, the chrome, play,
    *  then the whole board. What could not be is said once the rest is done. */
   async function reset(f: Flight): Promise<Act> {
-    spot.off()
-    ui.clear()     // first: what the person set shows again, then what they are stuck in is put right
+    spot.off(f.ctx)
+    ui.clear()     // first: what the person set shows again, then what they are stuck in is put right - as their own setting
     shell.clear()
-    const { sidebar, toolbar } = ui.read()
-    if (!sidebar || !toolbar) ui.set({ sidebar: true, toolbar: true })
     let no: Fail | undefined
     const r = await shell.refit(f.nav, out(f.ctx, (x) => { no = x }), f.ctx)
     return shell.stopped() ?? (r.ok ? r : no ?? r)

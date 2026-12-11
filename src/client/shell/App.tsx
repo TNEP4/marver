@@ -42,6 +42,7 @@ import { Search, SEARCH_ON, toggleSearch, useSearch } from './search/Search.tsx'
 import { MagnifierIcon } from './icons.tsx'
 import { newerVersion } from '../../shared/deep-link.ts'
 import { useNotes } from './notes.ts'
+import { useBar } from './folded.ts'
 import { contentOnly } from '../../shared/frames.ts'
 import { isNew, nextToLook } from '../../shared/marks.ts'
 import { asksNow, Bubble, MarkedRow, markSeenFrom, resolveAllFrom, useRollup, useSeenOnScreen } from './marks-ui.tsx'
@@ -446,7 +447,7 @@ export function App() {
   useEffect(() => (laser ? startTargetCard() : undefined), [laser])
   useEffect(() => { document.body.classList.toggle('sh-commenting', commentMode) }, [commentMode])
   const { boot, applyManifest, togglePanel, select, setInteract, toast, spawn } = useStore.getState()
-  const [pillOpen, setPillOpen] = useState(true)
+  const [pillOpen, setPillOpen] = useBar('canvas')
   const cm = useContextMenu()   // shared sidebar right-click menu (boards + scenes)
   const [sceneNaming, setSceneNaming] = useState<string | null>(null)   // the scene whose title is being edited inline
 

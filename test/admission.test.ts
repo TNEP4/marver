@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // a collection's callback (FinalizationRegistry) has no deadline and no guarantee: the queue runs here without one, so
 // nothing below depends on it - and a real collection during a test cannot rescue a stall it should show
 vi.hoisted(() => { (globalThis as { FinalizationRegistry?: unknown }).FinalizationRegistry = undefined })
-import { admissionIdle, admit, aimed, HEAD_MS, disposeAdmission, HEAP_RESUME, HEAP_SAFE, onAdmissionIdle, readable, reconsider, TICK_MS, wireAdmission, release, resetAdmission, SLOTS } from '../src/client/shell/canvas/admission.ts'
+import { admissionIdle, admit, admitNow, aimed, HEAD_MS, disposeAdmission, HEAP_RESUME, HEAP_SAFE, onAdmissionIdle, readable, reconsider, TICK_MS, wireAdmission, release, resetAdmission, SLOTS } from '../src/client/shell/canvas/admission.ts'
 
 // Frame admission: a board's iframes boot on one main thread, so at most SLOTS boot at once, one
 // first, nearest the centre of the view first, and a slot goes back the moment its frame is done.
@@ -169,6 +169,15 @@ describe('admission', () => {
     }
     const past = HEAP_SAFE + 0.01, between = (HEAP_SAFE + HEAP_RESUME) / 2, under = HEAP_RESUME - 0.01
 
+    it('a frame named by an agent boots next, past the line and far from view - that one alone', async () => {
+      await board(['far1', 'far2', 'far3'], past)
+      expect(started).toEqual(['in'])
+      admitNow('far2'); admitNow('gone')
+      await settle()
+      expect(started).toEqual(['in', 'far2'])
+      release('far2'); await settle()
+      expect(started).toEqual(['in', 'far2'])
+    })
     it('under the line, every frame boots, near or not, in rank order - as without it', async () => {
       await board(['far1', 'far2'], HEAP_SAFE - 0.01)
       expect(started).toEqual(['in', 'far1', 'far2'])

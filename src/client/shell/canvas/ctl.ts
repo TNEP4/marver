@@ -67,8 +67,8 @@ export const canvasCtl = {
   /** True once the flight now in the air (any fit or zoom) has landed. Aborted: the camera stops where it is, and false;
    *  false too when another move took the camera meanwhile. `still`: no flight, it is there at once. */
   settled(_o?: Pick<FitOpts, 'still' | 'signal'>): Promise<boolean> { return Promise.resolve(false) },
-  /** The iframe of a node once its frame is ready, whatever the camera shows (a frame still in the boot queue is waited
-   *  for; the camera never moves for it). Null: no such frame, it failed, or the signal aborted. `wake`: out of its sleep
+  /** The iframe of a node once its frame is ready, whatever the camera shows (a frame still in the boot queue goes
+   *  next; the camera never moves for it). Null: no such frame, it failed, or the signal aborted. `wake`: out of its sleep
    *  (sleep.ts), for what is about to scroll or light it - a read needs none. */
   frameReady(_key: string, _o?: { wake?: boolean; signal?: AbortSignal }): Promise<HTMLIFrameElement | null> { return Promise.resolve(null) },
 }

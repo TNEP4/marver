@@ -77,12 +77,13 @@ function layer(): { dim: HTMLElement; hole: HTMLElement } {
 }
 
 export const spotlight: Spotlight = {
-  on({ iframe, el, name }) {
+  on({ iframe, el, name, still = false }) {
     const was = lit
     const host = iframe.closest<HTMLElement>('.sh-play-stage, .sh-canvas') ?? iframe.parentElement!
     if (was) cancelAnimationFrame(was.frame)
     const same = !!was && was.host === host && was.dim.isConnected
     lit = { iframe, el, doc: el.ownerDocument, name, host, drawn: '', frame: 0, ...(same ? { dim: was.dim, hole: was.hole } : layer()) }
+    lit.dim.classList.toggle('still', still)
     if (!same) host.append(lit.dim)
     place(lit)
     if (!same) {
@@ -92,12 +93,13 @@ export const spotlight: Spotlight = {
     }
     lit.frame = requestAnimationFrame(follow)
   },
-  off() {
+  off({ still = false } = {}) {
     const l = lit
     if (!l) return
     lit = null
     cancelAnimationFrame(l.frame)
-    l.dim.classList.remove('on')
+    if (still) { l.dim.remove(); return }
+    l.dim.classList.remove('still', 'on')
     setTimeout(() => l.dim.remove(), FADE_MS)
   },
   // asked rather than remembered: a page in the background draws no frame to notice that its element went

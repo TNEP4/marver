@@ -191,7 +191,7 @@ export function doneLine(a: Extract<Answer, { ok: true }>, action?: string): str
   if (a.elements) {
     const on = a.state.frame ? ` on ${a.state.frame}` : ''
     return [a.elements.length ? `${a.elements.length} to name${on}:` : `nothing to name${on}`,
-      ...a.elements.map((e) => `  ${quote(e.name)}  ${e.role}${e.by === 'part' || e.by === 'testid' ? `, ${e.by}` : ''}${e.text && e.text !== e.name ? `: ${e.text}` : ''}${e.onScreen ? '' : ' (off screen)'}`)].join('\n')
+      ...a.elements.map((e) => `  ${quote(e.name)}${e.nth ? ` --nth ${e.nth}` : ''}  ${e.role}${e.by === 'part' || e.by === 'testid' ? `, ${e.by}` : ''}${e.text && e.text !== e.name ? `: ${e.text}` : ''}${e.onScreen ? '' : ' (off screen)'}`)].join('\n')
   }
   return [
     where(a.state),

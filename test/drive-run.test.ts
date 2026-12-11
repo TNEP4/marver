@@ -93,8 +93,7 @@ function world() {
     zoom: (to, ctx) => camera(`zoom ${to}`, ctx), pan: (x, y, ctx) => camera(`pan ${x} ${y}`, ctx), rest: async () => ok,
     home: async (f) => (f === 'far/away' ? 'other' : undefined),
     copies: (o) => (o.node ? w.nodes.filter((n) => n.node === o.node) : o.frame ? w.nodes.filter((n) => n.frame === o.frame) : w.selected),
-    live: (n) => (n === 'n1' ? { iframe: {} as HTMLIFrameElement, doc: { at: 'demo/one' } as unknown as Document } : null),
-    wake: async (n) => ({ ok: true, iframe: {} as HTMLIFrameElement, doc: { at: w.nodes.find((x) => x.node === n)!.frame } as unknown as Document }),
+    load: async (n) => (n === 'n-heavy' ? { ok: false, code: 'failed', message: 'still loading' } : (w.log.push(`load ${n}`), { ok: true, iframe: {} as HTMLIFrameElement, doc: { at: w.nodes.find((x) => x.node === n)!.frame } as unknown as Document })),
     fitTo: (_l, el, ctx) => camera(`fit ${(el as unknown as { name: string }).name}`, ctx), inSight: () => false,
     leaveFrame: async () => {}, clear: () => { w.log.push('clear') },
   }
@@ -228,7 +227,7 @@ describe('the spotlight', () => {
     const { w, run, says } = world()
     expect(await run([{ do: 'spotlight', on: 'buy', frame: 'demo/two' }])).toMatchObject({ error: { code: 'several', options: [{ name: 'demo/two', node: 'n2' }, { name: 'demo/two', node: 'n2b' }] } })
     expect(await says([{ do: 'spotlight', on: 'buy', node: 'n2b' }])).toBe('ok 1')
-    expect(w.log).toEqual(['fit buy', 'lit buy'])
+    expect(w.log).toEqual(['load n2b', 'fit buy', 'lit buy'])
     expect(await says([{ do: 'zoom', on: 'buy' }])).toBe('missing at 0 after 0')
   })
 })
@@ -382,7 +381,7 @@ describe('the boot, a stopped server, a locked board', () => {
     expect(w.log.filter((x) => x !== 'took the camera')).toEqual(['ui clear', 'clear'])
     w.locked = false
     expect(await run([{ do: 'reset' }])).toMatchObject({ ok: true, state: { mode: 'canvas' } })
-    expect(w.log.slice(-2)).toEqual(['left play', 'refit'])
+    expect(w.log.slice(-3)).toEqual(['left play', 'ui clear', 'refit'])
   })
 })
 
@@ -397,11 +396,19 @@ describe('inside a frame, and from behind', () => {
     expect(await says([{ do: 'zoom', to: 'all' }])).toBe('not-here at 0 after 0')
     expect(await run([{ do: 'elements' }])).toMatchObject({ ok: true, elements: [{ name: 'price' }] })
   })
-  it('elements on the canvas: a frame that is up, never woken by a read', async () => {
+  it('elements on the canvas: the frame is loaded for it, the camera stays, and one that does not load is said', async () => {
     const { w, says } = world()
+    w.nodes.push({ node: 'n-heavy', frame: 'demo/heavy' })
     expect(await says([{ do: 'elements', frame: 'demo/one' }])).toBe('ok 1')
-    expect(await says([{ do: 'elements', node: 'n2' }])).toBe('not-here at 0 after 0')
-    expect(w.log).toEqual([])
+    expect(await says([{ do: 'elements', node: 'n-heavy' }])).toBe('failed at 0 after 0')
+    expect(w.log).toEqual(['load n1'])
+  })
+  it('what was hidden for a presentation is back when it ends, the person\'s Esc too', async () => {
+    const { w, says } = world()
+    await says([{ do: 'ui', all: false }, { do: 'play' }, { do: 'next' }])
+    expect(w.log).not.toContain('ui clear')
+    w.frame = null; w.changes()
+    expect(w.log.filter((x) => x === 'ui clear')).toHaveLength(1)
   })
   it('a page in the background: done, and visible false', async () => {
     const { w, run } = world()

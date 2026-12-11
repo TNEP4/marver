@@ -11,7 +11,7 @@ import { onMotion, startCameraBroadcast, setCameraScale } from './camera-broadca
 import { attachCanvas, recorder } from '../recorder.ts'
 import { sleepingCount, wake } from './sleep.ts'
 import { iframeOf } from './frame-registry.ts'
-import { aimed, reconsider, wireAdmission } from './admission.ts'
+import { admitNow, aimed, reconsider, wireAdmission } from './admission.ts'
 import { keepOverResume, resumed, WS } from '../api.ts'
 import { APP_REOPEN } from '../marver-app.ts'
 import { TOP } from '../inset.ts'
@@ -375,6 +375,7 @@ export function Canvas() {
       while (!signal?.aborted) {
         const n = useStore.getState().nodes.find((x) => x.key === key)
         if (!n || n.missing || n.status === 'error') return null
+        admitNow(key)   // held back on a very heavy board until the camera comes near, it would never be
         const iframe = iframeOf(key)
         if (n.status === 'ready' && iframe?.contentDocument?.body) { if (awake) wake(key, iframe); return iframe }
         await new Promise((r) => setTimeout(r, 50))

@@ -487,7 +487,14 @@ export const elements: ElementOps = {
     return { ok: true, el: one, name: nameOf(one, by === 'label' ? labelOf(one) || name : norm(name), by) }
   },
   list(doc, find) {
-    return rows(read(doc), find).slice(0, ELEMENTS_MAX).map(({ el, name, by }) => ({ name: nameOf(el, name, by), by, role: roleOf(el), text: textOf(el), onScreen: seen(el) }))
+    const book = read(doc), all = new Map<string, Element[]>()
+    // one of several is told by its number, the one `{name, nth}` picks: counted over all of them, listed here or not
+    const nth = (el: Element, name: string) => {
+      if (!all.has(name)) all.set(name, resolve(book, name).els)
+      const els = all.get(name)!, i = els.indexOf(el)
+      return els.length > 1 && i !== -1 ? { nth: i + 1 } : {}
+    }
+    return rows(book, find).slice(0, ELEMENTS_MAX).map(({ el, name, by }) => ({ name: nameOf(el, name, by), ...nth(el, name), by, role: roleOf(el), text: textOf(el), onScreen: seen(el) }))
   },
   seen, untilSeen, scroll, click, type,
 }

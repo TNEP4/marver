@@ -99,6 +99,7 @@ type Box = { left: number; right: number; top: number; bottom: number; width: nu
 export interface Admission { key: string; rank: () => number; start: () => void; near?: () => boolean }
 
 const waiting = new Map<string, Admission>()
+const named = new Set<string>()   // waiting, and asked for by name (admitNow)
 const active = new Set<string>()
 let scheduled = false
 
@@ -131,10 +132,18 @@ export function aimed(): void {
  *  Under the line it does nothing - admission there is the parent's. */
 export function reconsider(): void { if (gated && waiting.size) schedule(0) }
 
+/** A frame an agent's command named (spec 47): it boots next, whatever the heap says and wherever the camera is. Only that
+ *  one, and only while it waits - the gate stays shut for the rest. */
+export function admitNow(key: string): void {
+  if (!waiting.has(key) || named.has(key)) return
+  named.add(key)
+  schedule(0)
+}
 /** The frame is done booting (ready, error, gone, or its watchdog took over): free the slot, or
  *  leave the queue if it never started. */
 export function release(key: string): void {
   const was = waiting.delete(key) || active.has(key)
+  named.delete(key)
   if (active.delete(key)) { primed = true; schedule(0) }
   if (was && admissionIdle()) for (const fn of idle) { try { fn() } catch { /* a listener never stops the queue */ } }
 }
@@ -184,8 +193,9 @@ function pump(): void {
   while (active.size < (primed ? SLOTS : 1) && waiting.size) {
     let best: Admission | undefined, bestRank = Infinity
     for (const a of waiting.values()) {
-      if (high && a.near && !a.near()) continue
-      const r = a.rank(); if (r < bestRank || !best) { best = a; bestRank = r }
+      const asked = named.has(a.key)
+      if (high && !asked && a.near && !a.near()) continue
+      const r = asked ? -1 : a.rank(); if (r < bestRank || !best) { best = a; bestRank = r }
     }
     if (!best) {   // parked: asked again at the next tick at the latest, sooner on a collection
       const g = gen
@@ -194,6 +204,7 @@ function pump(): void {
       return
     }
     waiting.delete(best!.key)
+    named.delete(best!.key)
     active.add(best!.key)
     ;(globalThis as { __mvAdmitted?: string[] }).__mvAdmitted?.push(best!.key)   // diagnostic: the order, when a probe asks for it
     best!.start()
@@ -201,7 +212,7 @@ function pump(): void {
 }
 
 /** For tests: nothing queued, nothing active. */
-export function resetAdmission(): void { waiting.clear(); active.clear(); primed = false; scheduled = false; gen++; clearTimeout(timer); clearTimeout(settling); settling = undefined; clearTimeout(tick); tick = undefined; gated = false; precise = false; memLast = undefined; readAt = -Infinity; changeFrom = -Infinity; watching = false; epoch++ }
+export function resetAdmission(): void { waiting.clear(); named.clear(); active.clear(); primed = false; scheduled = false; gen++; clearTimeout(timer); clearTimeout(settling); settling = undefined; clearTimeout(tick); tick = undefined; gated = false; precise = false; memLast = undefined; readAt = -Infinity; changeFrom = -Infinity; watching = false; epoch++ }
 
 /** A hot-replaced module leaves nothing of its own behind: no timer, and no pump already queued (its batch is void). */
 export function disposeAdmission(): void {

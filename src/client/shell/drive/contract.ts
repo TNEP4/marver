@@ -54,8 +54,9 @@ export interface ElementOps {
 
 export interface Spotlight {
   /** `iframe`: the frame's own, on the canvas or the stage (a candidate's too). Replaces the one before */
-  on(o: { iframe: HTMLIFrameElement; el: Element; name: string }): void
-  off(): void
+  on(o: { iframe: HTMLIFrameElement; el: Element; name: string; still?: boolean }): void
+  /** `still`: at once, with no fade - as for `on` */
+  off(o?: { still?: boolean }): void
   name(): string | null
 }
 

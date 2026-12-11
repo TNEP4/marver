@@ -35,6 +35,7 @@ import { navigatedByHand } from './goto.ts'
 import { cancelPlayEntry, exitPlay, playNeighbours, noWayOut, pickPlayVariant, playCtl, playFrames, restartPlay, setPlayDevice, setPlayTheme, stepPlay, switchPlayBoard, switchPlayVariant, playVariants } from './play-ops.ts'
 import { dismissFailed, holdIframe, iframeLoaded, liveIframe, postStage, recordOf, sayFailed, SLOW_MS, stageSaid, takeSaid } from './play-stage.ts'
 import { Tip } from './Tip.tsx'
+import { useBar } from './folded.ts'
 import { keyAllowed } from '../frame-host/keys.js'
 import { CommentButton, DevicePicker, HideUIButton, isHideUI, LaserButton, LaserPenButton, Popover, ThemePicker, toggleHideUI, usePopover } from './Toolbar.tsx'
 import { laserKeyDown, laserOffBy, laserOn } from './laser.ts'
@@ -385,7 +386,7 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
   const laser = useStore((s) => s.laser)
   const commentMode = useComments((s) => s.commentMode)
   const playShowAnchor = useComments((s) => s.showAnchor)
-  const [pillOpen, setPillOpen] = useState(true)          // collapse (pill -> re-open fab), like the canvas
+  const [pillOpen, setPillOpen] = useBar('play')          // collapse (pill -> re-open fab), like the canvas
   const board = live.board
   const focus = !!play.focus
   const slides = !!play.slides

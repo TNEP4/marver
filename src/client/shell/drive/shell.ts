@@ -8,7 +8,6 @@ import type { ShowTarget } from '../../../shared/deep-link.ts'
 import { canvasStopped, STOPPED_WAY } from '../api.ts'
 import { appState } from '../app-bridge.ts'
 import { cancelBoot, canvasCtl } from '../canvas/ctl.ts'
-import { iframeOf } from '../canvas/frame-registry.ts'
 import { useComments } from '../comments-store.ts'
 import { useDrawPlay } from '../draw/play-state.ts'
 import { useBars } from '../folded.ts'
@@ -19,7 +18,7 @@ import { laserOff } from '../laser.ts'
 import { toggleSearch, useSearch } from '../search/Search.tsx'
 import { booted, heldBy, moveTo } from '../show.ts'
 import { boardLabel, fetchBoardNames, fetchMembership, frameById, useStore, type Node } from '../store.ts'
-import { isHideUI, toggleHideUI } from '../Toolbar.tsx'
+import { setHideUI } from '../Toolbar.tsx'
 import type { Ctx, Done, Fail } from './contract.ts'
 import { visibleBox } from './elements.ts'
 import { toScreen } from './spotlight.ts'
@@ -67,10 +66,9 @@ export interface Shell {
 
   /** the copies of a frame on this board, or the node of that key; with neither, the one selected */
   copies(o: { frame?: string; node?: string }): NodeRef[]
-  /** a copy's document, when it is up */
-  live(node: string): Live | null
-  /** the same, the camera sent to it first when it is not up yet */
-  wake(node: string, ctx: Ctx): Promise<Done<Live>>
+  /** a copy's document once it is up, loaded next when it is not; the camera stays. `wake`: out of its sleep, for what will
+   *  scroll or light it */
+  load(node: string, o: { wake?: boolean; signal: AbortSignal }): Promise<Done<Live>>
   /** the camera on one element of a frame */
   fitTo(live: Live, el: Element, ctx: Ctx): Promise<Done>
   /** the element is on the person's screen, not only in its frame's */
@@ -220,14 +218,11 @@ export const shell: Shell = {
     if (frame) return here.filter((n) => n.frame === frame).map(ref)
     return here.filter((n) => s.selection.includes(n.key)).map(ref)
   },
-  live(node) {
-    const iframe = iframeOf(node), n = store().nodes.find((x) => x.key === node)
-    return n?.status === 'ready' && iframe?.contentDocument ? { iframe, doc: iframe.contentDocument } : null
-  },
-  async wake(node, ctx) {
-    if (!shell.live(node)) canvasCtl.fitNodes([node])   // a frame far from view may wait for the camera to load at all
-    const iframe = await canvasCtl.frameReady(node, { wake: true, signal: ctx.signal })
-    return iframe?.contentDocument ? { ok: true, iframe, doc: iframe.contentDocument } : fail('failed', `${store().nodes.find((n) => n.key === node)?.frame ?? node} has nothing to show`)
+  async load(node, o) {
+    const iframe = await canvasCtl.frameReady(node, o)
+    if (iframe?.contentDocument) return { ok: true, iframe, doc: iframe.contentDocument }
+    const n = store().nodes.find((x) => x.key === node), name = n?.frame ?? node
+    return fail('failed', n?.status === 'error' ? `${name} has an error: ${n.error ?? 'it did not render'}` : `${name} is still loading - try again in a moment`)
   },
   async fitTo({ iframe }, el, ctx) {
     const box = visibleBox(el)
@@ -254,8 +249,8 @@ export const shell: Shell = {
     jam.setFocus(false); jam.setSheet(null); letGoOfTile(); useJamUi.getState().close()
     c.setMode(false); c.setActive(null); c.setDraft(null)
     s.setLaser(false); laserOff()
-    if (isHideUI()) toggleHideUI()
-    if (!store().panelOpen) s.togglePanel()
+    setHideUI(false)
+    useStore.setState({ panelOpen: true })
     useBars.setState({ canvas: true, play: true })
   },
 }
