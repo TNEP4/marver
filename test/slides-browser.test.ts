@@ -316,6 +316,19 @@ describe('slides in a real published browser', () => {
     await browser!.until(tab, `${heading} === 'talk 3'`)
   })
 
+  skippable('Back from a focus link to the canvas the board allows: the canvas, never the focus again', async () => {
+    const tab = await browser!.tab({ width: 1600, height: 1000 })
+    await browser!.go(tab, `${base}/#/b/rest`)
+    await browser!.until(tab, `!!document.querySelector('.sh-panel') && !document.querySelector('.sh-play')`)
+    await browser!.eval(tab, `(location.hash = '#/f/deck/01-open', 1)`)
+    await browser!.until(tab, `!!document.querySelector('.sh-play')`)
+    await new Promise((r) => setTimeout(r, 600))
+    await browser!.eval(tab, 'history.back(), 1')
+    await browser!.until(tab, `!document.querySelector('.sh-play') && location.hash.startsWith('#/b/rest')`)
+    await new Promise((r) => setTimeout(r, 600))
+    expect(await browser!.eval(tab, `[location.hash.startsWith('#/b/rest'), !!document.querySelector('.sh-play')]`)).toEqual([true, false])
+  })
+
   skippable('back/forward walks the deck in place, and crossing canvas↔slides re-enters the mode', async () => {
     const tab = await browser!.tab({ width: 1600, height: 1000 })
     // P on a canvas-landing slides board plays it AS slides - the deck is what

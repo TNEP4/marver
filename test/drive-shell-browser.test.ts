@@ -217,6 +217,11 @@ describe('the UI mask', () => {
     expect(await ev(`ui.set({ all: false }); await wait(60); ui.set({ all: true }); await wait(60); return [ui.read().sidebar, ui.read().all, shows('.sh-panel')]`)).toEqual([false, true, false])
     await ev(`ui.clear(); store.getState().togglePanel(); return 1`)
   })
+  test('one caller\'s part given back: what the person took back since stays theirs', async () => {
+    // all hidden by one, the sidebar by another; the person opens the sidebar; the second's parts are given back
+    expect(await ev(`ui.set({ all: false }); ui.set({ sidebar: false }); await wait(60); store.getState().togglePanel(); await wait(60); const open = ui.read().sidebar
+      ui.clear(['sidebar']); await wait(60); const after = [ui.read().sidebar, shows('.sh-panel')]; ui.clear(); await wait(60); return [open, ...after]`)).toEqual([true, true, true])
+  })
   test('the person takes a part back: H shows it all, N the notes, the sidebar key the sidebar - and it is theirs after clear', async () => {
     await ev(`ui.set({ all: false }); document.activeElement?.blur?.(); return 1`)
     await key('h', 'KeyH')
