@@ -1,7 +1,7 @@
 /**
  * Agent drive (spec 47): what an agent may ask an OPEN canvas to do, the same JSON over three doors - postMessage (a page
  * that embeds the canvas), HTTP on the dev server, and `npx marver drive`. Types, the step table and the one validator.
- * No imports: the server, the CLI and the shell read it as it is. Owner: package 1 (`checkCommand`); the types are frozen.
+ * No imports: the server, the CLI and the shell read it as it is. The types are frozen.
  */
 
 export const DRIVE_V = 1
@@ -88,4 +88,137 @@ export interface PageInfo { id: string; label: string; visible: boolean }
 export const slideLabel = (frame: string, n: number): string => {
   const m = /^0*(\d+[a-z]?)(?:[-_.]|$)/i.exec(frame.slice(frame.lastIndexOf('/') + 1))
   return m ? m[1]!.toLowerCase() : String(n)
+}
+
+// ---- the one validator -----------------------------------------------------------------------
+
+/** How long a command may take: its own `timeout`, else the most. */
+export const timeoutOf = (c: Pick<Command, 'timeout'>): number => c.timeout ?? TIMEOUT_MAX
+
+/** An answer that says no before, or instead of, the page's. */
+export const refusal = (id: string, error: DriveError, ms = 0): Answer => ({ marver: 'answer', v: 1, id, ok: false, done: 0, ms, error })
+
+export type Checked = { ok: true; command: Command } | { ok: false; error: DriveError; id?: string }
+
+/** Anything off its shape; `checkCommand` alone catches it, and adds the step. */
+class Bad extends Error { constructor(message: string, readonly code: Code = 'bad') { super(message) } }
+const bad = (message: string): never => { throw new Bad(message) }
+
+type Raw = Record<string, unknown>
+const isObject = (v: unknown): v is Raw => !!v && typeof v === 'object' && !Array.isArray(v)
+// what a name may not hold: control characters, which no board, frame or label has
+const CONTROL = /[\u0000-\u001f\u007f]/
+
+/** A field's readers: undefined when it is absent, its value when it is right, else `Bad`. */
+const name = (r: Raw, k: string): string | undefined => {
+  const v = r[k]
+  if (v === undefined) return undefined
+  return typeof v === 'string' && v.trim() && v.length <= 200 && !CONTROL.test(v) ? v : bad(`"${k}" takes a name: text, 1 to 200 characters`)
+}
+const bool = (r: Raw, k: string): boolean | undefined => {
+  const v = r[k]
+  return v === undefined || typeof v === 'boolean' ? v : bad(`"${k}" takes true or false`)
+}
+const number = (r: Raw, k: string, min: number, max: number): number | undefined => {
+  const v = r[k]
+  if (v === undefined) return undefined
+  return typeof v === 'number' && v >= min && v <= max ? v : bad(`"${k}" takes a number from ${min} to ${max}`)
+}
+const whole = (r: Raw, k: string, min: number): number | undefined => {
+  const v = r[k]
+  return v === undefined || (Number.isSafeInteger(v) && (v as number) >= min) ? v as number | undefined : bad(`"${k}" takes a whole number from ${min}`)
+}
+const element = (r: Raw, k: string): El | undefined => {
+  const v = r[k]
+  if (!isObject(v)) return name(r, k)
+  const n = name(v, 'name'), nth = whole(v, 'nth', 1)
+  return n !== undefined && nth !== undefined ? { name: n, nth } : bad(`"${k}" takes a name, or {name, nth} with nth from 1`)
+}
+
+/** The fields given, without the absent ones: two commands that mean the same compare the same. */
+const given = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T
+/** Exactly one of these fields - the step reads it, and never guesses between two. */
+const oneOf = (r: Raw, ...keys: string[]): string => {
+  const has = keys.filter((k) => r[k] !== undefined)
+  return has.length === 1 ? has[0]! : bad(`takes one of ${keys.map((k) => `"${k}"`).join(', ')}${has.length ? ', not several' : ''}`)
+}
+const someOf = <T extends object>(o: T): T => {
+  const g = given(o)
+  return Object.keys(g).length ? g : bad(`takes at least one of ${Object.keys(o).map((k) => `"${k}"`).join(', ')}`)
+}
+
+const AS: readonly PlayAs[] = ['slides', 'prototype', 'focus']
+/** the text `type` puts in a field, at most; and a distance, in views or screens */
+export const TEXT_MAX = 10_000
+const FAR = 100
+
+/** Each step's fields, read one by one: what is not named here is dropped, what is wrong is said. */
+const READ: { [K in StepName]: (r: Raw) => Omit<Extract<Step, { do: K }>, 'do'> } = {
+  open: (r) => someOf({ board: name(r, 'board'), scene: name(r, 'scene'), frame: name(r, 'frame'), node: name(r, 'node') }),
+  zoom: (r) => {
+    if (oneOf(r, 'to', 'on') === 'on') return given({ on: element(r, 'on')!, frame: name(r, 'frame'), node: name(r, 'node') })
+    if (r.to === 'all' || r.to === 'selection') return { to: r.to }
+    return typeof r.to === 'number' ? { to: number(r, 'to', 0.1, 4)! } : bad('"to" takes "all", "selection" or a number from 0.1 to 4 - an element goes in "on"')
+  },
+  pan: (r) => someOf({ x: number(r, 'x', -FAR, FAR), y: number(r, 'y', -FAR, FAR) }),
+  play: (r) => {
+    if (r.as !== undefined && !AS.includes(r.as as PlayAs)) bad(`"as" takes ${AS.join(', ')}`)
+    return given({ frame: name(r, 'frame'), board: name(r, 'board'), as: r.as as PlayAs | undefined, device: name(r, 'device'), theme: name(r, 'theme') })
+  },
+  next: () => ({}), back: () => ({}), exit: () => ({}), reset: () => ({}), state: () => ({}),
+  go: (r) => {
+    const by = oneOf(r, 'n', 'label', 'frame')
+    return by === 'n' ? { n: whole(r, 'n', 1)! } : by === 'label' ? { label: name(r, 'label')! } : { frame: name(r, 'frame')! }
+  },
+  prepare: (r) => ({ frame: name(r, 'frame') ?? bad('needs "frame"') }),
+  scroll: (r) => oneOf(r, 'to', 'by') === 'to' ? { to: element(r, 'to')! } : given({ by: number(r, 'by', -FAR, FAR)!, in: element(r, 'in') }),
+  click: (r) => ({ on: element(r, 'on') ?? bad('needs "on": the element') }),
+  type: (r) => {
+    const on = element(r, 'on') ?? bad('needs "on": the field')
+    if (typeof r.text !== 'string' || r.text.length > TEXT_MAX) bad(`"text" takes text, ${TEXT_MAX} characters at most`)
+    return given({ on, text: r.text as string, enter: bool(r, 'enter') })
+  },
+  spotlight: (r) => {
+    if (oneOf(r, 'on', 'off') === 'on') return given({ on: element(r, 'on')!, frame: name(r, 'frame'), node: name(r, 'node') })
+    return r.off === true ? { off: true } : bad('"off" takes true')
+  },
+  ui: (r) => someOf({ all: bool(r, 'all'), sidebar: bool(r, 'sidebar'), toolbar: bool(r, 'toolbar'), pins: bool(r, 'pins'), notes: bool(r, 'notes'), folders: bool(r, 'folders') }),
+  elements: (r) => given({ frame: name(r, 'frame'), node: name(r, 'node'), find: name(r, 'find') }),
+}
+
+function readStep(raw: unknown): Step {
+  if (!isObject(raw) || typeof raw.do !== 'string') return bad('a step is {do: "<name>", ...}')
+  if (!Object.hasOwn(STEPS, raw.do)) throw new Bad(`no step "${raw.do.slice(0, 40)}" - the steps: ${STEP_NAMES.join(', ')}`, 'unknown-step')
+  const which = raw.do as StepName
+  try { return { do: which, ...READ[which](raw) } as Step } catch (e) { throw e instanceof Bad ? new Bad(`${which}: ${e.message}`) : e }
+}
+
+function readIf(v: unknown): Command['if'] {
+  if (v === undefined) return undefined
+  if (!isObject(v)) return bad('"if" takes {page, place?, input?}')
+  return given({ page: name(v, 'page') ?? bad('"if" needs "page"'), place: whole(v, 'place', 0), input: whole(v, 'input', 0) })
+}
+
+/**
+ * A command off any door (pure): its whole shape is checked before anything moves. Unknown fields are dropped, so the
+ * command given back holds only what this version reads; the first thing wrong is the answer, with its step.
+ */
+export function checkCommand(raw: unknown): Checked {
+  let id: string | undefined, step: number | undefined
+  try {
+    if (!isObject(raw)) return bad('a command is {marver: "drive", v: 1, id, steps}')
+    id = typeof raw.id === 'string' ? raw.id.slice(0, 200) : undefined
+    if (raw.marver !== 'drive' || raw.v !== DRIVE_V) return bad(`a command starts with marver: "drive", v: ${DRIVE_V}`)
+    name(raw, 'id') ?? bad('needs "id": a new one for each command')
+    if (raw.motion !== undefined && raw.motion !== 'none') return bad('"motion" takes "none", or nothing')
+    const cond = readIf(raw.if), timeout = number(raw, 'timeout', 100, TIMEOUT_MAX)
+    if (!Array.isArray(raw.steps) || !raw.steps.length || raw.steps.length > STEPS_MAX) return bad(`"steps" takes a list of 1 to ${STEPS_MAX} steps`)
+    const steps = raw.steps.map((s, i) => { step = i; return readStep(s) })
+    step = steps.findIndex((s) => STEPS[s.do] === 'read')
+    if (step >= 0 && steps.length > 1) return bad(`${steps[step]!.do}: a read goes alone in its command`)
+    return { ok: true, command: given({ marver: 'drive', v: DRIVE_V, id: id!, steps, if: cond, motion: raw.motion as 'none' | undefined, timeout }) }
+  } catch (e) {
+    if (!(e instanceof Bad)) throw e
+    return { ok: false, error: given({ code: e.code, message: e.message, step: step === -1 ? undefined : step }), ...(id !== undefined ? { id } : {}) }
+  }
 }
