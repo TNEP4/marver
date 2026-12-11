@@ -171,6 +171,16 @@ describe('a person in play: the view never goes blank', () => {
     expect(await play()).toMatchObject({ at: 'two/02-grey', docs: 1 })
   })
 
+  real('Back out of play with its UI hidden: the canvas, with its UI', async () => {
+    await canvas('deck')
+    await key('p', 'KeyP'); await has('deck/01-red')
+    await key('h', 'KeyH')
+    await until(`document.body.classList.contains('sh-hide-ui')`)
+    await ev(`history.back(), 1`)
+    await until(`!window.__mvStore.getState().play && !document.querySelector('.sh-play')`)
+    expect(await ev(`document.body.classList.contains('sh-hide-ui')`)).toBe(false)
+  })
+
   real('P pressed twice is one entry: one document, shown once', async () => {
     await canvas('deck')
     await watch()
