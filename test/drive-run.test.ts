@@ -38,6 +38,7 @@ function world() {
     return true
   }
   const play: PlayOps = {
+    followed: async () => null,
     surface: () => (w.frame ? surface(w.frame) : null),
     list: () => (w.frame ? { frames: DECK, i: DECK.indexOf(w.frame) } : null),
     async enter(o, ctx) {

@@ -13,7 +13,7 @@ import { cmd, endAfterFrames, endOnStage, type CmdHandle, type CmdOpts } from '.
 import type { Ctx, Done, Fail, PlayOps } from './drive/contract.ts'
 import { isLatest, navigated, navNow, revealFrame } from './goto.ts'
 import { deckOrder } from './play-order.ts'
-import { bring, canvasUp, dropNext, ended, fail, liveIframe, liveStage, park, postWalk, postStage, recordOf, showInStage, stageUp, surfaceNow } from './play-stage.ts'
+import { bring, canvasUp, dropNext, ended, fail, followStage, liveIframe, liveStage, park, postWalk, postStage, recordOf, showInStage, stageUp, surfaceNow } from './play-stage.ts'
 import { perfSeams } from './recorder-seams.ts'
 import { boardLabel, boardLocked, bumpManifestRev, CONFIG, fetchBoardNames, frameById, modeAllowed, NO_STAGE, playHooks, playsAsSlides, PUBLISHED, sameStage, stageFor, useStore, type Play, type PlayBoard } from './store.ts'
 import { isHideUI, toggleHideUI } from './Toolbar.tsx'
@@ -426,6 +426,7 @@ export const playOps: PlayOps = {
     if (o.fit) await exit(ctx); else leave()
     return { ok: true }
   },
+  followed: followStage,
   async prepare(frame) {
     try {
       if (get().play) { if (knows(frame)) await recordOf(liveIframe())?.prepare(frame); return }

@@ -12,7 +12,7 @@ import { fixtureRoot, startDev, type Dev } from './dev-server.ts'
 
 const COLOR: Record<string, string> = {
   'deck/01-red': '#c81e1e', 'deck/02-green': '#14823c', 'deck/03-blue': '#1e46c8', 'deck/04-slow': '#8c5a14', 'deck/06-late': '#5a148c', 'deck/07-after': '#148c8c',
-  'app/home': '#c8961e', 'app/next': '#96c81e', 'two/01-pink': '#c81e96', 'two/02-grey': '#5a5a5a',
+  'app/home': '#c8961e', 'app/next': '#96c81e', 'app/slow': '#1ec896', 'two/01-pink': '#c81e96', 'two/02-grey': '#5a5a5a',
 }
 const page = (id: string, body = '', head = '') => `${head}
 export const meta = { title: ${JSON.stringify(id)}${id.startsWith('app/') ? `, viewport: 'mobile'` : `, slide: true`} }
@@ -37,14 +37,17 @@ const key = async (k: string, code = k) => {
 beforeAll(async () => {
   root = fixtureRoot('mv-playswap-', {
     'design/marver.config.json': '{}',
-    ...Object.fromEntries(['deck/01-red', 'deck/02-green', 'deck/03-blue', 'app/home', 'app/next', 'two/01-pink', 'two/02-grey'].map((id) => [`design/scenes/${id}.tsx`, page(id)])),
+    ...Object.fromEntries(['deck/01-red', 'deck/02-green', 'deck/03-blue', 'app/next', 'two/01-pink', 'two/02-grey'].map((id) => [`design/scenes/${id}.tsx`, page(id)])),
     // a module that takes its time, one that cannot load at all, one whose entrance is late
     'design/scenes/deck/04-slow.tsx': page('deck/04-slow', '', `await new Promise((r) => setTimeout(r, 1500))`),
     'design/scenes/deck/05-broken.tsx': `throw new Error('no such price')\nexport const meta = { slide: true }\nexport default function F() { return null }\n`,
     'design/scenes/deck/06-late.tsx': page('deck/06-late', `<p id="late" data-animate="fade" data-animate-delay="3">late</p>`),
+    // a prototype's own links: to a frame that loads at once, one that takes its time, one that cannot, and nowhere
+    'design/scenes/app/home.tsx': page('app/home', `<button id="next" data-goto="app/next">next</button><button id="slow" data-goto="app/slow">slow</button><button id="crash" data-goto="app/crash">crash</button><button id="gone" data-goto="app/gone">gone</button><button id="none">none</button>`),
+    'design/scenes/app/slow.tsx': page('app/slow', '', `await new Promise((r) => setTimeout(r, 1200))`),
     'design/scenes/app/crash.tsx': `export const meta = { title: 'crash', viewport: 'mobile' }\nexport default function F() { throw new Error('crashed here') }\n`,
     'design/boards/deck.json': board('deck', 1, DECK),
-    'design/boards/app.json': board('app', 2, ['app/home', 'app/next', 'app/crash']),
+    'design/boards/app.json': board('app', 2, ['app/home', 'app/next', 'app/crash', 'app/slow']),
     'design/boards/two.json': board('two', 3, ['two/01-pink', 'two/02-grey']),
     'design/boards/bad.json': board('bad', 4, ['deck/05-broken', 'deck/01-red']),
     'design/publish.json': JSON.stringify({ version: 2, boards: { deck: { max: 'read', type: 'slides' }, two: { max: 'read', type: 'slides' }, bad: { max: 'read', type: 'slides' } } }),
@@ -318,6 +321,26 @@ describe('playOps: the same moves, awaited and called off', () => {
     expect(await seen()).toEqual(['app/home', 'two/02-grey', 'two/01-pink', 'two/02-grey', 'app/next'])
     const crash = await ev(`run(ops.enter({ frame: 'app/crash' }, ctx()))`)
     expect(crash).toMatchObject({ ok: false, code: 'failed' }); expect(crash.message).toContain('crashed here')
+  })
+
+  real('followed: a click in the stage that leads somewhere is answered once that frame is there, or with why not', async () => {
+    await canvas('app')
+    const click = (id: string, o = '{}') => `(async () => { const c = ctx(${o}); window.last = c; ${doc}.getElementById('${id}').click(); await null; const p = ops.followed(c); const r = await p; return r && { ok: r.ok, code: r.code, message: r.message, at: r.surface?.at, play: window.__mvStore.getState().play.at } })()`
+    await ev(`run(ops.enter({ frame: 'app/home' }, ctx()))`)
+    expect(await ev(click('none'))).toBe(null)
+    expect(await ev(click('next'))).toEqual({ ok: true, at: 'app/next', play: 'app/next' })
+    await ev(`run(ops.enter({ frame: 'app/home' }, ctx()))`)
+    // called off before its frame came: the old one stays, and nothing moves after
+    const off = await ev(`(async () => { const p = ${click('slow')}; setTimeout(() => window.last.end(), 200); return { r: await p, at: ops.surface()?.at } })()`)
+    expect(off).toEqual({ r: { ok: false, code: 'superseded', message: expect.any(String), play: 'app/home' }, at: 'app/home' })
+    await sleep(1500)
+    expect(await play()).toMatchObject({ at: 'app/home' })
+    expect(await ev(`${doc}.getElementById('f').dataset.id`)).toBe('app/home')
+    expect(await ev(click('slow'))).toEqual({ ok: true, at: 'app/slow', play: 'app/slow' })
+    await ev(`run(ops.enter({ frame: 'app/home' }, ctx()))`)
+    expect(await ev(click('gone'))).toMatchObject({ ok: false, code: 'failed', message: expect.stringContaining('unknown frame') })
+    await ev(`run(ops.enter({ frame: 'app/home' }, ctx()))`)
+    expect(await ev(click('crash'))).toMatchObject({ ok: false, code: 'failed', message: expect.stringContaining('crashed here') })
   })
 
   real('a board that cannot be left - its edit not saved - stays, with the deck on it', async () => {

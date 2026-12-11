@@ -105,10 +105,16 @@ export interface StageRecord { boot: string; seq: number; at: string | null; t: 
   prepare(id: string): Promise<void>
   /** the frames a step away: imported once this one has settled */
   near(ids: string[]): void
+  /** the latest `data-goto` followed in here, and what came of it (a swap that gave way is `over`) */
+  went: { at: string; t: number; state: 'going' | 'shown' | 'over'; error?: string } | null
+  /** that one goes no further, if it has not committed */
+  stay(): void
   /** this document is the one on screen now; `still`: with no entrance */
   live(o?: { still?: boolean }): void }
 const stageRecord: StageRecord = {
   boot: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`, seq: 0, at: null, t: 0,
+  went: null,
+  stay() { /* the stage's own, once it is mounted */ },
   has: (id) => !!frameFile(id),
   prepare: (id) => resolve(id).then(() => {}, () => {}),
   near(ids) {
@@ -177,6 +183,7 @@ class Boundary extends Component<{ resetKey: string; children?: ReactNode }, { e
   componentDidCatch(err: Error) {
     // its card holds the stage now: nothing on it is the frame
     stageRecord.at = null; stageRecord.seq++; onScreen = null
+    if (stageRecord.went && stageRecord.went.state !== 'over' && stageRecord.went.at === this.props.resetKey) stageRecord.went.error = err.message
     post({ type: 'sh:stage-error', message: err.message, fatal: true, at: this.props.resetKey, set: committedSet })
   }
   render() {
@@ -226,6 +233,9 @@ function Stage() {
     if (id === current.current && mounted && !err) return
     const seq = ++swapSeq.current
     asked.current = o.set
+    if (stageRecord.went?.state === 'going') stageRecord.went.state = 'over'
+    const went: StageRecord['went'] = announce ? { at: id, t: Date.now(), state: 'going' } : null
+    if (went) stageRecord.went = went
     // a live picture asked before this swap is of another showing (A4.6 #34)
     stageRecord.seq++; stageRecord.at = null
     try {
@@ -263,6 +273,8 @@ function Stage() {
         flushSync(() => { setErr(null); setMounted({ ...next, commit: seq }) })
         current.current = id
         disarm()
+        // said once it is there, never before: a swap called off meanwhile has moved nothing
+        if (went) { went.state = 'shown'; post({ type: 'sh:stage-at', at: id }); recorder.current?.screen(id) }
       }
       const entered = () => {
         if (!slidesMode || !live || seq !== committed) return   // a newer swap still loading leaves this slide to arrive
@@ -283,8 +295,6 @@ function Stage() {
         const tempo = m ? parseFloat(m[1]) * (m[2]?.toLowerCase() === 's' ? 1000 : 1) : 350   // a CSS <time>: 350ms or .35s; 0 is honoured
         if (tempo > 0) document.getElementById('root')?.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: tempo, easing: 'ease-out' })
       }
-      if (announce) post({ type: 'sh:stage-at', at: id })
-      if (announce) recorder.current?.screen(id)
     } catch (e) {
       if (seq !== swapSeq.current) return
       const said = { type: 'sh:stage-error', message: (e as Error).message, fatal: true, at: id, set: o.set }
@@ -292,6 +302,7 @@ function Stage() {
       current.current = id
       onScreen = null
       setErr({ id, message: (e as Error).message })
+      if (went) { went.state = 'shown'; went.error = said.message }
       post(said)
       if (announce) post({ type: 'sh:stage-at', at: id })
     }
@@ -301,8 +312,10 @@ function Stage() {
   const back = () => {
     swapSeq.current++; asked.current = undefined
     stageRecord.seq++; stageRecord.at = onScreen
+    if (stageRecord.went?.state === 'going') stageRecord.went.state = 'over'
     transition?.skipTransition()
   }
+  stageRecord.stay = () => { if (stageRecord.went?.state === 'going') back() }
 
   // sh:stage-ready fires ONCE, after the first frame actually commits to the DOM (not when
   // goto is merely scheduled) - the shell re-drives the review highlight on it, which must
