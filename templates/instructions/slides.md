@@ -48,6 +48,9 @@ export default function Frame() {
   bottom, left to right) is the play order - drag slides to reorder the deck.
 - **Notes.** `<slide>.note.md` beside the frame is its sticky note - the
   presenter's script and the next agent's memory (the method, below).
+- **Named parts.** Put `data-part="price"` on what a presenter will talk
+  about: an agent presenting the deck points at it by that name
+  (instructions/drive.md).
 - `<Slide>` from `@marver-design/marver/content` is an optional wrapper that
   fills the frame; earlier decks use it. Nothing requires it.
 

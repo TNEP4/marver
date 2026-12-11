@@ -1,10 +1,10 @@
 # Design canvas - agent contract
 
 You design by writing files. The canvas at the printed localhost URL reflects them live.
-Never drive or automate the canvas UI; read and write files only. (Starting
-the canvas so the human has a live one - first session, or on request - is the one
-allowed touch: `npx marver dev`, never with a port. It takes a free slot,
-localhost:4805-4824, usually the same one next time, and prints its link.)
+Never automate the canvas UI from a browser: you read and write files. Two things touch the
+live canvas. `npx marver drive` moves the one the human has open, when they ask (below). And
+`npx marver dev`, never with a port, starts one so they have it - first session, or on request.
+It takes a free slot, localhost:4805-4824, usually the same one next time, and prints its link.
 
 **Keeping the canvas up.** A canvas you start dies with the job that started it: Claude Code
 stops a background job after 10 minutes, and a headless session never exits while one runs.
@@ -46,6 +46,7 @@ file in design/instructions/ - they are short, strict, and part of this contract
 | Boards | creating a board, choosing what ships | instructions/boards.md |
 | Context | any question about what the product does or what is live; a behaviour change; a deploy; no `context/` yet | instructions/context.md |
 | Slides | a deck is asked for; a PDF of a deck or of any board, a flow too (`npx marver pdf <board>`, then give back the path it prints); the deck replicated in another presentation tool (Google Slides, PowerPoint, Keynote, Canva...: native elements, never pictures of slides); or `slide: true` frames exist | instructions/slides.md + design/slides.md |
+| Drive | asked to show, present, walk through or demo something live, point at a part of it, hide the UI, or fix a view that looks broken | instructions/drive.md |
 | Publish | deploying the canvas: gate, volume, accounts, invites | instructions/publish.md |
 | Live Jam | a "Live Jam: ... new request" message (below) - run `npx marver jam next`; a run Marver started for an `@marver` comment has its rules in its prompt; on by default - confirm it names YOUR tool | instructions/jam.md |
 
@@ -207,6 +208,8 @@ The human reviews on the canvas, not in the chat - so the reply puts them there:
   - `not shown - no open tab took it ...` or `not shown: ...` - nothing moved: give the link.
   Frames on two boards are refused: show one board at a time (`--board <board>`). Never show on
   your own to hand work back - that is the link, above.
+- **Present, walk through, demo, hide the UI, rescue a stuck view: `npx marver drive`** (`state`, `play <frame>`,
+  `go 6`, `spotlight "price"`, `ui --hide all`, `reset`; instructions/drive.md). Never change the canvas's address.
 - **Answer each comment thread you addressed, in the thread**: `npx marver comments reply
   <thread> --body "<what changed>"` - one line, no longer than their comment. On a thread
   the human started it posts as Marver and pings them on the frame. A reply that asks them
