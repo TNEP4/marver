@@ -55,7 +55,7 @@ import { useJamUi } from './jam-state.ts'
 import { useJamVoice, voiceUntrusted } from './jam-voice.ts'
 import { endOpen, openLiveItem } from './open-item.ts'
 import { showTarget } from './show.ts'
-import { navigatedByHand } from './goto.ts'
+import { navigatedFromMenu } from './goto.ts'
 import { appStateEnds, startImmersive } from './immersive.ts'
 import { laserOn, useLaser } from './laser.ts'
 
@@ -170,22 +170,22 @@ export function runMenuItem(id: string, from?: unknown): void {
   if (id === 'mark-all-seen') {
     const s = useStore.getState()
     // each of the app's own items, once it acts, is the person's input: a show or link still loading gives way (spec 31 D3)
-    if (!PUBLISHED && s.marks) { navigatedByHand(); markSeenFrom({ via: 'relay', in: where }, Object.keys(s.marks.changed)) }
+    if (!PUBLISHED && s.marks) { navigatedFromMenu(); markSeenFrom({ via: 'relay', in: where }, Object.keys(s.marks.changed)) }
     return
   }
   // the tab's Resolve All Comments (spec 31 B.1): every open thread on the canvas, as the sidebar's does for a board
   if (id === 'resolve-all-comments') {
-    if (!PUBLISHED) { navigatedByHand(); void resolveAllFrom({ via: 'relay', in: where }, { canvas: true }) }
+    if (!PUBLISHED) { navigatedFromMenu(); void resolveAllFrom({ via: 'relay', in: where }, { canvas: true }) }
     return
   }
   if (id === 'export-pdf') {
-    if (pdfOffered()) { navigatedByHand(); const s = useStore.getState(); void exportPdf(s.board, s.play ? { theme: s.play.theme } : {}, { via: 'relay', in: where }) }
+    if (pdfOffered()) { navigatedFromMenu(); const s = useStore.getState(); void exportPdf(s.board, s.play ? { theme: s.play.theme } : {}, { via: 'relay', in: where }) }
     return
   }
   const it = ITEMS.find((x) => x.id === id)
   if (!it || !offered(it)) return
   // the person chose it in the app's menu: a show or link still loading gives way (spec 31 D3; its key is untrusted)
-  navigatedByHand()
+  navigatedFromMenu()
   // recorded by the key handler that runs it, once, as the relay it is (`cmd()` reads `relayed`)
   // the replay says it is the menu's (`menu: true`): the laser toggles directly then, with no keyup to wait for (spec 40 10.1)
   const ev = Object.assign(new KeyboardEvent('keydown', { ...it.key, bubbles: true, cancelable: true }), { menu: true })
@@ -218,7 +218,16 @@ export async function resumeReconcile(): Promise<void> {
   } catch { /* the next shown, or the live socket, heals it */ } finally { reconciling = false }
 }
 
+/** What the app last said of this tab, null before it spoke and outside it: agent drive moves nothing in a tab whose trust
+ *  is gone, and a hidden one is not in front of the person (spec 47). */
+let said: AppState | null = null
+const told = new Set<() => void>()
+export const appState = (): AppState | null => said
+export const onAppSays = (fn: () => void): (() => void) => { told.add(fn); return () => { told.delete(fn) } }
+
 function onAppState(s: AppState): void {
+  said = s
+  for (const fn of told) fn()
   if (s === 'shown') { void resumeReconcile(); return }
   // a notice's click still reading or waiting moves nothing more once the tab is hidden or its trust is gone
   endOpen()
