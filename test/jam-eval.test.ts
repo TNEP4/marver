@@ -16,10 +16,10 @@ import { claudeAdapter } from '../src/server/jam/adapter/claude.ts'
 import { record } from '../src/server/jam/ledger.ts'
 import { readConn, readOffers, upsertConn } from '../src/server/jam/conn.ts'
 import { request } from '../src/server/jam/transport.ts'
-import { writeNoteRecord } from '../src/server/layout-state.ts'
+import { readNoteRecord, writeNoteRecord } from '../src/server/layout-state.ts'
 import { scanFrames, writeManifest } from '../src/server/manifest.ts'
 import { geoContext, readGeoBoard } from '../src/server/board-geometry.ts'
-import { layoutBoard } from '../src/shared/board-geometry.ts'
+import { boardNodeKeys, layoutBoard } from '../src/shared/board-geometry.ts'
 import { lintBoard } from '../src/shared/board-lint.ts'
 import { ASKS, checkOutcome, seedCanvas, snapshot, type Ask, type Mode, type Outcome, type Snapshot } from './eval/jam-outcome.ts'
 import { CLI } from './dev-server.ts'
@@ -49,16 +49,24 @@ const until = async (ok: () => boolean, ms = 10_000, step?: () => unknown) => {
   while (Date.now() < end) { if (ok()) return true; await step?.(); await new Promise((r) => setTimeout(r, 25)) }
   return ok()
 }
-/** the owner tags @marver on the ask's frame, on home */
+/** the owner tags @marver on the ask's frame, on home - the archive on the old checkout itself, the natural place */
 const tag = (root: string, ask: Ask) => {
   const id = randomUUID()
-  const { frame, words } = ASKS[ask]
+  const { words } = ASKS[ask], frame = ask === 'A3' ? 'checkout-old/cart' : ASKS[ask].frame
   const ev: CommentEvent = { id, ts: Date.now(), type: 'create', commentId: id, frame, nodeKey: frame, board: 'home', author: OWNER, body: `@marver ${words}` }
   appendEvents(join(root, 'design', 'comments'), 'home', [ev])
   record(root, 'home', id)
   return id
 }
 const finals = (root: string) => replay(readLog(join(root, 'design', 'comments'), 'home')).flatMap((t) => t.replies.filter((r) => r.agent && !/^jam-(c-)?e\d+-/.test(r.id ?? '')))
+/** A3's request went from the frame that left to one that stays, with its node key and the reply, and no element of the old frame */
+const movedThread = (root: string, id: string) => {
+  const t = replay(readLog(join(root, 'design', 'comments'), 'home')).find((x) => x.id === id)!
+  const on = readBoard(root, 'home').nodes as { frame: string }[]
+  expect(on.map((n) => n.frame)).toContain(t.frame)
+  expect(t).toMatchObject({ nodeKey: boardNodeKeys('home', on)[on.findIndex((n) => n.frame === t.frame)], anchor: undefined })
+  expect(t.replies.at(-1)?.body).toBe('Done - the old checkout is on the archive board.')
+}
 const failed = (o: Outcome) => o.findings.filter((f) => !f.ok)
 const boardFile = (root: string, b: string) => join(root, 'design', 'boards', `${b}.json`)
 const readBoard = (root: string, b: string) => JSON.parse(readFileSync(boardFile(root, b), 'utf8'))
@@ -218,7 +226,7 @@ describe('the competent agent, in each mode, converges', () => {
         // the manifest as the dev server's watcher keeps it (no dev server here): the tail tidy reads it
         writeManifest(root, scanFrames(root))
         const before = snapshot(root)
-        tag(root, ask)
+        const id = tag(root, ask)
         await jam.poke()
         await jam.tick()
         expect(await until(() => finals(root).length === i + 1)).toBe(true)
@@ -227,6 +235,8 @@ describe('the competent agent, in each mode, converges', () => {
         let o = await checkOutcome(root, ask, 'spawn', before)
         if (ask === 'A3') { const end = Date.now() + 10_000; while (failed(o).length && Date.now() < end) { await new Promise((r) => setTimeout(r, 50)); o = await checkOutcome(root, ask, 'spawn', before) } }
         if (ask === 'A3') {
+          movedThread(root, id)
+          expect(readNoteRecord(root, 'archive')?.text).toBeUndefined()   // history: nothing settles it
           expect(readBoard(root, 'home').tidied?.by).toBe('marver')
           // the tail tidy never changes a recipe: the variant run's missing space is the note's to say
           expect(o.findings.filter((f) => f.ok && f.check.startsWith('spawn-')).map((f) => f.check)).toEqual(['spawn-variant-space'])
@@ -253,7 +263,7 @@ describe('the competent agent, in each mode, converges', () => {
       for (const ask of ['A1', 'A2', 'A3'] as const) {
         const before = snapshot(root)
         const was = readOffers(root, conn.id)?.latest?.id
-        tag(root, ask)
+        const id = tag(root, ask)
         const t = jam.tick()
         expect(await until(() => { const o = readOffers(root, conn.id); return !!o && o.n > 0 && o.latest?.id !== was }, 10_000, () => jam.runs.tick())).toBe(true)
         const handle = String((await op('next')).handle)
@@ -273,6 +283,7 @@ describe('the competent agent, in each mode, converges', () => {
         if (c.state === 'ready') expect((await op('layout', { board: 'home', mode: 'tidy', base: c.rev, why: 'after the run', ...(recipe ? { recipe } : {}) })).ok).toBe(true)
         const o = await checkOutcome(root, ask, 'session', before)
         expect(failed(o), ask).toEqual([])
+        if (ask === 'A3') movedThread(root, id)
       }
       expect(finals(root).every((r) => r.agentMeta?.runner === 'session')).toBe(true)
     } finally { jam.stop() }

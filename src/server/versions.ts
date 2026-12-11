@@ -22,7 +22,7 @@ import { constants, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { copyFile, link, lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { createHash, randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
-import { BoardChanged, boardLock, boardsInOrder, checkBoardsDir, checkRealDirs, frameNodes, isRegularFile, nodeExists, parseBoard, readRegistry, shellWord, takeFileLock, unpinFrames, type UnpinRun } from './boards.ts'
+import { BoardChanged, boardLock, boardsInOrder, checkBoardsDir, checkRealDirs, frameNodes, isRegularFile, nodeExists, parseBoard, readRegistry, shellWord, takeFileLock, unpinFrames, type UnpinOpts } from './boards.ts'
 import { extractMeta, frontMatter, sceneBrief } from './manifest.ts'
 
 /** The most a scene folder may hold for Marver to keep a version of it. */
@@ -577,11 +577,10 @@ export interface ArchivedScene { scene: string; archive: string; frames: string[
  *  recipe there - with unpin's guards as a dry run; (2) pinned on the archive, the destination checked again inside
  *  its lock (`bandRefusal`); (3) exactly those frames unpinned, fenced on the rev of (1). A board changed in between
  *  keeps the scene on both boards, and says so; run again, it finishes. A scene no longer on `<board>` is done only
- *  when its archive board shows it. Returns the scenes, and `<board>` as read in (1) and as written in (3): what puts
- *  them back. (`t`: tests, a writer after the read and after the pin.) */
+ *  when its archive board shows it. (`t`: tests, a writer after the read and after the pin.) */
 export async function archiveScenes(root: string, board: string, scenes: readonly string[],
-  o: { run?: UnpinRun; groupOf?: (frame: string) => string | undefined } = {},
-  t: { afterRead?: () => void | Promise<void>; afterPin?: () => void | Promise<void>; afterUnpin?: () => void | Promise<void> } = {}): Promise<{ archived: ArchivedScene[]; was: Record<string, unknown>; now: Record<string, unknown> }> {
+  o: Pick<UnpinOpts, 'run' | 'groupOf' | 'live' | 'off'> = {},
+  t: { afterRead?: () => void | Promise<void>; afterPin?: () => void | Promise<void>; afterUnpin?: () => void | Promise<void> } = {}): Promise<ArchivedScene[]> {
   if (!scenes.length) throw new Error('name the scenes: boards archive <board> <scene ...>')
   for (const s of scenes) if (!SCENE_NAME.test(s)) throw new Error(`"${s}" is not a scene - name a scene (its folder); to take single frames off: npx marver boards unpin`)
   if (boardsInOrder(root).isArchive(board)) throw new Error(`${board} is an archive board - boards archive takes a scene from a live board to its archive`)
@@ -619,10 +618,9 @@ export async function archiveScenes(root: string, board: string, scenes: readonl
   const frames = plan.flatMap((p) => p.frames)
   const on = [...new Set(plan.filter((p) => p.frames.length).map((p) => p.archive))].join(', ')
   const lost = () => plan.flatMap((p) => { const shown = new Set(frameNodes(now(p.archive)).map((n) => n.frame)); return p.frames.filter((f) => !shown.has(f)) })
-  let after = read.json
   if (frames.length) {
     let gone: string[] = []
-    try { after = (await unpinFrames(root, board, frames, { ...o, base: read.rev, still: () => (gone = lost()).length ? 'lost' : null })).json }
+    try { await unpinFrames(root, board, frames, { ...o, base: read.rev, still: () => (gone = lost()).length ? 'lost' : null }) }
     catch (e) {
       gone = lost()   // as it is now: never "archived on" an archive board that lost them meanwhile
       if (gone.length) throw new Error(`${on} no longer shows ${gone.join(', ')} (it changed meanwhile) - nothing was taken off ${board}; run the command again`)
@@ -633,5 +631,5 @@ export async function archiveScenes(root: string, board: string, scenes: readonl
     gone = lost()
     if (gone.length) throw new Error(`taken off ${board}, but ${on} no longer shows ${gone.join(', ')} (it changed meanwhile) - put them back: npx marver boards pin ${board} ${gone.map(shellWord).join(' ')}`)
   }
-  return { archived: plan.map((p) => (p.frames.length ? p : { ...p, already: true })), was: read.json, now: after }
+  return plan.map((p) => (p.frames.length ? p : { ...p, already: true }))
 }

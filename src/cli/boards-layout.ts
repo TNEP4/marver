@@ -34,12 +34,12 @@ export const HANDLE = /^r-([0-9a-f]{8})\.(\d+)$/
 export const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((f): f is string => typeof f === 'string') : [])
 /** The journal's batches on disk and the one a handle names - for a command that cannot ask the daemon (no `marver dev`,
  *  or a spawned run's sandbox). Null: no journal, or not a handle. */
-export function journalBatch<B extends { batchId?: unknown }>(root: string, handle: string): { batches: B[]; me: B | undefined; gen: number } | null {
+export function journalBatch<B extends { batchId?: unknown }>(root: string, handle: string): { batches: B[]; cards: { id?: unknown; thread?: unknown }[]; me: B | undefined; gen: number } | null {
   const m = HANDLE.exec(handle)
   if (!m) return null
   try {
-    const batches = (JSON.parse(readFileSync(join(root, 'design', '.local', 'jam-jobs.json'), 'utf8')) as { batches?: B[] }).batches ?? []
-    return { batches, me: batches.find((b) => typeof b.batchId === 'string' && b.batchId.startsWith(m[1])), gen: Number(m[2]) }
+    const { batches = [], cards = [] } = JSON.parse(readFileSync(join(root, 'design', '.local', 'jam-jobs.json'), 'utf8')) as { batches?: B[]; cards?: { id?: unknown; thread?: unknown }[] }
+    return { batches, cards, me: batches.find((b) => typeof b.batchId === 'string' && b.batchId.startsWith(m[1])), gen: Number(m[2]) }
   } catch { return null }
 }
 

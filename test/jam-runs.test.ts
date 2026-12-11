@@ -1668,7 +1668,7 @@ describe('spec 46: `holds` - may a session\'s run take frames off a board (board
     const t = s.jam.tick()
     await until(() => (offered(s)?.n ?? 0) === 1, 8_000, () => s.jam.runs.tick())
     const h = String((await s.ask('next')).handle)
-    expect(await s.ask('holds', { handle: h, frames: ['demo/spare'] })).toMatchObject({ ok: true, frames: ['demo/hero'] })
+    expect(await s.ask('holds', { handle: h, frames: ['demo/spare'] })).toMatchObject({ ok: true, threads: [replay(readLog(s.dir, 'home'))[0].id] })
     expect(s.jam.snapshot().batches.find((x) => x.claim)!.frames).toEqual(['demo/hero'])   // nothing given
     // released: the run goes to a spawned runner, its generation kept - the session's worker is refused all the same
     expect((await s.ask('release', { handle: h })).ok).toBe(true)
@@ -1711,8 +1711,16 @@ describe('spec 46: `holds` - may a session\'s run take frames off a board (board
     expect((out as Error).message).toBe('archived on archive; nothing was taken off home: your agent in chat is working on old/01 - leave it on the board - run the command again')
     expect(readFileSync(home, 'utf8')).toBe(before)
     expect(JSON.parse(readFileSync(join(s.root, 'design', 'boards', 'archive.json'), 'utf8')).nodes).toContainEqual({ frame: 'old/01' })
-    // run again with the hold gone: boards archive --run finishes
+    // run again with the hold gone: someone else's open thread there refuses a session's run too; resolved, it finishes
     delete late['old/01']
+    const theirs = randomUUID()
+    appendEvents(s.dir, 'home', [{ id: theirs, ts: Date.now(), type: 'create', commentId: theirs, board: 'home', frame: 'old/01', author: { email: 'sam@x.test', name: 'Sam' }, body: 'keep this one?' }])
+    out = undefined
+    void boardsArchive(s.root, 'home', ['old'], { run: h2, as: s.conn.id }).then((x) => { out = x }, (e) => { out = e })
+    expect(await until(() => out !== undefined, 15_000, () => s.jam.runs.tick())).toBe(true)
+    expect((out as Error).message).toBe(`an open thread on home: old/01 (${theirs}) - resolve them first: the thread would vanish with the frame`)
+    expect(readFileSync(home, 'utf8')).toBe(before)
+    appendEvents(s.dir, 'home', [{ id: randomUUID(), ts: Date.now() + 1, type: 'resolve', commentId: theirs }])
     out = undefined
     void boardsArchive(s.root, 'home', ['old'], { run: h2, as: s.conn.id }).then((x) => { out = x }, (e) => { out = e })
     expect(await until(() => out !== undefined, 15_000, () => s.jam.runs.tick())).toBe(true)

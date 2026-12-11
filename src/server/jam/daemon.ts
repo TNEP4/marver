@@ -57,7 +57,7 @@ import { connDir, readConn } from './conn.ts'
 import { reqDir } from './transport.ts'
 import { hookBin } from './connectors.ts'
 import { onPath, AGENT_BIN, type JamAgent } from './agent.ts'
-import type { SpawnOpts } from './types.ts'
+import { offId, type SpawnOpts } from './types.ts'
 import { frameFileOf, keepVersion, pinPending, releaseVersion, sameAsVersion, versionScenes } from '../versions.ts'
 import type { KeptVersion } from '../../shared/events.ts'
 
@@ -603,9 +603,11 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     for (const [k, r] of reanchors.entries()) {
       const m = b.members.find((x) => cards.find((c) => c.id === x.card)?.thread === r.thread) ?? b.members[0]
       const board = m.board
-      const threads = replay(readLog(commentsDir, board))
+      const events = readLog(commentsDir, board), threads = replay(events)
       const t = threads.find((t) => t.id === r.thread)
       if (!t?.frame) { log(`  jam: re-pin skipped - no thread ${r.thread} on ${board}`); continue }
+      // the run took its frame off the board, and the thread went to one that stays: the element named is not there
+      if (events.some((e) => e.commentId === t.id && e.id.startsWith(offId(b.batchId)))) { log(`  jam: re-pin skipped - the frame of ${t.id} left ${board}`); continue }
       const others = threads.filter((o) => !o.resolved && o.frame === t.frame && o.id !== t.id).map((o) => ({ key: o.id, anchor: o.anchor }))
       let drawing: ReturnType<typeof readDrawing>
       try {

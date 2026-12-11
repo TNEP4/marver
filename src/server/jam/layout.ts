@@ -17,7 +17,7 @@ import type { Conn } from './conn.ts'
 import type { JamConfig } from '../config.ts'
 import { appendEvents, readLog, replay, type CommentEvent } from '../comments.ts'
 import { deletedMessages } from '../../shared/events.ts'
-import { boardLock, isRegularFile, listBoardFiles, tryFileLock } from '../boards.ts'
+import { boardLock, boardsInOrder, isRegularFile, tryFileLock } from '../boards.ts'
 import { hash } from '../hash.ts'
 import { geoContext, readGeoBoard, readManifestFile, type GeoBoard, type GeoCtx } from '../board-geometry.ts'
 import { laidOutOf, layoutBoard, type Viewports } from '../../shared/board-geometry.ts'
@@ -199,13 +199,15 @@ export function createLayout(d: LayoutDeps): Layout {
 
   // ---- the boards a batch is on ----
 
-  /** Its members' boards and every board holding one of its frames (its own, or one it made). */
+  /** Its members' boards and every board holding one of its frames (its own, or one it made) - never an archive board a
+   *  run moved its frame to: that one is history, nothing settles or checks it. */
   const boardsOf = (b: Batch): string[] => {
     const mine = new Set([...b.frames, ...(b.created ?? [])])
     const out = new Set(b.members.map((m) => m.board).filter((x) => isBoardName(x)))
-    for (const f of listBoardFiles(boardsDir).boards) {
+    const { files, isArchive } = boardsInOrder(root)
+    for (const f of files) {
       const ns = (f.json as { nodes?: unknown } | null)?.nodes
-      if (Array.isArray(ns) && ns.some((n) => mine.has((n as { frame?: unknown } | null)?.frame as string))) out.add(f.name)
+      if (!isArchive(f.name) && Array.isArray(ns) && ns.some((n) => mine.has((n as { frame?: unknown } | null)?.frame as string))) out.add(f.name)
     }
     return [...out].filter((x) => isRegularFile(join(boardsDir, `${x}.json`))).sort()
   }

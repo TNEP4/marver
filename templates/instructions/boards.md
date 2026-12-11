@@ -75,7 +75,8 @@ is safe to resolve either way.
   `npx marver boards archive <board> <scene ...>` pins each scene on its archive board as a
   band of its own, with the recipe it had on `<board>`, then takes it off `<board>`. Files
   never move. Both refuse a frame with an open thread on that board (resolve it first: the
-  thread would vanish with the frame), a device view and an auto board; nothing is written.
+  thread would vanish with the frame; a Live Jam run's own request moves to a frame that stays
+  instead), a device view and an auto board; nothing is written.
   If `<board>` changed between archive's two steps, the scene is left on both boards and the
   command says to run it again. A Live Jam run may use both on its own frames' boards, never
   on an archive board and never on another run's frames (`--run <handle>` from a session's

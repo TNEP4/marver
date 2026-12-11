@@ -123,7 +123,8 @@ The human picks a direction; then, in one pass:
    a kept version holds it and the human said so. A frame with an open thread is
    refused: answer it first; the human resolves it.
 4. **Older versions and superseded decks on a live board** go to their archive
-   board: `npx marver boards archive <board> <scene ...>` (in a session or chat, `npx marver boards check
+   board: `npx marver boards archive <board> <scene ...>` - never the scene you iterate, unless
+   the human asks for that scene itself (in a session or chat, `npx marver boards check
    <board>` names them). Files never move.
 5. **The archive board is Marver's.** Versions and `boards archive` add bands to
    it, oldest at the top. Never edit it by hand.

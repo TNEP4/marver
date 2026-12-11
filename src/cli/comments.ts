@@ -432,7 +432,7 @@ export function commentTarget(root: string, frame: string, opts: any): AnchorTar
 /** Marver's voice for CLI-born events, the way Live Jam writes it (daemon.ts): the owner's identity
  *  (attributable), `agent: true` (renders as Marver, raises the owner's pill, never triggers a jam
  *  job), and the harness that ran the command when its marker says so. */
-const marverAuthor = (root: string) => {
+export const marverAuthor = (root: string) => {
   const me = localProfile(root)
   const harness = runningAgent()
   return { author: me, agent: true as const, agentMeta: { devUser: me.name, ...(harness ? { harness } : {}) } }

@@ -72,6 +72,8 @@ if (require.main === module) {
       let reply
       try { reply = await competent(ask, { root: process.cwd(), cli: process.env.MARVER_EVAL_CLI }) } catch (e) { reply = `I could not: ${e.message}` }
       blocks.push(F + 'marver-reply ' + m.id + '\n' + reply + '\n' + F)
+      // a re-pin named on the frame it archived: the thread, moved to a frame that stays, is not dragged back
+      if (ask === 'A3') blocks.push(F + 'marver-reanchor\n' + JSON.stringify([{ thread: m.thread, on: 'Your cart' }]) + '\n' + F)
     }
     process.stdout.write(JSON.stringify({ result: blocks.join('\n') }))
   })()
