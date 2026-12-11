@@ -161,9 +161,10 @@ export function enterLink(to: PlayLink): void {
     // the place a deck gives the address, as an entry does: an old design-frame address with no slide it came from
     // one made since the deck froze is no old address: on the board's deck now, it is the slide asked for
     const made = !!to.at && p.slides && !currentDeck().includes(to.at) && deckIn(get()).deck.includes(to.at)
-    // ...and the deck it is in is the board's now: promoted with it, so its number and `go` know it
-    if (made) { renew(to.at!, deckIn(get()).deck); return }
-    const at = p.slides ? slidesPlay(get(), currentDeck(), to) : null
+    // ...and the deck it is in is the board's now: promoted with it, so its number and `go` know it. The walk is a
+    // link's like any other - the same document when it has the frame (its edits kept), the address's theme and device
+    if (made) { const live = liveStage(); if (live) live.deck = deckIn(get()).deck }
+    const at = p.slides && !made ? slidesPlay(get(), currentDeck(), to) : null
     playCtl.sync(at ? { ...to, at: at.at, from: at.from } : to)
     useStore.setState((s) => ({ play: s.play && { ...s.play } }))   // its address, even when nothing moved
   }
@@ -337,14 +338,14 @@ export function setPlayTheme(t: string, how?: CmdOpts): void {
 /** A fresh document of the same play, at `at`: an Update, or a frame the open one does not have. Walking on in the old
  *  one meanwhile takes the fresh one along. */
 let renewing = 0
-function renew(at = get().play?.at, deck?: string[]): void {
+function renew(at = get().play?.at): void {
   const live = liveStage()
   if (!live || at === undefined) return
   const mine = ++renewing
   bumpManifestRev()
   void bring({
     ctx: hand(), retry: () => renew(at), keep: true,
-    open: () => ({ ok: true, stage: stageFor(live.board, { ...get().play!, at }, { deck: deck ?? live.deck, fresh: true }) }),
+    open: () => ({ ok: true, stage: stageFor(live.board, { ...get().play!, at }, { deck: live.deck, fresh: true }) }),
   }).then(() => { if (mine === renewing) renewing = 0 })
 }
 playHooks.update = () => renew()
