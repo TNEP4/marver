@@ -181,6 +181,8 @@ export function holdAddress(): (again?: boolean) => void {
  * and says what to open on it. Resolves once the frame is on screen, or with why the old view stayed.
  */
 /** An entry from the canvas is on its way (its board being read, its stage loading): Esc takes it back from the start. */
+/** entries asked so far: only the latest says when the question ends */
+let asks = 0
 export function asking(on: boolean): void { useStore.setState((s) => ({ playStage: { ...s.playStage, asking: on } })) }
 
 export async function bring(o: {
@@ -199,6 +201,7 @@ export async function bring(o: {
   const board = o.board !== first.board ? o.board : undefined                // another board: committed with the stage
   const me = {}
   const settle = holdAddress()
+  const asked = over ? ++asks : 0
   if (over) asking(true)
   /** The candidate, while it is this ask's. */
   const mine = () => (candidate?.owner === me ? candidate : null)
@@ -276,7 +279,7 @@ export async function bring(o: {
     }
     if (c) drop(c.stage.id)
     return r
-  } finally { clearTimeout(slow); settle(true); if (over) asking(false) }
+  } finally { clearTimeout(slow); settle(true); if (over && asked === asks) asking(false) }   // a newer entry's question is its own
 }
 
 /** Loads a stage nobody asked to see yet, for the ask that comes; let go of after `PARK_MS`. */
@@ -318,13 +321,18 @@ export async function showInStage(at: string, ctx: Ctx): Promise<Done<{ surface:
 /** The navigation a click inside the stage makes, waited for (drive/contract.ts `mark`, `followed`): the stage's own record
  *  of the last one (`went`) as it was before the click, and only a newer one counts - a person's under way is never taken
  *  for it, nor called off. */
-let marked: { f: HTMLIFrameElement | null; went: StageRecord['went'] } | null = null
-export function markStage(): void { const f = liveIframe(); marked = { f, went: recordOf(f)?.went ?? null } }
-export async function followStage(ctx: Ctx): Promise<Done<{ surface: Surface }> | null> {
-  const m = marked
-  marked = null
-  const f = liveIframe(), went = recordOf(f)?.went ?? null
-  if (!m || m.f !== f || !went || went === m.went) return null
+/** One dispatch of an agent's press: the stage's record before and after it, around nothing else - and the deadline lent
+ *  to what that dispatch starts, for its length alone. */
+export function pressStage(ctx: Ctx, dispatch: () => void): { readonly went: unknown } | null {
+  const f = liveIframe(), r = recordOf(f)
+  if (!r) { dispatch(); return null }
+  const before = r.went
+  r.by = ctx.by
+  try { dispatch() } finally { r.by = undefined }
+  return r.went && r.went !== before ? { f, went: r.went } as { readonly went: unknown } : null
+}
+export async function followStage(mine: { readonly went: unknown }, ctx: Ctx): Promise<Done<{ surface: Surface }>> {
+  const { f, went } = mine as { f: HTMLIFrameElement | null; went: NonNullable<StageRecord['went']> }
   const now = (): string => went.state   // the stage moves it on
   const off = () => recordOf(f)?.stay(went)
   ctx.signal.addEventListener('abort', off, { once: true })
@@ -374,18 +382,20 @@ useStore.subscribe((s, p) => { if (s.playStage.live?.id !== p.playStage.live?.id
 
 /** The images a frame shows now, decoded, in `IMAGES_MS` at most - once per showing: a candidate's are, before it is
  *  shown, and its landing then has nothing to wait for. */
-let decoded = ''
+let decoding: { showing: string; done: Promise<void> } | null = null
 async function imagesIn(f: HTMLIFrameElement | null | undefined): Promise<void> {
   const win = f?.contentWindow, doc = f?.contentDocument, r = recordOf(f)
   if (!win || !doc || document.visibilityState === 'hidden') return
   const showing = r ? `${r.boot}:${r.seq}` : ''
-  if (showing && showing === decoded) return
-  decoded = showing
+  // a second landing of the same showing waits for the same decode, never answers before it
+  if (showing && decoding?.showing === showing) return decoding.done
   const shown = [...doc.images].filter((i) => {
     const r = i.getBoundingClientRect()
     return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < win.innerHeight && r.left < win.innerWidth
   })
-  if (shown.length) await Promise.race([Promise.allSettled(shown.map((i) => i.decode())), new Promise((r) => setTimeout(r, IMAGES_MS))])
+  const done = shown.length ? Promise.race([Promise.allSettled(shown.map((i) => i.decode())), new Promise((r) => setTimeout(r, IMAGES_MS))]).then(() => {}) : Promise.resolve()
+  if (showing) decoding = { showing, done }
+  return done
 }
 /** Two animation frames of the shell's, or at once where none are drawn. */
 const painted = (): Promise<void> => new Promise((done) => {

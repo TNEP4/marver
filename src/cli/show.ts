@@ -40,13 +40,14 @@ export function showPlan(root: string, targets: string[], opts: { board?: string
 }
 
 /** The words for the tabs' answers (pure). */
-export interface ShowAcks { shown: number; notice: number; locked?: number }
+export interface ShowAcks { shown: number; notice: number; locked?: number; unsaved?: number }
 export function showWords(a: ShowAcks | null): string {
-  if (!a || (a.shown === 0 && a.notice === 0 && !a.locked)) return 'not shown - no open tab took it (none is open, the person moved first, or the place is not on that board)'
+  if (!a || (a.shown === 0 && a.notice === 0 && !a.locked && !a.unsaved)) return 'not shown - no open tab took it (none is open, the person moved first, or the place is not on that board)'
   const tabs = (n: number) => `${n} tab${n === 1 ? '' : 's'}`
   const parts: string[] = []
   if (a.shown) parts.push(`shown in ${tabs(a.shown)}`)
   if (a.notice) parts.push(`${tabs(a.notice)} ${a.notice === 1 ? 'holds' : 'hold'} words not yet sent - ${a.notice === 1 ? 'it shows' : 'they show'} a notice to go there instead`)
+  if (a.unsaved) parts.push(`${tabs(a.unsaved)} ${a.unsaved === 1 ? 'is' : 'are'} saving a drawing - nothing moved there; show it again in a moment`)
   if (a.locked) parts.push(`${tabs(a.locked)} ${a.locked === 1 ? 'is' : 'are'} on a board locked to one view - nothing moved there`)
   return parts.join('; ')
 }

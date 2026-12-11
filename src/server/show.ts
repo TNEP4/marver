@@ -8,7 +8,7 @@
  */
 import type { ShowTarget } from '../shared/deep-link.ts'
 
-export const SHOW_OUTCOMES = ['shown', 'notice', 'locked'] as const
+export const SHOW_OUTCOMES = ['shown', 'notice', 'locked', 'unsaved'] as const
 export type ShowOutcome = (typeof SHOW_OUTCOMES)[number]
 const KEEP = 32
 const PAGE = /^[A-Za-z0-9_-]{8,64}$/
@@ -18,7 +18,7 @@ export interface Shows {
   start(t: ShowTarget): { seq: number; cmd: ShowTarget & { seq: number } }
   /** a tab's answer: false for a seq not kept, a page or outcome off its grammar; one answer per page (the last) */
   ack(seq: unknown, page: unknown, outcome: unknown): boolean
-  acks(seq: number): { shown: number; notice: number; locked?: number } | null
+  acks(seq: number): { shown: number; notice: number; locked?: number; unsaved?: number } | null
 }
 
 export function createShows(): Shows {
@@ -42,7 +42,8 @@ export function createShows(): Shows {
       if (!m) return null
       const n = (o: ShowOutcome) => [...m.values()].filter((x) => x === o).length
       const locked = n('locked')
-      return { shown: n('shown'), notice: n('notice'), ...(locked ? { locked } : {}) }
+      const unsaved = n('unsaved')
+      return { shown: n('shown'), notice: n('notice'), ...(locked ? { locked } : {}), ...(unsaved ? { unsaved } : {}) }
     },
   }
 }

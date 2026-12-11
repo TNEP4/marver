@@ -109,7 +109,8 @@ async function leavePlay(alive: () => boolean): Promise<boolean> {
   const drawing = useDrawPlay.getState()
   if (drawing.at) {
     drawing.leave?.()
-    for (let i = 0; i < 70 && alive() && useDrawPlay.getState().at; i++) await new Promise((r) => setTimeout(r, 50))   // its own wait for that save is 3 s
+    // answered within `marver show`'s 3 s: a drawing not saved by then is said, and nothing moves for it
+    for (let i = 0; i < 48 && alive() && useDrawPlay.getState().at; i++) await new Promise((r) => setTimeout(r, 50))
     // a newer move owns the view now, and a drawing that never said it saved stays open (moveTo says `unsaved`)
     if (!alive() || useDrawPlay.getState().at) return false
   }
@@ -150,7 +151,7 @@ export async function moveTo(t: ShowTarget | 'landing', { nav, alive, leave, lan
   } else target = t
   // nodes named on this board (loaded), none of them there: nothing moves - a played drawing is not closed for a move that cannot be
   const here = useStore.getState()
-  if (target.n?.length && target.board === here.board && here.nodes.length && failedBoard !== here.board && !linkTargets({ n: target.n }, here.nodes).length) return 'missing'
+  if (target.n?.length && !target.f?.length && !target.s?.length && target.board === here.board && here.nodes.length && failedBoard !== here.board && !linkTargets({ n: target.n }, here.nodes).length) return 'missing'
   // a stale overlay never survives a move
   if (!await leave()) return !alive() ? 'ended' : useDrawPlay.getState().at ? 'unsaved' : 'locked'
   if (!alive()) return 'ended'
@@ -226,7 +227,7 @@ export async function cameraLanded(alive: () => boolean): Promise<boolean> {
   return false
 }
 
-const ack = (seq: number, outcome: 'shown' | 'notice' | 'locked') => {
+const ack = (seq: number, outcome: 'shown' | 'notice' | 'locked' | 'unsaved') => {
   const c = /(?:^|;\s*)mv_c=([\w-]+)/.exec(document.cookie)?.[1] ?? ''
   void api('show/ack', { method: 'POST', headers: { 'content-type': 'application/json', 'x-mv-c': c }, body: JSON.stringify({ seq, page: PAGE_ID, outcome }) }).catch(() => {})
 }
@@ -270,7 +271,7 @@ async function apply(t: ShowTarget | 'landing', seq: number | undefined, from: S
   // words typed while it was on its way: the notice instead, nothing moved
   if (r === 'blocked') return n === current ? notice() : 'stale'
   // answered, and the window brought forward, once it is on screen: a newer show or a board that went is no "shown"
-  if (r === 'locked' && typeof seq === 'number') ack(seq, 'locked')
+  if ((r === 'locked' || r === 'unsaved') && typeof seq === 'number') ack(seq, r)
   if (r === 'shown') {
     if (typeof seq === 'number') ack(seq, 'shown')
     if (from === 'server') front()

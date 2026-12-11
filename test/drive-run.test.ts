@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Answer, DriveState, Input, Step } from '../src/shared/drive.ts'
-import type { Ctx, ElementOps, Fail, PlayOps, Spotlight, Surface, UiOps } from '../src/client/shell/drive/contract.ts'
+import type { Ctx, ElementOps, Fail, PlayOps, Spotlight, Surface, UiOps, Went } from '../src/client/shell/drive/contract.ts'
 import { createDrive, type Caller, type Parts } from '../src/client/shell/drive/run.ts'
 import type { Shell } from '../src/client/shell/drive/shell.ts'
 
@@ -25,7 +25,7 @@ function world() {
     /** awaited by every move in play, before it lands */
     gate: null as Promise<unknown> | null, cameraGate: null as Promise<unknown> | null, candidate: false,
     boot: Promise.resolve() as Promise<unknown>,
-    follow: null as PlayOps['followed'] | null, point: { x: 7, y: 9 } as { x: number; y: number } | null, openFails: null as Fail | null, shut: null as ReturnType<Shell['shut']>, tellShut: () => {}, paint: null as Promise<void> | null,
+    follow: null as PlayOps['followed'] | null, leads: null as Went | null, pressCtx: null as Ctx | null, point: { x: 7, y: 9 } as { x: number; y: number } | null, openFails: null as Fail | null, shut: null as ReturnType<Shell['shut']>, tellShut: () => {}, paint: null as Promise<void> | null,
     covered: false, covers: null as string | null, entering: false, drawing: null as string | null, unsaved: false, slides: new Set(DECK), plain: new Set<string>(), hides: false,
     changed: [] as (() => void)[], person: new Set<(k: Input) => void>(),
     did(kind: Input) { w.input++; for (const fn of [...w.person]) fn(kind) },
@@ -40,8 +40,10 @@ function world() {
     return true
   }
   const play: PlayOps = {
-    mark: () => { (w as unknown as { mark?: () => void }).mark?.() },
-    followed: async (ctx) => w.follow ? w.follow(ctx) : null,
+    // a dispatch starts a navigation when the test says the next one does (`w.leads`); one started outside a dispatch is not
+    // the press's
+    press: (ctx, dispatch) => { w.log.push('dispatch'); w.pressCtx = ctx; dispatch(); const n = w.leads; w.leads = null; return n },
+    followed: async (went, ctx) => (w.follow ? w.follow(went, ctx) : { ok: true, surface: surface(w.frame!) }),
     surface: () => (w.frame ? surface(w.frame) : null),
     list: () => (w.frame ? { frames: DECK, i: DECK.indexOf(w.frame) } : null),
     async enter(o, ctx) {
@@ -75,7 +77,7 @@ function world() {
     list: () => [{ name: 'price', by: 'part', role: 'text', text: '$9', onScreen: true }],
     seen: () => w.shows, untilSeen: async (_, ctx) => w.shows || new Promise((r) => ctx.signal.addEventListener('abort', () => r(false))),
     scroll: async (_, o) => { w.log.push(`scroll ${JSON.stringify(o)}`); await w.cameraGate; return ok },
-    pointOf: () => w.point, click: async (_el, _ctx, at) => { w.log.push(`click${at ? ` at ${at.x},${at.y}` : ''}`); return ok }, type: async (_, t) => { w.log.push(`type ${t}`); return ok },
+    pointOf: () => w.point, click: async (_el, _ctx, at, dispatch) => { (dispatch ?? ((f) => f()))(() => w.log.push(`click${at ? ` at ${at.x},${at.y}` : ''}`)); return ok }, type: async (_, t) => { w.log.push(`type ${t}`); return ok },
   }
   const spot: Spotlight = { on: (o) => { w.lit = o.name; w.log.push(`lit ${o.name}`) }, off: () => { if (w.lit) w.log.push('unlit'); w.lit = null }, name: () => w.lit }
   const UI = { all: true, sidebar: true, toolbar: true, pins: true, notes: true, folders: true as const }
@@ -398,7 +400,7 @@ describe('inside a frame, and from behind', () => {
     await says([{ do: 'play', frame: 'deck/06-price' }])
     w.log.length = 0
     expect(await says([{ do: 'scroll', to: 'bottom' }, { do: 'scroll', by: 0.8 }, { do: 'click', on: 'price' }, { do: 'type', on: 'price', text: 'hi' }], { hands: true })).toBe('ok 4')
-    expect(w.log).toEqual(['took the camera', 'scroll {"to":"bottom"}', 'scroll {"by":0.8}', 'free at 7,9', 'free at 7,9', 'click at 7,9', 'free at 7,9', 'free at 7,9', 'type hi'])
+    expect(w.log).toEqual(['took the camera', 'scroll {"to":"bottom"}', 'scroll {"by":0.8}', 'free at 7,9', 'free at 7,9', 'dispatch', 'click at 7,9', 'free at 7,9', 'free at 7,9', 'type hi'])
     expect(await says([{ do: 'zoom', to: 'all' }])).toBe('not-here at 0 after 0')
     expect(await run([{ do: 'elements' }])).toMatchObject({ ok: true, elements: [{ name: 'price' }] })
   })
@@ -453,7 +455,7 @@ describe('rights, and time, while it runs', () => {
       } else {
         expect(a).toMatchObject({ ok: true })
         // one point, for the shell's hit-test (before the asking and after it) and for the press
-        expect(t.w.log.slice(-2)).toEqual(['free at 7,9', 'click at 7,9'])
+        expect(t.w.log.slice(-3)).toEqual(['free at 7,9', 'dispatch', 'click at 7,9'])
       }
       // asked after the waits, the shell's hit-test already passed
       expect(asked).toHaveLength(1)
@@ -525,6 +527,7 @@ describe('where a click leads', () => {
     const t = world()
     await t.run([{ do: 'play', frame: 'deck/06-price' }])
     t.w.follow = follow
+    t.w.leads = { went: 'mine' }
     return { t, a: await t.run([step], { hands: true, door: 'http://room', ...o }) }
   }
   it('is waited for; its error is the step\'s; and the command\'s end is its end', async () => {
@@ -534,16 +537,20 @@ describe('where a click leads', () => {
     expect(ok_.a).toMatchObject({ ok: true }); expect(ok_.a.ms).toBeGreaterThan(50)
     expect((await lead(async () => ({ ok: false, code: 'failed', message: 'threw: hunter2' }))).a).toMatchObject({ ok: false, error: { code: 'failed', step: 0 } })
     let ended = false
-    const never: PlayOps['followed'] = (ctx) => new Promise(() => { ctx.signal.addEventListener('abort', () => { ended = true }) })
+    const never: PlayOps['followed'] = (_went, ctx) => new Promise(() => { ctx.signal.addEventListener('abort', () => { ended = true }) })
     expect((await lead(never, { timeout: 150 })).a).toMatchObject({ ok: false, error: { code: 'timeout' } })
     expect(ended).toBe(true)
   })
-  it('after typing, only an Enter leads anywhere', async () => {
-    const follow = vi.fn(async () => null)
-    await lead(follow, {}, { do: 'type', on: 'price', text: 'x' })
+  it('only what the press itself started is followed: a navigation of the person\'s is nobody\'s to wait for, or call off', async () => {
+    const follow = vi.fn(async () => ({ ok: true as const, surface: null as unknown as Surface }))
+    const t = world()
+    await t.run([{ do: 'play', frame: 'deck/06-price' }])
+    t.w.follow = follow
+    await t.run([{ do: 'click', on: 'price' }], { hands: true })   // the person's link, or none: the dispatch started nothing
     expect(follow).not.toHaveBeenCalled()
-    await lead(follow, {}, { do: 'type', on: 'price', text: 'x', enter: true })
-    expect(follow).toHaveBeenCalledTimes(1)
+    t.w.leads = { went: 'mine' }
+    await t.run([{ do: 'click', on: 'price' }], { hands: true })
+    expect(follow).toHaveBeenCalledWith({ went: 'mine' }, expect.anything())
   })
   it('a frame\'s own error is told to the token\'s holder, never to an embedding page', async () => {
     const { run } = world()
@@ -678,19 +685,32 @@ describe('round two', () => {
     const a = await run([{ do: 'open', frame: 'bad/x' }], { door: 'http://room' })
     expect(a).toMatchObject({ error: { message: 'bad/x shows an error' } })
   })
-  it('its deadline goes with it to the stage; what a click leads to is marked as the click\'s own', async () => {
+  it('its deadline goes with it to the stage, and with the press', async () => {
     const { w, run } = world()
     await run([{ do: 'play', frame: 'deck/06-price' }])
     const by = Date.now() + 5000
     await run([{ do: 'next' }], { by })
     expect(w.ctxs.at(-1)!.by).toBe(by)
-    const order: string[] = []
-    w.follow = async () => { order.push('followed'); return null }
-    const marks = vi.fn(() => { order.push('mark') })
-    ;(w as unknown as { mark: () => void }).mark = marks
     await run([{ do: 'back' }])
-    await run([{ do: 'click', on: 'price' }], { hands: true })
-    await run([{ do: 'type', on: 'price', text: 'x' }], { hands: true })
-    expect(order).toEqual(['mark', 'followed'])
+    await run([{ do: 'click', on: 'price' }], { hands: true, by })
+    // the press is dispatched under the command's own deadline: what it starts commits before it, or never
+    expect(w.pressCtx!.by).toBe(by)
+    expect(w.log.slice(-2)).toEqual(['dispatch', 'click at 7,9'])
+  })
+})
+
+describe('round three', () => {
+  it('a permission check nobody answered stays `stopped`, though the rights it left say no hands meanwhile', async () => {
+    let silent = false
+    const { t, a } = await (async () => {
+      const t = world(), g = gate()
+      await t.run([{ do: 'play', frame: 'deck/01-open' }])
+      t.w.gate = g.p
+      const a = t.run([{ do: 'go', label: '6' }, { do: 'click', on: 'price' }], { hands: () => !silent, fresh: async () => { silent = true; await wait(150); return null } })
+      await wait(20); g.open()
+      return { t, a: await a }
+    })()
+    expect(a).toMatchObject({ ok: false, done: 1, error: { code: 'stopped', step: 1 } })
+    expect(t.w.log).not.toContain('click at 7,9')
   })
 })

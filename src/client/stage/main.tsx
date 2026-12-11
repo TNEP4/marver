@@ -112,6 +112,9 @@ export interface StageRecord { boot: string; seq: number; at: string | null; t: 
   went: { at: string; t: number; state: 'going' | 'shown' | 'over'; error?: string } | null
   /** that one goes no further, if it has not committed - and if it is still the latest */
   stay(went: StageRecord['went']): void
+  /** set by the shell for the length of an agent's press (Date.now ms): a navigation the press starts commits before it,
+   *  or never */
+  by?: number
   /** this document is the one on screen now; `still`: with no entrance */
   live(o?: { still?: boolean }): void }
 const stageRecord: StageRecord = {
@@ -372,7 +375,7 @@ function Stage() {
       e.preventDefault()
       e.stopPropagation()
       const target = el.getAttribute('data-goto')
-      if (target) goto(target, true)
+      if (target) goto(target, true, { by: stageRecord.by })
     }
     document.addEventListener('click', onClick, true)
 

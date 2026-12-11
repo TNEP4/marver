@@ -119,7 +119,8 @@ export const ui: UiOps = {
   keepWhile: (alive) => { keeping = alive },
   hides: () => (Object.keys(mask) as Part[]).some((part) => mask[part] === false && !theirs.has(part)),
   clear(parts) {
-    if (!parts) { mask = {}; theirs.clear() } else for (const p of parts) { delete mask[p as Part]; theirs.delete(p as Part) }
+    // one caller's parts given back: what the person took back since stays theirs
+    if (!parts) { mask = {}; theirs.clear() } else for (const p of parts) delete mask[p as Part]
     apply()
   },
 }

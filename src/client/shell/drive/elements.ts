@@ -415,14 +415,14 @@ function pointOf(el: Element, act: 'click' | 'type'): { x: number; y: number } |
   return at && { x: at.x, y: at.y }
 }
 
-async function click(el: Element, ctx: Ctx, p?: { x: number; y: number }): Promise<Done> {
+async function click(el: Element, ctx: Ctx, p?: { x: number; y: number }, dispatch: (fn: () => void) => void = (fn) => fn()): Promise<Done> {
   const no = refused(el, ctx)
   if (no) return no
   const at = pressAt(el, p)
   if (!at) return fail('failed', `something covers ${said(el)}`)
   const link = at.on.closest('a[href]')
   if (link && leads(link) === 'out') return fail('failed', `${said(el)} ${OUT}`)
-  return heldBack(realm(el), () => press(realm(el), at)) ? fail('failed', `${said(el)} ${OUT}`) : OK
+  return heldBack(realm(el), () => dispatch(() => press(realm(el), at))) ? fail('failed', `${said(el)} ${OUT}`) : OK
 }
 
 const WRITABLE = `textarea, ${EDITABLE}, input:not(${['hidden', 'submit', 'button', 'reset', 'image', 'checkbox', 'radio', 'file', 'range', 'color', 'date', 'time', 'datetime-local', 'month', 'week'].map((t) => `[type="${t}" i]`).join(', ')})`
@@ -434,7 +434,7 @@ export function fieldOf(el: Element): HTMLElement | null {
   return inside.length === 1 ? inside[0]! : null
 }
 
-async function type(el: Element, text: string, o: { enter?: boolean; at?: { x: number; y: number } }, ctx: Ctx): Promise<Done> {
+async function type(el: Element, text: string, o: { enter?: boolean; at?: { x: number; y: number }; dispatch?: (fn: () => void) => void }, ctx: Ctx): Promise<Done> {
   const field = fieldOf(el)
   if (!field) return fail('failed', `${said(el)} is not a text field`)
   const no = refused(field, ctx)
@@ -461,19 +461,19 @@ async function type(el: Element, text: string, o: { enter?: boolean; at?: { x: n
       field.dispatchEvent(new win.InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: text }))
     }
   }
-  return o.enter ? enter(field, ctx) : OK
+  return o.enter ? enter(field, ctx, o.dispatch) : OK
 }
 
 /** One Enter; the field's form goes only where nothing took it. */
-async function enter(field: HTMLElement, ctx: Ctx): Promise<Done> {
+async function enter(field: HTMLElement, ctx: Ctx, dispatch: (fn: () => void) => void = (fn) => fn()): Promise<Done> {
   const win = realm(field)
   const holds = () => (field.matches(FIELD) ? (field as HTMLInputElement).value : field.textContent)
   await nextFrame()   // a controlled field has rendered what was typed: its handler reads it
   if (!ctx.alive()) return ended()
   const before = holds()
   const send = (type: string) => field.dispatchEvent(new win.KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, charCode: type === 'keypress' ? 13 : 0, bubbles: true, cancelable: true, composed: true }))
-  const free = send('keydown') && send('keypress')
-  if (field.isConnected) send('keyup')
+  let free = false
+  dispatch(() => { free = send('keydown') && send('keypress'); if (field.isConnected) send('keyup') })
   await nextFrame()
   // taken: prevented, or sent by a handler that did not say so - it cleared the field or left the screen
   if (!free || !field.isConnected || holds() !== before) return OK
@@ -483,7 +483,7 @@ async function enter(field: HTMLElement, ctx: Ctx): Promise<Done> {
   // as the browser does it: a click on the form's own button
   const button = [...form.elements].find((b) => (b as HTMLButtonElement).type === 'submit') as HTMLButtonElement | undefined
   if (button?.disabled) return fail('failed', `${said(button)}, the form's button, is disabled`)
-  return heldBack(win, () => { if (button) button.click(); else form.requestSubmit() }) ? fail('failed', `the form ${OUT}`) : OK
+  return heldBack(win, () => dispatch(() => { if (button) button.click(); else form.requestSubmit() })) ? fail('failed', `the form ${OUT}`) : OK
 }
 
 export const elements: ElementOps = {

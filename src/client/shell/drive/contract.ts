@@ -28,6 +28,9 @@ export interface Ctx {
 /** The stage the person sees now - never a candidate. `boot`, `seq`, `at` are its own record (`__mvStage`). */
 export interface Surface { iframe: HTMLIFrameElement; win: Window; doc: Document; at: string; boot: string; seq: number }
 
+/** A navigation an agent's press started in the stage (opaque). */
+export type Went = { readonly went: unknown }
+
 export interface PlayOps {
   surface(): Surface | null
   /** the frozen deck or the prototype's order, and where the surface is in it (0-based, -1: not in it) */
@@ -40,13 +43,13 @@ export interface PlayOps {
   step(dir: 1 | -1, ctx: Ctx): Promise<Done<{ surface: Surface; edge?: true }>>
   /** false where there is no way out (a locked board). `fit`: back at the frame it ended on, as Esc does */
   leave(o: { fit: boolean }, ctx: Ctx): Promise<Done>
-  /** Called right BEFORE a click or an Enter inside the stage: notes the stage's navigation as it stands, so `followed`
-   *  takes only one that action makes - never the person's. */
-  mark(): void
-  /** Called right after that click or Enter: null when it started no navigation, else resolves once that navigation's
-   *  frame is on screen, or with its error. If the ctx ends first that swap alone is called off: the old frame stays. With
-   *  no `mark` before it: null. */
-  followed(ctx: Ctx): Promise<Done<{ surface: Surface }> | null>
+  /** Runs one dispatch of an agent's press inside the stage - a click, an Enter, a form sent - and gives the navigation that
+   *  very dispatch started, or null. That navigation commits before `ctx.by`, or never. Nothing else is ever taken for it:
+   *  not a person's link, clicked a moment before or after. */
+  press(ctx: Ctx, dispatch: () => void): Went | null
+  /** That navigation: resolves once its frame is on screen, or with its error. If the ctx ends first it alone is called
+   *  off: the old frame stays. */
+  followed(went: Went, ctx: Ctx): Promise<Done<{ surface: Surface }>>
   /** imports a frame's modules ahead; never throws, shows nothing */
   prepare(frame: string): Promise<void>
 }
@@ -62,9 +65,10 @@ export interface ElementOps {
   scroll(doc: Document, o: { to: Element | 'top' | 'bottom' } | { by: number; in?: Element }, ctx: Ctx): Promise<Done>
   /** Where a press on it lands (frame px) - the one point the shell's own hit-test and the press itself use; null: covered */
   pointOf(el: Element, act: 'click' | 'type'): { x: number; y: number } | null
-  /** `at`: the point `pointOf` gave - pressed there, and nowhere else */
-  click(el: Element, ctx: Ctx, at?: { x: number; y: number }): Promise<Done>
-  type(el: Element, text: string, o: { enter?: boolean; at?: { x: number; y: number } }, ctx: Ctx): Promise<Done>
+  /** `at`: the point `pointOf` gave - pressed there, and nowhere else. `dispatch`: wraps each event that may act (the
+   *  press, the Enter, a form sent), so the caller knows what that very event started */
+  click(el: Element, ctx: Ctx, at?: { x: number; y: number }, dispatch?: (fn: () => void) => void): Promise<Done>
+  type(el: Element, text: string, o: { enter?: boolean; at?: { x: number; y: number }; dispatch?: (fn: () => void) => void }, ctx: Ctx): Promise<Done>
 }
 
 export interface Spotlight {

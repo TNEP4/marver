@@ -13,7 +13,7 @@
  * The shell, play, the elements, the spotlight and the UI mask are given to it, so its rules are tested without them.
  */
 import { checkCommand, refusal, slideLabel, STEPS, timeoutOf, type Answer, type Command, type DriveError, type DriveState, type El, type Input, type Option, type Step, type UiState } from '../../../shared/drive.ts'
-import type { Ctx, Done, ElementOps, Fail, PlayOps, Spotlight, Surface, UiOps } from './contract.ts'
+import type { Ctx, Done, ElementOps, Fail, PlayOps, Spotlight, Surface, UiOps, Went } from './contract.ts'
 import type { Live, Shell } from './shell.ts'
 
 /** The person's own input (doors.ts): how many so far, when the last one was, and each as it comes. */
@@ -77,6 +77,8 @@ interface Flight { from: Caller; why: DriveError | null; step: number; ctx: Ctx;
   nav: number
   /** its deadline (Date.now) */
   until: number
+  /** its rights are being asked: their answer, not the guess before it, says what happens */
+  asking?: boolean
   /** what the spotlight was put on before the new slide showed (`beforeReveal`) */
   lit: Element | null }
 
@@ -226,10 +228,12 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
       for (; n < c.steps.length && f.ctx.alive(); n++) {
         f.step = n
         const r = await Promise.race([act(c, n, f), f.ended])
-        // ended while it ran - the stage may hear of its deadline before the timer here: what the step answers then is not
-        // what happened, the command's own end is
-        if (!r || !f.ctx.alive()) break
-        if (!r.ok) { f.end(error(r.code === 'failed' ? shell.stopped() ?? r : r, o.door)); break }
+        if (!r) break
+        // a step that says why it stopped is the answer - unless it only gave way: the stage may hear of the deadline
+        // before the timer here, and then the command's own end is what happened
+        if (!r.ok && r.code !== 'superseded' && !f.why) { f.end(error(r.code === 'failed' ? shell.stopped() ?? r : r, o.door)); break }
+        if (!f.ctx.alive()) break
+        if (!r.ok) { f.end(error(r, o.door)); break }
         if (r.edge) edge = true
       }
       if (n === c.steps.length && shell.visible() && !PAINTED.has(c.steps[n - 1]!.do)) await Promise.race([shell.painted(), f.ended])
@@ -258,7 +262,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
         alive() {
           if (f.why) return false
           // the clock itself, not only the timer: a page that slept wakes with its timers late
-          const why = Date.now() >= f.until ? LATE : touches >= f.step && !from.hands() ? NO_HANDS : !shell.isLatest(nav) ? { code: 'superseded' as const, message: 'the canvas went somewhere else meanwhile' }
+          const why = Date.now() >= f.until ? LATE : touches >= f.step && !f.asking && !from.hands() ? NO_HANDS : !shell.isLatest(nav) ? { code: 'superseded' as const, message: 'the canvas went somewhere else meanwhile' }
             : shell.shut() ?? (c.steps.every(harmless) ? null : held())
           if (why) f.end(error(why))
           return !f.why
@@ -471,18 +475,20 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     if (p && !shell.reaches(at, p)) return covered
     // the right to touch, asked now - after every wait, right before it: a long command may have outlived it. Nobody
     // answering is no
-    const may = f.from.fresh ? await f.from.fresh() : true
+    f.asking = true
+    const may = f.from.fresh ? await f.from.fresh().finally(() => { f.asking = false }) : (f.asking = false, true)
     if (may === null) return fail('stopped', 'the canvas could not say whether this page may still click - nothing was pressed')
     if (!may) return { ...NO_HANDS, ok: false }
     if (!ctx.alive()) return OK
     p = els.pointOf(r.el, s.do)
     if (p && !shell.reaches(at, p)) return covered
-    const follows = s.do === 'click' || !!s.enter
-    if (follows) play.mark()   // what follows is this press's own navigation, never one already under way
-    const did = s.do === 'click' ? await els.click(r.el, ctx, p ?? undefined) : await els.type(r.el, s.text, { enter: s.enter, at: p ?? undefined }, ctx)
+    // what follows is what this press itself started, caught around each of its dispatches - never the person's link
+    let went: Went | null = null
+    const dispatch = (fn: () => void) => { const w = play.press(ctx, fn); if (w) went = w }
+    const did = s.do === 'click' ? await els.click(r.el, ctx, p ?? undefined, dispatch) : await els.type(r.el, s.text, { enter: s.enter, at: p ?? undefined, dispatch }, ctx)
     if (!did.ok) return did
     // where it led is part of it: the new frame on screen, or its error - and called off with the command, so nothing moves later
-    const led = follows ? await play.followed(ctx) : null
+    const led = went ? await play.followed(went, ctx) : null
     return led && !led.ok ? quietly(led, f) : OK
   }
   /** Who set each part of the UI layer, so a page's grant ending takes back its own parts alone. */

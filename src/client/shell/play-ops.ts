@@ -14,7 +14,7 @@ import type { Ctx, Done, Fail, PlayOps } from './drive/contract.ts'
 import { isLatest, navigated, navNow, revealFrame } from './goto.ts'
 import type { HashState } from './hash.ts'
 import { deckOrder } from './play-order.ts'
-import { addressWaits, asking, bring, canvasUp, dropNext, ended, fail, followStage, markStage, holdAddress, liveIframe, liveStage, park, postWalk, postStage, recordOf, showInStage, stageUp, surfaceNow } from './play-stage.ts'
+import { addressWaits, asking, bring, canvasUp, dropNext, ended, fail, followStage, pressStage, holdAddress, liveIframe, liveStage, park, postWalk, postStage, recordOf, showInStage, stageUp, surfaceNow } from './play-stage.ts'
 import { perfSeams } from './recorder-seams.ts'
 import { boardLabel, boardLocked, bumpManifestRev, CONFIG, fetchBoardNames, frameById, landingMode, modeAllowed, NO_STAGE, playHooks, playsAsSlides, PUBLISHED, sameStage, stageFor, useStore, type Play, type PlayBoard } from './store.ts'
 import { isHideUI, toggleHideUI } from './Toolbar.tsx'
@@ -159,7 +159,9 @@ export function enterLink(to: PlayLink): void {
   const p = get().play
   if (p && !!p.slides === (to.as === 'slides') && !!p.focus === (to.as === 'focus')) {
     // the place a deck gives the address, as an entry does: an old design-frame address with no slide it came from
-    const at = p.slides ? slidesPlay(get(), currentDeck(), to) : null
+    // one made since the deck froze is no old address: on the board's deck now, it is the slide asked for
+    const made = !!to.at && p.slides && !currentDeck().includes(to.at) && deckIn(get()).deck.includes(to.at)
+    const at = p.slides && !made ? slidesPlay(get(), currentDeck(), to) : null
     playCtl.sync(at ? { ...to, at: at.at, from: at.from } : to)
     useStore.setState((s) => ({ play: s.play && { ...s.play } }))   // its address, even when nothing moved
   }
@@ -353,13 +355,13 @@ useStore.subscribe((s, p) => {
 /** No way out of play here: a locked board (the lock caps disclosure), and a frame deep link on a PUBLISHED canvas,
  *  whose surface carries no door (01-sharing §3.5). In dev the visitor is the owner, who followed an agent's link: the
  *  way back to the canvas stays. */
-export const noWayOut = (): boolean => { const s = get(); return !!s.play && (boardLocked(s.playStage.live?.board ?? s.board) || (!!s.play.deep && PUBLISHED)) }
+export const noWayOut = (back = false): boolean => { const s = get(); return !!s.play && (boardLocked(s.playStage.live?.board ?? s.board) || (!back && !!s.play.deep && PUBLISHED)) }
 
 /** A board picked in play and still being read goes no further: it would open in play again over where the person went. */
 const stopSwitch = () => { if (get().board) void get().switchBoard(get().board) }
 /** Play torn down, nothing more: false where there is no way out */
-function leave(): boolean {
-  if (!get().play || noWayOut()) return false
+function leave(back = false): boolean {
+  if (!get().play || noWayOut(back)) return false
   stopSwitch()
   if (isHideUI()) toggleHideUI()             // never strand the canvas with its chrome hidden
   get().setPlay(null)
@@ -434,7 +436,8 @@ export const playCtl = {
   },
   /** Leave play and nothing more - no way back to its frame (no fit, no board switch): a notice's click opening something
    *  on the canvas owns what moves next (spec 28 A4.6 r4 #1; code review r2 P1). False on a board with no way out. */
-  leave,
+  /** `back`: the person's Back - a deep focus link has no door, but the board's canvas they came from is theirs */
+  leave: (back = false) => leave(back),
 }
 
 // ---- the same moves, for an agent ------------------------------------------------------------------------------------
@@ -492,9 +495,17 @@ export const playOps: PlayOps = {
     // does - and is not looked for again
     const s0 = get(), live0 = s0.playStage.live
     if (o.frame !== undefined && s0.play?.slides && live0?.board === board && (o.as ?? 'slides') === 'slides' && currentDeck().includes(o.frame)
-      && knows(o.frame) && !recordOf(liveIframe())?.broken(o.frame) && o.device === undefined && o.theme === undefined) {
+      && knows(o.frame) && !recordOf(liveIframe())?.broken(o.frame)) {
+      if (o.theme !== undefined && !CONFIG.themes.includes(o.theme)) return fail('bad', `no theme "${o.theme}" - there is ${CONFIG.themes.join(', ')}`)
+      if (o.device !== undefined && o.device !== 'fill' && o.device !== 'slide') return fail('bad', `a slide is shown fit ("slide") or edge to edge ("fill")`)
       if (!(await stageUp(ctx))) return over_
-      return showInStage(o.frame, ctx)
+      const r = await showInStage(o.frame, ctx)
+      const now = get().play
+      if (r.ok && now && ((o.theme && o.theme !== now.theme) || (o.device && o.device !== now.device))) {
+        if (o.theme && o.theme !== now.theme) postTheme(o.theme)
+        get().setPlay({ ...now, ...(o.theme ? { theme: o.theme } : {}), ...(o.device ? { device: o.device } : {}) })
+      }
+      return r
     }
     let t = resolve(get(), o)
     // twice: the server may still be writing the frame into its manifest
@@ -541,7 +552,7 @@ export const playOps: PlayOps = {
     if (o.fit) await exit(ctx); else leave()
     return get().play ? over_ : { ok: true }
   },
-  mark: markStage,
+  press: pressStage,
   followed: followStage,
   async prepare(frame) {
     try {

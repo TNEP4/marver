@@ -647,7 +647,7 @@ export function App() {
         const keys = linkTargets(h, s.nodes)
         if (s.play && !await playCtl.behind(keys, nav)) return giveUp()
         // a board with no way out keeps its stage, and its address: nothing of its canvas is shown, by any link
-        if (s.play && !playCtl.leave()) { useStore.setState((st) => ({ play: st.play && { ...st.play } })); return }
+        if (s.play && !playCtl.leave(e.type === 'popstate')) { useStore.setState((st) => ({ play: st.play && { ...st.play } })); return }
         useStore.setState({ selection: keys })
         s.look(keys)   // a link opened is a look
         if (!keys.length && h.f?.length) void revealFrame(h.f[0])   // not on this board - where it lives
