@@ -479,7 +479,7 @@ describe('playOps: the same moves, awaited and called off', () => {
 
   real('followed: a click in the stage that leads somewhere is answered once that frame is there, or with why not', async () => {
     await canvas('app')
-    const click = (id: string, o = '{}') => `(async () => { const c = ctx(${o}); window.last = c; ops.mark(); ${doc}.getElementById('${id}').click(); await null; const p = ops.followed(c); const r = await p; return r && { ok: r.ok, code: r.code, message: r.message, at: r.surface?.at, play: window.__mvStore.getState().play.at } })()`
+    const click = (id: string, o = '{}') => `(async () => { const c = ctx(${o}); window.last = c; const went = ops.press(c, () => ${doc}.getElementById('${id}').click()); if (!went) return null; const r = await ops.followed(went, c); return r && { ok: r.ok, code: r.code, message: r.message, at: r.surface?.at, play: window.__mvStore.getState().play.at } })()`
     await ev(`run(ops.enter({ frame: 'app/home' }, ctx()))`)
     expect(await ev(click('none'))).toBe(null)
     expect(await ev(click('next'))).toEqual({ ok: true, at: 'app/next', play: 'app/next' })
@@ -512,7 +512,7 @@ describe('playOps: the same moves, awaited and called off', () => {
     await canvas('app')
     await ev(`run(ops.enter({ frame: 'app/home' }, ctx()))`)
     // the person's slow link, then an agent's click that leads nowhere, ended at once
-    const r = await ev(`(async () => { ${doc}.getElementById('slow').click(); const c = ctx(); ops.mark?.(); ${doc}.getElementById('none').click(); const p = ops.followed(c); c.end(); return p })()`)
+    const r = await ev(`(async () => { ${doc}.getElementById('slow').click(); const c = ctx(); const went = ops.press(c, () => ${doc}.getElementById('none').click()); c.end(); return went })()`)
     expect(r).toBe(null)
     await has('app/slow')
   })
