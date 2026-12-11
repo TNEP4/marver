@@ -12,7 +12,7 @@
  *
  * The shell, play, the elements, the spotlight and the UI mask are given to it, so its rules are tested without them.
  */
-import { checkCommand, refusal, slideLabel, STEPS, timeoutOf, type Answer, type Command, type DriveError, type DriveState, type El, type Input, type Option, type Step } from '../../../shared/drive.ts'
+import { checkCommand, refusal, slideLabel, STEPS, timeoutOf, type Answer, type Command, type DriveError, type DriveState, type El, type Input, type Option, type Step, type UiState } from '../../../shared/drive.ts'
 import type { Ctx, Done, ElementOps, Fail, PlayOps, Spotlight, Surface, UiOps } from './contract.ts'
 import type { Live, Shell } from './shell.ts'
 
@@ -26,8 +26,8 @@ export interface Caller {
   door: string
   /** may it click and type - as of now: asked again before each */
   hands(): boolean
-  /** has the caller's rights read again, where they can change while a command runs */
-  confirm?(): Promise<unknown>
+  /** may it click and type right now, asked afresh where its rights can change while a command runs: null, nobody said */
+  fresh?(): Promise<boolean | null>
   /** past this time (Date.now) nobody waits for the answer any more: it may not start, nor go on */
   by?: number
 }
@@ -44,7 +44,7 @@ export interface Drive {
 const LAND_MS = 4000
 /** Answers kept whole for a retry; of an older one, what came of it. Its id is never forgotten: it runs once. */
 const WHOLE = 100
-interface Kept { body: string; read: boolean; answer?: Promise<Answer>; brief?: Answer }
+interface Kept { body: string; answer?: Promise<Answer>; brief?: Answer }
 /** A command's fields, told apart from any other's without keeping its words (a typed text may be long). */
 function digest(text: string): string {
   let a = 0x811c9dc5, b = 5381
@@ -83,8 +83,6 @@ interface Flight { from: Caller; why: DriveError | null; step: number; ctx: Ctx;
 export function createDrive({ play, els, spot, ui, shell, person, page }: Parts): Drive {
   let flight: Flight | null = null
   const kept = new Map<string, Kept>(), whole: string[] = []
-  /** the door whose `ui` hides something now */
-  let layer: string | null = null
 
   // ---- what is on screen ------------------------------------------------------------------------------------
 
@@ -104,7 +102,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
   look()
   // what an agent hid stays hidden from a deck to a board and on; it is back when the PERSON leaves play - their Esc,
   // their Back: any way out that no command is making now
-  const unhide = () => { layer = null; ui.clear() }
+  const unhide = () => { owners.clear(); ui.clear() }
   let behind = !shell.canvas()
   shell.onChange(() => {
     look()
@@ -138,20 +136,21 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
       return before.answer ?? Promise.resolve({ ...before.brief!, state: state() })
     }
     if (o.by !== undefined && Date.now() >= o.by) return Promise.resolve(refusal(command.id, LATE))
-    const entry: Kept = { body, read: command.steps.every((x) => STEPS[x.do] === 'read' || STEPS[x.do] === 'prepare') }
+    const entry: Kept = { body }
     kept.set(key, entry)
-    return (entry.answer = admit(command, o, from).then((a) => {
+    // its deadline, from now: one budget for its whole life, whatever it is
+    const until = Math.min(Date.now() + timeoutOf(command), o.by ?? Infinity)
+    return (entry.answer = admit(command, o, from, until).then((a) => {
       whole.push(key)
       if (whole.length > WHOLE) shorten(whole.shift()!)
       return a
     }))
   }
-  /** An answer nobody asked again for: a read is forgotten (read again, it harms nothing); of the rest, what came of it. */
+  /** An answer nobody asked again for: what came of it, never its id - a read's too, which may not be reused for a move. */
   function shorten(key: string): void {
     const old = kept.get(key)
-    if (old?.read) { kept.delete(key); return }
     void old?.answer?.then((a) => {
-      const { state: _, ...rest } = a
+      const { state: _, elements: __, ...rest } = a as Answer & { elements?: unknown }
       old.brief = (rest.ok ? rest : { ...rest, error: { ...rest.error, options: undefined } }) as Answer
       old.answer = undefined
     })
@@ -162,7 +161,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     return h && { code: 'held', message: h === 'words' ? 'the person has words not sent yet on this canvas - ask them to send or clear them' : 'a capture is recording - wait until it ends' }
   }
 
-  async function admit(c: Command, o: Caller, from: number): Promise<Answer> {
+  async function admit(c: Command, o: Caller, from: number, until: number): Promise<Answer> {
     const no = (e: DriveError): Answer => ({ ...refusal(c.id, e, Math.round(performance.now() - from)), state: state() })
     const touches = c.steps.findIndex((s) => STEPS[s.do] === 'hands'), moves = c.steps.findIndex((s) => !harmless(s))
     if (touches >= 0 && !o.hands()) return no({ ...NO_HANDS, step: touches })
@@ -175,34 +174,43 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
       }
     }
     const reads = c.steps.every((s) => STEPS[s.do] === 'read' || STEPS[s.do] === 'prepare')
-    return reads ? quiet(c, from, no) : perform(c, o, from)
+    return reads ? quiet(c, from, until, no, o) : perform(c, o, from, until)
   }
 
-  const error = (f: Fail | DriveError): DriveError => ({ code: f.code, message: f.message, ...(f.options ? { options: f.options } : {}) })
+  /** `door`: who hears it - the frame's own words (`detail`) go to the dev token's holder alone */
+  const error = (f: Fail | DriveError, door?: string): DriveError => ({ code: f.code, message: 'detail' in f && f.detail && door === 'server' ? `${f.message}: ${f.detail}` : f.message, ...(f.options ? { options: f.options } : {}) })
   const done = (c: Command, from: number, more: Partial<Extract<Answer, { ok: true }>> = {}): Answer =>
     ({ marver: 'answer', v: 1, id: c.id, ok: true, done: c.steps.length, ms: Math.round(performance.now() - from), visible: shell.visible() && !shell.covered(), state: state(), ...more })
 
   /** Reads, and frames warmed up ahead: beside whatever runs. */
-  async function quiet(c: Command, from: number, no: (e: DriveError) => Answer): Promise<Answer> {
+  async function quiet(c: Command, from: number, until: number, no: (e: DriveError) => Answer, o: Caller): Promise<Answer> {
     const s = c.steps[0]!
+    const late = (): Answer => no({ ...LATE, step: 0 })
+    if (Date.now() >= until) return late()
+    if (s.do === 'state') return done(c, from)
     if (s.do === 'elements') {
       const at = aim(s)
       if (!at.ok) return no({ ...error(at), step: 0 })
       // a frame not up yet is loaded for it, and the read waits a moment only: it ends nothing, and holds nobody up
-      const live = 'node' in at ? await shell.load(at.node, { signal: AbortSignal.timeout(Math.min(LAND_MS, timeoutOf(c))) }) : at
-      if (!live.ok) return no({ ...error(live), step: 0 })
+      const live = 'node' in at ? await shell.load(at.node, { signal: AbortSignal.timeout(Math.max(0, Math.min(LAND_MS, until - Date.now()))) }) : at
+      if (Date.now() >= until) return late()
+      if (!live.ok) return no({ ...error(live, o.door), step: 0 })
       return done(c, from, { elements: els.list(live.doc, s.find) })
     }
-    await Promise.race([Promise.all(c.steps.map((p) => p.do === 'prepare' && play.prepare(p.frame))), wait(timeoutOf(c))])
-    return done(c, from)
+    // what is left of its own time, never more
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const warm = Promise.all(c.steps.map((p) => p.do === 'prepare' && play.prepare(p.frame))).then(() => true)
+    const ran = await Promise.race([warm, new Promise<false>((r) => { timer = setTimeout(() => r(false), until - Date.now()) })])
+    clearTimeout(timer)
+    return ran && Date.now() < until ? done(c, from) : late()
   }
 
   // ---- a command that changes something ---------------------------------------------------------------------
 
-  async function perform(c: Command, o: Caller, from: number): Promise<Answer> {
+  async function perform(c: Command, o: Caller, from: number, until: number): Promise<Answer> {
     const moves = c.steps.some((s) => STEPS[s.do] === 'move')
     flight?.end({ code: 'superseded', message: 'a newer command took the canvas' })
-    const f = takeOff(c, o, moves ? shell.navigate() : shell.navNow())
+    const f = takeOff(c, o, moves ? shell.navigate() : shell.navNow(), until)
     const off = person.on((kind) => {
       const s = c.steps[f.step]!
       if (kind === 'wheel' && !WHEEL_STOPS.has(s.do) && !(s.do === 'spotlight' && shell.canvas())) return
@@ -220,7 +228,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
         const r = await Promise.race([act(c, n, f), f.ended])
         // ended while it ran: what it answers then says nothing of what is on screen
         if (!r || f.why) break
-        if (!r.ok) { f.end(error(r.code === 'failed' ? shell.stopped() ?? r : r)); break }
+        if (!r.ok) { f.end(error(r.code === 'failed' ? shell.stopped() ?? r : r, o.door)); break }
         if (r.edge) edge = true
       }
       if (n === c.steps.length && shell.visible() && !PAINTED.has(c.steps[n - 1]!.do)) await Promise.race([shell.painted(), f.ended])
@@ -238,14 +246,14 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     return { ...refusal(c.id, { ...why, step: f.step }, Math.round(performance.now() - from)), done: n, state: state() }
   }
 
-  function takeOff(c: Command, from: Caller, nav: number): Flight {
+  function takeOff(c: Command, from: Caller, nav: number, until: number): Flight {
     const ctl = new AbortController(), touches = c.steps.map((s) => STEPS[s.do]).lastIndexOf('hands')
     const f: Flight = {
-      from, nav, why: null, step: 0, lit: null, until: Math.min(Date.now() + timeoutOf(c), from.by ?? Infinity),
+      from, nav, why: null, step: 0, lit: null, until,
       end(e) { if (!f.why) { f.why = e; ctl.abort() } },
       ended: new Promise((r) => ctl.signal.addEventListener('abort', () => r(), { once: true })),
       ctx: {
-        signal: ctl.signal, still: c.motion === 'none' || reduced(),
+        signal: ctl.signal, still: c.motion === 'none' || reduced(), by: until,
         alive() {
           if (f.why) return false
           // the clock itself, not only the timer: a page that slept wakes with its timers late
@@ -312,7 +320,14 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
         if (!r.ok && ctx.alive()) spot.off(ctx)
         return r
       }
-      case 'ui': { const { do: _, ...part } = s; ui.set(part); layer = ui.hides() ? f.from.door : null; return OK }
+      case 'ui': {
+        const { do: _, ...part } = s
+        ui.set(part)
+        // the folders are the person's own setting, changed as they would: nobody's to take back
+        if (part.all === true) owners.clear()
+        for (const [k, v] of Object.entries(part) as [keyof UiState, boolean][]) if (k !== 'folders' && !(k === 'all' && v)) owners.set(k, f.from.door)
+        return OK
+      }
       case 'reset': return reset(f)
       default: return fail('bad', `${s.do} goes alone in its command`)
     }
@@ -440,8 +455,6 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
 
   async function touch(s: Extract<Step, { do: 'click' | 'type' }>, f: Flight): Promise<Act> {
     const { ctx } = f
-    await f.from.confirm?.()   // a long command may have outlived the right to touch
-    if (!ctx.alive()) return OK
     if (shell.covered()) return fail('failed', `${shell.view().over} covers what plays - "reset" closes it`)
     const at = playing()
     if (!at) return deckNow() ? BROKEN : NOT_PLAYING
@@ -451,13 +464,28 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     const moving = () => at.doc.getAnimations().some((a) => ((a.effect as KeyframeEffect | null)?.pseudoElement ?? '').startsWith('::view-transition'))
     for (const by = performance.now() + LAND_MS; moving() && performance.now() < by && ctx.alive();) await wait(16)
     if (!(await seen(r.el, ctx))) return ctx.alive() ? fail('timeout', `"${r.name}" does not show`) : OK
-    if (!shell.reaches(at, r.el)) return fail('failed', `something on the canvas covers "${r.name}" - "ui" hides the bars, "reset" puts the rest away`)
-    const did = s.do === 'click' ? await els.click(r.el, ctx) : await els.type(r.el, s.text, { enter: s.enter }, ctx)
+    // one point: where the frame says a press lands, where the shell is asked if it is free, and where it is pressed
+    const covered = fail('failed', `something on the canvas covers "${r.name}" - "ui" hides the bars, "reset" puts the rest away`)
+    let p = els.pointOf(r.el, s.do)
+    if (p && !shell.reaches(at, p)) return covered
+    // the right to touch, asked now - after every wait, right before it: a long command may have outlived it. Nobody
+    // answering is no
+    const may = f.from.fresh ? await f.from.fresh() : true
+    if (may === null) return fail('stopped', 'the canvas could not say whether this page may still click - nothing was pressed')
+    if (!may) return { ...NO_HANDS, ok: false }
+    if (!ctx.alive()) return OK
+    p = els.pointOf(r.el, s.do)
+    if (p && !shell.reaches(at, p)) return covered
+    const follows = s.do === 'click' || !!s.enter
+    if (follows) play.mark()   // what follows is this press's own navigation, never one already under way
+    const did = s.do === 'click' ? await els.click(r.el, ctx, p ?? undefined) : await els.type(r.el, s.text, { enter: s.enter, at: p ?? undefined }, ctx)
     if (!did.ok) return did
     // where it led is part of it: the new frame on screen, or its error - and called off with the command, so nothing moves later
-    const led = s.do === 'click' || s.enter ? await play.followed(ctx) : null
+    const led = follows ? await play.followed(ctx) : null
     return led && !led.ok ? quietly(led, f) : OK
   }
+  /** Who set each part of the UI layer, so a page's grant ending takes back its own parts alone. */
+  const owners = new Map<keyof UiState, string>()
 
   // ---- the rescue --------------------------------------------------------------------------------------------------
 
@@ -478,7 +506,8 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     run, state,
     close(door) {
       if (flight?.from.door === door) flight.end({ code: 'not-here', message: 'this page may no longer drive the canvas' })
-      if (layer === door) unhide()
+      const mine: (keyof UiState)[] = [...owners].filter(([, by]) => by === door).map(([part]) => part)
+      if (mine.length) { for (const p of mine) owners.delete(p); ui.clear(mine) }
     },
     escape() {
       if (!ui.hides()) return false

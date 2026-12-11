@@ -260,6 +260,9 @@ describe('click', () => {
   test('a checkbox the design hides, by its words', async () => {
     expect(await click('Remember me')).toMatchObject({ r: { ok: true }, log: ['check true'] })
   })
+  test('a press goes to the point it was given, or nowhere: never another point of the element', async () => {
+    expect(await run('a/form', `log(); const b = el('Pay').getBoundingClientRect(); const at = e.pointOf(el('Full'), 'click'); const r = [await e.click(el('Full'), ctx(), { x: b.x + 2, y: b.y + 2 }), await e.click(el('Full'), ctx(), at)]; await new Promise((r) => setTimeout(r, 50)); return [r.map((x) => x.ok), log().includes('click 1')]`)).toEqual([[false, true], true])
+  })
   test('covered, disabled, off screen: refused, and nothing ran', async () => {
     expect(await click('Under')).toMatchObject({ r: { ok: false, message: 'something covers “Under”' }, log: [] })
     expect(await click('Pay')).toMatchObject({ r: { ok: false, message: '“Pay” is disabled' } })

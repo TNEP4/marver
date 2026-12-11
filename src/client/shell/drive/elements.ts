@@ -403,10 +403,22 @@ function press(win: Realm, { x, y, on }: { x: number; y: number; on: Element }):
   if (both) fire(both, 'click', { detail: 1 })
 }
 
-async function click(el: Element, ctx: Ctx): Promise<Done> {
+/** The press at a point given: there, if it still lands on the element - else nowhere. */
+function pressAt(el: Element, p?: { x: number; y: number }): ReturnType<typeof reach> {
+  if (!p) return reach(el)
+  const on = el.ownerDocument.elementFromPoint(p.x, p.y), own = el.closest(CONTROL) ?? el
+  const mine = !!on && (own.contains(on) || [...((el as HTMLInputElement).labels ?? [])].some((l) => l.contains(on)))
+  return mine ? { ...p, on: on! } : null
+}
+function pointOf(el: Element, act: 'click' | 'type'): { x: number; y: number } | null {
+  const at = reach(act === 'type' ? fieldOf(el) ?? el : el)
+  return at && { x: at.x, y: at.y }
+}
+
+async function click(el: Element, ctx: Ctx, p?: { x: number; y: number }): Promise<Done> {
   const no = refused(el, ctx)
   if (no) return no
-  const at = reach(el)
+  const at = pressAt(el, p)
   if (!at) return fail('failed', `something covers ${said(el)}`)
   const link = at.on.closest('a[href]')
   if (link && leads(link) === 'out') return fail('failed', `${said(el)} ${OUT}`)
@@ -422,12 +434,12 @@ export function fieldOf(el: Element): HTMLElement | null {
   return inside.length === 1 ? inside[0]! : null
 }
 
-async function type(el: Element, text: string, o: { enter?: boolean }, ctx: Ctx): Promise<Done> {
+async function type(el: Element, text: string, o: { enter?: boolean; at?: { x: number; y: number } }, ctx: Ctx): Promise<Done> {
   const field = fieldOf(el)
   if (!field) return fail('failed', `${said(el)} is not a text field`)
   const no = refused(field, ctx)
   if (no) return no
-  if (!reach(field)) return fail('failed', `something covers ${said(field)}`)
+  if (!pressAt(field, o.at)) return fail('failed', `something covers ${said(field)}`)
   const win = realm(field), input = field as HTMLInputElement | HTMLTextAreaElement
   const plain = field.matches(FIELD)
   if ((plain && input.readOnly) || field.getAttribute('aria-readonly') === 'true') return fail('failed', `${said(field)} is read only`)
@@ -500,5 +512,5 @@ export const elements: ElementOps = {
     }
     return rows(book, find).slice(0, ELEMENTS_MAX).map(({ el, name, by }) => ({ name: nameOf(el, name, by), ...nth(el, name), by, role: roleOf(el), text: textOf(el), onScreen: seen(el) }))
   },
-  seen, untilSeen, scroll, click, type,
+  seen, untilSeen, scroll, pointOf, click, type,
 }

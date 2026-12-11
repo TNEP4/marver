@@ -208,8 +208,14 @@ describe('the UI mask', () => {
     await ev(`store.getState().togglePanel(); comments.getState().setShow(false); notes.getState().toggle(['frame:a/one']); toolbar.toggleHideUI(); return 1`)
     const had = await ev(`return [ui.read(), notes.getState().hidden, { ...localStorage }]`)
     expect(had[0]).toEqual({ all: false, sidebar: false, toolbar: false, pins: false, notes: true, folders: true })
-    expect(await ev(`ui.set({ all: true, sidebar: true, pins: true, notes: true }); return ui.read()`)).toEqual(SHOWN)
+    // all:true is the person's own settings again, then the parts named: their own Hide UI stays theirs
+    expect(await ev(`ui.set({ all: true, sidebar: true, pins: true, notes: true }); return ui.read()`)).toEqual({ all: false, sidebar: true, toolbar: false, pins: true, notes: true, folders: true })
     expect(await ev(`ui.clear(); return [ui.read(), notes.getState().hidden, { ...localStorage }]`)).toEqual(had)
+  })
+  test('all:true after all:false: what the person had hidden themselves stays hidden', async () => {
+    await ev(`store.getState().togglePanel(); return 1`)
+    expect(await ev(`ui.set({ all: false }); await wait(60); ui.set({ all: true }); await wait(60); return [ui.read().sidebar, ui.read().all, shows('.sh-panel')]`)).toEqual([false, true, false])
+    await ev(`ui.clear(); store.getState().togglePanel(); return 1`)
   })
   test('the person takes a part back: H shows it all, N the notes, the sidebar key the sidebar - and it is theirs after clear', async () => {
     await ev(`ui.set({ all: false }); document.activeElement?.blur?.(); return 1`)

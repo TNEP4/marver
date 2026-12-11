@@ -180,12 +180,12 @@ describe('the canvas, over HTTP', () => {
     expect((await drive([{ do: 'pan', y: 3 }])).state!.visible).toEqual([])
   }, 60_000)
 
-  it('a frame that throws is said to; its own words, which may be the person\'s, stay on its card', async (ctx) => {
+  it('a frame that throws is said to; its own words go to the dev token\'s holder, to mend it with, and stay on its card', async (ctx) => {
     if (!browser) return ctx.skip()
     const t = await open()
     for (const a of [await drive([{ do: 'open', frame: 'bad/crash' }]), await drive([{ do: 'elements', frame: 'bad/crash' }])]) {
       expect(a).toMatchObject({ ok: false, error: { code: 'failed', message: expect.stringContaining('bad/crash shows an error') } })
-      expect(JSON.stringify(a)).not.toContain('hunter2')
+      expect(JSON.stringify(a)).toContain('hunter2')
     }
     expect(await t.ev(`document.querySelector('[data-node="b-one"]').textContent`)).toContain('hunter2')
   }, 60_000)

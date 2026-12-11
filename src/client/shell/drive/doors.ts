@@ -127,9 +127,9 @@ export function parentDoor(o: { win: Window; drive: Drive; person: Person; ask: 
 
   async function rights(origin: string): Promise<Rights | null> {
     const r = await o.ask(origin)
-    if (r?.allowed) grant = { origin, hands: r.hands, sure: true }   // a command under way reads `hands` off it: less now is less for it too
+    if (r?.allowed) { grant = { origin, hands: r.hands, sure: true }; watch() }   // a command under way reads `hands` off it: less now is less for it too
     else if (grant?.origin === origin) {
-      if (r) { grant = null; drive.close(origin) } else grant.sure = false
+      if (r) { grant = null; unwatch(); drive.close(origin) } else grant.sure = false
     }
     return r
   }
@@ -157,7 +157,8 @@ export function parentDoor(o: { win: Window; drive: Drive; person: Person; ask: 
       return !!r?.allowed
     }
     if (!await heard()) return
-    const answer = await drive.run(raw, { hands: () => grant?.origin === origin && grant.hands, confirm: () => rights(origin), door: origin })
+    const fresh = async () => { const now = await rights(origin); return now && now.allowed && now.hands }
+    const answer = await drive.run(raw, { hands: () => grant?.origin === origin && grant.sure && grant.hands, fresh, door: origin })
     if (await heard()) say(origin, answer)   // it holds where the person is: never to one the owner said no to meanwhile
   }
   const onMessage = (e: MessageEvent) => {
@@ -167,7 +168,10 @@ export function parentDoor(o: { win: Window; drive: Drive; person: Person; ask: 
     else if (e.data?.marver === 'drive') void command(e.origin, e.data)
   }
   win.addEventListener('message', onMessage)
-  const again = setInterval(() => { const at = grant?.origin; if (at) void rights(at).then((r) => { if (r && !r.allowed) refused(at) }) }, o.againMs ?? AGAIN_MS)
+  // the owner's word read again while a page is let in, and only then: a canvas nobody drives keeps no timer
+  let again: ReturnType<typeof setInterval> | undefined
+  function watch() { again ??= setInterval(() => { const at = grant?.origin; if (at) void rights(at).then((r) => { if (r && !r.allowed) refused(at) }) }, o.againMs ?? AGAIN_MS) }
+  function unwatch() { clearInterval(again); again = undefined; clearTimeout(timer); timer = undefined; next = null }
 
   // told a turn later, so the state holds what their input did; then the latest of each quarter second
   let next: Input | null = null, timer: ReturnType<typeof setTimeout> | undefined
@@ -179,7 +183,7 @@ export function parentDoor(o: { win: Window; drive: Drive; person: Person; ask: 
     if (grant?.sure) say(grant.origin, { marver: 'hand', v: 1, kind, state: drive.state() })
     timer = setTimeout(tell, HAND_MS)
   }
-  const off = person.on((kind) => { next = kind; timer ??= setTimeout(tell, 0) })
+  const off = person.on((kind) => { if (!grant) return; next = kind; timer ??= setTimeout(tell, 0) })
   return () => { win.removeEventListener('message', onMessage); clearInterval(again); clearTimeout(timer); off() }
 }
 

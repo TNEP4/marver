@@ -108,12 +108,18 @@ export const ui: UiOps = {
     const named = Object.fromEntries(Object.entries(parts).filter(([, v]) => typeof v === 'boolean'))
     if (!Object.keys(named).length) return
     // `all` starts over: the parts named before it, or taken back, give way
+    // `all` starts over: the parts named before it, or taken back, give way. Shown again, it is the person's own: what
+    // they had hidden themselves stays hidden
     if ('all' in named) { mask = {}; theirs.clear() }
+    if (named.all === true) delete named.all
     for (const part of Object.keys(named) as Part[]) theirs.delete(part)
     mask = { ...mask, ...named }
     apply()
   },
   keepWhile: (alive) => { keeping = alive },
   hides: () => (Object.keys(mask) as Part[]).some((part) => mask[part] === false && !theirs.has(part)),
-  clear() { mask = {}; theirs.clear(); apply() },
+  clear(parts) {
+    if (!parts) { mask = {}; theirs.clear() } else for (const p of parts) { delete mask[p as Part]; theirs.delete(p as Part) }
+    apply()
+  },
 }

@@ -129,6 +129,36 @@ describe('the page that embeds this one', () => {
     t.says(command('a')); await wait(10)
     expect(t.kinds()).toEqual(['ready', 'refused'])
   })
+  it('no timer of its own until a page is let in, and none once it is let go', async () => {
+    const intervals = vi.spyOn(globalThis, 'setInterval'), cleared = vi.spyOn(globalThis, 'clearInterval'), timeouts = vi.spyOn(globalThis, 'setTimeout')
+    try {
+      const t = embedded({ allowed: false, againMs: 20 })
+      t.says(HELLO); await wait(5)
+      const before = timeouts.mock.calls.length
+      t.did('press'); t.did('key')
+      expect(intervals).not.toHaveBeenCalled()
+      expect(timeouts.mock.calls.length).toBe(before)
+      t.rights.now = { allowed: true, hands: false }
+      t.says(HELLO); await wait(8)
+      expect(intervals).toHaveBeenCalledTimes(1)
+      t.rights.now = { allowed: false, hands: false }
+      await wait(40)
+      expect(cleared).toHaveBeenCalled()
+      const n = t.got.length
+      t.did('press'); await wait(10)
+      expect(t.got.length).toBe(n)
+    } finally { intervals.mockRestore(); cleared.mockRestore(); timeouts.mockRestore() }
+  })
+  it('a server gone quiet takes the hands of a command under way: nobody answering is no', async () => {
+    const t = embedded({ hands: true })
+    t.says(HELLO); await wait(8)
+    t.says(command('a')); await wait(8)
+    const o = t.drive.ran.at(-1)!.o as Caller
+    expect(o.hands()).toBe(true)
+    t.rights.now = null
+    expect(await o.fresh!()).toBe(null)
+    expect(o.hands()).toBe(false)
+  })
   it('a server that stopped: one let in before is told so, and hears nothing of the person meanwhile', async () => {
     const t = embedded()
     t.rights.now = null

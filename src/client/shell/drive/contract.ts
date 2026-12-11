@@ -8,7 +8,9 @@
  */
 import type { Code, DriveElement, El, Option, PlayAs, UiState } from '../../../shared/drive.ts'
 
-export type Fail = { ok: false; code: Code; message: string; options?: Option[] }
+/** `detail`: the frame's own words for it (an error it threw) - told to the dev token's holder alone, since they may hold
+ *  what the person typed */
+export type Fail = { ok: false; code: Code; message: string; options?: Option[]; detail?: string }
 export type Done<T = object> = ({ ok: true } & T) | Fail
 
 /** Carried by every effect of a command. `alive()` is read right before each visible effect; false: do nothing more. */
@@ -58,8 +60,11 @@ export interface ElementOps {
   /** resolves when it is seen (entrances done) or the signal aborts */
   untilSeen(el: Element, ctx: Ctx): Promise<boolean>
   scroll(doc: Document, o: { to: Element | 'top' | 'bottom' } | { by: number; in?: Element }, ctx: Ctx): Promise<Done>
-  click(el: Element, ctx: Ctx): Promise<Done>
-  type(el: Element, text: string, o: { enter?: boolean }, ctx: Ctx): Promise<Done>
+  /** Where a press on it lands (frame px) - the one point the shell's own hit-test and the press itself use; null: covered */
+  pointOf(el: Element, act: 'click' | 'type'): { x: number; y: number } | null
+  /** `at`: the point `pointOf` gave - pressed there, and nowhere else */
+  click(el: Element, ctx: Ctx, at?: { x: number; y: number }): Promise<Done>
+  type(el: Element, text: string, o: { enter?: boolean; at?: { x: number; y: number } }, ctx: Ctx): Promise<Done>
 }
 
 export interface Spotlight {
@@ -78,6 +83,6 @@ export interface UiOps {
   keepWhile(alive: (() => boolean) | null): void
   /** the temporary layer; `folders` is kept as a person's folds are */
   set(part: Partial<Omit<UiState, 'folders'>> & { folders?: boolean }): void
-  /** the layer goes, the person's own settings show again */
-  clear(): void
+  /** the layer goes, the person's own settings show again - for these parts alone, when named */
+  clear(parts?: (keyof UiState)[]): void
 }

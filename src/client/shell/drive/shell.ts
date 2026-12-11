@@ -21,7 +21,7 @@ import { booted, heldBy, moveTo } from '../show.ts'
 import { boardLabel, fetchBoardNames, fetchMembership, frameById, modeAllowed, useStore, type Node } from '../store.ts'
 import { setHideUI } from '../Toolbar.tsx'
 import type { Ctx, Done, Fail } from './contract.ts'
-import { fieldOf, reach, visibleBox } from './elements.ts'
+import { visibleBox } from './elements.ts'
 import { toScreen } from './spotlight.ts'
 
 /** A frame's document on the canvas. */
@@ -84,8 +84,8 @@ export interface Shell {
   fitTo(live: Live, el: Element, ctx: Ctx): Promise<Done>
   /** the element is on the person's screen, not only in its frame's */
   inSight(live: Live, el: Element): boolean
-  /** nothing of the shell's lies over it where a press would land */
-  reaches(live: Live, el: Element): boolean
+  /** nothing of the shell's lies over that point of the frame (frame px) */
+  reaches(live: Live, at: { x: number; y: number }): boolean
 
   /** a played drawing closed its own way, its last stroke saved; a drawing or a prototype the person is inside of on the
    *  canvas let go of. A drawing that could not be saved in time is said: it is kept, and still tried */
@@ -215,7 +215,7 @@ export const shell: Shell = {
     await holds(() => node()?.status !== 'loading', ctx, Infinity)
     const n = node()
     // the error itself stays on its card: a prototype's own words may hold what the person typed
-    return n?.status === 'error' ? fail('failed', `${n.frame} ${ERROR}`) : OK
+    return n?.status === 'error' ? { ...fail('failed', `${n.frame} ${ERROR}`), detail: n.error } : OK
   },
   refit: (nav, leave, ctx) => move({ board: store().board }, nav, leave, ctx),
   async zoom(to, ctx) {
@@ -248,7 +248,7 @@ export const shell: Shell = {
     const iframe = await canvasCtl.frameReady(node, o)
     if (iframe?.contentDocument) return { ok: true, iframe, doc: iframe.contentDocument }
     const n = store().nodes.find((x) => x.key === node), name = n?.frame ?? node
-    return fail('failed', n?.status === 'error' ? `${name} ${ERROR}` : `${name} is still loading - try again in a moment`)
+    return n?.status === 'error' ? { ...fail('failed', `${name} ${ERROR}`), detail: n.error } : fail('failed', o.signal.aborted ? `${name} is still loading - try again in a moment` : `${name} has nothing to show`)
   },
   async fitTo({ iframe }, el, ctx) {
     const box = visibleBox(el)
@@ -261,9 +261,7 @@ export const shell: Shell = {
     const r = toScreen(iframe, box)
     return r.left >= c.left && r.top >= c.top && r.right <= c.right && r.bottom <= c.bottom
   },
-  reaches({ iframe }, el) {
-    const p = reach(fieldOf(el) ?? el)
-    if (!p) return true   // under something of the frame's own: the click says so
+  reaches({ iframe }, p) {
     const b = toScreen(iframe, { left: p.x, right: p.x, top: p.y, bottom: p.y })
     return document.elementFromPoint(b.left, b.top) === iframe
   },
