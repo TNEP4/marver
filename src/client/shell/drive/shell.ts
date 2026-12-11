@@ -6,6 +6,7 @@
 import type { DriveState, NodeRef, Step } from '../../../shared/drive.ts'
 import type { ShowTarget } from '../../../shared/deep-link.ts'
 import { api, canvasStopped, STOPPED_WAY } from '../api.ts'
+import { boardNodeKeys } from '../../../shared/board-geometry.ts'
 import { appState, onAppSays } from '../app-bridge.ts'
 import { cancelBoot, canvasCtl } from '../canvas/ctl.ts'
 import { useComments } from '../comments-store.ts'
@@ -143,11 +144,13 @@ const like = (word: string) => {
   return (store().manifest?.frames ?? []).filter((f) => f.id.toLowerCase().includes(w)).slice(0, 10).map((f) => ({ name: f.id, ...(f.title ? { text: f.title } : {}) }))
 }
 
-/** A board's node keys as its file has them; null when it cannot be read (then the move itself says). */
+/** A board's node keys as the page gives them (`boardNodeKeys`: a keyless node's too); the Not on a board view's from its
+ *  frames. Null when it cannot be read (then the move itself says). */
 async function nodesOf(board: string): Promise<string[] | null> {
+  if (board === UNPLACED) { const m = await fetchMembership().catch(() => null); return m && boardNodeKeys(UNPLACED, m.unplaced.map((frame) => ({ frame }))) }
   const r = await api(`boards/${encodeURIComponent(board)}`).catch(() => null)
-  const body = r?.ok ? await r.json().catch(() => null) as { board?: { nodes?: { key?: unknown }[] } } | null : null
-  return body?.board?.nodes?.map((n) => String(n.key)) ?? null
+  const body = r?.ok ? await r.json().catch(() => null) as { board?: { nodes?: unknown[] } } | null : null
+  return body?.board?.nodes ? boardNodeKeys(board, body.board.nodes) : null
 }
 
 /** Where `open` goes, worked out before anything moves: the board named, else this one when it shows it, else the first
@@ -161,7 +164,8 @@ async function target(o: Extract<Step, { do: 'open' }>): Promise<Done<{ to: Show
   if (!o.node && !o.frame && !o.scene) return { ok: true, to: { board: o.board ?? s.board } }
   if (o.node) {
     // checked where it is going, before anything is left: a played drawing is not closed for a node that is not there
-    const on = o.board ?? s.board, keys = on === s.board ? s.nodes.map((n) => n.key) : await nodesOf(on)
+    // the board on screen as loaded - unless its load failed: then as it is on disk, which the move loads again
+    const on = o.board ?? s.board, keys = on === s.board && s.nodes.length ? s.nodes.map((n) => n.key) : await nodesOf(on)
     if (keys && !keys.includes(o.node)) return fail('missing', `no node "${o.node}" on ${boardLabel(on)} - "state" lists them`)
     return { ok: true, to: { board: on, n: [o.node] } }
   }

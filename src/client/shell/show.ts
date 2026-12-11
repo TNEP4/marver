@@ -105,12 +105,16 @@ export interface Mover {
 
 /** A show's way out of play: the one play gives itself, so Hide UI goes with it - never `setPlay(null)`, which strands the
  *  canvas with its chrome hidden. A played drawing leaves by its own, its last stroke saved. */
-async function leavePlay(alive: () => boolean): Promise<boolean> {
+async function leavePlay(alive: () => boolean, budget: number): Promise<boolean> {
   const drawing = useDrawPlay.getState()
   if (drawing.at) {
     drawing.leave?.()
-    // answered within `marver show`'s 3 s: a drawing not saved by then is said, and nothing moves for it
-    for (let i = 0; i < 48 && alive() && useDrawPlay.getState().at; i++) await new Promise((r) => setTimeout(r, 50))
+    // its own word that it closed, or one deadline - one timer, which a tab in the background runs late but once
+    await new Promise<void>((done) => {
+      const end = () => { off(); clearTimeout(t); done() }
+      const off = useDrawPlay.subscribe((s) => { if (!s.at) end() })
+      const t = setTimeout(end, budget)
+    })
     // a newer move owns the view now, and a drawing that never said it saved stays open (moveTo says `unsaved`)
     if (!alive() || useDrawPlay.getState().at) return false
   }
@@ -119,14 +123,16 @@ async function leavePlay(alive: () => boolean): Promise<boolean> {
 
 /** A show: moved, unless the person chose it (`force`: the notice's Go), only while no words wait unsent - words typed
  *  while the board loads stop it before anything moves (`blocked`, which the caller turns into the notice). */
-async function go(t: ShowTarget | 'landing', n: number, force: boolean): Promise<ShowResult | 'blocked'> {
+async function go(t: ShowTarget | 'landing', n: number, force: boolean, from?: ShowFrom): Promise<ShowResult | 'blocked'> {
   const nav = navigated()
   const hand = handNow()
   // the newest show, no navigation since, and nothing the person did on the canvas since (goto.ts navigatedByHand)
   const owned = () => n === current && isLatest(nav) && hand === handNow()
   const words = () => !force && holdsWords()
   const alive = () => owned() && !words()
-  const r = await moveTo(t, { nav, alive, leave: () => leavePlay(alive) })
+  // `marver show` hears within its 3 s: a drawing not saved by then is said, and nothing moves for it. A link into the app's
+  // tab has no one waiting on a clock: the drawing's own 3 s
+  const r = await moveTo(t, { nav, alive, leave: () => leavePlay(alive, from === 'server' ? 2400 : 3500) })
   if (r === 'ended') return owned() && words() ? 'blocked' : 'stale'
   if (r === 'locked') useStore.getState().toast(`your agent wants to show you something, but ${boardLabel(useStore.getState().board)} is locked to this view`)
   return r
@@ -151,7 +157,7 @@ export async function moveTo(t: ShowTarget | 'landing', { nav, alive, leave, lan
   } else target = t
   // nodes named on this board (loaded), none of them there: nothing moves - a played drawing is not closed for a move that cannot be
   const here = useStore.getState()
-  if (target.n?.length && !target.f?.length && !target.s?.length && target.board === here.board && here.nodes.length && failedBoard !== here.board && !linkTargets({ n: target.n }, here.nodes).length) return 'missing'
+  if ((target.n?.length || target.s?.length) && !target.f?.length && target.board === here.board && here.nodes.length && failedBoard !== here.board && !linkTargets(target, here.nodes).length) return 'missing'
   // a stale overlay never survives a move
   if (!await leave()) return !alive() ? 'ended' : useDrawPlay.getState().at ? 'unsaved' : 'locked'
   if (!alive()) return 'ended'
@@ -267,7 +273,7 @@ async function apply(t: ShowTarget | 'landing', seq: number | undefined, from: S
   }
   if (holdsWords()) return notice()
   useShowNotice.setState({ notice: null })
-  const r = await go(t, n, false)
+  const r = await go(t, n, false, from)
   // words typed while it was on its way: the notice instead, nothing moved
   if (r === 'blocked') return n === current ? notice() : 'stale'
   // answered, and the window brought forward, once it is on screen: a newer show or a board that went is no "shown"
