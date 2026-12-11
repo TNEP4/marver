@@ -22,7 +22,7 @@ The owner allows its exact origin once, on their Mac, for every canvas:
 ```sh
 npx marver drive allow http://localhost:7000          # move, read, point
 npx marver drive allow http://localhost:7000 --hands  # click and type too
-npx marver drive disallow http://localhost:7000       # a no that stays
+npx marver drive disallow http://localhost:7000       # a no that stays, until allow --again
 ```
 
 Load the iframe once and keep it. Never change its address to move the canvas.

@@ -35,11 +35,14 @@ describe('the dev socket', () => {
   }
   it('says who it is, again to a server that came back; runs a command for its request alone', async () => {
     const { ws, sent, hear } = socket(), drive = fakeDrive()
+    const ids: string[] = []
     let visible = true
-    const door = socketDoor({ ws, drive, label: 'room', visible: () => visible })
+    const door = socketDoor({ ws, drive, label: 'room', visible: () => visible, named: (id) => { ids.push(id) } })
     visible = false
     door.hello(); hear('vite:ws:connect')
     expect(sent).toEqual([true, false, false].map((v) => ['sh:drive-hello', { label: 'room', visible: v }]))
+    hear('sh:drive-page', { id: 'ab12', label: 'room' })
+    expect(ids).toEqual(['ab12'])
     hear('sh:drive', { req: 'r1', command: { id: 'a' }, hands: true })
     await wait(0)
     expect(drive.ran).toEqual([{ raw: { id: 'a' }, o: { hands: true, door: 'server' } }])

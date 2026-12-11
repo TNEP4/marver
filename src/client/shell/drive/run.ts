@@ -18,7 +18,9 @@ import type { Live, Shell } from './shell.ts'
 
 /** The person's own input (doors.ts): how many so far, when the last one was, and each as it comes. */
 export interface Person { count(): number; since(): number | null; on(fn: (kind: Input) => void): () => void }
-export interface Parts { play: PlayOps; els: ElementOps; spot: Spotlight; ui: UiOps; shell: Shell; person: Person }
+export interface Parts { play: PlayOps; els: ElementOps; spot: Spotlight; ui: UiOps; shell: Shell; person: Person
+  /** this page, as the server calls it */
+  page: () => string }
 export interface Drive {
   /** `door`: the door and who is behind it - an id is that caller's own */
   run(raw: unknown, o: { hands: boolean; door: string }): Promise<Answer>
@@ -52,7 +54,7 @@ interface Flight { door: string; why: DriveError | null; step: number; ctx: Ctx;
   /** what the spotlight was put on before the new slide showed (`beforeReveal`) */
   lit: Element | null }
 
-export function createDrive({ play, els, spot, ui, shell, person }: Parts): Drive {
+export function createDrive({ play, els, spot, ui, shell, person, page }: Parts): Drive {
   let flight: Flight | null = null
   const kept = new Map<string, { body: string; answer: Promise<Answer> }>()
 
@@ -74,7 +76,7 @@ export function createDrive({ play, els, spot, ui, shell, person }: Parts): Driv
     const at = look(), { frame } = at
     const deck = at.mode === 'slides' ? play.list() : null
     return {
-      ...shell.view(), ...at, place, input: person.count(), title: frame && shell.titleOf(frame),
+      page: page(), ...shell.view(), ...at, place, input: person.count(), title: frame && shell.titleOf(frame),
       slide: deck && deck.i >= 0 ? { n: deck.i + 1, of: deck.frames.length, label: slideLabel(deck.frames[deck.i]!, deck.i + 1) } : null,
       spotlight: spot.name(), ui: ui.read(), hand: person.since(),
     }
@@ -236,7 +238,8 @@ export function createDrive({ play, els, spot, ui, shell, person }: Parts): Driv
       case 'spotlight': {
         if ('off' in s) { spot.off(); return OK }
         const r = await point(s, f)
-        if (!r.ok) spot.off()   // never the old hole over a new view
+        // never the old hole over a new view - unless something newer has the spotlight by now
+        if (!r.ok && ctx.alive()) spot.off()
         return r
       }
       case 'ui': { const { do: _, ...part } = s; ui.set(part); return OK }
@@ -273,7 +276,7 @@ export function createDrive({ play, els, spot, ui, shell, person }: Parts): Driv
     const was = playing()?.at
     const r = await go()
     if (!r.ok) return r
-    if (!f.lit && playing()?.at !== was && next?.do !== 'spotlight') spot.off()
+    if (f.ctx.alive() && !f.lit && playing()?.at !== was && next?.do !== 'spotlight') spot.off()
     return r.edge ? { ok: true, edge: true } : OK
   }
 
@@ -285,7 +288,7 @@ export function createDrive({ play, els, spot, ui, shell, person }: Parts): Driv
     if (hits.length === 1) return { ok: true, frame: hits[0]! }
     const options = (ids: string[]) => ids.slice(0, 60).map((id) => ({ name: id, text: [slideLabel(id, deck.indexOf(id) + 1), shell.titleOf(id)].filter(Boolean).join(' - ') }))
     if (hits.length) return fail('several', `${hits.length} slides are numbered ${label} - go to one by its frame`, options(hits))
-    return fail('missing', `no slide ${'n' in s ? s.n : s.label}: it has ${deck.length}`, options(deck))
+    return fail('missing', `no slide ${'n' in s ? s.n : s.label} - the deck has ${deck.length}`, options(deck))
   }
 
   // ---- inside a frame --------------------------------------------------------------------------------------------

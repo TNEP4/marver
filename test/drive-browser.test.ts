@@ -290,7 +290,7 @@ describe('embedded: the example page of docs/agent-drive.md, on another port', (
     expect(await asks({ do: 'click', on: 'One' })).toMatchObject({ ok: false, error: { code: 'no-hands' } })
     expect(await t.ev('__loads')).toBe(0)
     // named by its address, for the CLI
-    expect((await (await fetch(`${dev!.origin}/__mv/api/drive/pages`, { headers: { 'x-mv-work': token() } })).json()).pages).toEqual([expect.objectContaining({ label: 'room', visible: true })])
+    expect((await (await fetch(`${dev!.origin}/__mv/api/drive/pages`, { headers: { 'x-mv-work': token() } })).json()).pages).toEqual([{ id: (await asks({ do: 'state' })).state.page, label: 'room', visible: true }])
     // the person, inside the canvas
     for (const type of ['mousePressed', 'mouseReleased']) await browser.send('Input.dispatchMouseEvent', { type, x: 900, y: 760, button: 'left', clickCount: 1 }, t.s)
     await t.logs('/the person did something: press/')

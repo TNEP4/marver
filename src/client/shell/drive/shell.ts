@@ -16,7 +16,6 @@ import { isLatest, navigated, navNow } from '../goto.ts'
 import { UNPLACED } from '../hash.ts'
 import { letGoOfTile, useJamUi } from '../jam-state.ts'
 import { laserOff } from '../laser.ts'
-import { PAGE_ID } from '../recorder.ts'
 import { toggleSearch, useSearch } from '../search/Search.tsx'
 import { booted, heldBy, moveTo } from '../show.ts'
 import { boardLabel, fetchBoardNames, fetchMembership, frameById, useStore, type Node } from '../store.ts'
@@ -31,7 +30,7 @@ export interface Live { iframe: HTMLIFrameElement; doc: Document }
  *  play or on the canvas. */
 export type Where = Pick<DriveState, 'board' | 'mode'> & { drawing: string | null }
 /** What else is on screen, without what play, the UI and the spotlight say for themselves. */
-export type View = Pick<DriveState, 'page' | 'selected' | 'visible' | 'zoom' | 'over' | 'held'>
+export type View = Pick<DriveState, 'selected' | 'visible' | 'zoom' | 'over' | 'held'>
 
 export interface Shell {
   where(): Where
@@ -162,7 +161,6 @@ export const shell: Shell = {
   view() {
     const s = store()
     return {
-      page: PAGE_ID,
       selected: s.nodes.filter((n) => s.selection.includes(n.key)).map(ref),
       visible: playing() ? [] : onScreen().map(ref),
       zoom: Math.round((canvasCtl.transform()?.s ?? s.scale) * 1000) / 1000,
