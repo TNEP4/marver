@@ -756,7 +756,9 @@ export interface Stage {
   parked?: boolean
 }
 /** `failed`: what could not be opened, said with a way to try again - over whatever is still on screen. */
-export interface PlayStage { live: Stage | null; next: Stage | null; failed: { message: string; retry: () => void } | null }
+export interface PlayStage { live: Stage | null; next: Stage | null; failed: { message: string; retry: () => void } | null
+  /** an entry from the canvas is on its way - its board still being read, before any stage loads */
+  asking?: boolean }
 export const NO_STAGE: PlayStage = { live: null, next: null, failed: null }
 
 let stageSeq = 0

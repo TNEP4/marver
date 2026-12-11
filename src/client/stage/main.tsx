@@ -9,7 +9,8 @@
  *   stage -> shell:  sh:stage-ready · sh:stage-shown {at, set, epoch, doc} · sh:stage-at {at} · sh:stage-exit
  *                    sh:stage-error {fatal, set, at} - `fatal`: what it was asked to show is not on screen for it
  *                    sh:stage-key {key, code, trusted} (forwarded shortcuts; `trusted`: the person's own press)
- *   shell -> stage:  sh:stage-set {set, at, still, keep} (history / walk / restart) · sh:stage-drop {set} · sh:set-theme
+ *   shell -> stage:  sh:stage-set {set, at, still, keep, by} (history / walk / restart) · sh:stage-drop {set} · sh:set-theme
+ *   stage -> shell:  sh:stage-late {set} - past `by` (Date.now ms) when it was about to commit: it did not
  * A stage loads behind the one on screen (spec 47), so the shell also calls it straight through `__mvStage`: `live()` the
  * moment it is the one seen - entrances start then, never on a slide nobody sees - `near()` and `prepare()` to import ahead.
  * Jam captures (spec 27) speak the same messages here as in a canvas frame: the keys the shell owns
@@ -234,7 +235,7 @@ function Stage() {
 
   /** Swap to a frame. `announce` posts sh:stage-at (user-driven); history restores stay silent. `still`: no transition
    *  and no entrance. `keep`: a frame that cannot load leaves the one on screen, with the error said to the shell. */
-  const goto = async (id: string, announce: boolean, o: { set?: number; still?: boolean; keep?: boolean } = {}) => {
+  const goto = async (id: string, announce: boolean, o: { set?: number; still?: boolean; keep?: boolean; by?: number } = {}) => {
     if (id === current.current && mounted && !err) return
     const seq = ++swapSeq.current
     asked.current = o.set
@@ -246,6 +247,10 @@ function Stage() {
     try {
       const next = await resolve(id)
       if (seq !== swapSeq.current) return       // a newer swap superseded this one
+      // the shell's deadline, by the clock: a page that slept through it commits nothing when it wakes, whatever the
+      // shell's own timer has not said yet
+      const late = () => { if (o.by === undefined || Date.now() < o.by) return false; back(); post({ type: 'sh:stage-late', set: o.set }); return true }
+      if (late()) return
       // startViewTransition runs its callback async - recheck the seq there too, or an
       // older pending transition could commit stale state over a newer navigation.
       // current.current is advanced INSIDE apply (once the new DOM is committed), so
@@ -269,7 +274,7 @@ function Stage() {
           if (getComputedStyle(el).viewTransitionName !== 'none') el.removeAttribute('data-animate')
       }
       const apply = () => {
-        if (seq !== swapSeq.current) return
+        if (seq !== swapSeq.current || late()) return
         // the slide mark first: content primitives read it while they render
         document.documentElement.toggleAttribute('data-mv-slide', next.slide)
         document.documentElement.toggleAttribute('data-sl-still', !!o.still)
@@ -413,7 +418,7 @@ function Stage() {
         // spec 30 #21: a switch that names its transition is acknowledged two animation frames after, as a frame's is
         if (typeof data.t === 'string') requestAnimationFrame(() => requestAnimationFrame(() => post({ type: 'sh:theme-applied', id: 'stage', theme: data.theme, t: data.t, boot: stageRecord.boot })))
       }
-      else if (data?.type === 'sh:stage-set' && typeof data.at === 'string') goto(data.at, false, { set: data.set, still: !!data.still, keep: !!data.keep })
+      else if (data?.type === 'sh:stage-set' && typeof data.at === 'string') goto(data.at, false, { set: data.set, still: !!data.still, keep: !!data.keep, by: typeof data.by === 'number' ? data.by : undefined })
       else if (data?.type === 'sh:stage-drop' && typeof data.set === 'number' && data.set === asked.current && data.set !== committedSet) back()
     }
     window.addEventListener('message', onMsg)

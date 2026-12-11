@@ -11,7 +11,7 @@
  */
 import { Component, useEffect, useRef, type ReactNode } from 'react'
 import { useStore, landingBoard, landingMode, tabTitle } from './store.ts'
-import { enterFocus, enterPlay, enterSlides, playAcross, playCtl, playEntering, playLink, PlayOverlay } from './Play.tsx'
+import { enterFocus, enterLink, enterPlay, enterSlides, playAcross, playCtl, playEntering, playLink, PlayOverlay } from './Play.tsx'
 import { UNPLACED, bootHash, parseHash, retargetBoot, routedHash, writeHash } from './hash.ts'
 import { isLegacyLink, landLegacy } from './legacy-links.ts'
 import { useComments } from './comments-store.ts'
@@ -156,11 +156,9 @@ export function App() {
       openPending()                                      // same board: its comments are here already
       if (h.f?.length && s.play) return playCtl.setAt(h.f[0])   // the stage on screen steps to the frame named
       if (h.focus) enterFocus(h.focus.at, { ...h.focus, deep: true })
-      // sync only holds WITHIN a mode: same-mode restores drive the MOUNTED
-      // stage (sh:stage-set); crossing present↔slides re-enters and remounts
-      else if (h.play && s.play && !!h.play.slides === !!s.play.slides) playCtl.sync(h.play)
-      else if (h.play?.slides) enterSlides(h.play)
-      else if (h.play) enterPlay(h.play)
+      // the mode the link names, as the full shell has it: the stage on screen steps when it shows that mode, else the mode
+      // is entered (a prototype's address after a frame's focus link is a prototype again)
+      else if (h.play) { const to = playLink(h, s.board); if (to) enterLink(to) }
     }
     window.addEventListener('popstate', onPop)
     window.addEventListener('hashchange', onPop)

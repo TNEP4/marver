@@ -29,7 +29,7 @@ import { PAGE_ID } from './recorder.ts'
 import { boardLabel, landingBoard, sceneLabel, useStore } from './store.ts'
 
 export type ShowFrom = 'server' | 'app'
-export type ShowResult = 'shown' | 'notice' | 'stale' | 'missing' | 'locked' | 'bad' | 'deferred'
+export type ShowResult = 'shown' | 'notice' | 'stale' | 'missing' | 'locked' | 'unsaved' | 'bad' | 'deferred'
 
 /** The notice a tab holding unsent words puts up instead of moving: its words, and the target Go opens. */
 export interface ShowNotice { title: string; target: ShowTarget | 'landing'; at: number }
@@ -110,6 +110,8 @@ async function leavePlay(alive: () => boolean): Promise<boolean> {
   if (drawing.at) {
     drawing.leave?.()
     for (let i = 0; i < 70 && alive() && useDrawPlay.getState().at; i++) await new Promise((r) => setTimeout(r, 50))   // its own wait for that save is 3 s
+    // a newer move owns the view now, and a drawing that never said it saved stays open (moveTo says `unsaved`)
+    if (!alive() || useDrawPlay.getState().at) return false
   }
   return !useStore.getState().play || playCtl.leave()
 }
@@ -134,7 +136,7 @@ async function go(t: ShowTarget | 'landing', n: number, force: boolean): Promise
  * `shown` only once the camera has landed for this owner: a newer navigation, or a board that went, is never counted
  * shown (`ended`). One path for `marver show`, a link into the app's open tab and an agent's `open` (spec 47).
  */
-export async function moveTo(t: ShowTarget | 'landing', { nav, alive, leave, landed = () => cameraLanded(alive) }: Mover): Promise<'shown' | 'missing' | 'locked' | 'ended'> {
+export async function moveTo(t: ShowTarget | 'landing', { nav, alive, leave, landed = () => cameraLanded(alive) }: Mover): Promise<'shown' | 'missing' | 'locked' | 'unsaved' | 'ended'> {
   if (!alive()) return 'ended'
   // the camera is this move's from here: every boot reveal still to come gives way (the boot camera, its frame fallback,
   // its thread). After a failed boot it owns the camera for good - if its own board then fails too, the canvas is a
@@ -146,8 +148,10 @@ export async function moveTo(t: ShowTarget | 'landing', { nav, alive, leave, lan
     if (!alive()) return 'ended'
     target = { board }
   } else target = t
+  // nodes named on this board, none of them there: nothing moves - a played drawing is not closed for a move that cannot be
+  if (target.n?.length && target.board === useStore.getState().board && !linkTargets({ n: target.n }, useStore.getState().nodes).length) return 'missing'
   // a stale overlay never survives a move
-  if (!await leave()) return alive() ? 'locked' : 'ended'
+  if (!await leave()) return !alive() ? 'ended' : useDrawPlay.getState().at ? 'unsaved' : 'locked'
   if (!alive()) return 'ended'
   let s = useStore.getState()
   if (target.board !== s.board) {

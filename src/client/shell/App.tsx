@@ -521,6 +521,7 @@ export function App() {
   // every in-play navigation push, so browser back walks the flow
   const playState = useStore((s) => s.play)
   const prevPlay = useRef(playState)
+  const prevBoard = useRef('')
   const popped = useRef(false)                 // Back or Forward is restoring a play: what it lands on is that entry, never a new one
   const urlReady = useRef(false)               // never clobber a deep link before boot restores it
   useEffect(() => {
@@ -530,13 +531,15 @@ export function App() {
       // a deep-link focus visit keeps its frame URL - the shareable form
       writeHash({ focus: { at: playState.at, device: playState.device, theme: playState.theme } })
     } else if (playState && !playState.focus) {
-      const push = !popped.current && (!prevPlay.current || prevPlay.current.at !== playState.at)
+      // a place of its own: another frame, or the same frame on another board
+      const push = !popped.current && (!prevPlay.current || prevPlay.current.at !== playState.at || prevBoard.current !== s.board)
       writeHash({ board: s.board, play: playState }, push)
     } else {
       // type-default focus keeps the board URL the visitor arrived on
       writeHash({ board: s.board, n: playState ? [] : s.selection })
     }
     prevPlay.current = playState
+    prevBoard.current = s.board
   })
 
   // browser back/forward: re-apply the URL as a whole - board first, then play or
@@ -589,6 +592,13 @@ export function App() {
         h = { ...h, board }
       }
       let s = useStore.getState()
+      if (h.invite) {
+        // an invitation opens its own dialog over whatever is on screen - a locked deck included
+        if (nav_) endAfterFrames(nav_)
+        const c = useComments.getState()
+        if (!c.local && !c.me) useComments.setState({ inviteToken: h.invite, needsIdentity: true })
+        return
+      }
       const want = h.board ? playLink(h, h.board) : null
       if (h.board && h.board !== s.board && want) {
         // play on another board: the view on screen - a deck, the canvas - stays until its first frame is there, and the
@@ -636,7 +646,8 @@ export function App() {
       } else {
         const keys = linkTargets(h, s.nodes)
         if (s.play && !await playCtl.behind(keys, nav)) return giveUp()
-        if (s.play && !playCtl.leave()) s.setPlay(null)
+        // a board with no way out keeps its stage, and its address: nothing of its canvas is shown, by any link
+        if (s.play && !playCtl.leave()) { useStore.setState((st) => ({ play: st.play && { ...st.play } })); return }
         useStore.setState({ selection: keys })
         s.look(keys)   // a link opened is a look
         if (!keys.length && h.f?.length) void revealFrame(h.f[0])   // not on this board - where it lives
