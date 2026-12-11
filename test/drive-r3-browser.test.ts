@@ -120,12 +120,15 @@ describe('play', () => {
   test('one showing, one decode: a second landing waits for it as the first does', async () => {
     const t = await open('#/b/pitch')
     await drive([{ do: 'play', frame: 'deck/01-a' }])
-    const took = await t.ev(`(async () => { const t0 = performance.now(), a = ops.playOps.enter({ frame: 'deck/03-pic' }, ${ctx(9000)}); await new Promise((r) => setTimeout(r, 30)); const b = ops.playOps.enter({ frame: 'deck/03-pic' }, ${ctx(9000)}); const [x, y] = await Promise.all([a, b]); return [x.ok, y.ok, Math.round(performance.now() - t0)] })()`)
-    expect(took[0]).toBe(true)
-    // the second answered no sooner than the decode the first waited for (300 ms at most, the image never coming)
-    expect(took[2]).toBeGreaterThan(280)
-    const second = await t.ev(`(async () => { const t0 = performance.now(); await ops.playOps.enter({ frame: 'deck/03-pic' }, ${ctx(9000)}); return performance.now() - t0 })()`)
-    void second
+    // the image never comes: the first landing gives its decode the 300 ms it has; the second, asked meanwhile, answers no sooner
+    const at = await t.ev(`(async () => { const t0 = performance.now(), when = (p) => p.then((r) => [r.ok, Math.round(performance.now() - t0)])
+      const a = when(ops.playOps.enter({ frame: 'deck/03-pic' }, ${ctx(9000)}))
+      await new Promise((r) => setTimeout(r, 150))
+      const b = when(ops.playOps.enter({ frame: 'deck/03-pic' }, ${ctx(9000)}))
+      return Promise.all([a, b]) })()`)
+    expect(at[0][0]).toBe(true)
+    expect(at[1][0]).toBe(true)
+    expect(at[1][1]).toBeGreaterThanOrEqual(at[0][1] - 20)
   })
 })
 
