@@ -15,11 +15,11 @@ import { OWNER_READ_ONLY } from './comment-keys.ts'
 import { useDraft, useDraftFiles } from './drafts.ts'
 import { useAccount } from './account.ts'
 import { api } from './api.ts'
-import { boardLabel, CONFIG, PUBLISHED, useStore, type Node } from './store.ts'
+import { CONFIG, PUBLISHED, useStore, type Node } from './store.ts'
 import { threadHostKey } from './keys.ts'
 import { isNoteAnchor, resolveNoteAnchor, useNotes } from './notes.ts'
 import { bootCancelled, canvasCtl } from './canvas/ctl.ts'
-import { navigatedByHand, openOn } from './goto.ts'
+import { navigatedByHand } from './goto.ts'
 import { MARKER, placeMarkers, type Placed } from './pin-layout.ts'
 import { bootHash, buildHash, parseHash, writeHash } from './hash.ts'
 import { isLegacyLink } from './legacy-links.ts'
@@ -958,13 +958,7 @@ export function ThreadCard({ thread, at, bounds, nodeKey, side = 'r', flank, sta
             {unsent(r.id)}
             {/* a jam job changed a shared file it was not given: one line, so the reply says it (spec 27) */}
             {r.agent && r.alsoChanged?.length ? <div className="cm-also">Also changed {r.alsoChanged.map((f) => f.split('/').pop()).join(', ')}</div> : null}
-            {/* the version Marver kept before the run (0.44): one line per scene, opening it on its archive board */}
-            {r.agent ? r.kept?.map((k) => (
-              <button key={k.frame} type="button" className="cm-also cm-kept" data-kept={k.frame}
-                onClick={() => openOn(k.board, k.frame, cmd('goto', { via: 'click', in: 'shell', frame: k.frame }))}>
-                Kept {r.kept!.length > 1 ? k.frame.split('/')[0].replace(/-v\d+$/, '') : 'this scene'} as it was before, as v{k.n} on {boardLabel(k.board)}
-              </button>
-            )) : null}
+            {/* the version Marver kept before a run (`kept`) is not said here: it is on the archive board, and asking puts it back */}
             {r.agent && r.keptFailed ? <div className="cm-also" data-kept-failed="">Could not keep a version first: {r.keptFailed}.</div> : null}
           </div>
         ))}

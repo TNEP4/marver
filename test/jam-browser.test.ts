@@ -232,8 +232,8 @@ describe('Jam V2 in the browser: a tag\'s card in its thread', () => {
 })
 
 describe('0.44 (V) in the browser: the version Marver kept before a run', () => {
-  skippable('the reply\'s Kept line opens the archive board at the version; the live board\'s camera never moved and it gained no node', async () => {
-    agentMode({ delay: 1500, edit: 'design/scenes/spec/alpha.tsx' })   // it changes the scene: a run that leaves it as it was says no Kept line
+  skippable('it is on the archive board and the reply says nothing of it; the live board\'s camera never moved and it gained no node', async () => {
+    agentMode({ delay: 1500, edit: 'design/scenes/spec/alpha.tsx' })   // it changes the scene: a run that leaves it as it was records no version on its reply
     await open(null as unknown as string)
     await until(`window.__mvStore.getState().board === 'main' && !window.__mvJamCanvas.cameraBusy()`)
     const cam = () => browser!.eval(s, `JSON.stringify(window.__mvJamCanvas.transform())`)
@@ -248,14 +248,11 @@ describe('0.44 (V) in the browser: the version Marver kept before a run', () => 
     const kept = await browser!.eval(s, `window.__mvComments.getState().threads.find((x) => x.id === ${JSON.stringify(t)}).replies.find((r) => r.kept).kept[0]`)
     expect(kept).toMatchObject({ board: 'archive', frame: expect.stringMatching(/^spec-v\d+\/alpha$/) })
     await open(t)
-    await until(`!!document.querySelector('.cm-card [data-kept]')`)
-    expect(await browser!.eval(s, `document.querySelector('.cm-card [data-kept]').textContent`)).toBe(`Kept this scene as it was before, as v${kept.n} on Archive`)
+    await until(`!!document.querySelector('.cm-card .cm-msg')`)
+    // the version is in the history, and the reply has no line or button for it (0.46): going back is asked for
+    expect(await browser!.eval(s, `document.querySelector('.cm-card').textContent`)).not.toContain('as it was before')
+    expect(await browser!.eval(s, `document.querySelectorAll('.cm-card [data-kept], .cm-card .cm-also').length`)).toBe(0)
+    expect(JSON.parse(readFileSync(join(root, 'design/boards/archive.json'), 'utf8')).nodes.map((n: { frame: string }) => n.frame)).toContain(kept.frame)
     await shot('kept')
-    await click('.cm-card [data-kept]')
-    await until(`window.__mvStore.getState().board === 'archive'`, 20_000)
-    await until(`(() => { const st = window.__mvStore.getState(); const n = st.nodes.find((x) => x.key === st.selection.at(-1)); return n?.frame === ${JSON.stringify(kept.frame)} })()`, 20_000)
-    // the way back: the live board is as it was
-    await browser!.go(s, `${ORIGIN}/#/b/main`)
-    await until(`window.__mvStore?.getState().board === 'main' && window.__mvStore.getState().nodes.length === 3`, 30_000)
   }, 120_000)
 })

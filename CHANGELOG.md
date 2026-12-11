@@ -2,7 +2,7 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
-## 0.46.0 - 2026-12-10
+## 0.46.0 - 2026-12-11
 
 ### Highlights
 
@@ -49,6 +49,8 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 
 - A Claude Code session leads its runs (see Highlights). A worker never posts or hands back; the lead does, once.
   `jam say` is for a run of one request only.
+- A reply no longer ends with the "Kept this scene as it was before" link. Marver still keeps the version on the archive
+  board; to go back, ask: `@marver go back to v1`.
 - After a run, up to 8 new frames are pictured for your review (was 3).
 - A run Marver spawned may take 30 minutes (was 10). If it is stopped or fails, the second try continues from the
   frames the first one made instead of starting over, and posts no second "On it".
@@ -70,8 +72,7 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 - `boards place --before` a frame wider than the ones in its row no longer leaves the next frame under it.
 - A plain board made with `npx marver boards new` is laid out by Marver from the start, with room for notes. It had no
   layout, so notes could sit over the slides before them and nothing tidied it.
-- A reply no longer says "Also changed" about a new scene its own run made, nor "Kept this scene as it was before" when
-  the run left that scene as it was. The version itself is still kept.
+- A reply no longer says "Also changed" about a new scene its own run made.
 
 ### Upgrading
 
