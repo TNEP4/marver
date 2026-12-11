@@ -52,10 +52,10 @@ function transitionRecord(kind: 'theme' | 'mode', body: Record<string, unknown>)
 
 // ---- documents -------------------------------------------------------------------------------------------------------
 
-/** The play stage's iframe, and the document it shows now (`__mvStage`). */
+/** The play stage's iframe - the one on screen, never one loading behind it - and the document it shows now (`__mvStage`). */
 function liveStageBoot(): string | undefined {
   try {
-    const f = document.querySelector<HTMLIFrameElement>('.sh-play-stage iframe')
+    const f = document.querySelector<HTMLIFrameElement>('.sh-play-stage .dev:not(.next) iframe')
     const b = (f?.contentWindow as { __mvStage?: { boot?: unknown } } | null | undefined)?.__mvStage?.boot
     return typeof b === 'string' ? b : undefined
   } catch { return undefined }
@@ -141,8 +141,8 @@ function themeCohort(s: State, moved: readonly string[]): Set<string> {
 }
 function onStoreTheme(s: State, prev: State): void {
   if (s.play && prev.play && s.play.theme !== prev.play.theme) {
-    // Play's own switch changes nothing else; a new session is no switch (its board or its slides differ, PlayInner remounts)
-    if (s.board === prev.board && !!s.play.slides === !!prev.play.slides) themeStart('play', s.play.theme, new Set(), true)
+    // Play's own switch changes nothing else; a new session is no switch (another stage took the place of the one that was up)
+    if (s.playStage.live?.id === prev.playStage.live?.id) themeStart('play', s.play.theme, new Set(), true)
   }
   if (s.viewTheme !== prev.viewTheme) { themeStart('view', s.viewTheme, themeCohort(s, themeMoved(s, prev)), false); return }
   if (s.nodes === prev.nodes) return
@@ -204,7 +204,9 @@ function enter(mode: ModeName): void {
       if (!cohort.size) shown = 'two-frames'   // no frame to tell: the shell's own chrome is all that shows it
     }
   }
-  const e: Enter = { mode, t: newId(), by: currentCmd(), at: now(), shown, cohort, stage, acked: new Set() }
+  // play is on only once its stage has a frame to show: what the person waited for it runs from the ask (spec 47)
+  const at = shown === 'first-frame' ? s.playStage.live?.asked ?? now() : now()
+  const e: Enter = { mode, t: newId(), by: currentCmd(), at, shown, cohort, stage, acked: new Set() }
   m.enter = e
   if (shown === 'cohort') {
     if (waiting) enterEnd(waiting, 'superseded')
