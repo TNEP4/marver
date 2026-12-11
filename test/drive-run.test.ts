@@ -79,7 +79,7 @@ function world() {
   const camera = async (what: string, ctx: Ctx) => { w.ctxs.push(ctx); await w.cameraGate; if (ctx.alive()) w.log.push(what); return ok }
   const shell: Shell = {
     where: () => ({ board: w.board, mode: w.frame ? 'slides' : 'canvas', drawing: null }),
-    view: () => ({ page: 'p1', selected: w.selected, visible: [], zoom: 1, over: null, held: w.held }),
+    view: () => ({ selected: w.selected, visible: [], zoom: 1, over: null, held: w.held }),
     titleOf: () => null, onChange: (fn) => { w.changed.push(fn); return () => {} },
     canvas: () => !w.frame, visible: () => w.visible, held: () => w.held, shut: () => null,
     stopped: () => (w.stopped ? { ok: false, code: 'stopped', message: 'stopped' } : null),
@@ -98,7 +98,7 @@ function world() {
     fitTo: (_l, el, ctx) => camera(`fit ${(el as unknown as { name: string }).name}`, ctx), inSight: () => false,
     leaveFrame: async () => {}, clear: () => { w.log.push('clear') },
   }
-  const parts: Parts = { play, els, spot, ui, shell, person: { count: () => w.input, since: () => null, on: (fn) => { w.person.add(fn); return () => { w.person.delete(fn) } } } }
+  const parts: Parts = { page: () => 'p1', play, els, spot, ui, shell, person: { count: () => w.input, since: () => null, on: (fn) => { w.person.add(fn); return () => { w.person.delete(fn) } } } }
   const drive = createDrive(parts)
   let n = 0
   const run = (steps: unknown[], o: { hands?: boolean; door?: string; id?: string } & Record<string, unknown> = {}): Promise<Answer> => {
@@ -166,7 +166,7 @@ describe('order', () => {
     expect(await to({ do: 'go', frame: 'deck/07-new' })).toBe('deck/07-new')
     expect(w.log.at(-2)).toBe('enter - deck/07-new slides')
     const a = await run([{ do: 'go', n: 9 }])
-    expect(a).toMatchObject({ error: { code: 'missing', message: 'no slide 9: it has 5' } })
+    expect(a).toMatchObject({ error: { code: 'missing', message: 'no slide 9 - the deck has 5' } })
     expect((a as { error: { options: { name: string }[] } }).error.options.map((x) => x.name)).toEqual(DECK)
   })
 
@@ -276,6 +276,19 @@ describe('what ends a command', () => {
     await wait(10); w.nav++   // a show, a link, Back
     expect(await third).toMatchObject({ error: { code: 'superseded' } })
     g2.open()
+  })
+  it('a spotlight a newer one overtook never puts the newer one out', async () => {
+    const { w, run, says } = world()
+    w.has['deck/06-price'] = ['price', 'late']
+    await run([{ do: 'play', frame: 'deck/06-price' }])
+    w.shows = false
+    const old = run([{ do: 'spotlight', on: 'late' }])
+    await wait(10)
+    w.shows = true
+    expect(await says([{ do: 'spotlight', on: 'price' }])).toBe('ok 1')
+    expect(await old).toMatchObject({ error: { code: 'superseded' } })
+    await wait(10)
+    expect(w.lit).toBe('price')
   })
   it('reads and prepare end nothing; pointing and the UI take no navigation from the person', async () => {
     const { w, run, says } = world(), g = gate()

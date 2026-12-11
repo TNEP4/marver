@@ -16,7 +16,7 @@ npx marver drive ui --hide all         # the frame alone (--show all)
 npx marver drive reset                 # put a stuck view right
 ```
 
-`npx marver drive --help` lists the rest. Each command prints one line once
+`npx marver drive` alone lists the rest. Each command prints one line once
 the person can see the result, or what stopped it and the next command to run.
 
 For "here it is", `npx marver show <frame>` is enough. `drive` is for a talk,

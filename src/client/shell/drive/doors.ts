@@ -1,7 +1,7 @@
 /**
  * Agent drive's doors in the page (spec 47), and the person's own input.
  *
- * - **The dev socket**: the page says who it is (`sh:drive-hello`), a command comes to this page alone (`sh:drive`) and is
+ * - **The dev socket**: the page says who it is (`sh:drive-hello`) and gets its id (`sh:drive-page`); a command comes to this page alone (`sh:drive`) and is
  *   answered once (`sh:drive-answer`). HTTP and the CLI come this way; they hold the dev token.
  * - **postMessage**: the page that embeds this one, and no other window. It may do nothing until the owner allowed its
  *   exact origin on this Mac (`marver drive allow`); the server is asked at its hello, at each command, and every 5 s
@@ -71,12 +71,13 @@ export interface Rights { allowed: boolean; hands: boolean }
 /** What the owner decided on an origin; null when the server does not say (it stopped). */
 export type Ask = (origin: string) => Promise<Rights | null>
 
-export function socketDoor(o: { ws: Socket; drive: Drive; label: string; visible: () => boolean; waitMs?: number }): { hello(): void; ask: Ask } {
+export function socketDoor(o: { ws: Socket; drive: Drive; label: string; visible: () => boolean; named?: (id: string) => void; waitMs?: number }): { hello(): void; ask: Ask } {
   const { ws, drive } = o
   const asked = new Map<number, (r: Rights | null) => void>()
   let n = 0
   const hello = () => ws.send('sh:drive-hello', { label: o.label, visible: o.visible() })
   ws.on('vite:ws:connect', hello)   // a server that started again knows no page
+  ws.on('sh:drive-page', (m) => { if (typeof m?.id === 'string') o.named?.(m.id) })
   ws.on('sh:drive', (m) => {
     void drive.run(m?.command, { hands: m?.hands === true, door: 'server' }).then((answer) => ws.send('sh:drive-answer', { req: m?.req, answer }))
   })
@@ -177,8 +178,11 @@ export function startDrive(): void {
   if (started || !ws || PERF_RUN) return
   started = true
   const person = watchPerson()
-  const drive = createDrive({ ...parts, shell, person })
-  const { hello, ask } = socketDoor({ ws, drive, label: label(), visible: shell.visible })
+  // the server's name for this connection, the last it gave: what `--page` takes is what `state` says. It comes before any
+  // answer about an origin, so no embedding page ever hears the one before it
+  let page = ''
+  const drive = createDrive({ ...parts, shell, person, page: () => page })
+  const { hello, ask } = socketDoor({ ws, drive, label: label(), visible: shell.visible, named: (id) => { page = id } })
   document.addEventListener('visibilitychange', hello)
   onAppSays(hello)
   parentDoor({ win: window, drive, person, ask, booted: shell.booted, version: CONFIG.version ?? '0.0.0' })
