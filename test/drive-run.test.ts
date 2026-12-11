@@ -25,7 +25,7 @@ function world() {
     /** awaited by every move in play, before it lands */
     gate: null as Promise<unknown> | null, cameraGate: null as Promise<unknown> | null, candidate: false,
     boot: Promise.resolve() as Promise<unknown>,
-    follow: null as PlayOps['followed'] | null, leads: null as Went | null, pressCtx: null as Ctx | null, point: { x: 7, y: 9 } as { x: number; y: number } | null, openFails: null as Fail | null, shut: null as ReturnType<Shell['shut']>, tellShut: () => {}, paint: null as Promise<void> | null,
+    follow: null as PlayOps['followed'] | null, beforeMissing: null as (() => void) | null, leads: null as Went | null, pressCtx: null as Ctx | null, point: { x: 7, y: 9 } as { x: number; y: number } | null, openFails: null as Fail | null, shut: null as ReturnType<Shell['shut']>, tellShut: () => {}, paint: null as Promise<void> | null,
     covered: false, covers: null as string | null, entering: false, drawing: null as string | null, unsaved: false, slides: new Set(DECK), plain: new Set<string>(), hides: false,
     changed: [] as (() => void)[], person: new Set<(k: Input) => void>(),
     did(kind: Input) { w.input++; for (const fn of [...w.person]) fn(kind) },
@@ -93,6 +93,7 @@ function world() {
     get booted() { return w.boot }, takeCamera: () => { w.log.push('took the camera') }, navigate: () => ++w.nav, navNow: () => w.nav, isLatest: (n) => n === w.nav, painted: async () => { await w.paint },
     async open(s, _nav, leave, ctx) {
       if (s.frame === 'no/where') return { ok: false, code: 'missing', message: 'no frame' }
+      if (s.frame === 'slow/miss') { await wait(5); w.beforeMissing?.(); return { ok: false, code: 'missing', message: 'no frame' } }
       if (s.frame === 'bad/x') return { ok: false, code: 'failed', message: 'bad/x shows an error', detail: 'Error: hunter2' }
       if (!await leave()) return { ok: false, code: 'locked', message: '' }
       return camera(`open ${s.board ?? s.scene ?? s.frame ?? s.node}`, ctx)
@@ -712,5 +713,17 @@ describe('round three', () => {
     })()
     expect(a).toMatchObject({ ok: false, done: 1, error: { code: 'stopped', step: 1 } })
     expect(t.w.log).not.toContain('click at 7,9')
+  })
+})
+
+describe('round four', () => {
+  it('a lookup that answers after the deadline is the deadline\'s: timeout, not what it found', async () => {
+    const { w, run } = world()
+    const now = vi.spyOn(Date, 'now'), t0 = Date.now()
+    now.mockImplementation(() => t0)
+    try {
+      w.beforeMissing = () => now.mockImplementation(() => t0 + 60_000)
+      expect(await run([{ do: 'open', frame: 'slow/miss' }])).toMatchObject({ ok: false, error: { code: 'timeout' } })
+    } finally { now.mockRestore() }
   })
 })

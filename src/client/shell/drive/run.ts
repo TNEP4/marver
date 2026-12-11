@@ -231,7 +231,8 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
         if (!r) break
         // a step that says why it stopped is the answer - unless it only gave way: the stage may hear of the deadline
         // before the timer here, and then the command's own end is what happened
-        if (!r.ok && r.code !== 'superseded' && !f.why) { f.end(error(r.code === 'failed' ? shell.stopped() ?? r : r, o.door)); break }
+        // ...and one that came after its deadline is the deadline's - but a permission nobody answered stays `stopped`
+        if (!r.ok && r.code !== 'superseded' && !f.why && (Date.now() < f.until || r.code === 'stopped')) { f.end(error(r.code === 'failed' ? shell.stopped() ?? r : r, o.door)); break }
         if (!f.ctx.alive()) break
         if (!r.ok) { f.end(error(r, o.door)); break }
         if (r.edge) edge = true

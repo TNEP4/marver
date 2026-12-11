@@ -313,6 +313,8 @@ function Stage() {
       }
     } catch (e) {
       if (seq !== swapSeq.current) return
+      // past the deadline, a failure is no more said on screen than a success: the old frame stays
+      if (o.by !== undefined && Date.now() >= o.by) { back(); post({ type: 'sh:stage-late', set: o.set }); return }
       failed.add(id)
       const said = { type: 'sh:stage-error', message: (e as Error).message, fatal: true, at: id, set: o.set }
       if (o.keep && onScreen !== null) { back(); post({ ...said, kept: true }); return }

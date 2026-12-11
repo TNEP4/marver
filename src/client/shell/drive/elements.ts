@@ -443,16 +443,19 @@ async function type(el: Element, text: string, o: { enter?: boolean; at?: { x: n
   const win = realm(field), input = field as HTMLInputElement | HTMLTextAreaElement
   const plain = field.matches(FIELD)
   if ((plain && input.readOnly) || field.getAttribute('aria-readonly') === 'true') return fail('failed', `${said(field)} is read only`)
+  // the edit is a press too: a prototype that acts on input (a link clicked from its handler) acts inside the dispatch
+  const dispatch = o.dispatch ?? ((fn: () => void) => fn())
+  let took = true
+  dispatch(() => {
   field.focus({ preventScroll: true })
   if (plain) {
     // the prototype's own setter: React keeps one on the element, and takes a value set through it as already known
     const proto = field.matches('textarea') ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype
     const value = input.maxLength >= 0 ? text.slice(0, input.maxLength) : text
     Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(field, value)
-    const took = !value || !!input.value
+    took = !value || !!input.value
     field.dispatchEvent(new win.InputEvent('input', { bubbles: true, composed: true, inputType: 'insertReplacementText', data: value }))
     field.dispatchEvent(new win.Event('change', { bubbles: true }))
-    if (!took) return fail('failed', `${said(field)} does not take that text`)   // words in a number field
   } else {
     // an editor hears the browser's own editing events, over everything it holds
     win.getSelection()?.selectAllChildren(field)
@@ -461,6 +464,8 @@ async function type(el: Element, text: string, o: { enter?: boolean; at?: { x: n
       field.dispatchEvent(new win.InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: text }))
     }
   }
+  })
+  if (!took) return fail('failed', `${said(field)} does not take that text`)   // words in a number field
   return o.enter ? enter(field, ctx, o.dispatch) : OK
 }
 
