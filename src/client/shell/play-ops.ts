@@ -318,6 +318,15 @@ export function pickPlayVariant(id: string, how: CmdOpts): void {
   walk(id)
 }
 
+/** Told when the person picks a device themselves - the device menu, a digit key - and it changes (agent drive's `ui`). */
+const picked = new Set<() => void>()
+export const onDevicePicked = (fn: () => void): (() => void) => { picked.add(fn); return () => { picked.delete(fn) } }
+/** The person's own pick of a device. */
+export function pickPlayDevice(name: string): void {
+  const was = get().play?.device
+  setPlayDevice(name)
+  if (get().play && get().play!.device !== was) for (const fn of [...picked]) fn()
+}
 export function setPlayDevice(name: string): void {
   const s = get(), p = s.play
   if (!p) return
@@ -492,6 +501,9 @@ export const playOps: PlayOps = {
   },
   async enter(o, ctx) {
     if (ended(ctx)) return over_
+    // play already open: the device in use stays unless one is asked for (the person's Fill Window too); from the canvas,
+    // the frame's own
+    if (o.device === undefined && get().play) o = { ...o, device: get().play!.device }
     const board = o.board ?? get().board
     const rest = { ctx, beforeReveal: o.beforeReveal, retry: () => void playOps.enter({ ...o, beforeReveal: undefined }, hand()) }
     if (board !== get().board) {

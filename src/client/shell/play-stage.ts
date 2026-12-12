@@ -294,7 +294,9 @@ export async function park(stage: Stage): Promise<boolean> {
   setTimeout(idle, PARK_MS)   // from now: one that never loads goes as well
   const r = await load({ ...stage, parked: true }, {}, { alive: () => true, still: true, signal: new AbortController().signal })
   if (!r.ok) idle()
-  return r.ok
+  // loaded, and still what it shows: an edit that came while it loaded makes it stale
+  const c2 = candidate
+  return r.ok && !!c2?.stage.parked && c2.stage.id === stage.id && current(c2.said)
 }
 
 // ---- the open document -----------------------------------------------------------------------------------------------

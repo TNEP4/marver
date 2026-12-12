@@ -32,7 +32,7 @@ import { recorder } from './recorder.ts'
 import { perfSeams } from './recorder-seams.ts'
 import { cmd, endAfterFrames, endOnStage, keysOf, type CmdOpts } from './commands.ts'
 import { navigatedByHand } from './goto.ts'
-import { cancelPlayEntry, exitPlay, onSlide, playNeighbours, noWayOut, pickPlayVariant, playCtl, playFrames, playPlace, restartPlay, setPlayDevice, setPlayTheme, stepPlay, switchPlayBoard, switchPlayVariant, playVariants } from './play-ops.ts'
+import { cancelPlayEntry, exitPlay, onSlide, playNeighbours, noWayOut, pickPlayVariant, playCtl, playFrames, playPlace, restartPlay, pickPlayDevice, setPlayTheme, stepPlay, switchPlayBoard, switchPlayVariant, playVariants } from './play-ops.ts'
 import { dismissFailed, holdIframe, iframeLoaded, liveIframe, postStage, recordOf, sayFailed, SLOW_MS, stageSaid, takeSaid } from './play-stage.ts'
 import { Tip } from './Tip.tsx'
 import { useBar } from './folded.ts'
@@ -558,8 +558,8 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
       const names = Object.keys(CONFIG.viewports)
       const idx = Number(code.slice(5))
       const h = cmd('device', how)
-      if (idx <= names.length) setPlayDevice(names[idx - 1])
-      else if (idx === names.length + 1) setPlayDevice('fill')
+      if (idx <= names.length) pickPlayDevice(names[idx - 1])
+      else if (idx === names.length + 1) pickPlayDevice('fill')
       else h.noop('unknown-device')
     }
     if (key === 'd') {
@@ -653,7 +653,7 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
           <LaserPenButton />
           {!PUBLISHED && CONFIG.jam && <JamButton inPlay />}
           <i className="sep" />
-          {!docPreset && <DevicePicker value={fill ? 'fill' : play.device} onSelect={(n) => { if (!n) return; cmd('device', { via: 'click', in: 'pill', arg: n }); setPlayDevice(n) }} includeFill includeSlide={slides} stageOnly={slides} hint={deviceHint} dark />}
+          {!docPreset && <DevicePicker value={fill ? 'fill' : play.device} onSelect={(n) => { if (!n) return; cmd('device', { via: 'click', in: 'pill', arg: n }); pickPlayDevice(n) }} includeFill includeSlide={slides} stageOnly={slides} hint={deviceHint} dark />}
           <ThemePicker value={play.theme} onSelect={(t) => setPlayTheme(t, { via: 'click', in: 'pill' })} hint="D" dark />
         </>}
         {playUpdateRevision && <>

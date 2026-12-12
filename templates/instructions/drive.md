@@ -35,7 +35,8 @@ brings the tab forward.
   they ask - `state` says how long ago they moved (`hand`).
 - **The UI they bring back stays.** Once the person shows what you hid - Esc,
   H, the toolbar, leaving play - do not hide it again for the rest of the
-  presentation, after 20 quiet seconds too, unless they ask you to.
+  presentation, after 20 quiet seconds too, unless they ask you to. The same for
+  a device they pick themselves: keep it.
 - `held`: they have words not sent yet, or a capture is recording. Nothing
   moves until they are done. Ask, never work around it.
 - After any refusal read `state` before you send another move.
@@ -71,7 +72,8 @@ board: the refusal lists their nodes - send one back.
 
 ## Demo a prototype
 
-`play <scene/frame>`, then `click "Buy"`, `type "Email" "a@b.co" --enter` and
+`play <scene/frame>` (`--device fill` shows it full window; once play is open,
+the device in use stays from frame to frame), then `click "Buy"`, `type "Email" "a@b.co" --enter` and
 `scroll "Pricing"`. `elements` lists what the frame shows, by the names these
 take. The prototype's own code runs, as when a person clicks. `state` then
 says which frame you are on.

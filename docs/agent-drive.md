@@ -146,8 +146,10 @@ Add `?view=<name>` before the `#` to give the page a name of its own for
 - `hand` with `kind: 'esc'`: the person pressed Escape in play, or while you
   hid some of the UI. They want out: stop, and let them.
 - `ui` comes when the person brings back what you hid - Esc, H, the toolbar,
-  leaving play - never when your own command, `reset` or a lost grant does. For
-  the rest of the presentation, do not hide it again unless they ask.
+  leaving play - or picks a device themselves (the device menu, a digit key);
+  never when your own command, `reset`, `marver show` or a lost grant does. For
+  the rest of the presentation, do not hide it again, nor change their device,
+  unless they ask. `state.device` says the device in use.
 - `visibility` and `held` come when what an answer would say changes by itself:
   the tab in front again, a search closed, the person's words sent. Wait for
   `visible: true` and `held: null` instead of reading `state` again and again.
@@ -171,7 +173,7 @@ nothing. Either way:
 | `{do:"open", board?, scene?, frame?, node?}` | Goes to a place on the canvas |
 | `{do:"zoom", to:"all" \| "selection" \| 0.1-4}`, `{do:"zoom", on, frame? \| node?}` | The camera, on a place or on one element |
 | `{do:"pan", x?, y?}` | The camera, in views |
-| `{do:"play", frame?, board?, as?, device?, theme?}` | Plays at a frame, from anywhere; `as` is `slides`, `prototype` or `focus`. A slide (`slide: true`) plays as slides without it |
+| `{do:"play", frame?, board?, as?, device?, theme?}` | Plays at a frame, from anywhere; `as` is `slides`, `prototype` or `focus`. A slide (`slide: true`) plays as slides without it. `device: "fill"` is the full window ("show it full window"), else a viewport's name. Without `device`, play already open keeps the device in use; from the canvas, the frame's own |
 | `{do:"next"}`, `{do:"back"}`, `{do:"go", n \| label \| frame}`, `{do:"exit"}` | Moves in what plays, or leaves it |
 | `{do:"prepare", frame}` | Loads a frame ahead; nothing moves. Alone in its command, it answers once the frame is loaded, with `warm: true` - or at once with `warm: false` when it cannot be (an unknown frame, a canvas not up yet, another frame loading) |
 | `{do:"scroll", to}`, `{do:"scroll", by, in?}` | To an element, `"top"` or `"bottom"`, or by screens |

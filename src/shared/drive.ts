@@ -64,6 +64,8 @@ export interface DriveState {
   slide: { n: number; of: number; label: string } | null
   selected: NodeRef[]; visible: NodeRef[]
   zoom: number; spotlight: string | null
+  /** the play device in use - a viewport's name, `fill` (the full window) or `slide` (a deck's fitted stage); null on the canvas */
+  device: string | null
   ui: UiState
   over: string | null
   held: 'words' | 'capture' | null

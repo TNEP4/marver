@@ -17,8 +17,10 @@ import { UNPLACED } from '../hash.ts'
 import { letGoOfTile, useJamUi } from '../jam-state.ts'
 import { laserOff, laserOn } from '../laser.ts'
 import { playEntering } from '../Play.tsx'
+import { onDevicePicked } from '../play-ops.ts'
 import { toggleSearch, useSearch } from '../search/Search.tsx'
-import { booted, heldBy, moveTo, showLeaving } from '../show.ts'
+import { booted, heldBy, moveTo } from '../show.ts'
+import { agentMove, agentMoving } from '../agent-moves.ts'
 import { boardLabel, fetchBoardNames, fetchMembership, frameById, modeAllowed, useStore, type Node } from '../store.ts'
 import { setHideUI } from '../Toolbar.tsx'
 import type { Ctx, Done, Fail } from './contract.ts'
@@ -31,7 +33,7 @@ export interface Live { iframe: HTMLIFrameElement; doc: Document }
  *  play or on the canvas. */
 export type Where = Pick<DriveState, 'board' | 'mode'> & { drawing: string | null }
 /** What else is on screen, without what play, the UI and the spotlight say for themselves. */
-export type View = Pick<DriveState, 'selected' | 'visible' | 'zoom' | 'over' | 'held'>
+export type View = Pick<DriveState, 'selected' | 'visible' | 'zoom' | 'over' | 'held' | 'device'>
 
 export interface Shell {
   where(): Where
@@ -41,10 +43,15 @@ export interface Shell {
   isSlide(frame: string): boolean | null
   /** may this board play as slides */
   slidesOn(board: string): boolean
+  /** told when the person picks a play device themselves (the device menu, a digit key) */
+  onDevicePicked(fn: () => void): () => void
   /** told when `where` may say something else */
   onChange(fn: () => void): () => void
-  /** play is being left by a show (`marver show`, a link the app hands over): nobody's own doing */
-  leftByShow(): boolean
+  /** an agent's move is under way (`marver show`, a link the app hands over, a drive command): what it brings back of the
+   *  UI is nobody's own doing */
+  byAgent(): boolean
+  /** marks a move as an agent's while `alive` holds, until the returned function is called */
+  asAgent(alive: () => boolean): () => void
   /** the canvas is what the person sees: nothing plays over it */
   canvas(): boolean
   /** play is on its way: the canvas, or the old stage, is still the view */
@@ -204,15 +211,17 @@ export const shell: Shell = {
       selected: s.nodes.filter((n) => s.selection.includes(n.key)).map(ref),
       visible: playing() ? [] : onScreen().map(ref),
       zoom: Math.round((canvasCtl.transform()?.s ?? s.scale) * 1000) / 1000,
-      over: covers() ?? tool(), held: heldBy(),
+      over: covers() ?? tool(), held: heldBy(), device: s.play?.device ?? null,
     }
   },
   titleOf: (frame) => { const m = store().manifest; return (m && frameById(m.frames, frame)?.title) ?? null },
   isSlide(frame) { const m = store().manifest, f = m && frameById(m.frames, frame); return f ? f.slide === true : null },
   slidesOn: (board) => modeAllowed(board, 'slides'),
+  onDevicePicked,
   onChange(fn) { const a = useStore.subscribe(fn), b = useDrawPlay.subscribe(fn); return () => { a(); b() } },
   canvas: () => !playing(),
-  leftByShow: showLeaving,
+  byAgent: agentMoving,
+  asAgent: agentMove,
   entering: playEntering,
   // an app tab out of sight keeps running, and says so over the bridge; a frame of no size shows nothing (an embedder hid it)
   visible: () => document.visibilityState === 'visible' && innerWidth > 0 && innerHeight > 0 && appState() !== 'hidden',

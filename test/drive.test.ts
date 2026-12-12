@@ -74,7 +74,7 @@ describe('checkCommand', () => {
 
 const STATE: DriveState = {
   page: 'p', place: 1, input: 0, board: 'deck', mode: 'slides', frame: 'deck/06-price', title: 'Price', slide: { n: 6, of: 11, label: '6' }, selected: [], visible: [],
-  zoom: 1, spotlight: null, ui: { all: true, sidebar: true, toolbar: true, pins: true, notes: true, folders: true }, over: null, held: null, hand: null,
+  zoom: 1, device: 'slide', spotlight: null, ui: { all: true, sidebar: true, toolbar: true, pins: true, notes: true, folders: true }, over: null, held: null, hand: null,
 }
 const done = (id = 'c1', more: object = {}) => ({ marver: 'answer' as const, v: 1 as const, id, ok: true as const, done: 1, ms: 140, visible: true, state: STATE, ...more })
 

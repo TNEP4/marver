@@ -27,7 +27,7 @@ function world() {
     boot: Promise.resolve() as Promise<unknown>,
     follow: null as PlayOps['followed'] | null, beforeMissing: null as (() => void) | null, leads: null as Went | null, pressCtx: null as Ctx | null, point: { x: 7, y: 9 } as { x: number; y: number } | null, openFails: null as Fail | null, shut: null as ReturnType<Shell['shut']>, tellShut: () => {}, paint: null as Promise<void> | null,
     covered: false, covers: null as string | null, entering: false, drawing: null as string | null, unsaved: false, slides: new Set(DECK), plain: new Set<string>(), hides: false,
-    changed: [] as (() => void)[], person: new Set<(k: Input) => void>(), taken: () => {}, byShow: false,
+    changed: [] as (() => void)[], person: new Set<(k: Input) => void>(), taken: () => {}, byShow: false, agents: new Set<() => boolean>(), picked: () => {},
     did(kind: Input) { w.input++; for (const fn of [...w.person]) fn(kind) },
     changes() { for (const fn of w.changed) fn() },
   }
@@ -86,9 +86,9 @@ function world() {
   const shell: Shell = {
     where: () => ({ board: w.board, mode: w.drawing ? 'drawing' : w.frame ? 'slides' : 'canvas', drawing: w.drawing }),
     isSlide: (f) => w.slides.has(f) ? true : w.plain.has(f) ? false : null, slidesOn: (b) => b !== 'locked', entering: () => w.entering, covered: () => w.covered, reaches: (_l, at) => { w.log.push(`free at ${at.x},${at.y}`); return !w.covers }, onShut: (fn) => { w.tellShut = fn },
-    view: () => ({ selected: w.selected, visible: [], zoom: 1, over: w.covered ? 'search' : null, held: w.held }),
+    view: () => ({ selected: w.selected, visible: [], zoom: 1, over: w.covered ? 'search' : null, held: w.held, device: w.frame ? 'fill' : null }), onDevicePicked: (fn) => { w.picked = fn; return () => {} },
     titleOf: () => null, onChange: (fn) => { w.changed.push(fn); return () => {} },
-    canvas: () => !w.frame && !w.drawing, leftByShow: () => w.byShow, visible: () => w.visible, held: () => w.held, shut: () => w.shut,
+    canvas: () => !w.frame && !w.drawing, byAgent: () => w.byShow || [...w.agents].some((a) => a()), asAgent: (a) => { w.agents.add(a); return () => { w.agents.delete(a) } }, visible: () => w.visible, held: () => w.held, shut: () => w.shut,
     stopped: () => (w.stopped ? { ok: false, code: 'stopped', message: 'stopped' } : null),
     get booted() { return w.boot }, takeCamera: () => { w.log.push('took the camera') }, navigate: () => ++w.nav, navNow: () => w.nav, isLatest: (n) => n === w.nav, painted: async () => { await w.paint },
     async open(s, _nav, leave, ctx) {
@@ -656,14 +656,46 @@ describe('the UI an agent hid', () => {
     w.taken()
     expect([w.hides, told]).toEqual([false, 0])
   })
-  it('what covered the view, put away by reset: said at that very effect, and as it answers', async () => {
+  it('a command is busy until its answer is made, and says so in that very turn; a read is not', async () => {
+    const { w, drive, run } = world(), g = gate()
+    let heard = 0
+    drive.onAnswer(() => { heard++; expect(drive.busy()).toBe(false) })
+    w.cameraGate = g.p
+    const going = run([{ do: 'zoom', to: 'all' }])
+    await wait(5)
+    expect(drive.busy()).toBe(true)
+    g.open()
+    await going.then(() => expect(heard).toBe(1))
+    await run([{ do: 'state' }])
+    expect(heard).toBe(1)
+  })
+  it('what a command brings back of the UI while it runs is never the person\'s: the same mark as a show\'s', async () => {
+    const { w, drive, run } = await hidden()
+    await run([{ do: 'exit' }])
+    let told = 0
+    drive.onPerson(() => { told++ })
+    const g = gate()
+    w.cameraGate = g.p
+    const going = run([{ do: 'zoom', to: 'all' }])
+    await wait(5)
+    w.taken()                    // the mask's own report, while the command runs
+    expect(told).toBe(0)
+    g.open(); await going
+    w.taken()
+    expect(told).toBe(1)
+  })
+  it('the device the person picks is theirs, said as the UI they bring back; never while a command runs', async () => {
     const { w, drive, run } = world()
-    const heard: string[] = []
-    drive.onCleared(() => { heard.push(w.log.at(-1)!) })
-    await run([{ do: 'reset' }])
-    expect(heard).toEqual(['clear', 'refit'])
-    await run([{ do: 'zoom', to: 'all' }])
-    expect(heard).toHaveLength(2)
+    let told = 0
+    drive.onPerson(() => { told++ })
+    expect((await run([{ do: 'play' }])).state).toMatchObject({ device: 'fill' })
+    w.picked()
+    expect(told).toBe(1)
+    const g = gate()
+    w.gate = g.p
+    const going = run([{ do: 'next' }])
+    await wait(5); w.picked(); g.open(); await going
+    expect(told).toBe(1)
   })
   it('goes with the page that hid it, and only with that one', async () => {
     const { w, drive } = await hidden({ door: 'http://room' })

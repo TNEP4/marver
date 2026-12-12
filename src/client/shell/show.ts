@@ -14,6 +14,7 @@
  *   document) to activate its tab and bring the window forward; a bridge show was activated by main already;
  * - a server show is answered (`POST show/ack { seq, page, outcome }`), so `marver show` can say "shown in 2 tabs".
  */
+import { agentMove } from './agent-moves.ts'
 import { create } from 'zustand'
 import { checkShowTarget, type ShowTarget } from '../../shared/deep-link.ts'
 import { api, typedUnsent } from './api.ts'
@@ -103,10 +104,6 @@ export interface Mover {
   landed?: () => Promise<boolean>
 }
 
-/** A show is leaving play: the UI it brings back is not the person's doing (agent drive's `ui` event, spec 47). */
-let leaving = false
-export const showLeaving = (): boolean => leaving
-
 /** A show's way out of play: the one play gives itself, so Hide UI goes with it - never `setPlay(null)`, which strands the
  *  canvas with its chrome hidden. A played drawing leaves by its own, its last stroke saved. */
 async function leavePlay(alive: () => boolean, budget: number): Promise<boolean> {
@@ -122,9 +119,7 @@ async function leavePlay(alive: () => boolean, budget: number): Promise<boolean>
     // a newer move owns the view now, and a drawing that never said it saved stays open (moveTo says `unsaved`)
     if (!alive() || useDrawPlay.getState().at) return false
   }
-  if (!useStore.getState().play) return true
-  leaving = true
-  try { return playCtl.leave() } finally { leaving = false }
+  return !useStore.getState().play || playCtl.leave()
 }
 
 /** A show: moved, unless the person chose it (`force`: the notice's Go), only while no words wait unsent - words typed
@@ -149,7 +144,12 @@ async function go(t: ShowTarget | 'landing', n: number, force: boolean, from?: S
  * `shown` only once the camera has landed for this owner: a newer navigation, or a board that went, is never counted
  * shown (`ended`). One path for `marver show`, a link into the app's open tab and an agent's `open` (spec 47).
  */
-export async function moveTo(t: ShowTarget | 'landing', { nav, alive, leave, landed = () => cameraLanded(alive) }: Mover): Promise<'shown' | 'missing' | 'locked' | 'unsaved' | 'ended'> {
+export async function moveTo(t: ShowTarget | 'landing', m: Mover): Promise<'shown' | 'missing' | 'locked' | 'unsaved' | 'ended'> {
+  // an agent's move, all of it: what it brings back of the UI is not the person's (agent-moves.ts)
+  const done = agentMove(m.alive)
+  try { return await move(t, m) } finally { done() }
+}
+async function move(t: ShowTarget | 'landing', { nav, alive, leave, landed = () => cameraLanded(alive) }: Mover): Promise<'shown' | 'missing' | 'locked' | 'unsaved' | 'ended'> {
   if (!alive()) return 'ended'
   // the camera is this move's from here: every boot reveal still to come gives way (the boot camera, its frame fallback,
   // its thread). After a failed boot it owns the camera for good - if its own board then fails too, the canvas is a

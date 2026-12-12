@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { Browser } from './browser.ts'
 import { fixtureRoot, startDev, type Dev } from './dev-server.ts'
 import { decideOrigin } from '../src/server/drive.ts'
+import { appendEvents } from '../src/server/comments.ts'
 
 /**
  * Agent drive 0.47.1: what the canvas tells the page that embeds it without being asked - the tab out of sight and back,
@@ -12,7 +13,7 @@ import { decideOrigin } from '../src/server/drive.ts'
  * frame is warm. The example page of docs/agent-drive.md on another port, a real `marver dev`, a real Chrome; every message
  * the room hears is kept. Skips without Chrome.
  */
-const IDS = ['01-a', '02-b', '03-c', '05-slow']
+const IDS = ['01-a', '02-b', '03-c', '05-slow', '06-slower']
 let room: Server, root = '', dev: Dev | null = null, browser: Browser | null = null, origin = ''
 const tabs: string[] = []
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -21,7 +22,12 @@ beforeAll(async () => {
   const slide = (id: string, head = '') => `${head}\nexport const meta = { title: '${id}', slide: true }\nexport default function F() { return <main id="f" style={{ minHeight: '100vh', padding: 80 }}><h1>${id}</h1></main> }\n`
   root = fixtureRoot('mv-drive-events-', {
     'design/config.ts': 'export default { jam: false }\n',
-    ...Object.fromEntries(IDS.map((id) => [`design/scenes/deck/${id}.tsx`, slide(id, id === '05-slow' ? 'await new Promise((r) => setTimeout(r, 1500))' : '')])),
+    ...Object.fromEntries(IDS.map((id) => [`design/scenes/deck/${id}.tsx`, slide(id, id === '05-slow' ? 'await new Promise((r) => setTimeout(r, 1500))' : id === '06-slower' ? 'await new Promise((r) => setTimeout(r, 3000))' : '')])),
+    'design/scenes/pad/sketch.excalidraw': JSON.stringify({ type: 'excalidraw', version: 2, source: 'test', elements: [{ id: 'box', type: 'rectangle', x: 20, y: 20, width: 100, height: 60 }], appState: {}, files: {} }),
+    'design/scenes/proto/one.tsx': `export const meta = { title: 'One' }\nexport default () => <main style={{ minHeight: '100vh' }}><h1>One</h1></main>\n`,
+    'design/scenes/proto/two.tsx': `export const meta = { title: 'Two' }\nexport default () => <main style={{ minHeight: '100vh' }}><h1>Two</h1></main>\n`,
+    'design/boards/proto.json': JSON.stringify({ version: 1, name: 'proto', order: 2, auto: false, nodes: [{ key: 'q1', frame: 'proto/one', x: 0, y: 0, w: 1440, h: 900 }, { key: 'q2', frame: 'proto/two', x: 1600, y: 0, w: 1440, h: 900 }] }),
+    'design/boards/pad.json': JSON.stringify({ version: 1, name: 'pad', order: 1, auto: false, nodes: [{ key: 'p-one', frame: 'pad/sketch', x: 0, y: 0, w: 960, h: 640 }] }),
     'design/boards/deck.json': JSON.stringify({ version: 1, name: 'deck', order: 0, auto: false, nodes: IDS.map((id, i) => ({ key: `n${i}`, frame: `deck/${id}`, x: i * 1400, y: 0, w: 1280, h: 720 })) }),
   })
   dev = await startDev(root)
@@ -148,6 +154,61 @@ describe('what the canvas tells the page that embeds it', () => {
     expect(kinds(await t.told())).toEqual([])
   }, 90_000)
 
+  it('every way a show brings back what an agent hid is nobody\'s doing: out of play, out of a drawing, the pins a thread needs', async (ctx) => {
+    if (!browser) return ctx.skip()
+    appendEvents(join(root, 'design', 'comments'), 'deck', [{ id: 'e-ev-1', ts: Date.now() - 500, type: 'create', commentId: 't-ev', board: 'deck', frame: 'deck/01-a', nodeKey: 'n0', author: { name: 'Nic' }, body: 'look here' }])
+    const t = await visit()
+    await t.inside(`new Promise((r) => { const k = () => __mvComments.getState().threads.some((x) => x.id === 't-ev') ? r(1) : setTimeout(k, 50); k() })`)
+    await t.told()
+    let seq = Date.now()
+    const show = (target: object) => t.inside(`__mvShow.showTarget(${JSON.stringify({ ...target, seq: ++seq })}, 'server')`)
+    // out of play
+    await t.asks({ do: 'ui', all: false }, { do: 'play', frame: 'deck/02-b' })
+    expect(await show({ board: 'deck' })).toBe('shown')
+    // out of a drawing, played
+    await t.asks({ do: 'ui', all: false }, { do: 'open', board: 'pad' })
+    await t.inside(`(__mvStore.getState().select('p-one'), 1)`)
+    await t.ev(`(document.getElementById('canvas').focus(), 1)`)
+    await t.key('p', 'KeyP')
+    await t.inside(`new Promise((r) => { const k = () => document.querySelector('.dk-playhost iframe')?.contentDocument?.querySelector('canvas') ? r(1) : setTimeout(k, 50); k() })`)
+    await wait(500)   // its link to the drawing's document is up
+    await t.told()   // the person's own p
+    expect(await show({ board: 'deck' })).toBe('shown')
+    // the pins a thread needs, hidden by the agent
+    await t.asks({ do: 'ui', pins: false })
+    expect(await show({ board: 'deck', c: 't-ev' })).toBe('shown')
+    expect((await t.asks({ do: 'state' })).state.ui.pins).toBe(true)
+    await wait(600)
+    expect(kinds(await t.told())).toEqual([])
+  }, 90_000)
+
+  it('the device: in the state; the person\'s own pick told, and kept from frame to frame; never told for a command\'s', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await visit()
+    expect((await t.asks({ do: 'state' })).state.device).toBeNull()
+    const own = (await t.asks({ do: 'play', frame: 'proto/one' })).state.device
+    expect(own).toEqual(expect.any(String))
+    expect(own).not.toBe('fill')
+    await t.ev(`(document.getElementById('canvas').focus(), 1)`)
+    await t.told()
+    // Fill Window, by its digit
+    for (let k = 1; k <= 9 && (await t.asks({ do: 'state' })).state.device !== 'fill'; k++) await t.key(String(k), `Digit${k}`)
+    await t.until(`__heard.some((m) => m.marver === 'ui')`)
+    const picked = (await t.told()).filter((m) => m.marver === 'ui')
+    expect(picked.at(-1).state.device).toBe('fill')
+    // the next step of the tour keeps it, across boards' frames too; a command's device is never the person's
+    expect((await t.asks({ do: 'play', frame: 'proto/two' })).state).toMatchObject({ frame: 'proto/two', device: 'fill' })
+    expect((await t.asks({ do: 'play', frame: 'deck/01-a', as: 'prototype' })).state).toMatchObject({ frame: 'deck/01-a', device: 'fill' })
+    expect((await t.asks({ do: 'play', frame: 'proto/one', device: own })).state.device).toBe(own)
+    await wait(500)
+    expect(kinds(await t.told()).filter((k) => k === 'ui')).toEqual([])
+    // from the canvas: the frame's own
+    await t.asks({ do: 'exit' })
+    await t.asks({ do: 'play', frame: 'proto/one', device: 'fill' })
+    await t.asks({ do: 'exit' })
+    expect((await t.asks({ do: 'play', frame: 'proto/two' })).state.device).toBe(own)
+  }, 90_000)
+
   it('a full reload from Vite: said first, and the page that says hello again is answered', async (ctx) => {
     if (!browser) return ctx.skip()
     const t = await visit()
@@ -170,6 +231,12 @@ describe('prepare, alone', () => {
     expect(taken).toMatchObject({ ok: true, state: { frame: 'deck/05-slow', mode: 'slides' } })
     expect(taken.ms).toBeLessThan(1000)   // its module waits 1.5 s: the stage parked is the one shown
     await t.asks({ do: 'exit' })
+    // one whose frame is edited while it first loads: no longer what it shows
+    const editing = t.asks({ do: 'prepare', frame: 'deck/06-slower' })
+    await wait(400)
+    writeFileSync(join(root, 'design/scenes/deck/06-slower.tsx'), readFileSync(join(root, 'design/scenes/deck/06-slower.tsx'), 'utf8').replace('<h1>', '<h1 data-edit="1">'))
+    expect(await editing).toMatchObject({ ok: true, warm: false })
+    await t.asks({ do: 'play', frame: 'deck/01-a' }); await t.asks({ do: 'exit' })   // the stale one let go of
     // one parked, and its frame edited since: no longer what it shows, and never put aside for another
     expect(await t.asks({ do: 'prepare', frame: 'deck/03-c' })).toMatchObject({ ok: true, warm: true })
     writeFileSync(join(root, 'design/scenes/deck/03-c.tsx'), readFileSync(join(root, 'design/scenes/deck/03-c.tsx'), 'utf8').replace('<h1>', '<h1 data-edit="1">'))

@@ -44,9 +44,10 @@ export interface Drive {
   /** what the embedding page is told of when it changes by itself: the page in front (`page`) and nothing over the canvas
    *  (`covered`) make an answer's `visible`; `held` */
   seen(): { page: boolean; covered: boolean; held: DriveState['held'] }
-  /** told when a command put away what covered the view (`reset`): at that very effect, and again as it answers - that
-   *  change is its answer's to say */
-  onCleared(fn: () => void): () => void
+  /** a command that changes anything runs: what changes meanwhile is its own, its answer says it */
+  busy(): boolean
+  /** told as such a command's answer is made, in the same turn */
+  onAnswer(fn: () => void): () => void
   /** the page is about to load again: what runs ends */
   reloading(): void
 }
@@ -91,9 +92,7 @@ interface Flight { from: Caller; why: DriveError | null; step: number; ctx: Ctx;
   /** its rights are being asked: their answer, not the guess before it, says what happens */
   asking?: boolean
   /** what the spotlight was put on before the new slide showed (`beforeReveal`) */
-  lit: Element | null
-  /** it put away what covered the view */
-  cleared?: boolean }
+  lit: Element | null }
 
 export function createDrive({ play, els, spot, ui, shell, person, page }: Parts): Drive {
   let flight: Flight | null = null
@@ -120,9 +119,10 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
   const unhide = () => { owners.clear(); ui.clear() }
   // and what the person brings back is said: the agent may want to know they took over
   const people = new Set<() => void>()
-  // a show leaving play (`marver show`, a link the app hands over) brings the UI back too: nobody's own doing
-  const tookBack = () => { if (!shell.leftByShow()) for (const fn of [...people]) fn() }
+  // an agent's move - a show, a link the app hands over, a command - brings the UI back too: nobody's own doing
+  const tookBack = () => { if (!shell.byAgent()) for (const fn of [...people]) fn() }
   ui.onTaken(tookBack)
+  shell.onDevicePicked(tookBack)   // the device they pick themselves: theirs, as the UI they bring back
   let behind = !shell.canvas()
   shell.onChange(() => {
     look()
@@ -234,6 +234,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     const moves = c.steps.some((s) => STEPS[s.do] === 'move')
     flight?.end({ code: 'superseded', message: 'a newer command took the canvas' })
     const f = takeOff(c, o, moves ? shell.navigate() : shell.navNow(), until)
+    const mine = shell.asAgent(() => !f.why)   // what it brings back of the UI is not the person's
     const off = person.on((kind) => {
       const s = c.steps[f.step]!
       if (kind === 'wheel' && !WHEEL_STOPS.has(s.do) && !(s.do === 'spotlight' && shell.canvas())) return
@@ -263,15 +264,16 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
       console.error('[marver] drive', e)   // said here alone: its words may be the prototype's
       f.end(error(shell.stopped() ?? fail('failed', 'the canvas could not do that')))
     } finally {
-      off(); clearInterval(watch); clearTimeout(late)
+      off(); clearInterval(watch); clearTimeout(late); mine()
       if (flight === f) flight = null
     }
-    if (f.cleared) cleared()   // as it answers: the lightbox's own close has been drawn by now
     // ended while its last step was being painted: done, and no longer what the person looks at
     const why = f.why
     f.end({ code: 'superseded', message: '' })   // closes `ctx`, for what still holds it
-    if (!why) return done(c, from, edge ? { edge: true } : {})
-    return { ...refusal(c.id, { ...why, step: f.step }, Math.round(performance.now() - from)), done: n, state: state() }
+    const answer: Answer = !why ? done(c, from, edge ? { edge: true } : {})
+      : { ...refusal(c.id, { ...why, step: f.step }, Math.round(performance.now() - from)), done: n, state: state() }
+    for (const fn of [...answering]) fn()   // in the same turn: what it says is what is true now
+    return answer
   }
 
   function takeOff(c: Command, from: Caller, nav: number, until: number): Flight {
@@ -514,8 +516,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     const led = went ? await play.followed(went, ctx) : null
     return led && !led.ok ? quietly(led, f) : OK
   }
-  const clearers = new Set<() => void>()
-  const cleared = () => { for (const fn of [...clearers]) fn() }
+  const answering = new Set<() => void>()
   /** Who set each part of the UI layer, so a page's grant ending takes back its own parts alone. */
   const owners = new Map<keyof UiState, string>()
 
@@ -527,8 +528,6 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     spot.off(f.ctx)
     unhide()        // first: what the person set shows again, then what they are stuck in is put right - as their own setting
     shell.clear()
-    f.cleared = true
-    cleared()
     const left = await shell.leaveFrame(f.ctx)
     if (!f.ctx.alive()) return OK
     let no: Fail | undefined
@@ -554,7 +553,8 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     },
     onPerson(fn) { people.add(fn); return () => { people.delete(fn) } },
     seen: () => ({ page: shell.visible(), covered: shell.covered(), held: shell.held() }),
-    onCleared(fn) { clearers.add(fn); return () => { clearers.delete(fn) } },
+    busy: () => !!flight,
+    onAnswer(fn) { answering.add(fn); return () => { answering.delete(fn) } },
     reloading() { flight?.end({ code: 'failed', message: 'the page loads again - send hello once it has, and read "state"' }) },
   }
 }

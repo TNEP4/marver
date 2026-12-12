@@ -20,16 +20,18 @@ const STATE = { board: 'main' } as DriveState
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 function fakeDrive() {
-  const ran: { raw: unknown; o: unknown }[] = [], closed: string[] = [], people = new Set<() => void>(), clearers = new Set<() => void>()
-  const now = { page: true, covered: false, held: null as DriveState['held'], reloads: 0 }
+  const ran: { raw: unknown; o: unknown }[] = [], closed: string[] = [], people = new Set<() => void>(), answering = new Set<() => void>()
+  const now = { page: true, covered: false, held: null as DriveState['held'], reloads: 0, busy: false }
   const d: Drive = {
     run: async (raw, o) => { ran.push({ raw, o }); return { marver: 'answer', v: 1, id: (raw as { id: string }).id, ok: true } as Answer },
     state: () => STATE, close: (door) => { closed.push(door) }, escape: () => false,
     onPerson: (fn) => { people.add(fn); return () => { people.delete(fn) } },
     seen: () => ({ page: now.page, covered: now.covered, held: now.held }), reloading: () => { now.reloads++ },
-    onCleared: (fn) => { clearers.add(fn); return () => { clearers.delete(fn) } },
+    busy: () => now.busy, onAnswer: (fn) => { answering.add(fn); return () => { answering.delete(fn) } },
   }
-  return { ...d, ran, closed, now, tookBack: () => { for (const fn of people) fn() }, cleared: () => { for (const fn of clearers) fn() } }
+  /** a command that holds `busy` until it answers, whichever door it came from */
+  const answered = () => { now.busy = false; for (const fn of answering) fn() }
+  return { ...d, ran, closed, now, answered, tookBack: () => { for (const fn of people) fn() } }
 }
 
 describe('the dev socket', () => {
@@ -108,7 +110,7 @@ describe('the page that embeds this one', () => {
     t.says(HELLO); await wait(5)
     t.rights.now = { allowed: true, hands: true }
     t.says(command('a')); await wait(5)
-    expect(t.drive.ran).toEqual([{ raw: command('a'), o: expect.objectContaining({ door: ROOM }) }])
+    expect(t.drive.ran).toEqual([{ raw: command('a'), o: expect.objectContaining({ door: `${ROOM} 1` }) }])
     const may = (t.drive.ran[0]!.o as Caller).hands
     expect(may()).toBe(true)
     // less now: a command under way has less too, as soon as the server says so
@@ -122,7 +124,7 @@ describe('the page that embeds this one', () => {
     t.says(HELLO); await wait(5)
     t.rights.now = { allowed: false, hands: false }
     await wait(40)
-    expect(t.drive.closed).toEqual([ROOM])
+    expect(t.drive.closed).toEqual([`${ROOM} 1`])
     expect(t.kinds()).toEqual(['ready', 'refused'])
     t.did('press'); await wait(5)
     expect(t.kinds()).toEqual(['ready', 'refused'])
@@ -255,7 +257,7 @@ describe('the page that embeds this one', () => {
     t.drive.state = () => { const by = Date.now() + 80; while (Date.now() < by) { /* a state that takes its time */ } return STATE }
     t.says(HELLO); await wait(150)
     expect(t.kinds()).toEqual(['refused'])
-    expect(t.drive.closed).toEqual([ROOM])
+    expect(t.drive.closed).toEqual([`${ROOM} 1`])
   })
 
   it('a grant for a while closes at its end with nothing else happening, and a command under it has that end for deadline', async () => {
@@ -265,7 +267,7 @@ describe('the page that embeds this one', () => {
     t.says(command('a')); await wait(5)
     expect((t.drive.ran[0]!.o as Caller).by).toBe(until)
     await wait(120)
-    expect(t.drive.closed).toEqual([ROOM])
+    expect(t.drive.closed).toEqual([`${ROOM} 1`])
     expect(t.kinds()).toEqual(['ready', 'answer', 'refused'])
   })
 
@@ -299,7 +301,7 @@ describe('the page that embeds this one', () => {
       expect(o.hands()).toBe(false)
       t.did('press'); await wait(10)
       expect(t.kinds()).toEqual(['ready', 'answer', 'refused'])
-      expect(t.drive.closed).toEqual([ROOM])
+      expect(t.drive.closed).toEqual([`${ROOM} 1`])
       // a server that has not caught up says yes with the same end: still no
       t.says(command('b')); await wait(5)
       expect(t.drive.ran).toHaveLength(1)
@@ -320,18 +322,38 @@ describe('the page that embeds this one', () => {
     // there and gone between two looks: nothing
     t.drive.now.page = false; await wait(4); t.drive.now.page = true; await wait(40)
     expect(t.got.length).toBe(n)
-    // the person opens search: told; a command puts it away - said at that very effect - its answer says it
-    t.drive.now.covered = true; await wait(40)
-    expect(t.got.at(-1)!.m).toMatchObject({ marver: 'visibility', visible: false })
-    t.drive.now.covered = false; t.drive.cleared(); await wait(40)
-    expect(t.got.length).toBe(n + 1)
-    // the tab out of sight while a command runs is the person's: told
-    let finish = () => {}
-    t.drive.run = (raw) => new Promise((r) => { finish = () => r({ marver: 'answer', v: 1, id: (raw as { id: string }).id, ok: true } as Answer) })
-    t.says(command('slow')); await wait(5)
+    // out of sight, search opened meanwhile, back in front under it: still not visible, nothing to tell
     t.drive.now.page = false; await wait(40)
-    finish(); await wait(10)
-    expect(t.kinds().slice(-2)).toEqual(['visibility', 'answer'])
+    t.drive.now.covered = true; t.drive.now.page = true; await wait(40)
+    expect(t.got.slice(n).map((x) => x.m.visible)).toEqual([false])
+    // another door's reset puts search away: the command's, its answer says it - here too, nothing
+    t.drive.now.busy = true; t.drive.now.covered = false; await wait(40); t.drive.answered(); await wait(40)
+    expect(t.got.length).toBe(n + 1)
+    // this page's own command: what changes until its answer is posted is the command's - a closing that comes late too
+    let finish = () => {}
+    t.drive.run = (raw) => new Promise((r) => { t.drive.now.busy = true; finish = () => { t.drive.answered(); r({ marver: 'answer', v: 1, id: (raw as { id: string }).id, ok: true } as Answer) } })
+    t.says(command('slow')); await wait(5)
+    t.drive.now.covered = true; await wait(40); t.drive.now.covered = false; t.drive.now.page = false; await wait(40)
+    finish(); await wait(60)
+    expect(t.kinds().slice(n + 1)).toEqual(['answer'])
+    // and after it, the person's again
+    t.drive.now.page = true; await wait(40)
+    expect(t.got.at(-1)!.m).toMatchObject({ marver: 'visibility', visible: true })
+  })
+
+  it('a grant for a while renewed before this page saw it end: what was set under the ended one goes with it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const t = embedded({ until: Date.now() + 60_000 })
+      t.says(HELLO); await wait(5)
+      t.says(command('a')); await wait(5)
+      expect((t.drive.ran[0]!.o as Caller).door).toBe(`${ROOM} 1`)
+      vi.setSystemTime(Date.now() + 61_000)   // its end timer has not run: a page that slept
+      t.rights.now = { allowed: true, hands: false, until: Date.now() + 60_000 }
+      t.says(command('b')); await wait(5)
+      expect(t.drive.closed).toEqual([`${ROOM} 1`])
+      expect((t.drive.ran[1]!.o as Caller).door).toBe(`${ROOM} 2`)
+    } finally { vi.useRealTimers() }
   })
 
   it('an event says what is true as it goes: a value gone again while the grant is asked for is not told', async () => {

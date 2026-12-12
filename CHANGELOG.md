@@ -17,6 +17,8 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 ### Changed
 
 - An agent warming up a slide (`prepare`) hears back once it is ready to show, and whether it could be warmed at all.
+- The device you pick in play - Fill Window too - stays as an agent moves you from frame to frame, and the page that
+  embeds your canvas hears that you picked it.
 - Once you bring back the UI an agent hid, the agent guide tells it to leave it for the rest of the presentation.
 
 ## 0.47.0 - 2026-12-12
