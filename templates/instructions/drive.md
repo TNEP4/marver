@@ -22,6 +22,10 @@ the person can see the result, or what stopped it and the next command to run.
 For "here it is", `npx marver show <frame>` is enough. `drive` is for a talk,
 a demo and a rescue.
 
+In the Mac app, `drive` refuses while the person has another tab in front
+(`not-here`): ask them to come back, or `npx marver show` the place first - that
+brings the tab forward.
+
 ## Speak only once it is on screen
 
 - Speak after the answer says ok. "Not visible" means the canvas is in the

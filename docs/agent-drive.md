@@ -9,6 +9,28 @@ Ask in your own words: "walk me through this deck and point at the numbers",
 "hide everything but the frame", "my sidebar is gone". The agent uses `npx
 marver drive`; `design/instructions/drive.md` is its guide.
 
+## What your agent can do
+
+| You ask | It does |
+|---|---|
+| "Present this deck, full screen" | Hides the UI and plays the deck, slide by slide, speaking once each one is on your screen |
+| "Go to slide 6", "back", "the last one" | Jumps there in one move, no flash |
+| "Point at the price" | Dims everything but that element, until the slide changes |
+| "Show me the onboarding board", "zoom into the total" | Opens a board, a frame, or one element of a frame |
+| "Click through the sign-up" | Types in the prototype's fields, presses its buttons, scrolls its pages |
+| "Answer that with a slide" | Writes the slide, puts it after the one you are on (6b) and shows it |
+| "Hide the sidebar", "collapse the folders" | Each part of the UI, shown or hidden |
+| "My canvas is broken", "I'm lost" | Leaves every mode and tool, brings the UI back, fits the board, with no reload |
+| "Where am I?" | Reads the board, the slide, what is hidden and which tool is on |
+
+Whiteboards, comments and boards keep their own commands (`draw`, `comments`,
+`boards`); the agent makes the change with those, then shows it with `drive`.
+
+**In the Mac app**, `drive` moves the canvas tab you have in front. When you are
+in another tab it does not pull you back: it tells the agent to ask you. To bring
+you to a place, the agent uses `npx marver show`, which does bring that tab
+forward, then `drive` from there.
+
 You always win. A click, a key or a scroll of yours stops what the agent was
 doing. While you have words not sent, or a capture recording, it cannot move
 anything. It drives dev canvases only, never a published one, and `drive`
