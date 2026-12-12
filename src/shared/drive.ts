@@ -46,7 +46,8 @@ export interface Command {
   timeout?: number
 }
 
-export type Input = 'press' | 'key' | 'wheel' | 'go'
+/** `esc`: their Escape, while an agent's `ui` hides something or in play - they want out */
+export type Input = 'press' | 'key' | 'wheel' | 'go' | 'esc'
 export type Code = 'bad' | 'unknown-step' | 'missing' | 'several' | 'held' | 'moved' | 'interrupted' | 'superseded' | 'not-here'
   | 'no-hands' | 'locked' | 'failed' | 'stopped' | 'timeout' | 'no-page' | 'which-page'
 /** A choice the refusal offers: sent back as it is, it is not ambiguous. */
@@ -72,15 +73,27 @@ export interface DriveState {
 export interface DriveElement { name: string; nth?: number; by: 'part' | 'testid' | 'label' | 'words'; role: string; text: string; onScreen: boolean }
 
 export type Answer =
-  | { marver: 'answer'; v: 1; id: string; ok: true; done: number; ms: number; visible: boolean; state: DriveState; edge?: true; elements?: DriveElement[] }
+  | { marver: 'answer'; v: 1; id: string; ok: true; done: number; ms: number; visible: boolean; state: DriveState; edge?: true; elements?: DriveElement[]
+      /** a command of `prepare` alone: the frame is loaded, or could not be (nothing moved) */
+      warm?: boolean }
   | { marver: 'answer'; v: 1; id: string; ok: false; done: number; ms: number; state?: DriveState; error: DriveError }
 
 /** The embedding page's side (postMessage). */
 export type ToParent =
-  | { marver: 'ready'; v: 1; version: string; steps: StepName[]; hands: boolean; state: DriveState }
+  | { marver: 'ready'; v: 1; version: string; steps: StepName[]; events: string[]; hands: boolean; state: DriveState }
   | { marver: 'refused'; v: 1; why: 'origin' }
   | { marver: 'hand'; v: 1; kind: Input; state: DriveState }
+  /** the page is about to load again (Vite's full reload): best effort, a reload by hand says nothing */
+  | { marver: 'reloading'; v: 1 }
+  /** what `visible` in an answer says, changed by itself */
+  | { marver: 'visibility'; v: 1; visible: boolean; state: DriveState }
+  /** the person brought back what an agent hid */
+  | { marver: 'ui'; v: 1; by: 'person'; state: DriveState }
+  /** what holds every move (`state.held`), changed */
+  | { marver: 'held'; v: 1; held: DriveState['held']; state: DriveState }
   | Answer
+/** What this canvas may send its embedding page: a page tests `ready.events.includes('visibility')`, never the version. */
+export const EVENTS: ToParent['marver'][] = ['ready', 'refused', 'answer', 'hand', 'reloading', 'visibility', 'ui', 'held']
 
 /** An open canvas page, as the server knows it. `#<id>` or a label picks one. */
 export interface PageInfo { id: string; label: string; visible: boolean }

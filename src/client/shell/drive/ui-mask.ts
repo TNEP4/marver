@@ -60,23 +60,30 @@ const apply = (): void => write(() => {
   b.toggle('sh-keep-bar', mask.toolbar === true || theirs.has('toolbar'))
 })
 
+/** Told when the person brings back what the layer hid. */
+const takers = new Set<() => void>()
+
 /** The person changed a setting themselves: theirs from now on. */
 function taken(s: Setting, on = true): void {
   if (writing) return
   if (s === all) {
     // Hide UI is the whole chrome's: the bars are theirs again with it, and what `all` hid beside them
+    const back = mask.all === false && !isHideUI()
     own.delete(all)
     mask = { pins: mask.pins, notes: mask.notes }
     theirs.delete('sidebar'); theirs.delete('toolbar')
-    return apply()
+    apply()
+    if (back) for (const fn of [...takers]) fn()
+    return
   }
-  const unseen = hides(s.part)
+  const unseen = hides(s.part), back = unseen || wants(s) === false
   if (!unseen && wants(s) === undefined) return
   own.delete(s)
   theirs.add(s.part)
   // a bar that was out of their sight answers their key by showing, whichever way its fold went
   if (unseen && !on) write(() => s.show(true))
   apply()
+  if (back) for (const fn of [...takers]) fn()
 }
 /** An agent on its way out of play (`keepWhile`): play shows the UI there as it does for a person, and it is hidden again in
  *  the same turn - nothing of it is drawn. */
@@ -117,6 +124,7 @@ export const ui: UiOps = {
     apply()
   },
   keepWhile: (alive) => { keeping = alive },
+  onTaken(fn) { takers.add(fn); return () => { takers.delete(fn) } },
   hides: () => (Object.keys(mask) as Part[]).some((part) => mask[part] === false && !theirs.has(part)),
   clear(parts) {
     // one caller's parts given back: what the person took back since stays theirs

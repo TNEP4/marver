@@ -20,12 +20,15 @@ const STATE = { board: 'main' } as DriveState
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 function fakeDrive() {
-  const ran: { raw: unknown; o: unknown }[] = [], closed: string[] = []
+  const ran: { raw: unknown; o: unknown }[] = [], closed: string[] = [], people = new Set<() => void>()
+  const now = { visible: true, held: null as DriveState['held'], busy: false, reloads: 0 }
   const d: Drive = {
     run: async (raw, o) => { ran.push({ raw, o }); return { marver: 'answer', v: 1, id: (raw as { id: string }).id, ok: true } as Answer },
     state: () => STATE, close: (door) => { closed.push(door) }, escape: () => false,
+    onPerson: (fn) => { people.add(fn); return () => { people.delete(fn) } },
+    seen: () => ({ visible: now.visible, held: now.held, busy: now.busy }), reloading: () => { now.reloads++ },
   }
-  return { ...d, ran, closed }
+  return { ...d, ran, closed, now, tookBack: () => { for (const fn of people) fn() } }
 }
 
 describe('the dev socket', () => {
@@ -62,15 +65,16 @@ describe('the dev socket', () => {
 describe('the page that embeds this one', () => {
   let stop = () => {}
   afterEach(() => stop())
-  function embedded(o: { allowed?: boolean; hands?: boolean; againMs?: number; booted?: Promise<unknown> } = {}) {
+  function embedded(o: { allowed?: boolean; hands?: boolean; until?: number; againMs?: number; lookMs?: number; booted?: Promise<unknown> } = {}) {
     const got: { m: any; to: string }[] = [], heard = new Set<(k: Input) => void>(), drive = fakeDrive()
-    const rights = { now: { allowed: o.allowed ?? true, hands: o.hands ?? false } as { allowed: boolean; hands: boolean } | null, asked: 0 }
+    let reload = () => {}
+    const rights = { now: { allowed: o.allowed ?? true, hands: o.hands ?? false, ...(o.until ? { until: o.until } : {}) } as { allowed: boolean; hands: boolean; until?: number } | null, asked: 0 }
     const parent = { postMessage: (m: unknown, to: string) => { got.push({ m, to }) } }
     let hear: (e: unknown) => void = () => {}
     const win = { parent, addEventListener: (_: string, fn: (e: unknown) => void) => { hear = fn }, removeEventListener() {} } as unknown as Window
     const person: Person = { count: () => 0, since: () => null, on: (fn) => { heard.add(fn); return () => { heard.delete(fn) } } }
-    stop = parentDoor({ win, drive, person, ask: async () => { rights.asked++; await wait(1); return rights.now }, booted: o.booted ?? Promise.resolve(), version: '0.47.0', againMs: o.againMs ?? 60_000 })
-    return { got, drive, rights, says: (data: unknown, from: { source?: unknown; origin?: string } = {}) => hear({ source: parent, origin: ROOM, data, ...from }), did: (k: Input) => { for (const fn of heard) fn(k) }, kinds: () => got.map((x) => x.m.marver) }
+    stop = parentDoor({ win, drive, person, ask: async () => { rights.asked++; await wait(1); return rights.now }, booted: o.booted ?? Promise.resolve(), version: '0.47.0', againMs: o.againMs ?? 60_000, lookMs: o.lookMs ?? 60_000, reloads: (fn) => { reload = fn } })
+    return { got, drive, rights, reload: () => reload(), says: (data: unknown, from: { source?: unknown; origin?: string } = {}) => hear({ source: parent, origin: ROOM, data, ...from }), did: (k: Input) => { for (const fn of heard) fn(k) }, kinds: () => got.map((x) => x.m.marver) }
   }
   const HELLO = { marver: 'hello', v: 1 }, command = (id: string) => ({ marver: 'drive', v: 1, id, steps: [{ do: 'next' }] })
 
@@ -82,6 +86,7 @@ describe('the page that embeds this one', () => {
     boot(); await wait(8)
     expect(t.got).toEqual([{ to: ROOM, m: expect.objectContaining({ marver: 'ready', v: 1, version: '0.47.0', hands: true, state: STATE }) }])
     expect(t.got[0]!.m.steps).toContain('spotlight')
+    expect(t.got[0]!.m.events).toEqual(['ready', 'refused', 'answer', 'hand', 'reloading', 'visibility', 'ui', 'held'])
   })
   it('refused when the owner did not allow it - and nothing else is ever said to it', async () => {
     const t = embedded({ allowed: false })
@@ -140,7 +145,7 @@ describe('the page that embeds this one', () => {
       expect(timeouts.mock.calls.length).toBe(before)
       t.rights.now = { allowed: true, hands: false }
       t.says(HELLO); await wait(8)
-      expect(intervals).toHaveBeenCalledTimes(1)
+      expect(intervals).toHaveBeenCalledTimes(2)   // the owner's word, and what changes by itself
       t.rights.now = { allowed: false, hands: false }
       await wait(40)
       expect(cleared).toHaveBeenCalled()
@@ -159,7 +164,7 @@ describe('the page that embeds this one', () => {
     expect(await o.fresh!()).toBe(null)
     expect(o.hands()).toBe(false)
   })
-  it('a server that stopped: one let in before is told so, and hears nothing of the person meanwhile', async () => {
+  it('a server that stopped: nothing runs and nothing is said - not to one let in before either', async () => {
     const t = embedded()
     t.rights.now = null
     t.says(command('a')); await wait(5)
@@ -168,9 +173,9 @@ describe('the page that embeds this one', () => {
     t.says(HELLO); await wait(5)
     t.rights.now = null
     t.says(command('b')); await wait(5)
-    expect(t.got.at(-1)!.m).toMatchObject({ marver: 'answer', id: 'b', ok: false, error: { code: 'stopped' } })
     t.did('press'); await wait(5)
-    expect(t.kinds()).toEqual(['ready', 'answer'])
+    expect(t.kinds()).toEqual(['ready'])
+    expect(t.drive.ran).toEqual([])
   })
   it('the person\'s input, at most four times a second: the first at once, then the latest', async () => {
     const t = embedded()
@@ -183,5 +188,80 @@ describe('the page that embeds this one', () => {
     expect(hands.length).toBeGreaterThanOrEqual(2)
     expect(hands.length).toBeLessThanOrEqual(4)
     expect(hands.at(-1)).toEqual({ to: ROOM, m: { marver: 'hand', v: 1, kind: 'key', state: STATE } })
+  })
+
+  it('every message is asked for right before it goes; when the answer is not yes, what waits behind it goes too', async () => {
+    const t = embedded()
+    t.says(HELLO); await wait(5)
+    const asked = t.rights.asked
+    t.did('press'); await wait(5)
+    expect(t.rights.asked).toBe(asked + 1)
+    expect(t.kinds()).toEqual(['ready', 'hand'])
+    // the server goes quiet as an answer and a hand wait their turn: neither goes, nor what came after them
+    t.drive.run = async (raw) => { t.rights.now = null; return { marver: 'answer', v: 1, id: (raw as { id: string }).id, ok: true } as Answer }
+    t.says(command('a')); t.did('key'); await wait(400)
+    expect(t.kinds()).toEqual(['ready', 'hand'])
+    // back: the next one goes
+    t.rights.now = { allowed: true, hands: false }
+    t.drive.tookBack(); await wait(10)
+    expect(t.kinds()).toEqual(['ready', 'hand', 'ui'])
+  })
+
+  it('a grant for a while ends by this page\'s clock: no hands, nothing heard, the page closed - whatever the server says', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const t = embedded({ hands: true, until: Date.now() + 60_000 })
+      t.says(HELLO); await wait(5)
+      t.says(command('a')); await wait(5)
+      const o = t.drive.ran[0]!.o as Caller
+      expect(o.hands()).toBe(true)
+      vi.setSystemTime(Date.now() + 60_000)
+      expect(o.hands()).toBe(false)
+      t.did('press'); await wait(10)
+      expect(t.kinds()).toEqual(['ready', 'answer', 'refused'])
+      expect(t.drive.closed).toEqual([ROOM])
+      // a server that has not caught up says yes with the same end: still no
+      t.says(command('b')); await wait(5)
+      expect(t.drive.ran).toHaveLength(1)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('visibility and held: told once a value holds, never a flicker, never what a command changed', async () => {
+    const t = embedded({ lookMs: 10 })
+    t.says(HELLO); await wait(30)
+    t.drive.now.visible = false; await wait(40)
+    t.drive.now.held = 'words'; await wait(40)
+    t.drive.now.held = null; t.drive.now.visible = true; await wait(40)
+    expect(t.got.filter((x) => x.m.marver !== 'ready').map((x) => x.m)).toEqual([
+      { marver: 'visibility', v: 1, visible: false, state: STATE }, { marver: 'held', v: 1, held: 'words', state: STATE },
+      { marver: 'visibility', v: 1, visible: true, state: STATE }, { marver: 'held', v: 1, held: null, state: STATE },
+    ])
+    const n = t.got.length
+    // there and gone between two looks: nothing
+    t.drive.now.visible = false; await wait(4); t.drive.now.visible = true; await wait(40)
+    // a command's own doing: its answer says it
+    t.drive.now.busy = true; t.drive.now.visible = false; await wait(40); t.drive.now.busy = false; await wait(40)
+    expect(t.got.length).toBe(n)
+    t.drive.now.visible = true; await wait(40)
+    expect(t.kinds().at(-1)).toBe('visibility')
+  })
+
+  it('the person bringing the UI back: one `ui` for one act of theirs', async () => {
+    const t = embedded()
+    t.drive.tookBack(); await wait(5)
+    expect(t.got).toEqual([])   // nobody let in: nothing
+    t.says(HELLO); await wait(5)
+    t.drive.tookBack(); t.drive.tookBack(); await wait(10)
+    expect(t.got.at(-1)).toEqual({ to: ROOM, m: { marver: 'ui', v: 1, by: 'person', state: STATE } })
+    expect(t.kinds()).toEqual(['ready', 'ui'])
+  })
+
+  it('about to load again: what runs ends, and the page is told - one let in alone', async () => {
+    const t = embedded()
+    t.reload(); await wait(5)
+    expect([t.got, t.drive.now.reloads]).toEqual([[], 1])
+    t.says(HELLO); await wait(5)
+    t.reload(); await wait(5)
+    expect(t.got.at(-1)).toEqual({ to: ROOM, m: { marver: 'reloading', v: 1 } })
   })
 })

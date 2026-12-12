@@ -50,8 +50,10 @@ export interface PlayOps {
   /** That navigation: resolves once its frame is on screen, or with its error. If the ctx ends first it alone is called
    *  off: the old frame stays. */
   followed(went: Went, ctx: Ctx): Promise<Done<{ surface: Surface }>>
-  /** imports a frame's modules ahead; never throws, shows nothing */
-  prepare(frame: string): Promise<void>
+  /** imports a frame's modules ahead - in the open stage, or a stage parked at it when nothing plays; never throws, shows
+   *  nothing. True once it is warm; false at once when it cannot be (unknown, the canvas not up, a stage loading for
+   *  something else) */
+  prepare(frame: string): Promise<boolean>
 }
 
 export interface ElementOps {
@@ -89,4 +91,6 @@ export interface UiOps {
   set(part: Partial<Omit<UiState, 'folders'>> & { folders?: boolean }): void
   /** the layer goes, the person's own settings show again - for these parts alone, when named */
   clear(parts?: (keyof UiState)[]): void
+  /** told when the person themselves brings back a part the layer hid (H, the toolbar, the sidebar's button, a menu) */
+  onTaken(fn: () => void): () => void
 }

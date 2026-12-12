@@ -38,6 +38,14 @@ export interface Drive {
   close(door: string): void
   /** The person's Esc, before anyone else hears it. True: it brought back the UI an agent hid, and does only that. */
   escape(): boolean
+  /** told when the person brings back what an agent hid - their Esc, H, the toolbar, leaving play - never when a command,
+   *  `reset` or a grant that ends does */
+  onPerson(fn: () => void): () => void
+  /** what the embedding page is told of when it changes by itself: the answers' `visible`, `held`, and whether a command
+   *  that changes anything runs (what changes meanwhile is its own) */
+  seen(): { visible: boolean; held: DriveState['held']; busy: boolean }
+  /** the page is about to load again: what runs ends */
+  reloading(): void
 }
 
 /** How long something on the page may take to show, its entrance included, before the command gives up on it. */
@@ -105,12 +113,16 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
   // what an agent hid stays hidden from a deck to a board and on; it is back when the PERSON leaves play - their Esc,
   // their Back: any way out that no command is making now
   const unhide = () => { owners.clear(); ui.clear() }
+  // and what the person brings back is said: the agent may want to know they took over
+  const people = new Set<() => void>()
+  const tookBack = () => { for (const fn of [...people]) fn() }
+  ui.onTaken(tookBack)
   let behind = !shell.canvas()
   shell.onChange(() => {
     look()
     const was = behind
     behind = !shell.canvas()
-    if (was && !behind && !flight?.ctx.alive()) unhide()
+    if (was && !behind && !flight?.ctx.alive()) { const hid = ui.hides(); unhide(); if (hid) tookBack() }
   })
   shell.onShut(() => { flight?.ctx.alive() })
 
@@ -181,8 +193,10 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
 
   /** `door`: who hears it - the frame's own words (`detail`) go to the dev token's holder alone */
   const error = (f: Fail | DriveError, door?: string): DriveError => ({ code: f.code, message: 'detail' in f && f.detail && door === 'server' ? `${f.message}: ${f.detail}` : f.message, ...(f.options ? { options: f.options } : {}) })
+  /** the person can see it: the page in front, and nothing over the canvas */
+  const inSight = () => shell.visible() && !shell.covered()
   const done = (c: Command, from: number, more: Partial<Extract<Answer, { ok: true }>> = {}): Answer =>
-    ({ marver: 'answer', v: 1, id: c.id, ok: true, done: c.steps.length, ms: Math.round(performance.now() - from), visible: shell.visible() && !shell.covered(), state: state(), ...more })
+    ({ marver: 'answer', v: 1, id: c.id, ok: true, done: c.steps.length, ms: Math.round(performance.now() - from), visible: inSight(), state: state(), ...more })
 
   /** Reads, and frames warmed up ahead: beside whatever runs. */
   async function quiet(c: Command, from: number, until: number, no: (e: DriveError) => Answer, o: Caller): Promise<Answer> {
@@ -199,12 +213,12 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
       if (!live.ok) return no({ ...error(live, o.door), step: 0 })
       return done(c, from, { elements: els.list(live.doc, s.find) })
     }
-    // what is left of its own time, never more
+    // warm, or why not at once - in what is left of its own time, never more
     let timer: ReturnType<typeof setTimeout> | undefined
-    const warm = Promise.all(c.steps.map((p) => p.do === 'prepare' && play.prepare(p.frame))).then(() => true)
-    const ran = await Promise.race([warm, new Promise<false>((r) => { timer = setTimeout(() => r(false), until - Date.now()) })])
+    const warm = Promise.all(c.steps.map((p) => p.do !== 'prepare' || play.prepare(p.frame))).then((all) => all.every(Boolean))
+    const ran = await Promise.race([warm, new Promise<null>((r) => { timer = setTimeout(() => r(null), until - Date.now()) })])
     clearTimeout(timer)
-    return ran && Date.now() < until ? done(c, from) : late()
+    return ran !== null && Date.now() < until ? done(c, from, { warm: ran }) : late()
   }
 
   // ---- a command that changes something ---------------------------------------------------------------------
@@ -311,12 +325,10 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
         if (!left.ok) return left
         if (!shell.canvas()) { const r = await leavePlay(true, ctx); if (!r.ok) return r }
         return shell.rest(ctx)
-      case 'prepare': {
-        const warm = play.prepare(s.frame)
-        // beside other steps it is for later: it keeps nobody waiting
-        if (c.steps.length === 1) await warm
+      case 'prepare':
+        // beside other steps it is for later: it keeps nobody waiting (alone, it is a read: `quiet`)
+        void play.prepare(s.frame)
         return OK
-      }
       case 'scroll': return scroll(s, ctx)
       case 'click': case 'type': return touch(s, f)
       case 'spotlight': {
@@ -520,10 +532,14 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     escape() {
       if (!ui.hides()) return false
       // play on its way: the Esc calls that off as it always does, and the UI is back with it
-      if (shell.entering()) { unhide(); return false }
+      if (shell.entering()) { unhide(); tookBack(); return false }
       if (!shell.canvas() || shell.covered()) return false
       unhide()
+      tookBack()
       return true
     },
+    onPerson(fn) { people.add(fn); return () => { people.delete(fn) } },
+    seen: () => ({ visible: inSight(), held: shell.held(), busy: !!flight }),
+    reloading() { flight?.end({ code: 'failed', message: 'the page loads again - send hello once it has, and read "state"' }) },
   }
 }

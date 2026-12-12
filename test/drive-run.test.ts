@@ -27,7 +27,7 @@ function world() {
     boot: Promise.resolve() as Promise<unknown>,
     follow: null as PlayOps['followed'] | null, beforeMissing: null as (() => void) | null, leads: null as Went | null, pressCtx: null as Ctx | null, point: { x: 7, y: 9 } as { x: number; y: number } | null, openFails: null as Fail | null, shut: null as ReturnType<Shell['shut']>, tellShut: () => {}, paint: null as Promise<void> | null,
     covered: false, covers: null as string | null, entering: false, drawing: null as string | null, unsaved: false, slides: new Set(DECK), plain: new Set<string>(), hides: false,
-    changed: [] as (() => void)[], person: new Set<(k: Input) => void>(),
+    changed: [] as (() => void)[], person: new Set<(k: Input) => void>(), taken: () => {},
     did(kind: Input) { w.input++; for (const fn of [...w.person]) fn(kind) },
     changes() { for (const fn of w.changed) fn() },
   }
@@ -65,7 +65,7 @@ function world() {
       if (w.frame) { w.frame = null; w.log.push('left play'); w.changes() }
       return ok
     },
-    prepare: async (f) => { w.log.push(`warm ${f}`); await w.gate },
+    prepare: async (f) => { w.log.push(`warm ${f}`); if (f === 'deck/unknown') return false; await w.gate; return true },
   }
   const elements: Record<string, Element> = {}
   const els: ElementOps = {
@@ -81,7 +81,7 @@ function world() {
   }
   const spot: Spotlight = { on: (o) => { w.lit = o.name; w.log.push(`lit ${o.name}`) }, off: () => { if (w.lit) w.log.push('unlit'); w.lit = null }, name: () => w.lit }
   const UI = { all: true, sidebar: true, toolbar: true, pins: true, notes: true, folders: true as const }
-  const ui: UiOps = { read: () => UI, hides: () => w.hides, keepWhile: () => {}, set: (p) => { w.hides = p.all === false; w.log.push(`ui ${JSON.stringify(p)}`) }, clear: (parts) => { if (!parts || parts.includes('all')) w.hides = false; w.log.push(parts ? `ui clear ${parts.join()}` : 'ui clear') } }
+  const ui: UiOps = { onTaken: (fn) => { w.taken = fn; return () => {} }, read: () => UI, hides: () => w.hides, keepWhile: () => {}, set: (p) => { w.hides = p.all === false; w.log.push(`ui ${JSON.stringify(p)}`) }, clear: (parts) => { if (!parts || parts.includes('all')) w.hides = false; w.log.push(parts ? `ui clear ${parts.join()}` : 'ui clear') } }
   const camera = async (what: string, ctx: Ctx) => { w.ctxs.push(ctx); await w.cameraGate; if (ctx.alive()) w.log.push(what); return ok }
   const shell: Shell = {
     where: () => ({ board: w.board, mode: w.drawing ? 'drawing' : w.frame ? 'slides' : 'canvas', drawing: w.drawing }),
@@ -202,6 +202,21 @@ describe('order', () => {
     w.gate = g.p
     expect(await Promise.race([says([{ do: 'prepare', frame: 'deck/02-why' }, { do: 'spotlight', off: true }]), wait(200)])).toBe('ok 2')
     g.open()
+  })
+
+  it('alone, it answers once the frame is warm, and says so; one that cannot be, at once', async () => {
+    const { w, run } = world(), g = gate()
+    w.gate = g.p
+    const warming = run([{ do: 'prepare', frame: 'deck/02-why' }])
+    expect(await Promise.race([warming, wait(30)])).toBeUndefined()
+    g.open()
+    expect(await warming).toMatchObject({ ok: true, warm: true })
+    w.gate = new Promise(() => {})
+    expect(await Promise.race([run([{ do: 'prepare', frame: 'deck/unknown' }]), wait(30)])).toMatchObject({ ok: true, warm: false })
+    expect(await run([{ do: 'prepare', frame: 'deck/unknown' }, { do: 'prepare', frame: 'deck/unknown' }])).toMatchObject({ ok: true, warm: false })
+    // beside a move it is for later: nothing said of it
+    w.gate = null
+    expect(await run([{ do: 'play' }, { do: 'prepare', frame: 'deck/close' }])).not.toHaveProperty('warm')
   })
 })
 
@@ -608,6 +623,22 @@ describe('the UI an agent hid', () => {
     await run([{ do: 'ui', all: false }])
     w.entering = true
     expect([drive.escape(), w.hides]).toEqual([false, false])
+  })
+  it('what the person brings back is said; what a command, reset or a grant that ends brings back is not', async () => {
+    const { w, drive, run } = await hidden({ door: 'http://room' })
+    let told = 0
+    drive.onPerson(() => { told++ })
+    await run([{ do: 'exit' }]); await run([{ do: 'play' }])
+    leaves(w)                                       // their Esc or Back out of play
+    expect([w.hides, told]).toEqual([false, 1])
+    await run([{ do: 'ui', all: false }])
+    expect([drive.escape(), told]).toEqual([true, 2])   // their Esc on the canvas
+    await run([{ do: 'ui', all: false }])
+    w.taken()                                       // H, the toolbar, the sidebar's button: the mask says so
+    expect(told).toBe(3)
+    for (const steps of [[{ do: 'ui', all: true }], [{ do: 'ui', all: false }], [{ do: 'reset' }], [{ do: 'ui', all: false }, { do: 'play' }], [{ do: 'exit' }]] as Step[][]) await run(steps, { door: 'http://room' })
+    drive.close('http://room')
+    expect(told).toBe(3)
   })
   it('goes with the page that hid it, and only with that one', async () => {
     const { w, drive } = await hidden({ door: 'http://room' })
