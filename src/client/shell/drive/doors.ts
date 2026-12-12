@@ -45,10 +45,10 @@ export function watchPerson(win: Window = window, escape: () => boolean = () => 
   const press = (e: Event) => { if (e.isTrusted) did('press') }
   const key = (e: KeyboardEvent) => {
     if (!e.isTrusted || e.repeat) return
-    const kind: Input = e.key === 'Escape' && out() ? 'esc' : 'key'
+    // told first, then what it brings back
+    if (!MODIFIERS.has(e.key)) did(e.key === 'Escape' && out() ? 'esc' : 'key')
     // their Esc may be for the UI an agent hid (run.ts `escape`): then it does only that - never one that leaves a field
     if (e.key === 'Escape' && !(e.composedPath()[0] as Element).matches?.(TEXT) && escape()) { e.preventDefault(); e.stopImmediatePropagation() }
-    if (!MODIFIERS.has(e.key)) did(kind)
   }
   const wheel = (e: Event) => { if (e.isTrusted) did('wheel') }
   /** one document's input, ahead of its own handlers; once per document - a frame that loads again is a new one */
@@ -207,7 +207,8 @@ export function parentDoor(o: { win: Window; drive: Drive; person: Person; ask: 
       if (!at) return
       if (lapsed(grant!.until)) { letGo(at); refused(at) } else void rights(at).then((r) => { if (r && !r.allowed) refused(at) })
     }, o.againMs ?? AGAIN_MS)
-    if (!looking) { told = last = null; looking = setInterval(look, o.lookMs ?? LOOK_MS) }
+    // from what is true as it is let in: what changes right after is told too
+    if (!looking) { const { visible, held } = drive.seen(); told = last = { visible, held }; looking = setInterval(look, o.lookMs ?? LOOK_MS) }
   }
   function unwatch() {
     clearInterval(again); clearInterval(looking); again = looking = undefined
@@ -222,15 +223,23 @@ export function parentDoor(o: { win: Window; drive: Drive; person: Person; ask: 
     const kind = next
     next = null
     void send(grant.origin, () => ({ marver: 'hand', v: 1, kind, state: drive.state() }))
+    sayBack()
     timer = setTimeout(tell, HAND_MS)
   }
   const offHand = person.on((kind) => { if (!grant) return; next = kind; timer ??= setTimeout(tell, 0) })
 
-  // the person brought back what an agent hid: once for what one act of theirs brought back
-  let back: ReturnType<typeof setTimeout> | undefined
+  // the person brought back what an agent hid: once for one act of theirs, told after the input that did it - which may
+  // be waiting its turn
+  let back = false
+  function sayBack() {
+    if (!back) return
+    back = false
+    if (grant) void send(grant.origin, () => ({ marver: 'ui', v: 1, by: 'person', state: drive.state() }))
+  }
   const offUi = drive.onPerson(() => {
-    if (!grant) return
-    back ??= setTimeout(() => { back = undefined; if (grant) void send(grant.origin, () => ({ marver: 'ui', v: 1, by: 'person', state: drive.state() })) }, 0)
+    if (!grant || back) return
+    back = true
+    if (!next) setTimeout(sayBack, 0)
   })
 
   // what the answers' `visible` and `held` say, changed by itself: a value two looks agree on, told once. What a command
@@ -258,7 +267,7 @@ export function parentDoor(o: { win: Window; drive: Drive; person: Person; ask: 
     drive.reloading()
     if (grant) void send(grant.origin, () => ({ marver: 'reloading', v: 1 }))
   })
-  return () => { win.removeEventListener('message', onMessage); unwatch(); clearTimeout(back); offHand(); offUi() }
+  return () => { win.removeEventListener('message', onMessage); unwatch(); offHand(); offUi() }
 }
 
 // ---- both, in this page ----------------------------------------------------------------------------------------------

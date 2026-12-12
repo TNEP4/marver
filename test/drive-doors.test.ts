@@ -254,6 +254,10 @@ describe('the page that embeds this one', () => {
     t.drive.tookBack(); t.drive.tookBack(); await wait(10)
     expect(t.got.at(-1)).toEqual({ to: ROOM, m: { marver: 'ui', v: 1, by: 'person', state: STATE } })
     expect(t.kinds()).toEqual(['ready', 'ui'])
+    // the key that did it is told first, though it waits its turn
+    t.did('key'); await wait(10)
+    t.did('esc'); t.drive.tookBack(); await wait(400)
+    expect(t.got.slice(-3).map((x) => x.m.kind ?? x.m.marver)).toEqual(['key', 'esc', 'ui'])
   })
 
   it('about to load again: what runs ends, and the page is told - one let in alone', async () => {
