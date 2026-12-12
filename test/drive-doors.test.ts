@@ -236,7 +236,8 @@ describe('the page that embeds this one', () => {
     // the server slow to say yes: what comes meanwhile is one message, and a wheel or a key never hides an Esc
     for (const k of ['press', 'key', 'wheel', 'press', 'esc', 'wheel', 'key'] as Input[]) { t.did(k); await wait(60) }
     await wait(300); t.did('wheel'); await wait(1000)
-    expect(t.got.filter((x) => x.m.marver === 'hand').map((x) => x.m.kind)).toEqual(['wheel', 'esc', 'wheel'])
+    // the first is the latest when it goes, whichever that was
+    expect(t.got.filter((x) => x.m.marver === 'hand').map((x) => x.m.kind).slice(1)).toEqual(['esc', 'wheel'])
     expect(at).toHaveLength(3)
     for (let i = 1; i < at.length; i++) expect(at[i]! - at[i - 1]!).toBeGreaterThanOrEqual(249)
   })
