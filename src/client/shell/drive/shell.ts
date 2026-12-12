@@ -10,7 +10,7 @@ import { boardNodeKeys } from '../../../shared/board-geometry.ts'
 import { appState, onAppSays } from '../app-bridge.ts'
 import { cancelBoot, canvasCtl } from '../canvas/ctl.ts'
 import { useComments } from '../comments-store.ts'
-import { useDrawPlay } from '../draw/play-state.ts'
+import { leaveDrawing, useDrawPlay } from '../draw/play-state.ts'
 import { useBars } from '../folded.ts'
 import { isLatest, navigated, navNow } from '../goto.ts'
 import { UNPLACED } from '../hash.ts'
@@ -302,7 +302,7 @@ export const shell: Shell = {
   async leaveFrame(ctx) {
     const play = useDrawPlay.getState()
     if (play.at) {
-      play.leave?.()
+      leaveDrawing()
       const saved = await holds(() => !useDrawPlay.getState().at, ctx, 3500)   // its own wait for the last save
       if (!saved && ctx.alive()) return fail('failed', 'the drawing\'s last stroke is not saved yet - it is kept, try again in a moment')
     }

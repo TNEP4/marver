@@ -142,8 +142,8 @@ export function parentDoor(o: { win: Window; drive: Drive; person: Person; ask: 
   if (parent === win) return () => {}
   /** the origin let in, as the server last said; `sure` false while the server is silent: nothing is heard, looked at or
    *  told then */
-  let grant: { origin: string; door: string; hands: boolean; sure: boolean; until?: number } | null = null
-  /** each grant's own door: what a command under it hid of the UI goes when that grant goes - an ended one renewed too */
+  let grant: { origin: string; key: string; hands: boolean; sure: boolean; until?: number } | null = null
+  /** each grant's own key: what a command under it hid of the UI goes when that grant goes - an ended one renewed too */
   let grants = 0
   /** rises each time the grant is lost or in doubt: whatever was on its way for the grant before goes no further */
   let gen = 0
@@ -159,7 +159,7 @@ export function parentDoor(o: { win: Window; drive: Drive; person: Person; ask: 
       // a command under way reads `hands` off it: less now is less for it too
       // one that ended by this page's clock, renewed before the page saw it end, is let go of all the same
       if (grant && lapsed(grant.until)) letGo()
-      grant = { origin, door: grant?.origin === origin ? grant.door : `${origin} ${++grants}`, hands: r.hands, sure: true, until: r.until }
+      grant = { origin, key: grant?.origin === origin ? grant.key : `${origin} ${++grants}`, hands: r.hands, sure: true, until: r.until }
       watch()
     } else if (grant?.origin === origin) {
       if (r) letGo(); else doubt()
@@ -167,10 +167,10 @@ export function parentDoor(o: { win: Window; drive: Drive; person: Person; ask: 
     return r
   }
   /** what was on its way for the grant goes no further */
-  function drop(): void { gen++; hand = null; back = false; clearTimeout(handTimer); handTimer = undefined }
+  function drop(): void { gen++; hand = null; back = null; clearTimeout(handTimer); handTimer = undefined }
   /** the server is silent: the person is not heard and nothing is looked at, until it says yes again */
   function doubt(): void { grant!.sure = false; drop(); clearInterval(looking); looking = undefined }
-  function letGo(): void { const door = grant?.door; grant = null; drop(); unwatch(); if (door) drive.close(door) }
+  function letGo(): void { const key = grant?.key; grant = null; drop(); unwatch(); if (key) drive.close(key) }
   /** The one message ever sent without a grant: no, and how to be let in is the owner's to say. */
   const refused = (origin: string) => parent.postMessage({ marver: 'refused', v: 1, why: 'origin' } satisfies ToParent, origin)
   /** a grant for a while that has ended goes, by this page's clock: true then */
@@ -219,12 +219,12 @@ export function parentDoor(o: { win: Window; drive: Drive; person: Person; ask: 
     if (r && !r.allowed) refused(origin)
     if (!r?.allowed) return   // a canvas that does not say runs nothing, and says nothing
     // the grant it runs under: its hands, and its end - a grant for a while is the command's deadline too
-    const g = gen, { until, door } = grant!
+    const g = gen, { until, key } = grant!
     const fresh = async () => { const now = await rights(origin); return now && now.allowed && now.hands }
     const hands = () => g === gen && !!grant?.sure && grant.hands && !lapsed(grant.until)
     owed++
     try {
-      const answer = await drive.run(raw, { hands, fresh, door, ...(until !== undefined ? { by: until } : {}) })
+      const answer = await drive.run(raw, { hands, fresh, door: origin, grant: key, ...(until !== undefined ? { by: until } : {}) })
       await send(() => answer, g)   // it holds where the person is: never to one the owner said no to meanwhile
     } finally { owed-- }
   }
@@ -282,30 +282,39 @@ export function parentDoor(o: { win: Window; drive: Drive; person: Person; ask: 
   })
 
   // the person brought back what an agent hid: once for one act of theirs, told after the input that did it
-  let back = false
+  // - with the state as that act of theirs left it (its own turn over): a command after it says its own in its answer
+  let back: DriveState | null = null
   function sayBack(): void {
-    if (!back || handTimer !== undefined) return
-    back = false
-    void send(() => ({ marver: 'ui', v: 1, by: 'person', state: drive.state() }))
+    const state = back
+    if (!state || handTimer !== undefined) return
+    back = null
+    void send(() => ({ marver: 'ui', v: 1, by: 'person', state }))
   }
   const offUi = drive.onPerson(() => {
-    if (!grant?.sure || back) return
-    back = true
-    if (handTimer === undefined) setTimeout(sayBack, 0)
+    if (!grant?.sure) return
+    const waiting = !!back, g = gen
+    back = drive.state()
+    queueMicrotask(() => { if (back && g === gen) back = drive.state() })
+    if (!waiting && handTimer === undefined) setTimeout(sayBack, 0)
   })
 
   // what the answers' `visible` and `held` say, changed by itself: a value two looks agree on (`base`) that differs from
-  // the one told, told once - read again as it goes. While a command runs, and until this page has its answer, what
-  // changes is the command's: its answer says it (`told` is then what it said), and nothing more is sent for it
+  // the one told, told once - read again as it goes. While this page's own command runs, and until it has its answer,
+  // what changes is the command's: its answer says it (`told` is then what it said), and nothing more is sent for it.
+  // Another door's command (the CLI) is heard of by nobody here: only what covers the view is its doing - a reset puts
+  // search away - and the person's tab and words are still told
   let last: Seen | null = null, base: Seen | null = null, told: Seen | null = null, owed = 0
   const telling = { visibility: false, held: false }
-  const commands = () => drive.busy() || owed > 0
+  const ours = () => owed > 0 || (!!grant && drive.busy() === grant.origin)
   function look() {
     const now = drive.seen(), was = last
     last = now
-    if (commands()) { if (base) base = now; return }
+    if (ours()) { if (base) base = now; return }
     if (!grant?.sure || !base || !told || !was) return
     base = { page: was.page === now.page ? now.page : base.page, covered: was.covered === now.covered ? now.covered : base.covered, held: was.held === now.held ? now.held : base.held }
+    if (drive.busy()) { base = { ...base, covered: now.covered }; told = { ...told, covered: now.covered } }
+    // what the page knows holds, whatever its parts did meanwhile (back in front, under search): they are known with it
+    if (shows(base) === shows(told)) told = { ...told, page: base.page, covered: base.covered }
     if (shows(base) !== shows(told)) tell('visibility')
     if (base.held !== told.held) tell('held')
   }
@@ -314,7 +323,7 @@ export function parentDoor(o: { win: Window; drive: Drive; person: Person; ask: 
     telling[what] = true
     void send(() => {
       const now = drive.seen()
-      if (!told || commands()) return null
+      if (!told || ours()) return null
       if (what === 'visibility') {
         if (shows(now) === shows(told)) return null
         told = { ...told, page: now.page, covered: now.covered }
@@ -325,7 +334,13 @@ export function parentDoor(o: { win: Window; drive: Drive; person: Person; ask: 
       return { marver: 'held', v: 1, held: now.held, state: drive.state() }
     }).finally(() => { telling[what] = false })
   }
-  const offAnswer = drive.onAnswer(() => { if (told) told = base = last = drive.seen() })
+  const offAnswer = drive.onAnswer((door) => {
+    if (!told || !base || !last) return
+    const now = drive.seen()
+    // this page's: all of it is what the answer says; another door's: what covers the view
+    if (door === grant?.origin) told = base = last = now
+    else { told = { ...told, covered: now.covered }; base = { ...base, covered: now.covered }; last = { ...last, covered: now.covered } }
+  })
 
   // about to load again: what runs ends, and the page is told while its grant can still be asked for - best effort
   o.reloads?.(() => {

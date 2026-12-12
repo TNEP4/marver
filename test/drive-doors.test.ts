@@ -20,8 +20,8 @@ const STATE = { board: 'main' } as DriveState
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 function fakeDrive() {
-  const ran: { raw: unknown; o: unknown }[] = [], closed: string[] = [], people = new Set<() => void>(), answering = new Set<() => void>()
-  const now = { page: true, covered: false, held: null as DriveState['held'], reloads: 0, busy: false }
+  const ran: { raw: unknown; o: unknown }[] = [], closed: string[] = [], people = new Set<() => void>(), answering = new Set<(door: string) => void>()
+  const now = { page: true, covered: false, held: null as DriveState['held'], reloads: 0, busy: null as string | null }
   const d: Drive = {
     run: async (raw, o) => { ran.push({ raw, o }); return { marver: 'answer', v: 1, id: (raw as { id: string }).id, ok: true } as Answer },
     state: () => STATE, close: (door) => { closed.push(door) }, escape: () => false,
@@ -30,7 +30,7 @@ function fakeDrive() {
     busy: () => now.busy, onAnswer: (fn) => { answering.add(fn); return () => { answering.delete(fn) } },
   }
   /** a command that holds `busy` until it answers, whichever door it came from */
-  const answered = () => { now.busy = false; for (const fn of answering) fn() }
+  const answered = () => { const door = now.busy ?? 'server'; now.busy = null; for (const fn of answering) fn(door) }
   return { ...d, ran, closed, now, answered, tookBack: () => { for (const fn of people) fn() } }
 }
 
@@ -110,7 +110,7 @@ describe('the page that embeds this one', () => {
     t.says(HELLO); await wait(5)
     t.rights.now = { allowed: true, hands: true }
     t.says(command('a')); await wait(5)
-    expect(t.drive.ran).toEqual([{ raw: command('a'), o: expect.objectContaining({ door: `${ROOM} 1` }) }])
+    expect(t.drive.ran).toEqual([{ raw: command('a'), o: expect.objectContaining({ door: ROOM, grant: `${ROOM} 1` }) }])
     const may = (t.drive.ran[0]!.o as Caller).hands
     expect(may()).toBe(true)
     // less now: a command under way has less too, as soon as the server says so
@@ -327,11 +327,11 @@ describe('the page that embeds this one', () => {
     t.drive.now.covered = true; t.drive.now.page = true; await wait(40)
     expect(t.got.slice(n).map((x) => x.m.visible)).toEqual([false])
     // another door's reset puts search away: the command's, its answer says it - here too, nothing
-    t.drive.now.busy = true; t.drive.now.covered = false; await wait(40); t.drive.answered(); await wait(40)
+    t.drive.now.busy = 'server'; t.drive.now.covered = false; await wait(40); t.drive.answered(); await wait(40)
     expect(t.got.length).toBe(n + 1)
     // this page's own command: what changes until its answer is posted is the command's - a closing that comes late too
     let finish = () => {}
-    t.drive.run = (raw) => new Promise((r) => { t.drive.now.busy = true; finish = () => { t.drive.answered(); r({ marver: 'answer', v: 1, id: (raw as { id: string }).id, ok: true } as Answer) } })
+    t.drive.run = (raw) => new Promise((r) => { t.drive.now.busy = ROOM; finish = () => { t.drive.answered(); r({ marver: 'answer', v: 1, id: (raw as { id: string }).id, ok: true } as Answer) } })
     t.says(command('slow')); await wait(5)
     t.drive.now.covered = true; await wait(40); t.drive.now.covered = false; t.drive.now.page = false; await wait(40)
     finish(); await wait(60)
@@ -347,12 +347,13 @@ describe('the page that embeds this one', () => {
       const t = embedded({ until: Date.now() + 60_000 })
       t.says(HELLO); await wait(5)
       t.says(command('a')); await wait(5)
-      expect((t.drive.ran[0]!.o as Caller).door).toBe(`${ROOM} 1`)
+      expect(t.drive.ran[0]!.o).toMatchObject({ door: ROOM, grant: `${ROOM} 1` })
       vi.setSystemTime(Date.now() + 61_000)   // its end timer has not run: a page that slept
       t.rights.now = { allowed: true, hands: false, until: Date.now() + 60_000 }
       t.says(command('b')); await wait(5)
       expect(t.drive.closed).toEqual([`${ROOM} 1`])
-      expect((t.drive.ran[1]!.o as Caller).door).toBe(`${ROOM} 2`)
+      // its ids stay this page's: one sent again under the renewed grant is the same command
+      expect(t.drive.ran[1]!.o).toMatchObject({ door: ROOM, grant: `${ROOM} 2` })
     } finally { vi.useRealTimers() }
   })
 
@@ -385,5 +386,29 @@ describe('the page that embeds this one', () => {
     t.says(HELLO); await wait(5)
     t.reload(); await wait(5)
     expect(t.got.at(-1)).toEqual({ to: ROOM, m: { marver: 'reloading', v: 1 } })
+  })
+
+  it('a command from another door (the CLI): the person\'s tab and words are still told; only what covers the view is its doing', async () => {
+    const t = embedded({ lookMs: 10 })
+    t.says(HELLO); await wait(30)
+    t.drive.now.busy = 'server'
+    t.drive.now.page = false; await wait(40)
+    t.drive.now.held = 'words'; await wait(40)
+    t.drive.now.covered = true; await wait(40)
+    t.drive.answered(); await wait(40)
+    expect(t.got.slice(1).map((x) => [x.m.marver, x.m.visible ?? x.m.held])).toEqual([['visibility', false], ['held', 'words']])
+  })
+
+  it('the ui the person brought back is told with the state of that moment, whatever a command did since', async () => {
+    const t = embedded()
+    t.says(HELLO); await wait(5)
+    let device = 'fill'
+    t.drive.state = () => ({ ...STATE, device })
+    t.did('key'); await wait(5)
+    t.did('key'); t.drive.tookBack()   // waits its turn behind the key
+    await wait(1)
+    device = 'laptop'                  // a command, meanwhile
+    await wait(400)
+    expect(t.got.at(-1)!.m).toMatchObject({ marver: 'ui', state: { device: 'fill' } })
   })
 })

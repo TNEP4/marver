@@ -15,3 +15,17 @@ export function agentMove(alive: () => boolean): () => void {
 
 /** An agent's move is under way. */
 export const agentMoving = (): boolean => [...moves].some((alive) => alive())
+
+/**
+ * A move an agent's move started that lands later - a drawing's last save, which may take longer than the move waits for
+ * it: marked until `landed` says so, and for the turn it lands in (`max`: one that never lands). Started outside an
+ * agent's move, it is the person's and nothing is marked.
+ */
+export function agentUntil(landed: (done: () => void) => () => void, max = 10_000): void {
+  if (!agentMoving()) return
+  const release = agentMove(() => true)
+  let off = () => {}
+  const end = () => { off(); clearTimeout(late); setTimeout(release, 0) }
+  const late = setTimeout(end, max)
+  off = landed(end)
+}

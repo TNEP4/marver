@@ -24,7 +24,7 @@ import { handNow, isLatest, navigated, navNow, revealFrame, switchFor } from './
 import { linkTargets } from './hash.ts'
 import { useJamCapture } from './jam-capture.ts'
 import { APP } from './marver-app.ts'
-import { useDrawPlay } from './draw/play-state.ts'
+import { leaveDrawing, useDrawPlay } from './draw/play-state.ts'
 import { playCtl } from './Play.tsx'
 import { PAGE_ID } from './recorder.ts'
 import { boardLabel, landingBoard, sceneLabel, useStore } from './store.ts'
@@ -109,7 +109,7 @@ export interface Mover {
 async function leavePlay(alive: () => boolean, budget: number): Promise<boolean> {
   const drawing = useDrawPlay.getState()
   if (drawing.at) {
-    drawing.leave?.()
+    leaveDrawing()
     // its own word that it closed, or one deadline - one timer, which a tab in the background runs late but once
     await new Promise<void>((done) => {
       const end = () => { off(); clearTimeout(t); done() }

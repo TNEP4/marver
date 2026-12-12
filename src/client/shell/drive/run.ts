@@ -24,6 +24,9 @@ export interface Parts { play: PlayOps; els: ElementOps; spot: Spotlight; ui: Ui
 /** Who sent a command. `door`: the door and who is behind it - an id is that caller's own. */
 export interface Caller {
   door: string
+  /** the grant it runs under, when that is not its door's for good: what it hides goes when that grant goes (`close`).
+   *  Its ids stay its door's: one sent again under a renewed grant still runs once */
+  grant?: string
   /** may it click and type - as of now: asked again before each */
   hands(): boolean
   /** may it click and type right now, asked afresh where its rights can change while a command runs: null, nobody said */
@@ -34,7 +37,7 @@ export interface Caller {
 export interface Drive {
   run(raw: unknown, o: Caller): Promise<Answer>
   state(): DriveState
-  /** that door closed (its origin is no longer allowed): what it still runs ends, and what it hid is back */
+  /** that door, or grant, closed (its origin is no longer allowed): what it still runs ends, and what it hid is back */
   close(door: string): void
   /** The person's Esc, before anyone else hears it. True: it brought back the UI an agent hid, and does only that. */
   escape(): boolean
@@ -44,10 +47,11 @@ export interface Drive {
   /** what the embedding page is told of when it changes by itself: the page in front (`page`) and nothing over the canvas
    *  (`covered`) make an answer's `visible`; `held` */
   seen(): { page: boolean; covered: boolean; held: DriveState['held'] }
-  /** a command that changes anything runs: what changes meanwhile is its own, its answer says it */
-  busy(): boolean
-  /** told as such a command's answer is made, in the same turn */
-  onAnswer(fn: () => void): () => void
+  /** the door of the command that changes anything running now, or null: what changes meanwhile is its own, its answer
+   *  says it */
+  busy(): string | null
+  /** told as such a command's answer is made, in the same turn, with its door */
+  onAnswer(fn: (door: string) => void): () => void
   /** the page is about to load again: what runs ends */
   reloading(): void
 }
@@ -272,7 +276,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     f.end({ code: 'superseded', message: '' })   // closes `ctx`, for what still holds it
     const answer: Answer = !why ? done(c, from, edge ? { edge: true } : {})
       : { ...refusal(c.id, { ...why, step: f.step }, Math.round(performance.now() - from)), done: n, state: state() }
-    for (const fn of [...answering]) fn()   // in the same turn: what it says is what is true now
+    for (const fn of [...answering]) fn(o.door)   // in the same turn: what it says is what is true now
     return answer
   }
 
@@ -353,7 +357,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
         ui.set(part)
         // the folders are the person's own setting, changed as they would: nobody's to take back
         if (part.all === true) owners.clear()
-        for (const [k, v] of Object.entries(part) as [keyof UiState, boolean][]) if (k !== 'folders' && !(k === 'all' && v)) owners.set(k, f.from.door)
+        for (const [k, v] of Object.entries(part) as [keyof UiState, boolean][]) if (k !== 'folders' && !(k === 'all' && v)) owners.set(k, f.from.grant ?? f.from.door)
         return OK
       }
       case 'reset': return reset(f)
@@ -516,7 +520,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     const led = went ? await play.followed(went, ctx) : null
     return led && !led.ok ? quietly(led, f) : OK
   }
-  const answering = new Set<() => void>()
+  const answering = new Set<(door: string) => void>()
   /** Who set each part of the UI layer, so a page's grant ending takes back its own parts alone. */
   const owners = new Map<keyof UiState, string>()
 
@@ -538,7 +542,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
   return {
     run, state,
     close(door) {
-      if (flight?.from.door === door) flight.end({ code: 'not-here', message: 'this page may no longer drive the canvas' })
+      if (flight && (flight.from.grant ?? flight.from.door) === door) flight.end({ code: 'not-here', message: 'this page may no longer drive the canvas' })
       const mine: (keyof UiState)[] = [...owners].filter(([, by]) => by === door).map(([part]) => part)
       if (mine.length) { for (const p of mine) owners.delete(p); ui.clear(mine) }
     },
@@ -553,7 +557,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     },
     onPerson(fn) { people.add(fn); return () => { people.delete(fn) } },
     seen: () => ({ page: shell.visible(), covered: shell.covered(), held: shell.held() }),
-    busy: () => !!flight,
+    busy: () => flight?.from.door ?? null,
     onAnswer(fn) { answering.add(fn); return () => { answering.delete(fn) } },
     reloading() { flight?.end({ code: 'failed', message: 'the page loads again - send hello once it has, and read "state"' }) },
   }

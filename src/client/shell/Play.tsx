@@ -32,7 +32,7 @@ import { recorder } from './recorder.ts'
 import { perfSeams } from './recorder-seams.ts'
 import { cmd, endAfterFrames, endOnStage, keysOf, type CmdOpts } from './commands.ts'
 import { navigatedByHand } from './goto.ts'
-import { cancelPlayEntry, exitPlay, onSlide, playNeighbours, noWayOut, pickPlayVariant, playCtl, playFrames, playPlace, restartPlay, pickPlayDevice, setPlayTheme, stepPlay, switchPlayBoard, switchPlayVariant, playVariants } from './play-ops.ts'
+import { cancelPlayEntry, exitPlay, onSlide, playNeighbours, noWayOut, pickPlayVariant, playCtl, playFrames, playPlace, restartPlay, pickPlayDevice, setPlayDevice, setPlayTheme, stepPlay, switchPlayBoard, switchPlayVariant, playVariants } from './play-ops.ts'
 import { dismissFailed, holdIframe, iframeLoaded, liveIframe, postStage, recordOf, sayFailed, SLOW_MS, stageSaid, takeSaid } from './play-stage.ts'
 import { Tip } from './Tip.tsx'
 import { useBar } from './folded.ts'
@@ -459,7 +459,7 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
       navigatedByHand()   // the person's key or click on the stage (spec 31 D3)
       if (data.meta && data.key === '/') { cmd('toolbar', { via: 'key', in: 'stage', keys: 'Meta+/' }); toggleCollapse() }
       // the stage's background click, posted as Space, says so (#50)
-      else handleKey(String(data.key), String(data.code), !!data.alt, data.origin === 'click' ? { via: 'click', in: 'stage' } : { via: 'key', in: 'stage', keys: keysOf({ key: String(data.key), alt: !!data.alt }) }, { repeat: !!data.repeat })
+      else handleKey(String(data.key), String(data.code), !!data.alt, data.origin === 'click' ? { via: 'click', in: 'stage' } : { via: 'key', in: 'stage', keys: keysOf({ key: String(data.key), alt: !!data.alt }) }, { repeat: !!data.repeat, trusted: true })
     } else if (data.type === 'sh:picked') {
       // comment pick from the stage: stage the draft on the walked frame (its canvas
       // node when one is on this board, so the thread also lands on the canvas). Stamp
@@ -514,7 +514,9 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
   }, [live.id, live.up])
 
   // shared handler: keys arrive directly (focus in shell) or forwarded by the stage
-  const handleKey = (key: string, code: string, alt: boolean, how: CmdOpts, k: { repeat?: boolean; menu?: boolean } = {}) => {
+  /** `trusted`: the person's own key (or the app menu's replay of their choice) - a script's changes what it changes, and
+   *  is never told as theirs */
+  const handleKey = (key: string, code: string, alt: boolean, how: CmdOpts, k: { repeat?: boolean; menu?: boolean; trusted?: boolean } = {}) => {
     if (key === 'Escape') {
       // a live review mode swallows Escape first (cancel), so it never ejects you from
       // the prototype mid-comment; a second Escape (nothing live) exits
@@ -558,8 +560,9 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
       const names = Object.keys(CONFIG.viewports)
       const idx = Number(code.slice(5))
       const h = cmd('device', how)
-      if (idx <= names.length) pickPlayDevice(names[idx - 1])
-      else if (idx === names.length + 1) pickPlayDevice('fill')
+      const pick = k.trusted ? pickPlayDevice : setPlayDevice
+      if (idx <= names.length) pick(names[idx - 1])
+      else if (idx === names.length + 1) pick('fill')
       else h.noop('unknown-device')
     }
     if (key === 'd') {
@@ -584,7 +587,7 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
       // ⌘A in the open thread's card selects its words, never the whole page (spec 31 C.1)
       if ((e.metaKey || e.ctrlKey) && e.key === 'a' && cardSelectAll()) { e.preventDefault(); cmd('thread-select-all', { via: 'key', in: 'shell', keys: keysOf(e) }); return }
       if (e.metaKey || e.ctrlKey) return
-      handleKey(key, e.code, e.altKey, { via: 'key', in: 'shell', keys: keysOf(e, key) }, { repeat: e.repeat, menu })
+      handleKey(key, e.code, e.altKey, { via: 'key', in: 'shell', keys: keysOf(e, key) }, { repeat: e.repeat, menu, trusted: e.isTrusted || menu })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)

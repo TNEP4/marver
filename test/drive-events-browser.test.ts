@@ -187,6 +187,13 @@ describe('what the canvas tells the page that embeds it', () => {
     const t = await visit()
     expect((await t.asks({ do: 'state' })).state.device).toBeNull()
     const own = (await t.asks({ do: 'play', frame: 'proto/one' })).state.device
+    // a script's digit key changes the device, and is nobody's pick
+    await t.told()
+    for (const k of [1, 2]) await t.inside(`(dispatchEvent(new KeyboardEvent('keydown', { key: '${k}', code: 'Digit${k}' })), 1)`)
+    expect((await t.asks({ do: 'state' })).state.device).not.toBe(own)
+    await wait(500)
+    expect(kinds(await t.told())).toEqual([])
+    await t.asks({ do: 'play', frame: 'proto/one', device: own })
     expect(own).toEqual(expect.any(String))
     expect(own).not.toBe('fill')
     await t.ev(`(document.getElementById('canvas').focus(), 1)`)

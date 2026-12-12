@@ -44,7 +44,7 @@ import { unsavedWhen, workChanged } from './unsaved.ts'
 import { cmd, endAfterFrames, type CmdHandle, type CmdOpts } from './commands.ts'
 import { focusRow } from './jam-focus-keys.ts'
 import { laserKeyDown, laserOffBy, laserOn, useLaser } from './laser.ts'
-import { useDrawPlay } from './draw/play-state.ts'
+import { leaveDrawing, useDrawPlay } from './draw/play-state.ts'
 import { commentsEscape } from './comment-keys.ts'
 import type { CmdIn } from '../../shared/perf-records.ts'
 
@@ -270,9 +270,9 @@ async function whileAlive<T>(p: Promise<T>, alive: Alive): Promise<T | false> {
  *  `noDoor`); the caller tells them apart by `alive()` and opens over Play instead. */
 async function leavePlay(alive: Alive, frame?: string): Promise<boolean> {
   // drawing play (spec 39 A3): a thread on the played drawing opens in play; one elsewhere leaves it, its save first
-  const { useDrawPlay } = await import('./draw/play-state.ts')
+  const { useDrawPlay, leaveDrawing } = await import('./draw/play-state.ts')
   const dp = useDrawPlay.getState()
-  if (dp.at && dp.at !== frame) { dp.leave?.(); await waitFor(() => !useDrawPlay.getState().at, alive, 3500) }
+  if (dp.at && dp.at !== frame) { leaveDrawing(); await waitFor(() => !useDrawPlay.getState().at, alive, 3500) }
   if (!useStore.getState().play) return true
   const { playCtl } = await import('./Play.tsx')
   if (!alive()) return false

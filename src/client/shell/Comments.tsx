@@ -5,7 +5,7 @@
  * size via --sh-inv (the vbadge pattern) so zoom never shrinks them away, and never
  * overlap (pin-layout.ts places them).
  */
-import { useDrawPlay } from './draw/play-state.ts'
+import { leaveDrawing, useDrawPlay } from './draw/play-state.ts'
 import { underChrome } from './draw/chrome.ts'
 import { TOP } from './inset.ts'
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -1202,7 +1202,7 @@ export function revealThread(c: string, alive: () => boolean = () => true): bool
   if (!key) return false
   // drawing play up on another drawing: it leaves first, its last save kept (spec 39 A3); on this one the thread opens in play
   const dp = useDrawPlay.getState()
-  if (dp.at && dp.at !== t.frame) dp.leave?.()
+  if (dp.at && dp.at !== t.frame) leaveDrawing()
   useComments.getState().setActive(c)
   useStore.getState().select(key)
   setTimeout(() => { if (alive()) canvasCtl.fitNode(key) }, 80)

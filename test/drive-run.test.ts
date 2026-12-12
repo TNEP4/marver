@@ -110,8 +110,8 @@ function world() {
   const drive = createDrive(parts)
   let n = 0
   const run = (steps: unknown[], o: { hands?: boolean | (() => boolean); door?: string; id?: string } & Record<string, unknown> = {}): Promise<Answer> => {
-    const { hands = false, door = 'a', id = `c${++n}`, by, fresh, ...more } = o as typeof o & Partial<Caller>
-    return drive.run({ marver: 'drive', v: 1, id, steps, ...more }, { hands: typeof hands === 'function' ? hands : () => hands, door, by, fresh })
+    const { hands = false, door = 'a', id = `c${++n}`, by, fresh, grant, ...more } = o as typeof o & Partial<Caller>
+    return drive.run({ marver: 'drive', v: 1, id, steps, ...more }, { hands: typeof hands === 'function' ? hands : () => hands, door, by, fresh, ...(grant ? { grant } : {}) })
   }
   return { w, drive, run, says: async (steps: Step[], o = {}) => { const a = await run(steps, o); return a.ok ? `ok ${a.done}` : `${a.error.code} at ${a.error.step} after ${a.done}` } }
 }
@@ -659,11 +659,11 @@ describe('the UI an agent hid', () => {
   it('a command is busy until its answer is made, and says so in that very turn; a read is not', async () => {
     const { w, drive, run } = world(), g = gate()
     let heard = 0
-    drive.onAnswer(() => { heard++; expect(drive.busy()).toBe(false) })
+    drive.onAnswer((door) => { heard++; expect([door, drive.busy()]).toEqual(['a', null]) })
     w.cameraGate = g.p
     const going = run([{ do: 'zoom', to: 'all' }])
     await wait(5)
-    expect(drive.busy()).toBe(true)
+    expect(drive.busy()).toBe('a')
     g.open()
     await going.then(() => expect(heard).toBe(1))
     await run([{ do: 'state' }])
@@ -696,6 +696,17 @@ describe('the UI an agent hid', () => {
     const going = run([{ do: 'next' }])
     await wait(5); w.picked(); g.open(); await going
     expect(told).toBe(1)
+  })
+  it('an id is its door\'s whatever the grant: sent again under a renewed one it runs once; what it hid goes with its grant', async () => {
+    const { w, drive, run } = world()
+    const first = await run([{ do: 'ui', all: false }], { door: 'http://room', grant: 'g1', id: 'same' })
+    const n = w.log.length
+    expect(await run([{ do: 'ui', all: false }], { door: 'http://room', grant: 'g2', id: 'same' })).toEqual(first)
+    expect(w.log.length).toBe(n)
+    drive.close('http://room')
+    expect(w.hides).toBe(true)
+    drive.close('g1')
+    expect(w.hides).toBe(false)
   })
   it('goes with the page that hid it, and only with that one', async () => {
     const { w, drive } = await hidden({ door: 'http://room' })
