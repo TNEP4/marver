@@ -2,6 +2,63 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
+## 0.47.0 - 2026-12-12
+
+### Highlights
+
+- **Your coding agent can run the canvas you are looking at.** Ask in your own words - "hide everything and walk me
+  through this deck", "point at the price", "click through the sign-up flow", "go back to slide 3" - and it moves the
+  canvas you have open: no button for you to press, no reload, no white flash. Every answer comes once the change is on
+  your screen, so an agent speaking over it never talks ahead of what you see. It can play a deck, jump to any slide,
+  dim everything but one element, hide the UI, open any board, zoom into one element of a frame, scroll a page, click and
+  type in a prototype, and read what is on screen. A fresh Claude Code, told nothing about it, found it and presented a
+  deck on its own. See [docs/agent-drive.md](docs/agent-drive.md).
+- **You always win.** A click, a key or a scroll of yours stops what the agent is doing, at once. While you are typing a
+  comment or recording a capture, it cannot move anything. In the Mac app it never pulls you back from another tab.
+- **A stuck view, put right.** "My sidebar is gone", "I can't get out of this": your agent leaves play, search, reviews
+  and every tool, brings the UI back and fits the board, without a reload and without losing what you had.
+- **Play no longer flashes, agent or not.** What is on screen stays until the next view is ready: pressing Play, changing
+  board in play, going from a deck to a prototype, taking an Update, leaving play. The next and previous slides load
+  ahead, so the arrows answer in about 50 ms.
+
+### Added
+
+- `npx marver drive`: `play`, `go 6`, `next`, `back`, `exit`, `open`, `zoom`, `pan`, `scroll`, `click`, `type`,
+  `spotlight`, `ui`, `reset`, `state`, `elements`, and `run` for several steps as one change ("slide 6 with the price
+  lit" lands together). One line back once you can see the result; `npx marver drive` alone lists it all.
+- The spotlight: everything dimmed but one element, in play or on the canvas. It follows scroll and zoom, lets your
+  clicks through, and goes with its slide.
+- What an agent hides stays hidden while it moves from a deck to a board, so a walkthrough stays clean. It all comes back
+  when you leave play, press Esc, or the agent shows it again.
+- A page that embeds your canvas - the live voice room, for one - can drive it by messages, so the canvas loads once,
+  not once per slide. Nothing can until you allow that page: `npx marver drive allow <origin>`, with `--hands` to let it
+  click and type; `npx marver drive disallow <origin>` is a no it cannot undo. The message format is in
+  [docs/agent-drive.md](docs/agent-drive.md#for-a-product-that-embeds-the-canvas).
+- Name what an agent will point at: `data-part="price"` on an element is the name it uses first.
+- The agent guide has `drive.md`: presenting a deck, walking a board, demoing a prototype, drawing while talking, and
+  putting a stuck view right. Run `npx marver init` to get it.
+
+### Changed
+
+- A frame with `slide: true` plays as slides on any board, with its number ("slide 6 of 8"), not only on a deck board.
+- A slide added during a talk (`06b-answer.tsx`) slots in as 6b: the slides after it keep their numbers, and it opens
+  from its link even while the deck is playing.
+- A slide that cannot load leaves the one before it on screen and says what went wrong, with **Try again**.
+- The browser's Back keeps your place everywhere: between two boards' decks, after a frame's focus link, and in a
+  presentation-only link. A board locked to its view stays locked whatever link or Back leads to it; an invitation link
+  opens over the deck.
+- The toolbar you folded in play stays folded the next time you play, until you reload the page.
+
+### Fixed
+
+- `marver show`, the browser's Back and a link to another board left play with the UI still hidden if you had hidden it
+  there. The UI comes back now, and `marver show` says so when a board is locked to its view.
+- Deleting a frame or a scene folder while `marver dev` was reading them could stop `marver dev`.
+
+### Upgrading
+
+- Run `npx marver init` for the agent guide's `drive.md` and the lines that lead to it.
+
 ## 0.46.1 - 2026-12-11
 
 ### Fixed

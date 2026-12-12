@@ -40,12 +40,15 @@ export function showPlan(root: string, targets: string[], opts: { board?: string
 }
 
 /** The words for the tabs' answers (pure). */
-export function showWords(a: { shown: number; notice: number } | null): string {
-  if (!a || (a.shown === 0 && a.notice === 0)) return 'not shown - no open tab took it (none is open, the person moved first, or the place is not on that board)'
+export interface ShowAcks { shown: number; notice: number; locked?: number; unsaved?: number }
+export function showWords(a: ShowAcks | null): string {
+  if (!a || (a.shown === 0 && a.notice === 0 && !a.locked && !a.unsaved)) return 'not shown - no open tab took it (none is open, the person moved first, or the place is not on that board)'
   const tabs = (n: number) => `${n} tab${n === 1 ? '' : 's'}`
   const parts: string[] = []
   if (a.shown) parts.push(`shown in ${tabs(a.shown)}`)
   if (a.notice) parts.push(`${tabs(a.notice)} ${a.notice === 1 ? 'holds' : 'hold'} words not yet sent - ${a.notice === 1 ? 'it shows' : 'they show'} a notice to go there instead`)
+  if (a.unsaved) parts.push(`${tabs(a.unsaved)} ${a.unsaved === 1 ? 'is' : 'are'} saving a drawing - nothing moved there; show it again in a moment`)
+  if (a.locked) parts.push(`${tabs(a.locked)} ${a.locked === 1 ? 'is' : 'are'} on a board locked to one view - nothing moved there`)
   return parts.join('; ')
 }
 
@@ -68,11 +71,11 @@ export async function showCommand(root: string, targets: string[], opts: { board
   const seq = body.seq
   const until = Date.now() + SHOW_WAIT_MS
   // the whole window: the server cannot know how many tabs are open, so a quiet spell is no "every tab answered"
-  let last: { shown: number; notice: number } | null = null
+  let last: ShowAcks | null = null
   while (Date.now() < until) {
     await new Promise((r) => setTimeout(r, 250))
     const a = await fetch(`${found.origin}__mv/api/show/acks?seq=${seq}`, { headers, signal: AbortSignal.timeout(1000) })
-      .then((r) => (r.ok ? r.json() : null), () => null) as { shown: number; notice: number } | null
+      .then((r) => (r.ok ? r.json() : null), () => null) as ShowAcks | null
     if (a) last = a
   }
   console.log(showWords(last))

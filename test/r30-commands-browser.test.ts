@@ -273,10 +273,10 @@ describe('keys: the lifecycle each declares, and how it arrived', () => {
     await expectDone(t, 'play', () => key(t, 'p'))
     await browser.until(t.s, `!!document.querySelector('.sh-play iframe')?.contentWindow`, 10_000)
     const post = (m: object) => ev(t, `(() => { const w = document.querySelector('.sh-play iframe').contentWindow; const f = w.document.createElement('script'); f.textContent = 'parent.postMessage(' + ${JSON.stringify(JSON.stringify(m))} + ', "*")'; w.document.head.appendChild(f); return 1 })()`)
-    await expectDone(t, 'play-next', () => post({ type: 'sh:stage-key', key: 'ArrowRight', code: 'ArrowRight' }), { via: 'key', in: 'stage', keys: 'ArrowRight' })
-    await expectDone(t, 'play-prev', () => post({ type: 'sh:stage-key', key: 'ArrowLeft', code: 'ArrowLeft' }), { via: 'key', in: 'stage' })
+    await expectDone(t, 'play-next', () => post({ type: 'sh:stage-key', key: 'ArrowRight', code: 'ArrowRight', trusted: true }), { via: 'key', in: 'stage', keys: 'ArrowRight' })
+    await expectDone(t, 'play-prev', () => post({ type: 'sh:stage-key', key: 'ArrowLeft', code: 'ArrowLeft', trusted: true }), { via: 'key', in: 'stage' })
     const from = of(t, 'hide-ui').length
-    await post({ type: 'sh:stage-key', key: 'h', code: 'KeyH', origin: 'click' })
+    await post({ type: 'sh:stage-key', key: 'h', code: 'KeyH', origin: 'click', trusted: true })
     const rs = await ended(t, 'hide-ui', from)
     expect(rs[0]).toMatchObject({ via: 'click', in: 'stage' })
     expect(rs[0].keys).toBeUndefined()

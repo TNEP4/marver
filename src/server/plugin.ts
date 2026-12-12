@@ -18,6 +18,7 @@ import { createChanges, type Attribution, type UpdateCause } from './changes.ts'
 import { logReloadLines, tidyPerfDir } from './perf.ts'
 import { writerOf } from './board-writes.ts'
 import { apiMiddleware } from './api.ts'
+import { createDrive } from './drive.ts'
 import { resetPdf } from './pdf-reset.ts'
 import { checkRealDirs } from './boards.ts'
 import { SIZES_FILE } from './sizes.ts'
@@ -461,7 +462,10 @@ export function marverPlugin(ctx: PluginCtx): Plugin[] {
       onClose(offDrawWork)
       draw.startSweep()
       onClose(() => draw.stop())
-      server.middlewares.use(apiMiddleware(root, { draw, viewports: config.viewports, origin: listeningOrigin, bakeGen: () => (genClosed ? -1 : bakeGen), bakeReady: () => genReady, baked: () => bakedNow(), notify: (event) => { server.ws.send(event, {} as any); liveChanged() }, broadcast: (event, payload) => server.ws.send(event, payload as any), onClose, manifest: () => manifest, settled, workspace: ws, inputs,
+      // agent drive (spec 47): this server's pages and their commands end with it. `link` is asked while it serves
+      const drive = createDrive(server.ws, { link: () => `http://localhost:${new URL(listeningOrigin()!).port}/` })
+      onClose(() => drive.stop())
+      server.middlewares.use(apiMiddleware(root, { draw, drive, viewports: config.viewports, origin: listeningOrigin, bakeGen: () => (genClosed ? -1 : bakeGen), bakeReady: () => genReady, baked: () => bakedNow(), notify: (event) => { server.ws.send(event, {} as any); liveChanged() }, broadcast: (event, payload) => server.ws.send(event, payload as any), onClose, manifest: () => manifest, settled, workspace: ws, inputs,
         themes: config.themes, canvasName: () => canvasIdentity(root, config).local, layout: layoutOn(config) }))
       // the canvas's logo for the Mac app's tab (spec 28 A2.4, A2.9): proved like the document when asked with a nonce
       server.middlewares.use(logoRoute(root, () => canvasIdentity(root, config).logos, ctx.proof))

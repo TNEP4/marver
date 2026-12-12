@@ -799,6 +799,11 @@ body.sh-space .sh-node { pointer-events: none }                   /* space-drag 
   /* spec 32 C5.1 (MOTION, src/shared/immersive.ts): the play inset goes in 320 ms and comes back in 300 ms */
   transition: padding-top 300ms cubic-bezier(.2, .8, .2, 1) }
 :root.mv-immersive .sh-play { transition: padding-top 320ms cubic-bezier(.2, .8, .2, 1) }
+/* spec 47: another stage took this one's place - the view never goes away, so nothing fades in */
+.sh-play.cut { animation: none }
+/* play loading behind the canvas: laid out as it will be, not drawn and not in the way - the canvas is the view */
+.sh-play-ahead { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  padding-top: var(--mv-play-top, var(--mv-top, 0px)); visibility: hidden; pointer-events: none }
 /* spec 32 C5.2: while the stage FLIPs, the device's own size transition holds off - one animation resizes it */
 .sh-play.flip .dev { transition: none }
 @keyframes sh-play-in { from { opacity: 0 } }
@@ -826,9 +831,25 @@ body.sh-space .sh-node { pointer-events: none }                   /* space-drag 
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   mask-composite: exclude }
-.sh-play .dev iframe { display: block; border: 0; background: transparent; transform-origin: 0 0 }
+/* a page opened straight into play has no view to keep: its ground, and the device once there is something in it */
+.sh-play .dev:not([data-up]) { visibility: hidden }
+/* the stage loading behind the one on screen: its final size, centred on the same point, in front of nothing */
+.sh-play-stage .dev.next { position: absolute; left: 50%; top: 50%; translate: -50% -50%; overflow: hidden;
+  visibility: hidden; pointer-events: none; transition: none }
+.sh-play .dev iframe, .sh-play-ahead .dev iframe { display: block; border: 0; background: transparent; transform-origin: 0 0 }
 .sh-play.fill .dev { border-radius: 0; box-shadow: none; transition: none }
 .sh-play.fill .dev::after { display: none }
+
+/* what play could not open, over what is still on screen (the canvas, the deck): the words, and the way to try again */
+.sh-play-failed { position: absolute; left: 50%; bottom: 20px; translate: -50% 0; z-index: 34; display: flex; align-items: center; gap: 4px;
+  max-width: min(560px, calc(100% - 32px)); padding: 5px 5px 5px 16px; border-radius: 999px;
+  background: rgba(18, 18, 24, .9); border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 12px 40px rgba(0, 0, 0, .4);
+  font: 500 12.5px/1.4 -apple-system, system-ui, sans-serif; color: rgba(245, 245, 247, .86) }
+.sh-play-failed span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 8px }
+.sh-play-failed button { flex: none; display: flex; align-items: center; height: 28px; padding: 0 11px; border: 0; border-radius: 999px;
+  background: transparent; font: inherit; font-weight: 600; color: #6db3ff; cursor: pointer }
+.sh-play-failed button:last-child { width: 28px; padding: 0; justify-content: center; color: rgba(245, 245, 247, .6) }
+.sh-play-failed button:hover { background: rgba(255, 255, 255, .1) }
 
 /* the two floating chrome pieces share one glass language and one idle behavior. Of them only .sh-play-nav is still
    rendered: play's top chrome is the shared pill (Play.tsx: nav.sh-pill.sh-play-pill, .sh-pill-fab), which takes the
@@ -958,10 +979,10 @@ body.sh-kbd .sh-app :focus-visible { outline: 2px solid var(--accent); outline-o
 /* Hide-UI: one binary body class (canvas + prototype) drops all operating chrome. Not
    persisted - a page refresh always restores it. Comment pins/threads (the review
    annotations) stay; only the marver chrome hides, for a clean point-and-shoot frame. */
-body.sh-hide-ui .sh-pill:not(.sh-play-pill),
-body.sh-hide-ui .sh-pill-fab:not(.sh-play *),
-body.sh-hide-ui .sh-panel,
-body.sh-hide-ui .sh-fab,
+body.sh-hide-ui:not(.sh-keep-bar) .sh-pill:not(.sh-play-pill),
+body.sh-hide-ui:not(.sh-keep-bar) .sh-pill-fab:not(.sh-play *),
+body.sh-hide-ui:not(.sh-keep-panel) .sh-panel,
+body.sh-hide-ui:not(.sh-keep-panel) .sh-fab,
 body.sh-hide-ui .sh-ctx,
 body.sh-hide-ui .sh-update,
 body.sh-hide-ui .sh-toasts,
@@ -974,13 +995,13 @@ body.sh-hide-ui .sh-banner:not(.sh-stopped) { display: none !important }   /* a 
    while the fade's own move takes MOTION's 160 ms out and 200 ms back, ease. */
 .sh-play .sh-play-pill, .sh-play .sh-pill-fab { transition: opacity 200ms ease, translate 200ms ease, transform var(--morph), visibility 0s }
 .sh-play-nav, .sh-slides-strip { transition: opacity 200ms ease, transform 200ms ease, visibility 0s }
-body.sh-hide-ui .sh-play .sh-play-pill, body.sh-hide-ui .sh-play .sh-pill-fab, body.sh-hide-ui .sh-play-nav, body.sh-hide-ui .sh-slides-strip {
+body.sh-hide-ui:not(.sh-keep-bar) .sh-play .sh-play-pill, body.sh-hide-ui:not(.sh-keep-bar) .sh-play .sh-pill-fab, body.sh-hide-ui:not(.sh-keep-bar) .sh-play-nav, body.sh-hide-ui:not(.sh-keep-bar) .sh-slides-strip {
   opacity: 0; pointer-events: none; visibility: hidden;
   transition: opacity 160ms ease, transform 160ms ease, visibility 0s linear 160ms }
-body.sh-hide-ui .sh-play .sh-play-pill, body.sh-hide-ui .sh-play .sh-pill-fab {
+body.sh-hide-ui:not(.sh-keep-bar) .sh-play .sh-play-pill, body.sh-hide-ui:not(.sh-keep-bar) .sh-play .sh-pill-fab {
   translate: 0 -6px; transition: opacity 160ms ease, translate 160ms ease, transform var(--morph), visibility 0s linear 160ms }
-body.sh-hide-ui .sh-play-nav { transform: translateY(6px) }
-body.sh-hide-ui .sh-slides-strip { transform: translateX(-50%) translateY(6px) }
+body.sh-hide-ui:not(.sh-keep-bar) .sh-play-nav { transform: translateY(6px) }
+body.sh-hide-ui:not(.sh-keep-bar) .sh-slides-strip { transform: translateX(-50%) translateY(6px) }
 
 /* the prototype pill reuses the shared pill LAYOUT but wears the discreet DARK skin of the
    bottom-left navigator (not the bright canvas glass), so it recedes into the near-black
@@ -2805,3 +2826,18 @@ body.sh-laser-pen .sh-laser-layer.through { pointer-events: none }
 /* an answer to the agent: the composer under the question */
 .jm-asks { position: relative }
 .jm-asks > .cm-comp { flex: none }
+
+/* ---- agent drive (spec 47) ---- */
+/* the spotlight (drive/spotlight.ts): the dim is the hole's own shadow. A child of the surface that shows the frame, with
+   no z-index: over the frames, under the laser's layer, the pins and every bar. A dark frame takes a deeper dim, and the
+   hole a hairline - black on black shows neither. */
+.sh-spot { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; opacity: 0; transition: opacity 150ms ease }
+.sh-spot.on { opacity: 1 }
+.sh-spot.away { opacity: 0 }
+.sh-spot.still { transition: none }
+.sh-spot i { position: absolute; left: 0; top: 0; box-sizing: border-box; pointer-events: none; box-shadow: 0 0 0 200vmax rgba(16, 16, 22, .46) }
+.sh-spot.dark i { box-shadow: 0 0 0 1px rgba(255, 255, 255, .16), 0 0 0 200vmax rgba(4, 4, 8, .62) }
+@media (prefers-reduced-motion: reduce) { .sh-spot { transition: none } }
+/* the frame alone (drive/ui-mask.ts, `ui: all false`): what Hide UI leaves goes too - Jam's lane, its counter and its
+   panels, a drawing's bars. The stopped banner stays, and the recording edge: a live microphone is never out of sight. */
+body.sh-bare :is(.jm-lane, .jm-count, .jm-focus, .jm-sheet-at, .dk-cam) { display: none !important }

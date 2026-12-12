@@ -86,6 +86,12 @@ export function navigated(): number {
 let handSeq = 0
 export function navigatedByHand(): void { ++handSeq }
 export const handNow = (): number => handSeq
+/** The person's choice in the Mac app's menu: the key it replays is untrusted, so nothing else here sees a person in it
+ *  (app-bridge.ts, admitted there). Counted as any of theirs, and told to agent drive, which counts inputs one by one
+ *  (spec 47, drive/doors.ts). */
+const relays = new Set<() => void>()
+export const onMenuRelay = (fn: () => void): (() => void) => { relays.add(fn); return () => { relays.delete(fn) } }
+export function navigatedFromMenu(): void { navigatedByHand(); for (const fn of relays) fn() }
 
 const TEXT = 'textarea, input, select, [contenteditable=""], [contenteditable="true"]'
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn'])

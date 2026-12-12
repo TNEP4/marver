@@ -1,0 +1,150 @@
+# Agent drive
+
+Your agent can move the canvas you are looking at: present a deck, walk you
+through a board, click through a prototype, point at the price while it talks
+about it. Nothing to press, and nothing reloads. When a view is stuck, it can
+put it right.
+
+Ask in your own words: "walk me through this deck and point at the numbers",
+"hide everything but the frame", "my sidebar is gone". The agent uses `npx
+marver drive`; `design/instructions/drive.md` is its guide.
+
+## What your agent can do
+
+| You ask | It does |
+|---|---|
+| "Present this deck, full screen" | Hides the UI and plays the deck, slide by slide, speaking once each one is on your screen |
+| "Go to slide 6", "back", "the last one" | Jumps there in one move, no flash |
+| "Point at the price" | Dims everything but that element, until the slide changes |
+| "Show me the onboarding board", "zoom into the total" | Opens a board, a frame, or one element of a frame |
+| "Click through the sign-up" | Types in the prototype's fields, presses its buttons, scrolls its pages |
+| "Answer that with a slide" | Writes the slide, puts it after the one you are on (6b) and shows it |
+| "Hide the sidebar", "collapse the folders" | Each part of the UI, shown or hidden |
+| "My canvas is broken", "I'm lost" | Leaves every mode and tool, brings the UI back, fits the board, with no reload |
+| "Where am I?" | Reads the board, the slide, what is hidden and which tool is on |
+
+Whiteboards, comments and boards keep their own commands (`draw`, `comments`,
+`boards`); the agent makes the change with those, then shows it with `drive`.
+
+**In the Mac app**, `drive` moves the canvas tab you have in front. When you are
+in another tab it does not pull you back: it tells the agent to ask you. To bring
+you to a place, the agent uses `npx marver show`, which does bring that tab
+forward, then `drive` from there.
+
+You always win. A click, a key or a scroll of yours stops what the agent was
+doing. While you have words not sent, or a capture recording, it cannot move
+anything. It drives dev canvases only, never a published one, and `drive`
+never changes a file of yours.
+
+## For a product that embeds the canvas
+
+A page that shows a local canvas in an iframe can drive it with `postMessage`.
+The owner allows its exact origin once, on their Mac, for every canvas:
+
+```sh
+npx marver drive allow http://localhost:7000          # move, read, point
+npx marver drive allow http://localhost:7000 --hands  # click and type too
+npx marver drive disallow http://localhost:7000       # a no that stays, until allow --again
+```
+
+Load the iframe once and keep it. Never change its address to move the canvas.
+Add `?view=<name>` before the `#` to give the page a name of its own for
+`npx marver drive --page <name>`.
+
+```html
+<!doctype html>
+<iframe id="canvas" src="http://localhost:4805/?view=room" style="width: 100%; height: 90vh; border: 0"></iframe>
+<button onclick="point()">Slide 6, the price</button>
+<pre id="log"></pre>
+<script>
+  const frame = document.getElementById('canvas'), origin = new URL(frame.src).origin
+  const waiting = new Map()
+  let ready = null, n = 0
+  const post = (message) => frame.contentWindow.postMessage(message, origin)
+  const log = (line) => { document.getElementById('log').textContent += line + '\n' }
+
+  // ask until the canvas answers: it may still be loading
+  const hello = setInterval(() => post({ marver: 'hello', v: 1 }), 250)
+
+  addEventListener('message', (e) => {
+    if (e.source !== frame.contentWindow || e.origin !== origin) return
+    const m = e.data
+    if (m.marver === 'ready') { clearInterval(hello); ready = m; log('ready: ' + m.state.board) }
+    if (m.marver === 'refused') { clearInterval(hello); log('not allowed: npx marver drive allow ' + location.origin) }
+    if (m.marver === 'hand') log('the person did something: ' + m.kind)   // stop talking, let them look
+    if (m.marver === 'answer') { waiting.get(m.id)?.(m); waiting.delete(m.id) }
+  })
+
+  const drive = (...steps) => new Promise((done) => {
+    const id = `${Date.now()}-${++n}`
+    waiting.set(id, done)
+    post({ marver: 'drive', v: 1, id, steps })
+  })
+  async function point() {
+    const a = await drive({ do: 'go', n: 6 }, { do: 'spotlight', on: 'price' })
+    if (a.ok && a.visible) log('on screen: say it'); else log(a.ok ? 'done, but not in sight' : a.error.message)
+  }
+</script>
+```
+
+### The messages
+
+```ts
+// to the canvas
+{ marver: 'hello', v: 1 }
+{ marver: 'drive', v: 1, id: string, steps: Step[],      // 1 to 12 steps, run in order
+  if?: { page: string, place?: number, input?: number }, // refused when the canvas moved since you read its state
+  motion?: 'none', timeout?: number }                    // ms, 12000 at most
+// from the canvas
+{ marver: 'ready', v: 1, version: string, steps: string[], hands: boolean, state: State }
+{ marver: 'refused', v: 1, why: 'origin' }
+{ marver: 'hand', v: 1, kind: 'press' | 'key' | 'wheel' | 'go', state: State }   // the person, 4 times a second at most
+{ marver: 'answer', v: 1, id, ok: true, done: number, ms: number, visible: boolean, state: State, edge?: true, elements?: Element[] }
+{ marver: 'answer', v: 1, id, ok: false, done: number, ms: number, state?: State,
+  error: { code: string, message: string, step?: number, options?: { name, nth?, node?, text? }[], input?: string } }
+```
+
+- `ok` comes once the last step is on screen. `visible: false` means the
+  canvas is in the background, or something covers it (`state.over`): do not
+  speak on it yet. `over` also names the tool the person has on: `comment`,
+  `target`, `inspect` or `laser`.
+- A failure stops the command there. `done` steps were applied, `step` (from
+  0) failed, and `state` is how things stand. Nothing is undone. A slide that
+  throws answers `failed`: the slide before it stays, or the canvas shows the
+  error with a way to try again when there was none. Its own words stay on the
+  canvas: they may hold what the person typed.
+- A click that leads to another screen answers once that screen is shown.
+- Your page's rights are read again as a command runs: after a `disallow`, or
+  `--hands` taken away, what it would still do is refused.
+- Use a new `id` for each command. The same one sent again gets the same
+  answer and runs nothing.
+- One command runs at a time. A newer one ends the one before (`superseded`).
+- No answer to `hello` at all: an older Marver, or a canvas that did not load.
+
+### The steps
+
+| Step | Does |
+|---|---|
+| `{do:"open", board?, scene?, frame?, node?}` | Goes to a place on the canvas |
+| `{do:"zoom", to:"all" \| "selection" \| 0.1-4}`, `{do:"zoom", on, frame? \| node?}` | The camera, on a place or on one element |
+| `{do:"pan", x?, y?}` | The camera, in views |
+| `{do:"play", frame?, board?, as?, device?, theme?}` | Plays at a frame, from anywhere; `as` is `slides`, `prototype` or `focus`. A slide (`slide: true`) plays as slides without it |
+| `{do:"next"}`, `{do:"back"}`, `{do:"go", n \| label \| frame}`, `{do:"exit"}` | Moves in what plays, or leaves it |
+| `{do:"prepare", frame}` | Loads a frame ahead; nothing moves |
+| `{do:"scroll", to}`, `{do:"scroll", by, in?}` | To an element, `"top"` or `"bottom"`, or by screens |
+| `{do:"click", on}`, `{do:"type", on, text, enter?}` | Needs `--hands` |
+| `{do:"spotlight", on, frame? \| node?}`, `{do:"spotlight", off:true}` | Dims everything but one element |
+| `{do:"ui", all?, sidebar?, toolbar?, pins?, notes?, folders?}` | Shows or hides, each `true` or `false`. What it hides stays hidden through `exit` and `open`, until `all:true`, `reset`, the person leaving play or pressing Esc, or your page losing its grant |
+| `{do:"reset"}` | Puts a stuck view right, without a reload |
+| `{do:"state"}`, `{do:"elements", frame? \| node?, find?}` | Reads, alone in their command |
+
+`on` and `in` name an element: its `data-part`, then its `data-testid`, its
+label, or the words it shows; `{name, nth}` picks one of several, and
+`elements` gives each its `nth` when a name is shared.
+
+### Over HTTP
+
+A local process that can read the repo sends the same command to
+`POST /__mv/api/drive`, with `x-mv-work: <token>` from `design/.local/dev.json`.
+`page` picks the canvas when several are open, `"#<id>"` or a name;
+`GET /__mv/api/drive/pages` lists them.

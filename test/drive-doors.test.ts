@@ -1,0 +1,187 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Answer, DriveState, Input } from '../src/shared/drive.ts'
+import type { Caller, Drive, Person } from '../src/client/shell/drive/run.ts'
+
+/**
+ * Agent drive's two doors in the page (spec 47), on a fake dev socket and a fake embedding page: who is answered, where the
+ * answer goes, what a `disallow` ends, and how often the parent hears of the person. The person's input itself is in
+ * drive-browser.test.ts: it takes a real browser.
+ */
+// the wiring, and what it pulls in, is the browser test's
+vi.mock('../src/client/shell/store.ts', () => ({ CONFIG: {} }))
+vi.mock('../src/client/shell/goto.ts', () => ({ onMenuRelay: () => () => {} }))
+vi.mock('../src/client/shell/drive/shell.ts', () => ({ shell: {} }))
+vi.mock('../src/client/shell/drive/parts.ts', () => ({ parts: {} }))
+vi.mock('../src/client/shell/app-bridge.ts', () => ({ onAppSays: () => {} }))
+const { parentDoor, socketDoor } = await import('../src/client/shell/drive/doors.ts')
+
+const ROOM = 'http://localhost:7000'
+const STATE = { board: 'main' } as DriveState
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+function fakeDrive() {
+  const ran: { raw: unknown; o: unknown }[] = [], closed: string[] = []
+  const d: Drive = {
+    run: async (raw, o) => { ran.push({ raw, o }); return { marver: 'answer', v: 1, id: (raw as { id: string }).id, ok: true } as Answer },
+    state: () => STATE, close: (door) => { closed.push(door) }, escape: () => false,
+  }
+  return { ...d, ran, closed }
+}
+
+describe('the dev socket', () => {
+  const socket = () => {
+    const on = new Map<string, (d: any) => void>(), sent: [string, any][] = []
+    return { sent, ws: { on: (e: string, fn: (d: any) => void) => { on.set(e, fn) }, send: (e: string, d: unknown) => { sent.push([e, d]) } }, hear: (e: string, d?: unknown) => on.get(e)!(d) }
+  }
+  it('says who it is, again to a server that came back; runs a command for its request alone', async () => {
+    const { ws, sent, hear } = socket(), drive = fakeDrive()
+    const ids: string[] = []
+    let visible = true
+    const door = socketDoor({ ws, drive, label: 'room', visible: () => visible, named: (id) => { ids.push(id) } })
+    visible = false
+    door.hello(); hear('vite:ws:connect')
+    expect(sent).toEqual([true, false, false].map((v) => ['sh:drive-hello', { label: 'room', visible: v }]))
+    hear('sh:drive-page', { id: 'ab12', label: 'room' })
+    expect(ids).toEqual(['ab12'])
+    hear('sh:drive', { req: 'r1', command: { id: 'a' }, hands: true, by: 123 })
+    await wait(0)
+    expect(drive.ran).toEqual([{ raw: { id: 'a' }, o: { hands: expect.any(Function), door: 'server', by: 123 } }])
+    expect(sent.at(-1)).toEqual(['sh:drive-answer', { req: 'r1', answer: expect.objectContaining({ id: 'a' }) }])
+  })
+  it('asks what an origin may do: each question its own answer, none from a server that went', async () => {
+    const { ws, sent, hear } = socket()
+    const { ask } = socketDoor({ ws, drive: fakeDrive(), label: 'x', visible: () => true, waitMs: 30 })
+    const a = ask('http://a'), b = ask('http://b'), c = ask('http://c')
+    const [qa, qb] = sent.slice(1).map(([, d]) => d.ask)
+    hear('sh:drive-origin', { ask: qb, allowed: true, hands: true })
+    hear('sh:drive-origin', { ask: qa, allowed: false, hands: true })
+    expect([await a, await b, await c]).toEqual([{ allowed: false, hands: false }, { allowed: true, hands: true }, null])
+  })
+})
+
+describe('the page that embeds this one', () => {
+  let stop = () => {}
+  afterEach(() => stop())
+  function embedded(o: { allowed?: boolean; hands?: boolean; againMs?: number; booted?: Promise<unknown> } = {}) {
+    const got: { m: any; to: string }[] = [], heard = new Set<(k: Input) => void>(), drive = fakeDrive()
+    const rights = { now: { allowed: o.allowed ?? true, hands: o.hands ?? false } as { allowed: boolean; hands: boolean } | null, asked: 0 }
+    const parent = { postMessage: (m: unknown, to: string) => { got.push({ m, to }) } }
+    let hear: (e: unknown) => void = () => {}
+    const win = { parent, addEventListener: (_: string, fn: (e: unknown) => void) => { hear = fn }, removeEventListener() {} } as unknown as Window
+    const person: Person = { count: () => 0, since: () => null, on: (fn) => { heard.add(fn); return () => { heard.delete(fn) } } }
+    stop = parentDoor({ win, drive, person, ask: async () => { rights.asked++; await wait(1); return rights.now }, booted: o.booted ?? Promise.resolve(), version: '0.47.0', againMs: o.againMs ?? 60_000 })
+    return { got, drive, rights, says: (data: unknown, from: { source?: unknown; origin?: string } = {}) => hear({ source: parent, origin: ROOM, data, ...from }), did: (k: Input) => { for (const fn of heard) fn(k) }, kinds: () => got.map((x) => x.m.marver) }
+  }
+  const HELLO = { marver: 'hello', v: 1 }, command = (id: string) => ({ marver: 'drive', v: 1, id, steps: [{ do: 'next' }] })
+
+  it('ready, to the exact origin that asked: once for hellos that came together, and once the canvas booted', async () => {
+    let boot = () => {}
+    const t = embedded({ hands: true, booted: new Promise<void>((r) => { boot = r }) })
+    t.says(HELLO); t.says(HELLO); await wait(10); t.says(HELLO)
+    expect(t.got).toEqual([])
+    boot(); await wait(8)
+    expect(t.got).toEqual([{ to: ROOM, m: expect.objectContaining({ marver: 'ready', v: 1, version: '0.47.0', hands: true, state: STATE }) }])
+    expect(t.got[0]!.m.steps).toContain('spotlight')
+  })
+  it('refused when the owner did not allow it - and nothing else is ever said to it', async () => {
+    const t = embedded({ allowed: false })
+    t.says(HELLO); await wait(5)
+    t.says(command('a')); await wait(5)
+    t.did('press'); await wait(5)
+    expect(t.got).toEqual([1, 2].map(() => ({ to: ROOM, m: { marver: 'refused', v: 1, why: 'origin' } })))
+    expect(t.drive.ran).toEqual([])
+  })
+  it('only its direct parent, and only one that has an origin, is heard', async () => {
+    const t = embedded()
+    t.says(HELLO, { source: {} }); t.says(HELLO, { origin: 'null' }); t.says({ type: 'sh:ready' }); t.says(null)
+    await wait(5)
+    expect(t.rights.asked).toBe(0)
+  })
+  it('a command runs with the hands it has then, and is answered there', async () => {
+    const t = embedded()
+    t.says(HELLO); await wait(5)
+    t.rights.now = { allowed: true, hands: true }
+    t.says(command('a')); await wait(5)
+    expect(t.drive.ran).toEqual([{ raw: command('a'), o: expect.objectContaining({ door: ROOM }) }])
+    const may = (t.drive.ran[0]!.o as Caller).hands
+    expect(may()).toBe(true)
+    // less now: a command under way has less too, as soon as the server says so
+    t.rights.now = { allowed: true, hands: false }
+    t.says(HELLO); await wait(8)
+    expect(may()).toBe(false)
+    expect(t.got.find((x) => x.m.marver === 'answer')).toEqual({ to: ROOM, m: expect.objectContaining({ id: 'a' }) })
+  })
+  it('a disallow ends what it runs and what it hears, without a word from it', async () => {
+    const t = embedded({ againMs: 20 })
+    t.says(HELLO); await wait(5)
+    t.rights.now = { allowed: false, hands: false }
+    await wait(40)
+    expect(t.drive.closed).toEqual([ROOM])
+    expect(t.kinds()).toEqual(['ready', 'refused'])
+    t.did('press'); await wait(5)
+    expect(t.kinds()).toEqual(['ready', 'refused'])
+  })
+  it('a no that comes while a command runs: its answer, which says where the person is, is never sent', async () => {
+    const t = embedded()
+    t.says(HELLO); await wait(8)
+    const ran = t.drive.run
+    t.drive.run = async (...a) => { t.rights.now = { allowed: false, hands: false }; return ran(...a) }
+    t.says(command('a')); await wait(10)
+    expect(t.kinds()).toEqual(['ready', 'refused'])
+  })
+  it('no timer of its own until a page is let in, and none once it is let go', async () => {
+    const intervals = vi.spyOn(globalThis, 'setInterval'), cleared = vi.spyOn(globalThis, 'clearInterval'), timeouts = vi.spyOn(globalThis, 'setTimeout')
+    try {
+      const t = embedded({ allowed: false, againMs: 20 })
+      t.says(HELLO); await wait(5)
+      const before = timeouts.mock.calls.length
+      t.did('press'); t.did('key')
+      expect(intervals).not.toHaveBeenCalled()
+      expect(timeouts.mock.calls.length).toBe(before)
+      t.rights.now = { allowed: true, hands: false }
+      t.says(HELLO); await wait(8)
+      expect(intervals).toHaveBeenCalledTimes(1)
+      t.rights.now = { allowed: false, hands: false }
+      await wait(40)
+      expect(cleared).toHaveBeenCalled()
+      const n = t.got.length
+      t.did('press'); await wait(10)
+      expect(t.got.length).toBe(n)
+    } finally { intervals.mockRestore(); cleared.mockRestore(); timeouts.mockRestore() }
+  })
+  it('a server gone quiet takes the hands of a command under way: nobody answering is no', async () => {
+    const t = embedded({ hands: true })
+    t.says(HELLO); await wait(8)
+    t.says(command('a')); await wait(8)
+    const o = t.drive.ran.at(-1)!.o as Caller
+    expect(o.hands()).toBe(true)
+    t.rights.now = null
+    expect(await o.fresh!()).toBe(null)
+    expect(o.hands()).toBe(false)
+  })
+  it('a server that stopped: one let in before is told so, and hears nothing of the person meanwhile', async () => {
+    const t = embedded()
+    t.rights.now = null
+    t.says(command('a')); await wait(5)
+    expect(t.got).toEqual([])
+    t.rights.now = { allowed: true, hands: false }
+    t.says(HELLO); await wait(5)
+    t.rights.now = null
+    t.says(command('b')); await wait(5)
+    expect(t.got.at(-1)!.m).toMatchObject({ marver: 'answer', id: 'b', ok: false, error: { code: 'stopped' } })
+    t.did('press'); await wait(5)
+    expect(t.kinds()).toEqual(['ready', 'answer'])
+  })
+  it('the person\'s input, at most four times a second: the first at once, then the latest', async () => {
+    const t = embedded()
+    t.says(HELLO); await wait(5)
+    t.did('press')
+    for (let i = 0; i < 50; i++) { t.did('wheel'); await wait(5) }
+    t.did('key')
+    await wait(300)
+    const hands = t.got.filter((x) => x.m.marver === 'hand')
+    expect(hands.length).toBeGreaterThanOrEqual(2)
+    expect(hands.length).toBeLessThanOrEqual(4)
+    expect(hands.at(-1)).toEqual({ to: ROOM, m: { marver: 'hand', v: 1, kind: 'key', state: STATE } })
+  })
+})

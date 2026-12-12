@@ -47,7 +47,7 @@ export interface LiveAsk {
 
 const stageRecord = (stage: Element): StageRecord | null => {
   try {
-    const r = (stage.querySelector('iframe')?.contentWindow as { __mvStage?: StageRecord } | null)?.__mvStage
+    const r = (stage.querySelector<HTMLIFrameElement>('.dev:not(.next) iframe')?.contentWindow as { __mvStage?: StageRecord } | null)?.__mvStage
     return r && typeof r.boot === 'string' && typeof r.seq === 'number' ? r : null
   } catch { return null }
 }
@@ -87,7 +87,7 @@ export function liveAsk(frame: string): LiveAsk | null {
   const play = useStore.getState().play
   if (!play || play.at !== frame) return null
   const stage = document.querySelector('.sh-play-stage')
-  const dev = stage?.querySelector('.dev')
+  const dev = stage?.querySelector('.dev:not(.next)')
   if (!stage || !dev) return null
   const rec = stageRecord(stage)
   if (!rec || rec.at !== frame || Date.now() - rec.t < STAGE_SETTLE_MS) return null

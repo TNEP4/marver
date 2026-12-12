@@ -100,6 +100,12 @@ export function scopeNotes(key: string) {
 /** Every note id currently on the canvas - read from the DOM, the one place that knows. */
 const allIds = (): string[] => (typeof document === 'undefined' ? [] : [...document.querySelectorAll('[data-note]')].map((el) => el.getAttribute('data-note')!))
 
+/** Does any note show - or, on a canvas with none drawn, would one? */
+export function notesShown(): boolean {
+  const s = useNotes.getState(), ids = allIds()
+  return s.all && (!ids.length || ids.some((id) => !s.hidden.includes(id)))
+}
+
 export const noteVisible = (s: { all: boolean; hidden: string[] }, ids: string[]): boolean => s.all && !ids.some((id) => s.hidden.includes(id))
 
 // ---- comment anchors on a note ------------------------------------------------------------

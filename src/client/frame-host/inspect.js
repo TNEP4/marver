@@ -59,18 +59,21 @@ const DEPTH_HUE = (() => {
   return r
 })()
 
-const norm = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
+// Exported beside the controller: what reads an element's words and masks its secrets, for the shell's own look into a
+// same-origin frame (shell/drive/elements.ts). Those take an element or a document of ANY realm - never this module's
+// own `document`, nor an `instanceof`.
+export const norm = (t) => (t ?? '').replace(/\s+/g, ' ').trim()
 
 /** Rendered and not hidden: a display:none subtree has no boxes, a visibility:hidden or
  *  transparent one fails checkVisibility. A hidden duplicate is never an anchor's element. */
-const shown = (el) => el.getClientRects().length > 0 &&
+export const shown = (el) => el.getClientRects().length > 0 &&
   (el.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true)
 /** Rendered but perhaps transparent - a control that shows on hover, a frame mid-fade-in. Second choice:
  *  matched only when nothing visible does, so such a pin is never orphaned nor such a target refused. */
-const rendered = (el) => el.getClientRects().length > 0 && (el.checkVisibility?.({ visibilityProperty: true }) ?? true)
+export const rendered = (el) => el.getClientRects().length > 0 && (el.checkVisibility?.({ visibilityProperty: true }) ?? true)
 let visible = shown
 let transparentOnly = false   // the last `matching` found only rendered-but-transparent elements
-const matching = (find) => {
+export const matching = (find) => {
   transparentOnly = false
   const first = find()
   if (first.length) return first
@@ -78,7 +81,7 @@ const matching = (find) => {
   try { const second = find(); transparentOnly = second.length > 0; return second } finally { visible = shown }
 }
 /** A box too small to read - a screen-reader-only label - is not text a person sees. */
-const tiny = (el) => { const r = el.getBoundingClientRect(); return r.width < 2 || r.height < 2 }
+export const tiny = (el) => { const r = el.getBoundingClientRect(); return r.width < 2 || r.height < 2 }
 
 const cssPath = (el) => {
   const seg = []
@@ -120,40 +123,44 @@ const elBundle = (el) => {
 
 // ---- safeBundle: what a capture may carry out of a frame (spec 27, "Nothing secret leaves the frame")
 
-const FIELD = 'input, textarea, select'
-const EDITABLE = '[contenteditable]:not([contenteditable="false"])'
+export const FIELD = 'input, textarea, select'
+export const EDITABLE = '[contenteditable]:not([contenteditable="false"])'
 // matched on the words normalised: separators of every kind (spaces, underscores, dots, any Unicode dash)
 // become one hyphen, so "One time code", "one_time", "One‑time code" (U+2011) and "onetime" all read alike
 const SECRET = /pass|secret|token|card|cc-|cvv|cvc|one-?time|otp|security-?code|pin-?code/i
 const secretWords = (s) => SECRET.test(String(s).toLowerCase().replace(/[\s_.\u2010-\u2015\u2212\uFE58\uFE63\uFF0D-]+/g, '-'))
-const MASK = '•••'
+export const MASK = '•••'
 
 /** The words a field is known by: its type, name, id, autocomplete, aria-label, labels. */
 const fieldWords = (f) => {
   const out = [f.getAttribute('type'), f.getAttribute('name'), f.id, f.getAttribute('autocomplete'), f.getAttribute('aria-label'), f.getAttribute('placeholder')]
   for (const l of f.labels ?? []) out.push(l.textContent)
-  for (const ref of (f.getAttribute('aria-labelledby') ?? '').split(/\s+/)) if (ref) out.push(document.getElementById(ref)?.textContent)
+  for (const ref of (f.getAttribute('aria-labelledby') ?? '').split(/\s+/)) if (ref) out.push(f.ownerDocument.getElementById(ref)?.textContent)
   return out.filter(Boolean).join(' ')
 }
 /** A field that holds a secret: a password, or one whose words say secret, token, card, cvv, one-time code. */
-export const sensitiveField = (f) => f instanceof Element && f.matches(FIELD) && (f.getAttribute('type') === 'password' || secretWords(fieldWords(f)))
+export const sensitiveField = (f) => f?.nodeType === 1 && f.matches(FIELD) && (f.getAttribute('type') === 'password' || secretWords(fieldWords(f)))
 
 /** A sensitive context: the element is, contains, or sits inside a field or an editable region, or
  *  relates to a secret field (a label for it, an element naming it). Such a bundle keeps only its
  *  tag, its source and a css path without attribute values. */
-const sensitive = (el) => {
-  if (el.isContentEditable || el.closest(`${FIELD}, ${EDITABLE}`) || el.querySelector(`${FIELD}, ${EDITABLE}`)) return true
+export const sensitive = (el) =>
+  el.isContentEditable || !!el.closest(`${FIELD}, ${EDITABLE}`) || !!el.querySelector(`${FIELD}, ${EDITABLE}`) || ofSecret(el)
+/** It is a secret field, a label for one, or an element naming one: even its own words are masked. */
+export const ofSecret = (el) => {
+  if (sensitiveField(el)) return true
+  const doc = el.ownerDocument
   const label = el.closest('label')
-  const control = label?.control ?? (el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.control : null)
+  const control = label?.control ?? (el.id ? doc.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.control : null)
   if (control && sensitiveField(control)) return true
   for (const ref of [el.getAttribute('aria-controls'), el.getAttribute('aria-describedby')]) {
-    const f = ref && document.getElementById(ref)
+    const f = ref && doc.getElementById(ref)
     if (f && sensitiveField(f)) return true
   }
   return false
 }
 /** The text a person reads in it - every field and editable subtree skipped, whatever it is called. */
-const safeText = (el) => {
+export const safeText = (el) => {
   let t = ''
   for (const n of el.childNodes) {
     if (n.nodeType === 3) t += n.data
@@ -196,20 +203,20 @@ export function fieldValue(f) {
   return plain && !sensitiveField(f) ? v : `changed (${v.length} characters)`
 }
 
-const SKIP = 'script,style,noscript,template'
+export const SKIP = 'script,style,noscript,template'
 /** The visible elements showing these words (case and spacing aside): the innermost element
  *  whose SEEN text holds them - only text whose own element is shown, with a line break or a block
  *  between words read as a space - so "Pay <b>now</b>" is its paragraph, "Welcome<br>back" reads
  *  "Welcome back", words split by a hidden run still read as one, and a hidden or transparent copy
- *  never stands in for words nobody sees - once per place they appear. */
-const byWords = (words) => {
+ *  never stands in for words nobody sees - once per place they appear. `skip`: whose text never counts. */
+export const byWords = (words, body = document.body, skip = SKIP) => {
   const q = norm(words).toLowerCase()
   if (!q) return []
   const seen = new Map()   // element -> its seen text, each element measured once
   const seenText = (el) => {
     if (seen.has(el)) return seen.get(el)
     let t = ''
-    if (!el.matches(SKIP)) {
+    if (!el.matches(skip)) {
       const on = visible(el) && !tiny(el)
       for (const n of el.childNodes) {
         if (n.nodeType === 3) t += on ? n.data : ''
@@ -222,9 +229,9 @@ const byWords = (words) => {
   const has = (el) => norm(seenText(el)).toLowerCase().includes(q)
   const walk = (el) => {
     const inner = [...el.children].filter(has).flatMap(walk)
-    return inner.length || el === document.body ? inner : [el]
+    return inner.length || el === body ? inner : [el]
   }
-  return document.body && has(document.body) ? walk(document.body) : []
+  return body && has(body) ? walk(body) : []
 }
 /** `--at`: its exact data-testid first, else a CSS selector (throws on one that is neither). */
 const byAt = (at) => {

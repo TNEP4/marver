@@ -324,6 +324,15 @@ describe('sh:show in the tab (D3)', () => {
     expect(await t.ev(`__mvStore.getState().board`)).toBe('main')
   }, 60_000)
 
+  it('a link that names a node gone and a frame still there shows the frame', async () => {
+    if (!browser) return
+    const t = await open('#/b/main')
+    const seq = await show({ board: 'main', n: ['n-nope'], f: ['demo/two'] })
+    await t.until(settled('main', ['n-two']))
+    for (let i = 0; i < 30 && (await acks(seq)).shown !== 1; i++) await new Promise((r) => setTimeout(r, 100))
+    expect(await acks(seq)).toEqual({ shown: 1, notice: 0 })
+  }, 60_000)
+
   it('a target off the grammar, or a board that does not exist, is refused by the server: nothing is broadcast', async () => {
     if (!browser) return
     const post = (body: unknown, headers: Record<string, string> = { 'x-mv-work': token() }) => fetch(`${dev!.origin}/__mv/api/show`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }).then((r) => r.status)

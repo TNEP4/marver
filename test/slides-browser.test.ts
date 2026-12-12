@@ -316,6 +316,19 @@ describe('slides in a real published browser', () => {
     await browser!.until(tab, `${heading} === 'talk 3'`)
   })
 
+  skippable('Back from a focus link to the canvas the board allows: the canvas, never the focus again', async () => {
+    const tab = await browser!.tab({ width: 1600, height: 1000 })
+    await browser!.go(tab, `${base}/#/b/rest`)
+    await browser!.until(tab, `!!document.querySelector('.sh-panel') && !document.querySelector('.sh-play')`)
+    await browser!.eval(tab, `(location.hash = '#/f/deck/01-open', 1)`)
+    await browser!.until(tab, `!!document.querySelector('.sh-play')`)
+    await new Promise((r) => setTimeout(r, 600))
+    await browser!.eval(tab, 'history.back(), 1')
+    await browser!.until(tab, `!document.querySelector('.sh-play') && location.hash.startsWith('#/b/rest')`)
+    await new Promise((r) => setTimeout(r, 600))
+    expect(await browser!.eval(tab, `[location.hash.startsWith('#/b/rest'), !!document.querySelector('.sh-play')]`)).toEqual([true, false])
+  })
+
   skippable('back/forward walks the deck in place, and crossing canvas↔slides re-enters the mode', async () => {
     const tab = await browser!.tab({ width: 1600, height: 1000 })
     // P on a canvas-landing slides board plays it AS slides - the deck is what
@@ -398,6 +411,36 @@ describe('slides in a real published browser', () => {
     expect(await browser!.eval(tab, `!!document.querySelector('.sh-play-nav')`)).toBe(false)
     expect(await browser!.eval(tab, `!!document.querySelector('a[aria-label="Open in app"]')`)).toBe(false)
     expect(await browser!.eval(tab, `!!document.querySelector('.sh-play-brand')`)).toBe(false)
+  })
+
+  skippable('a board locked to its deck keeps it, whatever a link asks: its bare address, its other mode, from its own stage or another board', async () => {
+    const tab = await browser!.tab({ width: 1600, height: 1000 })
+    await browser!.go(tab, `${base}/#/b/share`)
+    await browser!.until(tab, `!!document.querySelector('.sh-play iframe')?.contentDocument?.querySelector('h1')`)
+    const watch = `(() => { window.seen = new Set(); const f = () => { window.seen.add(document.title + (document.querySelector('.sh-play') ? ' · play' : ' · canvas')); requestAnimationFrame(f) }; f(); return 1 })()`
+    await browser!.eval(tab, watch)
+    await browser!.eval(tab, `(location.hash = '#/b/share', 1)`)
+    await browser!.until(tab, `location.hash.startsWith('#/p/share')`)
+    await browser!.eval(tab, `(location.hash = '#/p/share?at=deck%2F03-video', 1)`)
+    await browser!.until(tab, `${POS} === '2/3' && location.hash.includes('slides=1')`)
+    expect((await browser!.eval(tab, `[...window.seen]`)).filter((v: string) => v.includes('canvas'))).toEqual([])
+    // out to a board that has its canvas, and back in by the bare address: never through the locked one's own
+    await browser!.eval(tab, `(location.hash = '#/b/rest', 1)`)
+    await browser!.until(tab, `[...window.seen].some((v) => /rest/i.test(v) && v.includes('canvas'))`)
+    await browser!.eval(tab, `(location.hash = '#/b/share', 1)`)
+    await browser!.until(tab, `location.hash.startsWith('#/p/share')`)
+    const seen = await browser!.eval(tab, `[...window.seen]`) as string[]
+    expect(seen.filter((v) => /share/i.test(v) && v.includes('canvas'))).toEqual([])
+    expect(seen.some((v) => /rest/i.test(v) && v.includes('canvas'))).toBe(true)
+  })
+
+  skippable('codex r2: an invitation opened over a locked deck leaves the deck up', async () => {
+    const tab = await browser!.tab({ width: 1600, height: 1000 })
+    await browser!.go(tab, `${base}/#/b/share`)
+    await browser!.until(tab, `!!document.querySelector('.sh-play iframe')?.contentDocument?.querySelector('h1')`)
+    await browser!.eval(tab, `(location.hash = '#/i/invite-token-123456', 1)`)
+    await new Promise((r) => setTimeout(r, 1000))
+    expect(await browser!.eval(tab, `[!!document.querySelector('.sh-play'), !!document.querySelector('.cm-modal-wrap')]`)).toEqual([true, true])   // the deck, the dialog over it
   })
 
   skippable('slides mode survives a refresh mid-deck via the hash', async () => {

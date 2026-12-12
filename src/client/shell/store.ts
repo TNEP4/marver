@@ -732,6 +732,58 @@ const layoutWarn = (msg: string) => {
 }
 
 
+/** What play shows (State.play below). */
+/** `from` (slides, off the deck): the slide a design frame or a variant was reached from - it keeps the place in the deck */
+export interface Play { at: string; from?: string; device: string; theme: string; focus?: boolean; deep?: boolean; slides?: boolean }
+/** One stage document (spec 47): opened for a board, in a mode, at a frame - its address never changes after. The person
+ *  sees the `live` one; `next` loads behind it, hidden, and takes its place in one commit (play-stage.ts). */
+export interface Stage {
+  id: number
+  board: string
+  play: Play
+  src: string
+  /** the deck's order, frozen when the stage was asked for; null until slides mode reads it */
+  deck: string[] | null
+  /** when it was asked for (performance.now): what a person waited for its first frame */
+  asked: number
+  /** its document has something to show - a frame, or its own card saying why not. Until then its box is not drawn */
+  up: boolean
+  /** it took another stage's place (or was asked to be still): the overlay does not fade in over the canvas */
+  cut?: boolean
+  /** its first frame, off the board as it was read for it */
+  frame?: FrameEntry
+  /** warmed ahead (`prepare`): nobody asked to see it yet */
+  parked?: boolean
+}
+/** `failed`: what could not be opened, said with a way to try again - over whatever is still on screen. */
+export interface PlayStage { live: Stage | null; next: Stage | null; failed: { message: string; retry: () => void } | null
+  /** an entry from the canvas is on its way - its board still being read, before any stage loads */
+  asking?: boolean }
+export const NO_STAGE: PlayStage = { live: null, next: null, failed: null }
+
+let stageSeq = 0
+/** A stage for `play` on `board`. The stage runs the project's frames: its address names the workspace like a frame's
+ *  (A1.11). `fresh`: an Update, at an address never served before. */
+export function stageFor(board: string, play: Play, o: { deck?: string[] | null; frame?: FrameEntry; fresh?: boolean } = {}): Stage {
+  const id = ++stageSeq
+  const slides = play.slides ? `&slides=1${BOARD_POLICY[board]?.transition === 'none' ? '&tr=none' : ''}` : ''
+  const src = withWs(`${ROUTE}/stage/?at=${encodeURIComponent(play.at)}&theme=${encodeURIComponent(play.theme)}${slides}&wait=1${o.fresh ? `&r=${id}` : ''}`)
+  return { id, board, play, src, deck: o.deck ?? null, frame: o.frame, asked: performance.now(), up: false }
+}
+/** The same document can show it: focus and present share one, slides has its own. */
+export const sameStage = (st: Stage, board: string, play: Play): boolean => st.board === board && !!st.play.slides === !!play.slides
+
+/** play-ops.ts fills it: the store never imports the player. */
+export const playHooks = {
+  update: (): void => {},
+  /** where a frame off the deck stands: the slide it was left from (`Play.from`), or none - play-ops.ts's one rule */
+  place: (next: Play, _prev: Play | null, _deck?: string[] | null): Play => next,
+}
+
+/** A board as play reads it: the open one, or one just read and not on screen yet. */
+export type PlayBoard = Pick<State, 'board' | 'nodes' | 'manifest' | 'selection' | 'viewTheme'>
+export type StoreState = State
+
 interface State {
   manifest: Manifest | null
   nodes: Node[]                       // append-only order; NEVER sorted or reordered (iframe law G-1)
@@ -742,8 +794,9 @@ interface State {
    *  fourth mode): no walking, doc reading preset when the board type is doc.
    *  `deep` = entered by a frame deep link - the chrome then carries no board
    *  name and no canvas door (presentation default of the link, 04 §2.35). */
-  /** `from` (slides): the slide a design frame was reached from - it keeps the place in the deck */
-  play: { at: string; from?: string; device: string; theme: string; focus?: boolean; deep?: boolean; slides?: boolean } | null
+  play: Play | null
+  /** the stage documents behind `play`; it changes with `play`, in the same set */
+  playStage: PlayStage
   gesture: boolean                    // a frame drag/resize is in progress - canvas panning is disabled
   /** the node a person resized last (a new object each time) - a measurement never sets it */
   resized: { key: string } | null
@@ -774,7 +827,6 @@ interface State {
   playUpdateRevision: string | null                        // a revision arrived while play is open
   /** the frame the play/focus stage committed last, and the revision it shows (sh:stage-shown) */
   stageShown: { at: string; shown: string } | null
-  playNav: number                                          // bumps to reload the play stage on demand
   pathPulse: number                                        // bumps on each successful path copy - flashes the toolbar icon into a check
   imagePulse: number                                       // bumps on each successful image copy - same flash, the images-square icon
   imageBusy: boolean                                       // a copy-as-image render is in flight (one at a time)
@@ -819,7 +871,9 @@ interface State {
   resizeSelected(name: string | null): void
   /** `mayCommit`, read last before the new board commits: false leaves the board shown as it is (a notice's request,
    *  jam-keys.ts toBoard) */
-  switchBoard(name: string, mayCommit?: () => boolean): Promise<void>
+  /** `ready`: what must be up before the board commits (a play stage): given the board as it was read, it answers what
+   *  goes into the same commit - or null, and the board on screen stays. */
+  switchBoard(name: string, mayCommit?: () => boolean, ready?: (next: PlayBoard) => Promise<Partial<State> | null>): Promise<void>
   /** what the sidebar labels boards by: slug → title, off the last tree read */
   boardTitles: Record<string, string>
   /** what the sidebar draws beside a board: its type and status (spec 20), off the last tree read */
@@ -1247,6 +1301,9 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
   /** `tidied`: this load laid the rows out itself (no positions, a cramped note) - every position is the recipe's, made
    *  around the sizes it read */
   /** `arranged`: read the board as arranged whatever its file says (a rebase makes it so: its load moves nothing) */
+  /** The page's manifest, when one was pushed since a load began - that one outranks the file the load read. One the page
+   *  already had is older than the file: put back over it, it would lose a frame made a moment ago. */
+  const newerThan = (framesAtStart: FrameEntry[] | undefined): Manifest | null => { const m = get().manifest; return m && m.frames !== framesAtStart ? m : null }
   const loadBoardState = async (boardName: string, arrangedNow = false): Promise<{ state: Partial<State>; sizes: SizeRead | null; tidied: boolean; tidiedBy?: Tidied } | null> => {
     clearNoteHeights()                     // heights are per column drawn; a key shared by two board files carries none across
     loadErrors.delete(boardName)
@@ -1468,10 +1525,10 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
   }
 
   return {
-    manifest: null, nodes: [], selection: [], interact: null, viewTheme: initialViewTheme(), play: null, gesture: false, resized: null, laser: false, laserInspect: false,
+    manifest: null, nodes: [], selection: [], interact: null, viewTheme: initialViewTheme(), play: null, playStage: NO_STAGE, gesture: false, resized: null, laser: false, laserInspect: false,
     board: DATA?.default ?? UNPLACED, boardAuto: false, deviceView: null, sceneRows: null, layout: null, layoutRaw: undefined, baseLayout: null, laidOut: null, baseLaidOut: null,
     panelOpen: true, scale: 1, toasts: [], working: [], workingSince: {}, workingBoards: [], workingSeq: -1, boardHash: null, dirty: false, arranged: false, boardTitles: DATA?.titles ?? {}, boardMeta: DATA?.meta ?? {},
-    externalLeases: {}, playUpdateRevision: null, stageShown: null, playNav: 0, pathPulse: 0, imagePulse: 0, imageBusy: false,
+    externalLeases: {}, playUpdateRevision: null, stageShown: null, pathPulse: 0, imagePulse: 0, imageBusy: false,
 
     async boot(mayCommit, trigger, writer, rebase) {
       const seq = ++loadSeq
@@ -1481,13 +1538,13 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       // the recorder's request (spec 28 A1.7): the page's first load, else the open board read from disk again
       const request = bootRequest = recorderHooks.request(boardName, firstLoad ? 'boot' : 'disk-reload', firstLoad ? 'first' : trigger, writer)
       firstLoad = false
-      const revAtStart = editRev, scenesAtStart = scenesRev
+      const revAtStart = editRev, scenesAtStart = scenesRev, framesAtStart = get().manifest?.frames
       const loaded = await loadBoardState(boardName, !!rebase && layoutOn())
       if (seq !== loadSeq) { recorderHooks.cut(request, 'superseded'); return false }   // a newer load superseded this one
       if (!loaded) { recorderHooks.cut(request, 'error'); get().toast(`board "${boardName}" failed to load${whyNot(boardName)}`); return false }
       // the user kept editing while we fetched - their newer state wins over the reload
       if (get().board !== boardName || editRev !== revAtStart || (mayCommit && !mayCommit())) { recorderHooks.cut(request, 'edited'); return false }
-      const live = get().manifest             // a WS manifest update may have landed mid-fetch
+      const live = newerThan(framesAtStart)   // a WS manifest update may have landed mid-fetch
       recorderHooks.handover(request)         // the load that was up ends by its own sizes
       installSizes(loaded.sizes)              // the sizes this load read are the page's from its commit
       // after the install: which frames measure is this load's word
@@ -1515,11 +1572,11 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       return true
     },
 
-    async switchBoard(name, mayCommit) {
+    async switchBoard(name, mayCommit, ready) {
       const mySwitch = ++switchSeq             // also cancels any pending switch (incl. re-clicking the current board)
       switchCalls++
       recorderHooks.cut(switchRequest, 'superseded')
-      const scenesAtStart = scenesRev
+      const scenesAtStart = scenesRev, framesAtStart = get().manifest?.frames
       if (name === get().board) return
       // the recorder's request (spec 28 A1.7): the wait starts here, the flush included; the board still mounted
       // owns the geometry until this one commits
@@ -1541,6 +1598,8 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       if (mySwitch !== switchSeq) return recorderHooks.cut(request, 'superseded')
       if (!loaded) { recorderHooks.cut(request, 'error'); get().toast(`could not load "${name}"${whyNot(name)} - staying on ${get().board}`); return }
       const next = loaded.state
+      const along = ready ? await ready({ board: name, nodes: next.nodes!, manifest: next.manifest!, selection: [], viewTheme: get().viewTheme }) : {}
+      if (mySwitch !== switchSeq || !along) return recorderHooks.cut(request, 'superseded')
       // edits may have landed on the still-mounted old board during the target load
       for (let i = 0; i < 5 && get().dirty && ok; i++) { clearTimeout(saveTimer); ok = await get().save() }
       if (mySwitch !== switchSeq) return recorderHooks.cut(request, 'superseded')
@@ -1550,11 +1609,11 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       clearTimeout(saveTimer)                  // a scheduled-but-clean timer must not fire against the new board
       ++loadSeq                                // invalidate any in-flight boot of the old board
       recorderHooks.cut(bootRequest, 'superseded')
-      const live = get().manifest              // a WS manifest update may have landed mid-load
+      const live = newerThan(framesAtStart)    // a WS manifest update may have landed mid-load
       recorderHooks.handover(request)          // the load that was up ends by its own sizes
       installSizes(loaded.sizes)               // the sizes this load read are the page's from its commit
       recorderHooks.commit(request, next.nodes as Node[], next.manifest as Manifest)   // before the set: mounting is not a move
-      set({ board: name, interact: null, ...next })
+      set({ board: name, interact: null, ...next, ...along })
       forgetUnsaved()
       cancelReflow(); dropHolds(); reloadCause.clear()
       sawTidied(name, loaded.tidiedBy, false)
@@ -2069,7 +2128,11 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       set((s) => ({ interact: key, selection: key ? [key] : s.selection }))
       get().flushFrameUpdates()   // A6: the frame just left interact is no longer leased
     },
-    setPlay(play) { set({ play }) },
+    setPlay(next) {
+      const s = get(), { live } = s.playStage, play = next && playHooks.place(next, s.play)
+      // left, or shown by the stage that is up; anything else has no surface to keep: a stage of its own, at once
+      set({ play, ...(!play ? { playStage: NO_STAGE } : live && sameStage(live, s.board, play) ? {} : { playStage: { ...NO_STAGE, live: stageFor(s.board, play) } }) })
+    },
     toggleLaser(inspect) {
       const s = get()
       if (s.laser && s.laserInspect === inspect) s.setLaser(false)
@@ -2164,15 +2227,7 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       })
       if (!on) get().flushFrameUpdates()
     },
-    applyPlayUpdate() {
-      if (!get().playUpdateRevision) return
-      bumpManifestRev()
-      set((s) => ({ playUpdateRevision: null, playNav: s.playNav + 1, stageShown: null }))   // counted again once the new stage commits
-      // pending until the new stage commits: one that never reports (its document failed before it
-      // could) offers Update again
-      const nav = get().playNav
-      setTimeout(() => { const s = get(); if (s.play && s.playNav === nav && !s.stageShown && !s.playUpdateRevision) set({ playUpdateRevision: 'retry' }) }, 15_000)
-    },
+    applyPlayUpdate() { if (get().playUpdateRevision) playHooks.update() },
     setScale(scale) { set({ scale }) },
     pulsePath() { set((s) => ({ pathPulse: s.pathPulse + 1 })) },
     // Copy the ONE selected frame to the clipboard as a PNG - the dev server's headless

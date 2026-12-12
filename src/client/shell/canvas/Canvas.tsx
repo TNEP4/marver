@@ -9,8 +9,9 @@ import { FrameNode, HEADER } from './FrameNode.tsx'
 import { NOTE_GAP } from '../notes.ts'
 import { onMotion, startCameraBroadcast, setCameraScale } from './camera-broadcast.ts'
 import { attachCanvas, recorder } from '../recorder.ts'
-import { sleepingCount } from './sleep.ts'
-import { aimed, reconsider, wireAdmission } from './admission.ts'
+import { sleepingCount, wake } from './sleep.ts'
+import { iframeOf } from './frame-registry.ts'
+import { admitNow, aimed, reconsider, wireAdmission } from './admission.ts'
 import { keepOverResume, resumed, WS } from '../api.ts'
 import { APP_REOPEN } from '../marver-app.ts'
 import { TOP } from '../inset.ts'
@@ -119,7 +120,7 @@ function insets(el: HTMLElement) {
     right: GAP + 16,
     // the toolbar's foot, or the Mac app's strip when the toolbar is hidden (Hide UI) - the strip is always there
     top: Math.max(pill ? pill.bottom - c.top : 0, TOP) + 12 + BAR,
-    bottom: (lane ? Math.max(0, c.bottom - lane.top) : 0) + GAP + 16,
+    bottom: (lane?.height ? Math.max(0, c.bottom - lane.top) : 0) + GAP + 16,   // (no height: hidden, drive/ui-mask.ts)
   }
 }
 
@@ -255,11 +256,12 @@ export function Canvas() {
     const gen = ++flyGen
     flight = ms ? { x, y, scale } : null
     // an older flight still in the air no longer counts: the camera is landed now
-    if (hidden && ref.current) ref.current.instance.animation = null
+    const landed = !ms && (hidden || !!ref.current?.instance.animation)
+    if (landed && ref.current) ref.current.instance.animation = null
     ref.current?.setTransform(x, y, scale, ms, 'easeOut')
-    // ...but its frame queued before the tab went to the background still lands its own end when frames resume (the
-    // library cannot cancel it): this landing goes again right after it, unless a newer flight came since
-    if (hidden) requestAnimationFrame(() => { if (gen === flyGen) ref.current?.setTransform(x, y, scale, 0) })
+    // ...but its frame queued before that still lands its own end when it runs (the library cannot cancel it; in a tab
+    // in the background, when frames resume): this landing goes again right after it, unless a newer flight came since
+    if (landed) requestAnimationFrame(() => { if (gen === flyGen) ref.current?.setTransform(x, y, scale, 0) })
     aimed()
   }
   const scaleTimer = useRef(0)
@@ -279,14 +281,14 @@ export function Canvas() {
     // state, then clamp back into the chrome-free band only if the content would slide
     // under the sidebar or pill. Small frames land dead center; wide selections degrade
     // to band-centering. fitAll stays band-centered - there everything must be visible.
-    const fitRect = (x: number, y: number, w: number, h: number, focus = false) => {
+    const fitRect = (x: number, y: number, w: number, h: number, focus = false, max = 1, ms = 320) => {
       const el = wrap()
       if (!el || !ref.current) return
       const p = insets(el)
       const vw = el.clientWidth, vh = el.clientHeight
       const aw = vw - p.left - p.right
       const ah = vh - p.top - p.bottom
-      const scale = Math.max(0.05, Math.min(1, aw / w, ah / h))
+      const scale = Math.max(0.05, Math.min(max, aw / w, ah / h))
       let px = p.left + (aw - w * scale) / 2
       let py = p.top + (ah - h * scale) / 2
       if (focus) {
@@ -298,7 +300,7 @@ export function Canvas() {
       const tx = px - x * scale, ty = py - y * scale
       // where this fit lands, in world px: the first one after a board's commit shows its visible cohort (spec 28 A1.7)
       recorder.placed({ x: -tx / scale, y: -ty / scale, w: vw / scale, h: vh / scale })
-      fly(tx, ty, scale, 320)
+      fly(tx, ty, scale, ms)
     }
     const fitKeys = (keys: string[], focus: boolean) => {
       const st = useStore.getState()
@@ -345,6 +347,40 @@ export function Canvas() {
       if (!inst || (!dx && !dy)) return
       const { positionX, positionY, scale } = inst.instance.transformState
       fly(positionX + dx, positionY + dy, scale, 250)
+    }
+    // agent drive (spec 47)
+    canvasCtl.fitRect = (r, { of = 'world', max = 1, pad = 0, still, signal } = {}) => {
+      const el = wrap(), t = ref.current?.instance.transformState
+      if (!el || !t || signal?.aborted) return Promise.resolve(false)
+      const c = el.getBoundingClientRect()
+      const x = (n: number) => (of === 'world' ? n : (n - c.left - t.positionX) / t.scale), y = (n: number) => (of === 'world' ? n : (n - c.top - t.positionY) / t.scale)
+      // the air is on the screen, the fit in the world: grown by what it will be at the scale it lands on, at most `max`
+      const w = x(r.right) - x(r.left), h = y(r.bottom) - y(r.top), p = insets(el)
+      const s = Math.max(0.05, Math.min(max, (el.clientWidth - p.left - p.right - 2 * pad) / w, (el.clientHeight - p.top - p.bottom - 2 * pad) / h))
+      fitRect(x(r.left) - pad / s, y(r.top) - pad / s, w + 2 * pad / s, h + 2 * pad / s, true, max, still ? 0 : 320)
+      return canvasCtl.settled({ signal })
+    }
+    canvasCtl.settled = async ({ still, signal } = {}) => {
+      if (still && flight && canvasCtl.cameraBusy()) fly(flight.x, flight.y, flight.scale, 0)
+      const gen = flyGen
+      while (gen === flyGen && !signal?.aborted) {
+        if (!canvasCtl.cameraBusy()) return true
+        await new Promise((r) => requestAnimationFrame(r))
+      }
+      const t = ref.current?.instance.transformState
+      if (signal?.aborted && gen === flyGen && t && canvasCtl.cameraBusy()) fly(t.positionX, t.positionY, t.scale, 0)   // called off: here, not there
+      return false
+    }
+    canvasCtl.frameReady = async (key, { wake: awake, signal } = {}) => {
+      while (!signal?.aborted) {
+        const n = useStore.getState().nodes.find((x) => x.key === key)
+        if (!n || n.missing || n.status === 'error') return null
+        admitNow(key)   // held back on a very heavy board until the camera comes near, it would never be
+        const iframe = iframeOf(key)
+        if (n.status === 'ready' && iframe?.contentDocument?.body) { if (awake) wake(key, iframe); return iframe }
+        await new Promise((r) => setTimeout(r, 50))
+      }
+      return null
     }
     canvasCtl.cameraBusy = () => !!ref.current?.instance.animation
     canvasCtl.layoutBusy = () => !!document.getElementById('sh-world')?.classList.contains('sh-preset')

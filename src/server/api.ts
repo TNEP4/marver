@@ -147,6 +147,8 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
   livePictureMs?: number
   /** the drawings (spec 38): every write to a `.excalidraw` goes through it */
   draw?: import('./draw/service.ts').DrawService
+  /** agent drive (spec 47): the open pages, and one command to one of them */
+  drive?: import('./drive.ts').Drive
   /** Live Jam's layout is on (spec 45 L12, layout-state.ts layoutOn): a drawing an agent makes on a board is pinned in its place */
   layout?: boolean } = {}): Connect.NextHandleFunction {
   // the run's workspace (spec 28 A1.6): a --recover run serves under an earlier address's key
@@ -1363,6 +1365,19 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
           return a ? json(res, 200, a) : json(res, 404, { error: 'no such show' })
         }
         return json(res, 405, { error: 'method not allowed' })
+      }
+      // ---- drive (spec 47): a command to one open page, answered once; and the pages. The dev token alone - never the
+      // owner's cookie, which any page of this canvas holds: a page drives through its own door, with its own rights
+      if (opts.drive && (path === 'drive' || path === 'drive/pages')) {
+        const { readDevInfo } = await import('./work.ts')
+        const token = readDevInfo(root)?.token
+        if (!token || req.headers['x-mv-work'] !== token) return json(res, 403, { error: 'forbidden' })
+        if (req.method !== (path === 'drive' ? 'POST' : 'GET')) return json(res, 405, { error: 'method not allowed' })
+        if (path === 'drive/pages') return json(res, 200, { pages: opts.drive.pages() })
+        const raw = await readBody(req, 512 * 1024)
+        if (raw == null) return json(res, 400, { error: 'body too large or unreadable' })
+        let b: unknown; try { b = JSON.parse(raw) } catch { return json(res, 400, { error: 'malformed JSON' }) }
+        return json(res, 200, await opts.drive.run(b))
       }
       if (path === 'work') {
         // The working-state rail (work.ts): chat-driven agents mark the frames they are

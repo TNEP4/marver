@@ -521,6 +521,19 @@ describe('Play is left first when what opens is on the canvas (A4.6 r4 #1)', () 
     expect(await p.has(`.cm-card[data-thread="${t.thread}"]`)).toBe(true)
   })
 
+  it('an ask on another board while Play runs with its UI hidden: the board opens with its UI shown', async (ctx) => {
+    skip(ctx)
+    const p = await open()
+    const t = asking('other', { frame: 'demo/three', node: 'n-three' })
+    await p.ev(`__mvStore.getState().select('n-one'), 1`)
+    await browser!.press(p.s, 'p')
+    await p.until(`!!__mvStore.getState().play`)
+    await browser!.press(p.s, 'h')
+    await p.until(`document.body.classList.contains('sh-hide-ui')`)
+    expect(await p.open(askItem('other', t))).toBe('handled')
+    expect([await p.board(), await p.ev(`__mvStore.getState().play`), await p.ev(`document.body.classList.contains('sh-hide-ui')`)]).toEqual(['other', null, false])
+  }, 20_000)
+
   it('Play on a frame of another board: left with no way back to that frame - a reply typed once the thread opened is kept, and the board (code review r2 P1)', async (ctx) => {
     skip(ctx)
     const p = await open()

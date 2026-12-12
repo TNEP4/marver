@@ -32,6 +32,10 @@ let bootCancelledFlag = false
 export function cancelBoot(): void { bootCancelledFlag = true }
 export const bootCancelled = (): boolean => bootCancelledFlag
 
+/** `of`: what the rect is in (the world by default). `max`: the closest the camera comes (1 by default). `pad`: screen px of
+ *  air around it. */
+export interface FitOpts { of?: 'world' | 'screen'; max?: number; pad?: number; still?: boolean; signal?: AbortSignal }
+
 export const canvasCtl = {
   fitNode(_key: string) {},
   fitNodes(_keys: string[]) {},
@@ -57,4 +61,14 @@ export const canvasCtl = {
   transform(): { x: number; y: number; s: number } | null { return null },
   /** Move the camera by screen px, flown (a drawing opened beside the open sidebar makes room for its panel, spec 38). */
   panBy(_dx: number, _dy: number) {},
+  // ---- agent drive (spec 47): moves a command can wait for, and call off
+  /** Fly so that this rect - world px, or the screen's as it is now - fills the space the chrome leaves free. See `settled`. */
+  fitRect(_r: { left: number; top: number; right: number; bottom: number }, _o?: FitOpts): Promise<boolean> { return Promise.resolve(false) },
+  /** True once the flight now in the air (any fit or zoom) has landed. Aborted: the camera stops where it is, and false;
+   *  false too when another move took the camera meanwhile. `still`: no flight, it is there at once. */
+  settled(_o?: Pick<FitOpts, 'still' | 'signal'>): Promise<boolean> { return Promise.resolve(false) },
+  /** The iframe of a node once its frame is ready, whatever the camera shows (a frame still in the boot queue goes
+   *  next; the camera never moves for it). Null: no such frame, it failed, or the signal aborted. `wake`: out of its sleep
+   *  (sleep.ts), for what is about to scroll or light it - a read needs none. */
+  frameReady(_key: string, _o?: { wake?: boolean; signal?: AbortSignal }): Promise<HTMLIFrameElement | null> { return Promise.resolve(null) },
 }

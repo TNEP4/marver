@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useStore, PUBLISHED, STATUS_AS_OF, addToBoard, boardLabel, fetchBoardNames, fetchBoardTree, fetchMembership, rememberMeta, rememberTitles, type BoardMeta, type TreeBase } from './store.ts'
 import { UNPLACED } from './hash.ts'
-import { scoped } from './api.ts'
+import { foldFolders, useFolders } from './folded.ts'
 import { LiveIcon, StatusIcon, TypeIcon } from './board-icons.tsx'
 import { StatusPicker } from './StatusPicker.tsx'
 import type { StatusWord } from '../../shared/board-types.ts'
@@ -30,9 +30,6 @@ import {
  * every `sh:boards` broadcast, so agent-written boards and folders appear without a reload.
  * Active board = accent icon + wash, same language as scenes.
  */
-
-const CLOSED_KEY = scoped('mv-folders-closed')   // collapsed folders are a viewer preference, per canvas, never data
-const readClosed = (): Record<string, true> => { try { return JSON.parse(localStorage.getItem(CLOSED_KEY) ?? '{}') } catch { return {} } }
 
 /** The inline input: renaming a board or a folder, or naming a NEW folder that does not exist
  *  yet - drawn at `index` in `parent`'s items (null = the root), optionally with `board`
@@ -90,7 +87,7 @@ export function BoardList({ onMenu }: { onMenu: MenuOpener }) {
   const [tree, setTree] = useState<TreeItem[]>([])
   const [read, setRead] = useState(false)                             // the first tree read has answered
   const [naming, setNaming] = useState<Naming | null>(null)
-  const [closed, setClosed] = useState<Record<string, true>>(readClosed)
+  const closed = useFolders((s) => s.closed)
   // search (spec 35): a folder result opens that folder (and its parent) and scrolls its row into view
   useEffect(() => {
     const onReveal = (e: Event) => {
@@ -99,12 +96,7 @@ export function BoardList({ onMenu }: { onMenu: MenuOpener }) {
       const chain = (Array.isArray(d) ? d : [d]).filter((x): x is string => typeof x === 'string')
       const name = chain[chain.length - 1]
       if (!name) return
-      setClosed((c) => {
-        if (!chain.some((n) => c[n])) return c
-        const next = { ...c }; for (const n of chain) delete next[n]
-        try { localStorage.setItem(CLOSED_KEY, JSON.stringify(next)) } catch { /* private mode */ }
-        return next
-      })
+      foldFolders(chain, true)
       // the row mounts once its parents open and the sidebar slides in: looked for until it is there (2 s at most)
       const t0 = performance.now()
       const find = () => {
@@ -202,14 +194,8 @@ export function BoardList({ onMenu }: { onMenu: MenuOpener }) {
     return () => { current = false }
   }, [tree, manifest])
 
-  const setOpen = (folder: string, open: boolean) => {
-    setClosed((c) => {
-      const next = { ...c }
-      if (open) delete next[folder]; else next[folder] = true
-      try { localStorage.setItem(CLOSED_KEY, JSON.stringify(next)) } catch { /* private mode */ }
-      return next
-    })
-  }
+  useEffect(() => { useFolders.setState({ names: foldersIn(tree) }) }, [tree])   // what Collapse all and Expand all mean
+  const setOpen = (folder: string, open: boolean) => foldFolders([folder], open)
   const toggleFolder = (folder: string, open: boolean) => { cmd('folder-toggle', { via: 'click', in: 'shell' }); setOpen(folder, open) }
   const pick = async (name: string) => {
     if (name === useStore.getState().board) return
