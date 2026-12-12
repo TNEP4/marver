@@ -282,13 +282,17 @@ export async function bring(o: {
   } finally { clearTimeout(slow); settle(true); if (over && asked === asks) asking(false) }   // a newer entry's question is its own
 }
 
-/** Loads a stage nobody asked to see yet, for the ask that comes; let go of after `PARK_MS`. */
-export async function park(stage: Stage): Promise<void> {
-  if (candidate) return
+/** Loads a stage nobody asked to see yet, for the ask that comes; let go of after `PARK_MS`. True once it is loaded. One
+ *  loading already is never put aside: warm if it is this one, parked before. */
+export async function park(stage: Stage): Promise<boolean> {
+  const c = candidate
+  if (c) return !!c.stage.parked && sameStage(c.stage, stage.board, stage.play) && c.stage.play.at === stage.play.at && c.stage.play.theme === stage.play.theme
+    && (await c.up).ok && candidate === c
   const idle = () => { const c = candidate; if (c?.stage.parked && c.stage.id === stage.id) { c.end(OVER); drop(stage.id) } }
   setTimeout(idle, PARK_MS)   // from now: one that never loads goes as well
   const r = await load({ ...stage, parked: true }, {}, { alive: () => true, still: true, signal: new AbortController().signal })
   if (!r.ok) idle()
+  return r.ok
 }
 
 // ---- the open document -----------------------------------------------------------------------------------------------

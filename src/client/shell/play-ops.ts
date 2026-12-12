@@ -567,9 +567,9 @@ export const playOps: PlayOps = {
   followed: followStage,
   async prepare(frame) {
     try {
-      if (get().play) { if (knows(frame)) await recordOf(liveIframe())?.prepare(frame); return }
+      if (get().play) return knows(frame) && (await recordOf(liveIframe())?.prepare(frame) ?? false)
       const t = resolve(get(), { frame })
-      if (t.ok && canvasUp()) await park(stageFor(get().board, t.play, { deck: t.deck }))
-    } catch { /* warming up is a courtesy */ }
+      return t.ok && canvasUp() && await park(stageFor(get().board, t.play, { deck: t.deck }))
+    } catch { return false /* warming up is a courtesy */ }
   },
 }

@@ -104,8 +104,8 @@ export interface StageRecord { boot: string; seq: number; at: string | null; t: 
   has(id: string): boolean
   /** the frame failed in here: this document keeps the module it failed with, so another try takes a fresh one */
   broken(id: string): boolean
-  /** imports a frame's modules; shows nothing, never throws */
-  prepare(id: string): Promise<void>
+  /** imports a frame's modules; shows nothing, never throws. False: it could not be (unknown here, or it throws) */
+  prepare(id: string): Promise<boolean>
   /** the frames a step away: imported once this one has settled */
   near(ids: string[]): void
   /** the latest `data-goto` followed in here, and what came of it (a swap that gave way is `over`) */
@@ -123,7 +123,7 @@ const stageRecord: StageRecord = {
   stay() { /* the stage's own, once it is mounted */ },
   has: (id) => !!frameFile(id),
   broken: (id) => failed.has(id),
-  prepare: (id) => resolve(id).then(() => {}, () => {}),
+  prepare: (id) => resolve(id).then(() => true, () => false),
   near(ids) {
     const idle = (fn: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(fn, { timeout: 400 }) : setTimeout(fn, 100))
     idle(() => { for (const id of ids) void stageRecord.prepare(id) })
