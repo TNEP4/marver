@@ -116,9 +116,16 @@ export function createDrive(ws: DriveSocket, o: { link: () => string; graceMs?: 
 // ---- who may embed a canvas and drive it ---------------------------------------------------------
 
 /** `~/.marver/drive.json`: each origin the owner has decided on, for every canvas of this Mac. `allow: false` is a no that
- *  stays: a page that allows itself at each start does not undo it. */
+ *  stays: a page that allows itself at each start does not undo it. A grant for a while (`allow --for`) is kept apart, in
+ *  `timed`, which a canvas on 0.47.0 does not read: it never takes one for a grant that lasts. One that ended is no
+ *  decision at all - not a no - and is dropped at the next write. */
 interface Decision { allow: boolean; hands: boolean }
-export interface OriginRights { allowed: boolean; hands: boolean }
+interface Timed { hands: boolean; until: number }
+interface Decisions { origins: Record<string, Decision>; timed: Record<string, Timed> }
+/** `until`: when a grant for a while ends (Date.now ms) - the page ends it by its own clock too */
+export interface OriginRights { allowed: boolean; hands: boolean; until?: number }
+/** The longest grant for a while. */
+export const TIMED_MAX = 30 * 24 * 3600_000
 
 const allowFile = () => join(marverHome(), 'drive.json')
 
@@ -131,41 +138,54 @@ export function cleanOrigin(v: unknown): string | null {
   } catch { return null }
 }
 
-/** The decisions on file: none when there is no file, null when it is there and cannot be read whole. */
-function readDecisions(): Record<string, Decision> | null {
+/** The decisions on file, the grants that ended left out: none when there is no file, null when it is there and cannot be
+ *  read whole. */
+function readDecisions(): Decisions | null {
   const v = readJson(allowFile())
-  if (v === undefined) return {}
-  if (!isRecord(v) || v.v !== 1 || !isRecord(v.origins)) return null
-  const entries = Object.entries(v.origins)
-  if (!entries.every(([k, d]) => cleanOrigin(k) === k && isRecord(d) && typeof d.allow === 'boolean' && typeof d.hands === 'boolean')) return null
-  return Object.fromEntries(entries) as Record<string, Decision>
+  if (v === undefined) return { origins: {}, timed: {} }
+  if (!isRecord(v) || v.v !== 1 || !isRecord(v.origins) || (v.timed !== undefined && !isRecord(v.timed))) return null
+  const origins = Object.entries(v.origins), timed = Object.entries(v.timed ?? {})
+  if (!origins.every(([k, d]) => cleanOrigin(k) === k && isRecord(d) && typeof d.allow === 'boolean' && typeof d.hands === 'boolean')) return null
+  if (!timed.every(([k, d]) => cleanOrigin(k) === k && isRecord(d) && typeof d.hands === 'boolean' && Number.isFinite(d.until))) return null
+  const now = Date.now()
+  return { origins: Object.fromEntries(origins) as Decisions['origins'], timed: Object.fromEntries(timed.filter(([, d]) => (d as Timed).until > now)) as Decisions['timed'] }
+}
+
+/** What one origin may do, as decided: a no first, then a grant that lasts, then one for a while. */
+function rightsIn(all: Decisions, origin: string): OriginRights {
+  const d = all.origins[origin], t = all.timed[origin]
+  if (d) return { allowed: d.allow, hands: d.allow && d.hands }
+  return t ? { allowed: true, hands: t.hands, until: t.until } : { allowed: false, hands: false }
 }
 
 /** What an origin may do now, read from the file each time: nothing, unless the owner said so. */
 export function originRights(origin: unknown): OriginRights {
-  const known = cleanOrigin(origin)
-  const d = known !== null && known === origin ? readDecisions()?.[known] : undefined
-  return d?.allow ? { allowed: true, hands: d.hands } : { allowed: false, hands: false }
+  const known = cleanOrigin(origin), all = known !== null && known === origin ? readDecisions() : null
+  return all ? rightsIn(all, known!) : { allowed: false, hands: false }
 }
 
 export function listOrigins(): ({ origin: string } & OriginRights)[] {
   const all = readDecisions()
   if (!all) throw new Error(unreadable())
-  return Object.entries(all).map(([origin, d]) => ({ origin, allowed: d.allow, hands: d.allow && d.hands }))
+  return [...new Set([...Object.keys(all.origins), ...Object.keys(all.timed)])].map((origin) => ({ origin, ...rightsIn(all, origin) }))
 }
 
 const unreadable = () => `${allowFile()} cannot be read, so no page is allowed - correct it, or delete it to start again`
 
-/** The owner's word on one origin, written whole; two at once take their turn. `again`: undoes an earlier no. */
-export async function decideOrigin(origin: string, say: 'allow' | 'disallow', o: { hands?: boolean; again?: boolean } = {}): Promise<'done' | 'refused-before'> {
+/** The owner's word on one origin, written whole; two at once take their turn. `again`: undoes an earlier no. `until`: a
+ *  grant for a while, in place of one that lasts. `forget`: nothing on file for it, a no included. */
+export async function decideOrigin(origin: string, say: 'allow' | 'disallow' | 'forget', o: { hands?: boolean; again?: boolean; until?: number } = {}): Promise<'done' | 'refused-before'> {
   mkdirSync(marverHome(), { recursive: true, mode: 0o700 })
   const release = await turn(`${allowFile()}.lock`)
   try {
     const all = readDecisions()
     if (!all) throw new Error(unreadable())
-    if (say === 'allow' && all[origin]?.allow === false && !o.again) return 'refused-before'
-    all[origin] = { allow: say === 'allow', hands: say === 'allow' && !!o.hands }
-    writeAtomic(allowFile(), JSON.stringify({ v: 1, origins: all }, null, 2) + '\n')
+    if (say === 'allow' && all.origins[origin]?.allow === false && !o.again) return 'refused-before'
+    delete all.origins[origin]
+    delete all.timed[origin]
+    if (say === 'allow' && o.until !== undefined) all.timed[origin] = { hands: !!o.hands, until: o.until }
+    else if (say !== 'forget') all.origins[origin] = { allow: say === 'allow', hands: say === 'allow' && !!o.hands }
+    writeAtomic(allowFile(), JSON.stringify({ v: 1, origins: all.origins, ...(Object.keys(all.timed).length ? { timed: all.timed } : {}) }, null, 2) + '\n')
     return 'done'
   } finally { release() }
 }

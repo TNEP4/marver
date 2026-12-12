@@ -2,7 +2,7 @@
  * `marver drive` (spec 47): an agent runs the canvas the person has open - go to a place, play a deck, point, click, put a
  * broken view right. Each command is one step of shared/drive.ts (`run` takes several), sent to the dev server, which hands
  * it to one open page and answers once the person can see the result. One line comes back; a refusal names the command to
- * run next. `allow`, `disallow` and `allowed` decide which pages that embed a canvas may drive it, on this Mac.
+ * run next. `allow`, `disallow`, `forget` and `allowed` decide which pages that embed a canvas may drive it, on this Mac.
  *
  * The table below is the whole command: what it takes, what it makes, and the list `npx marver drive` prints.
  */
@@ -22,7 +22,7 @@ const OPTIONS = {
   down: { type: 'string' }, up: { type: 'string' }, left: { type: 'string' }, right: { type: 'string' },
   enter: { type: 'boolean' }, off: { type: 'boolean' },
   hide: { type: 'string', multiple: true }, show: { type: 'string', multiple: true },
-  hands: { type: 'boolean' }, again: { type: 'boolean' },
+  hands: { type: 'boolean' }, again: { type: 'boolean' }, for: { type: 'string' },
 } as const
 type Flag = keyof typeof OPTIONS
 type Flags = ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>['values']
@@ -137,7 +137,7 @@ function runFields(a: string[]): Fields {
 const OTHERS: [use: string, does: string][] = [
   [`run '[{"do":"go","n":6},{"do":"spotlight","on":"price"}]'`, 'several steps as one (- reads stdin)'],
   ['pages', 'the open pages of this canvas; --page <label or #id> picks one'],
-  ['allow <origin> [--hands] | disallow <origin> | allowed', 'the pages that may embed a canvas and drive it'],
+  ['allow <origin> [--hands] [--for 12h] | disallow <origin> | forget <origin> | allowed', 'the pages that may embed a canvas and drive it'],
 ]
 
 /** What `npx marver drive` prints. */
@@ -156,7 +156,7 @@ export async function commandOf(root: string, argv: string[]): Promise<{ action?
   try { parsed = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true }) } catch (e) { throw new Refused((e as Error).message.split('. ')[0]!) }
   const { values: flags, positionals: [action, ...args] } = parsed
   const verb = action !== undefined && Object.hasOwn(VERBS, action) ? VERBS[action] : undefined
-  const takes: Flag[] = [...ALWAYS, ...(verb?.flags ?? []), ...(action === 'allow' ? ['hands', 'again'] as const : [])]
+  const takes: Flag[] = [...ALWAYS, ...(verb?.flags ?? []), ...(action === 'allow' ? ['hands', 'again', 'for'] as const : [])]
   const extra = (Object.keys(flags) as Flag[]).find((k) => !takes.includes(k))
   if (action && extra) throw new Refused(`${action} takes no --${extra}`)
   if (!verb && action !== 'run') return { action, args, flags }
@@ -251,20 +251,35 @@ async function ask(root: string, path: string, body?: Fields & { timeout?: numbe
   return v
 }
 
-/** `allow`, `disallow`, `allowed`: the owner's word on the pages that embed a canvas. */
+/** `--for 30m`, `12h`, `7d`: how long, in ms - 30 days at most. */
+export function grantFor(text: string): number {
+  const m = /^(\d+)([mhd])$/.exec(text.trim()), ms = m ? Number(m[1]) * { m: 60_000, h: 3600_000, d: 86_400_000 }[m[2] as 'm' | 'h' | 'd'] : 0
+  if (!ms || ms > 30 * 86_400_000) throw new Refused('--for takes a time from 1m to 30d: 30m, 12h or 7d')
+  return ms
+}
+/** What is left of a grant for a while, as it is typed: "11h 59m", "7d". */
+function left(until: number): string {
+  const m = Math.max(1, Math.ceil((until - Date.now()) / 60_000)), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60)
+  return [d && `${d}d`, h && `${h}h`, !d && m % 60 && `${m % 60}m`].filter(Boolean).join(' ')
+}
+
+/** `allow`, `disallow`, `forget`, `allowed`: the owner's word on the pages that embed a canvas. */
 async function origins(action: string, a: string[], f: Flags): Promise<{ line: string; json: unknown }> {
   const { cleanOrigin, decideOrigin, listOrigins } = await import('../server/drive.ts')
   const may = (o: { allowed: boolean; hands: boolean }) => (!o.allowed ? 'no' : o.hands ? 'may move, point, click and type' : 'may move and point (--hands adds click and type)')
   if (action !== 'allowed') {
     const origin = cleanOrigin(a[0])
     if (!origin || a.length > 1) throw new Refused('name one origin: its scheme, host and port, like http://localhost:7010', 'bad', `${RUN} ${action} http://localhost:<port>`)
-    if (await decideOrigin(origin, action as 'allow' | 'disallow', f) === 'refused-before')
-      throw new Refused(`the owner said no to ${origin} before - only when they ask for it`, 'bad', `${RUN} allow ${origin}${f.hands ? ' --hands' : ''} --again`)
+    const until = f.for === undefined ? undefined : Date.now() + grantFor(f.for)
+    if (await decideOrigin(origin, action as 'allow' | 'disallow' | 'forget', { hands: f.hands, again: f.again, until }) === 'refused-before')
+      throw new Refused(`the owner said no to ${origin} before - only when they ask for it`, 'bad', `${RUN} allow ${origin}${f.hands ? ' --hands' : ''}${f.for ? ` --for ${f.for}` : ''} --again`)
+    // forgotten, it is on file no more: nothing to look up
+    if (action === 'forget') return { line: `${origin}: forgotten - it may do nothing until it is allowed again`, json: { origin, allowed: false, hands: false } }
     const now = listOrigins().find((o) => o.origin === origin)!
-    return { line: `${origin}: ${may(now)}, on every canvas of this Mac`, json: now }
+    return { line: `${origin}: ${may(now)}, on every canvas of this Mac${now.until !== undefined ? `, for the next ${left(now.until)}` : ''}`, json: now }
   }
   const all = listOrigins()
-  return { line: all.map((o) => `${o.origin}: ${may(o)}`).join('\n') || `no page may drive a canvas from outside - ${RUN} allow <origin>`, json: { origins: all } }
+  return { line: all.map((o) => `${o.origin}: ${may(o)}${o.until !== undefined ? `, ${left(o.until)} left` : ''}`).join('\n') || `no page may drive a canvas from outside - ${RUN} allow <origin>`, json: { origins: all } }
 }
 
 /** The whole command; its exit code. */
@@ -279,7 +294,7 @@ export async function driveCommand(root: string, argv: string[]): Promise<number
   try {
     const { action, args, flags, body } = await commandOf(root, argv)
     if (action === undefined) { console.log(driveHelp()); return 0 }
-    if (action === 'allow' || action === 'disallow' || action === 'allowed') { const r = await origins(action, args, flags); print(r.line, r.json); return 0 }
+    if (action === 'allow' || action === 'disallow' || action === 'forget' || action === 'allowed') { const r = await origins(action, args, flags); print(r.line, r.json); return 0 }
     if (action === 'pages') {
       const r = await ask(root, 'drive/pages') as { pages: PageInfo[] }
       print(r.pages.map((p) => `#${p.id}  ${p.label}, ${p.visible ? 'visible' : 'in the background'}`).join('\n') || `this canvas is not open anywhere - http://localhost:${readDevInfo(root)?.port}/`, r)

@@ -1,11 +1,11 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { checkCommand, STEP_NAMES, type Answer, type DriveState, type Step } from '../src/shared/drive.ts'
 import { cleanOrigin, createDrive, decideOrigin, listOrigins, originRights, type DriveClient } from '../src/server/drive.ts'
-import { commandOf, doneLine, driveHelp, refusedLine } from '../src/cli/drive.ts'
+import { commandOf, doneLine, driveCommand, driveHelp, refusedLine } from '../src/cli/drive.ts'
 
 /**
  * Agent drive (spec 47), package 1 without a server: the one validator, the way to one page and back over a stand-in for
@@ -242,6 +242,97 @@ describe('the origins that may drive', () => {
     expect(listOrigins()).toHaveLength(25)
     expect(existsSync(`${file()}.lock`)).toBe(false)
   }, 30_000)
+
+  it('a grant for a while ends by itself, leaves nothing behind, and is no grant at all to a canvas on 0.47.0', async () => {
+    home()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.parse('2026-12-12T10:00:00Z'))
+      const until = Date.now() + 3600_000
+      await decideOrigin(ROOM, 'allow', { hands: true, until })
+      expect(originRights(ROOM)).toEqual({ allowed: true, hands: true, until })
+      const onFile = JSON.parse(readFileSync(file(), 'utf8'))
+      // what 0.47.0 reads - `origins` - holds nothing for it
+      expect(onFile).toEqual({ v: 1, origins: {}, timed: { [ROOM]: { hands: true, until } } })
+      vi.setSystemTime(until)
+      expect(originRights(ROOM)).toEqual(no)
+      expect(listOrigins()).toEqual([])
+      // ended, it is no decision: a later allow needs no --again, and the next write drops it
+      await decideOrigin('http://localhost:1', 'allow')
+      expect(JSON.parse(readFileSync(file(), 'utf8')).timed).toBeUndefined()
+      expect(await decideOrigin(ROOM, 'allow')).toBe('done')
+    } finally { vi.useRealTimers() }
+  })
+
+  it('a no stays through a grant for a while, unless --again; the last word replaces the one before', async () => {
+    home()
+    const until = Date.now() + 60_000
+    await decideOrigin(ROOM, 'disallow')
+    expect(await decideOrigin(ROOM, 'allow', { until })).toBe('refused-before')
+    expect(originRights(ROOM)).toEqual(no)
+    expect(await decideOrigin(ROOM, 'allow', { until, again: true })).toBe('done')
+    expect(originRights(ROOM)).toEqual({ allowed: true, hands: false, until })
+    await decideOrigin(ROOM, 'allow', { hands: true })
+    expect(originRights(ROOM)).toEqual({ allowed: true, hands: true })
+    await decideOrigin(ROOM, 'allow', { until })
+    expect(originRights(ROOM)).toEqual({ allowed: true, hands: false, until })
+    await decideOrigin(ROOM, 'disallow')
+    expect(listOrigins()).toEqual([{ origin: ROOM, ...no }])
+  })
+
+  it('forget takes an origin off the file, a no included, and records nothing', async () => {
+    home()
+    await decideOrigin(ROOM, 'disallow')
+    await decideOrigin('http://localhost:2', 'allow', { until: Date.now() + 60_000 })
+    await decideOrigin(ROOM, 'forget')
+    await decideOrigin('http://localhost:2', 'forget')
+    expect(JSON.parse(readFileSync(file(), 'utf8'))).toEqual({ v: 1, origins: {} })
+    expect(await decideOrigin(ROOM, 'allow')).toBe('done')
+  })
+
+  it('a timed section that cannot be read whole allows nobody', async () => {
+    home()
+    await decideOrigin(ROOM, 'allow')
+    for (const timed of [[], { [ROOM]: { hands: true } }, { '*': { hands: true, until: Date.now() + 1000 } }]) {
+      writeFileSync(file(), JSON.stringify({ v: 1, origins: { [ROOM]: { allow: true, hands: false } }, timed }))
+      expect(originRights(ROOM), JSON.stringify(timed)).toEqual(no)
+    }
+  })
+
+  it('the CLI: --for, how long each has left, forget - one line each', async () => {
+    home()
+    const lines: string[] = [], errs: string[] = []
+    const log = vi.spyOn(console, 'log').mockImplementation((l) => { lines.push(String(l)) }), err = vi.spyOn(console, 'error').mockImplementation((l) => { errs.push(String(l)) })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.parse('2026-12-12T10:00:00Z'))
+      const say = (...argv: string[]) => driveCommand('/nowhere', argv)
+      expect(await say('allow', ROOM, '--for', '12h')).toBe(0)
+      expect(await say('allow', 'http://localhost:2', '--hands', '--for', '7d')).toBe(0)
+      expect(await say('allow', 'http://localhost:3')).toBe(0)
+      vi.setSystemTime(Date.now() + 61 * 60_000)
+      expect(await say('allowed')).toBe(0)
+      expect(lines).toEqual([
+        `${ROOM}: may move and point (--hands adds click and type), on every canvas of this Mac, for the next 12h`,
+        'http://localhost:2: may move, point, click and type, on every canvas of this Mac, for the next 7d',
+        'http://localhost:3: may move and point (--hands adds click and type), on every canvas of this Mac',
+        `http://localhost:3: may move and point (--hands adds click and type)\n${ROOM}: may move and point (--hands adds click and type), 10h 59m left\nhttp://localhost:2: may move, point, click and type, 6d 22h left`,
+      ])
+      lines.length = 0
+      expect(await say('disallow', ROOM)).toBe(0)
+      expect(await say('allow', ROOM, '--for', '30m')).toBe(1)
+      expect(errs.at(-1)).toContain(`next: npx marver drive allow ${ROOM} --for 30m --again`)
+      expect(await say('forget', ROOM)).toBe(0)
+      expect(lines.at(-1)).toBe(`${ROOM}: forgotten - it may do nothing until it is allowed again`)
+      expect(await say('allow', ROOM, '--for', '30m')).toBe(0)
+      for (const bad of ['31d', '0m', '12', '1w', '1.5h']) {
+        expect(await say('allow', ROOM, '--for', bad), bad).toBe(1)
+        expect(errs.at(-1)).toContain('--for takes a time from 1m to 30d')
+      }
+      expect(await say('disallow', ROOM, '--for', '1h')).toBe(1)
+      expect(errs.at(-1)).toContain('disallow takes no --for')
+    } finally { vi.useRealTimers(); log.mockRestore(); err.mockRestore() }
+  })
 
   it('a page asks for its origin and gets the answer of now', async () => {
     home()
