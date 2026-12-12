@@ -41,9 +41,12 @@ export interface Drive {
   /** told when the person brings back what an agent hid - their Esc, H, the toolbar, leaving play - never when a command,
    *  `reset` or a grant that ends does */
   onPerson(fn: () => void): () => void
-  /** what the embedding page is told of when it changes by itself: the answers' `visible`, `held`, and whether a command
-   *  that changes anything runs (what changes meanwhile is its own) */
-  seen(): { visible: boolean; held: DriveState['held']; busy: boolean }
+  /** what the embedding page is told of when it changes by itself: the page in front (`page`) and nothing over the canvas
+   *  (`covered`) make an answer's `visible`; `held` */
+  seen(): { page: boolean; covered: boolean; held: DriveState['held'] }
+  /** told when a command put away what covered the view (`reset`): at that very effect, and again as it answers - that
+   *  change is its answer's to say */
+  onCleared(fn: () => void): () => void
   /** the page is about to load again: what runs ends */
   reloading(): void
 }
@@ -88,7 +91,9 @@ interface Flight { from: Caller; why: DriveError | null; step: number; ctx: Ctx;
   /** its rights are being asked: their answer, not the guess before it, says what happens */
   asking?: boolean
   /** what the spotlight was put on before the new slide showed (`beforeReveal`) */
-  lit: Element | null }
+  lit: Element | null
+  /** it put away what covered the view */
+  cleared?: boolean }
 
 export function createDrive({ play, els, spot, ui, shell, person, page }: Parts): Drive {
   let flight: Flight | null = null
@@ -115,7 +120,8 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
   const unhide = () => { owners.clear(); ui.clear() }
   // and what the person brings back is said: the agent may want to know they took over
   const people = new Set<() => void>()
-  const tookBack = () => { for (const fn of [...people]) fn() }
+  // a show leaving play (`marver show`, a link the app hands over) brings the UI back too: nobody's own doing
+  const tookBack = () => { if (!shell.leftByShow()) for (const fn of [...people]) fn() }
   ui.onTaken(tookBack)
   let behind = !shell.canvas()
   shell.onChange(() => {
@@ -213,10 +219,11 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
       if (!live.ok) return no({ ...error(live, o.door), step: 0 })
       return done(c, from, { elements: els.list(live.doc, s.find) })
     }
-    // warm, or why not at once - in what is left of its own time, never more
+    // several are for later: none is waited for
+    if (c.steps.length > 1 || s.do !== 'prepare') { for (const p of c.steps) if (p.do === 'prepare') void warm(p.frame); return done(c, from) }
+    // one alone: warm, or why not at once - in what is left of its own time, never more
     let timer: ReturnType<typeof setTimeout> | undefined
-    const warm = Promise.all(c.steps.map((p) => p.do !== 'prepare' || play.prepare(p.frame))).then((all) => all.every(Boolean))
-    const ran = await Promise.race([warm, new Promise<null>((r) => { timer = setTimeout(() => r(null), until - Date.now()) })])
+    const ran = await Promise.race([warm(s.frame), new Promise<null>((r) => { timer = setTimeout(() => r(null), until - Date.now()) })])
     clearTimeout(timer)
     return ran !== null && Date.now() < until ? done(c, from, { warm: ran }) : late()
   }
@@ -259,6 +266,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
       off(); clearInterval(watch); clearTimeout(late)
       if (flight === f) flight = null
     }
+    if (f.cleared) cleared()   // as it answers: the lightbox's own close has been drawn by now
     // ended while its last step was being painted: done, and no longer what the person looks at
     const why = f.why
     f.end({ code: 'superseded', message: '' })   // closes `ctx`, for what still holds it
@@ -327,7 +335,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
         return shell.rest(ctx)
       case 'prepare':
         // beside other steps it is for later: it keeps nobody waiting (alone, it is a read: `quiet`)
-        void play.prepare(s.frame)
+        void warm(s.frame)
         return OK
       case 'scroll': return scroll(s, ctx)
       case 'click': case 'type': return touch(s, f)
@@ -351,6 +359,8 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     }
   }
 
+  /** Warms a frame up as `play` would play it here. */
+  const warm = (frame: string) => play.prepare(frame, kindOf(frame))
   const modeNow = () => { const m = shell.where().mode; return m === 'slides' || m === 'prototype' || m === 'focus' ? m : undefined }
 
   /** Out of play by a command's own step: what the agent hid stays hidden. */
@@ -504,6 +514,8 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     const led = went ? await play.followed(went, ctx) : null
     return led && !led.ok ? quietly(led, f) : OK
   }
+  const clearers = new Set<() => void>()
+  const cleared = () => { for (const fn of [...clearers]) fn() }
   /** Who set each part of the UI layer, so a page's grant ending takes back its own parts alone. */
   const owners = new Map<keyof UiState, string>()
 
@@ -515,6 +527,8 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     spot.off(f.ctx)
     unhide()        // first: what the person set shows again, then what they are stuck in is put right - as their own setting
     shell.clear()
+    f.cleared = true
+    cleared()
     const left = await shell.leaveFrame(f.ctx)
     if (!f.ctx.alive()) return OK
     let no: Fail | undefined
@@ -539,7 +553,8 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
       return true
     },
     onPerson(fn) { people.add(fn); return () => { people.delete(fn) } },
-    seen: () => ({ visible: inSight(), held: shell.held(), busy: !!flight }),
+    seen: () => ({ page: shell.visible(), covered: shell.covered(), held: shell.held() }),
+    onCleared(fn) { clearers.add(fn); return () => { clearers.delete(fn) } },
     reloading() { flight?.end({ code: 'failed', message: 'the page loads again - send hello once it has, and read "state"' }) },
   }
 }

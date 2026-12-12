@@ -18,7 +18,7 @@ import { letGoOfTile, useJamUi } from '../jam-state.ts'
 import { laserOff, laserOn } from '../laser.ts'
 import { playEntering } from '../Play.tsx'
 import { toggleSearch, useSearch } from '../search/Search.tsx'
-import { booted, heldBy, moveTo } from '../show.ts'
+import { booted, heldBy, moveTo, showLeaving } from '../show.ts'
 import { boardLabel, fetchBoardNames, fetchMembership, frameById, modeAllowed, useStore, type Node } from '../store.ts'
 import { setHideUI } from '../Toolbar.tsx'
 import type { Ctx, Done, Fail } from './contract.ts'
@@ -43,6 +43,8 @@ export interface Shell {
   slidesOn(board: string): boolean
   /** told when `where` may say something else */
   onChange(fn: () => void): () => void
+  /** play is being left by a show (`marver show`, a link the app hands over): nobody's own doing */
+  leftByShow(): boolean
   /** the canvas is what the person sees: nothing plays over it */
   canvas(): boolean
   /** play is on its way: the canvas, or the old stage, is still the view */
@@ -210,6 +212,7 @@ export const shell: Shell = {
   slidesOn: (board) => modeAllowed(board, 'slides'),
   onChange(fn) { const a = useStore.subscribe(fn), b = useDrawPlay.subscribe(fn); return () => { a(); b() } },
   canvas: () => !playing(),
+  leftByShow: showLeaving,
   entering: playEntering,
   // an app tab out of sight keeps running, and says so over the bridge; a frame of no size shows nothing (an embedder hid it)
   visible: () => document.visibilityState === 'visible' && innerWidth > 0 && innerHeight > 0 && appState() !== 'hidden',

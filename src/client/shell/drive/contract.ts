@@ -53,7 +53,7 @@ export interface PlayOps {
   /** imports a frame's modules ahead - in the open stage, or a stage parked at it when nothing plays; never throws, shows
    *  nothing. True once it is warm; false at once when it cannot be (unknown, the canvas not up, a stage loading for
    *  something else) */
-  prepare(frame: string): Promise<boolean>
+  prepare(frame: string, as?: PlayAs): Promise<boolean>
 }
 
 export interface ElementOps {

@@ -565,11 +565,12 @@ export const playOps: PlayOps = {
   },
   press: pressStage,
   followed: followStage,
-  async prepare(frame) {
+  async prepare(frame, as) {
     try {
       if (get().play) return knows(frame) && (await recordOf(liveIframe())?.prepare(frame) ?? false)
-      const t = resolve(get(), { frame })
-      return t.ok && canvasUp() && await park(stageFor(get().board, t.play, { deck: t.deck }))
+      // the stage `enter` would open for it, as it would choose it
+      const t = opened(get(), resolve(get(), { frame, as }))
+      return t.ok && canvasUp() && await park(t.stage)
     } catch { return false /* warming up is a courtesy */ }
   },
 }

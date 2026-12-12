@@ -103,6 +103,10 @@ export interface Mover {
   landed?: () => Promise<boolean>
 }
 
+/** A show is leaving play: the UI it brings back is not the person's doing (agent drive's `ui` event, spec 47). */
+let leaving = false
+export const showLeaving = (): boolean => leaving
+
 /** A show's way out of play: the one play gives itself, so Hide UI goes with it - never `setPlay(null)`, which strands the
  *  canvas with its chrome hidden. A played drawing leaves by its own, its last stroke saved. */
 async function leavePlay(alive: () => boolean, budget: number): Promise<boolean> {
@@ -118,7 +122,9 @@ async function leavePlay(alive: () => boolean, budget: number): Promise<boolean>
     // a newer move owns the view now, and a drawing that never said it saved stays open (moveTo says `unsaved`)
     if (!alive() || useDrawPlay.getState().at) return false
   }
-  return !useStore.getState().play || playCtl.leave()
+  if (!useStore.getState().play) return true
+  leaving = true
+  try { return playCtl.leave() } finally { leaving = false }
 }
 
 /** A show: moved, unless the person chose it (`force`: the notice's Go), only while no words wait unsent - words typed

@@ -257,10 +257,10 @@ export function grantFor(text: string): number {
   if (!ms || ms > 30 * 86_400_000) throw new Refused('--for takes a time from 1m to 30d: 30m, 12h or 7d')
   return ms
 }
-/** What is left of a grant for a while, as it is typed: "11h 59m", "7d". */
+/** What is left of a grant for a while, to the minute: "11h 59m", "1d 59m", "7d". */
 function left(until: number): string {
   const m = Math.max(1, Math.ceil((until - Date.now()) / 60_000)), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60)
-  return [d && `${d}d`, h && `${h}h`, !d && m % 60 && `${m % 60}m`].filter(Boolean).join(' ')
+  return [d && `${d}d`, h && `${h}h`, m % 60 && `${m % 60}m`].filter(Boolean).join(' ')
 }
 
 /** `allow`, `disallow`, `forget`, `allowed`: the owner's word on the pages that embed a canvas. */

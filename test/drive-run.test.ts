@@ -27,7 +27,7 @@ function world() {
     boot: Promise.resolve() as Promise<unknown>,
     follow: null as PlayOps['followed'] | null, beforeMissing: null as (() => void) | null, leads: null as Went | null, pressCtx: null as Ctx | null, point: { x: 7, y: 9 } as { x: number; y: number } | null, openFails: null as Fail | null, shut: null as ReturnType<Shell['shut']>, tellShut: () => {}, paint: null as Promise<void> | null,
     covered: false, covers: null as string | null, entering: false, drawing: null as string | null, unsaved: false, slides: new Set(DECK), plain: new Set<string>(), hides: false,
-    changed: [] as (() => void)[], person: new Set<(k: Input) => void>(), taken: () => {},
+    changed: [] as (() => void)[], person: new Set<(k: Input) => void>(), taken: () => {}, byShow: false,
     did(kind: Input) { w.input++; for (const fn of [...w.person]) fn(kind) },
     changes() { for (const fn of w.changed) fn() },
   }
@@ -65,7 +65,7 @@ function world() {
       if (w.frame) { w.frame = null; w.log.push('left play'); w.changes() }
       return ok
     },
-    prepare: async (f) => { w.log.push(`warm ${f}`); if (f === 'deck/unknown') return false; await w.gate; return true },
+    prepare: async (f, as) => { w.log.push(`warm ${f}${as ? ` as ${as}` : ''}`); if (f === 'deck/unknown') return false; await w.gate; return true },
   }
   const elements: Record<string, Element> = {}
   const els: ElementOps = {
@@ -88,7 +88,7 @@ function world() {
     isSlide: (f) => w.slides.has(f) ? true : w.plain.has(f) ? false : null, slidesOn: (b) => b !== 'locked', entering: () => w.entering, covered: () => w.covered, reaches: (_l, at) => { w.log.push(`free at ${at.x},${at.y}`); return !w.covers }, onShut: (fn) => { w.tellShut = fn },
     view: () => ({ selected: w.selected, visible: [], zoom: 1, over: w.covered ? 'search' : null, held: w.held }),
     titleOf: () => null, onChange: (fn) => { w.changed.push(fn); return () => {} },
-    canvas: () => !w.frame && !w.drawing, visible: () => w.visible, held: () => w.held, shut: () => w.shut,
+    canvas: () => !w.frame && !w.drawing, leftByShow: () => w.byShow, visible: () => w.visible, held: () => w.held, shut: () => w.shut,
     stopped: () => (w.stopped ? { ok: false, code: 'stopped', message: 'stopped' } : null),
     get booted() { return w.boot }, takeCamera: () => { w.log.push('took the camera') }, navigate: () => ++w.nav, navNow: () => w.nav, isLatest: (n) => n === w.nav, painted: async () => { await w.paint },
     async open(s, _nav, leave, ctx) {
@@ -213,9 +213,16 @@ describe('order', () => {
     expect(await warming).toMatchObject({ ok: true, warm: true })
     w.gate = new Promise(() => {})
     expect(await Promise.race([run([{ do: 'prepare', frame: 'deck/unknown' }]), wait(30)])).toMatchObject({ ok: true, warm: false })
-    expect(await run([{ do: 'prepare', frame: 'deck/unknown' }, { do: 'prepare', frame: 'deck/unknown' }])).toMatchObject({ ok: true, warm: false })
+    // several are for later: answered at once, and nothing said of them
+    const several = await Promise.race([run([{ do: 'prepare', frame: 'deck/close' }, { do: 'prepare', frame: 'deck/02-why' }]), wait(30)])
+    expect(several).toMatchObject({ ok: true })
+    expect(several).not.toHaveProperty('warm')
+    // warmed as `play` would play it: a slide as a slide, on a board that allows it
+    w.gate = null; w.log.length = 0
+    w.slides.add('demo/slide'); w.plain.add('demo/screen')
+    for (const frame of ['demo/slide', 'demo/screen']) await run([{ do: 'prepare', frame }])
+    expect(w.log).toEqual(['warm demo/slide as slides', 'warm demo/screen'])
     // beside a move it is for later: nothing said of it
-    w.gate = null
     expect(await run([{ do: 'play' }, { do: 'prepare', frame: 'deck/close' }])).not.toHaveProperty('warm')
   })
 })
@@ -639,6 +646,24 @@ describe('the UI an agent hid', () => {
     for (const steps of [[{ do: 'ui', all: true }], [{ do: 'ui', all: false }], [{ do: 'reset' }], [{ do: 'ui', all: false }, { do: 'play' }], [{ do: 'exit' }]] as Step[][]) await run(steps, { door: 'http://room' })
     drive.close('http://room')
     expect(told).toBe(3)
+  })
+  it('a show leaving play brings it back, and that is nobody\'s doing', async () => {
+    const { w, drive } = await hidden()
+    let told = 0
+    drive.onPerson(() => { told++ })
+    w.byShow = true
+    leaves(w)
+    w.taken()
+    expect([w.hides, told]).toEqual([false, 0])
+  })
+  it('what covered the view, put away by reset: said at that very effect, and as it answers', async () => {
+    const { w, drive, run } = world()
+    const heard: string[] = []
+    drive.onCleared(() => { heard.push(w.log.at(-1)!) })
+    await run([{ do: 'reset' }])
+    expect(heard).toEqual(['clear', 'refit'])
+    await run([{ do: 'zoom', to: 'all' }])
+    expect(heard).toHaveLength(2)
   })
   it('goes with the page that hid it, and only with that one', async () => {
     const { w, drive } = await hidden({ door: 'http://room' })

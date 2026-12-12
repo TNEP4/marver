@@ -12,7 +12,7 @@
  * socket and makes a new server with its own pages; each page loads again and says hello to it.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { NAME } from '../cli/name.ts'
 import { checkCommand, refusal, timeoutOf, type Answer, type Code, type DriveError, type PageInfo } from '../shared/drive.ts'
@@ -117,8 +117,9 @@ export function createDrive(ws: DriveSocket, o: { link: () => string; graceMs?: 
 
 /** `~/.marver/drive.json`: each origin the owner has decided on, for every canvas of this Mac. `allow: false` is a no that
  *  stays: a page that allows itself at each start does not undo it. A grant for a while (`allow --for`) is kept apart, in
- *  `timed`, which a canvas on 0.47.0 does not read: it never takes one for a grant that lasts. One that ended is no
- *  decision at all - not a no - and is dropped at the next write. */
+ *  `drive-timed.json`, which 0.47.0 neither reads nor writes: it never takes one for a grant that lasts, and its `allow`
+ *  never drops one. One that ended is no decision at all - not a no - and is dropped at the next write. Both are written
+ *  under one lock. */
 interface Decision { allow: boolean; hands: boolean }
 interface Timed { hands: boolean; until: number }
 interface Decisions { origins: Record<string, Decision>; timed: Record<string, Timed> }
@@ -128,6 +129,7 @@ export interface OriginRights { allowed: boolean; hands: boolean; until?: number
 export const TIMED_MAX = 30 * 24 * 3600_000
 
 const allowFile = () => join(marverHome(), 'drive.json')
+const timedFile = () => join(marverHome(), 'drive-timed.json')
 
 /** An origin as a browser writes it - scheme, host, port - or null: "null", a path, another scheme, a pattern. */
 export function cleanOrigin(v: unknown): string | null {
@@ -141,10 +143,11 @@ export function cleanOrigin(v: unknown): string | null {
 /** The decisions on file, the grants that ended left out: none when there is no file, null when it is there and cannot be
  *  read whole. */
 function readDecisions(): Decisions | null {
-  const v = readJson(allowFile())
-  if (v === undefined) return { origins: {}, timed: {} }
-  if (!isRecord(v) || v.v !== 1 || !isRecord(v.origins) || (v.timed !== undefined && !isRecord(v.timed))) return null
-  const origins = Object.entries(v.origins), timed = Object.entries(v.timed ?? {})
+  // no file is nothing decided; one that is there and cannot be parsed (null) is not
+  const none = { v: 1, origins: {} }, read = (f: string) => { const x = readJson(f); return x === undefined ? none : x }
+  const v = read(allowFile()), w = read(timedFile())
+  if (!isRecord(v) || v.v !== 1 || !isRecord(v.origins) || !isRecord(w) || w.v !== 1 || !isRecord(w.origins)) return null
+  const origins = Object.entries(v.origins), timed = Object.entries(w.origins)
   if (!origins.every(([k, d]) => cleanOrigin(k) === k && isRecord(d) && typeof d.allow === 'boolean' && typeof d.hands === 'boolean')) return null
   if (!timed.every(([k, d]) => cleanOrigin(k) === k && isRecord(d) && typeof d.hands === 'boolean' && Number.isFinite(d.until))) return null
   const now = Date.now()
@@ -170,7 +173,7 @@ export function listOrigins(): ({ origin: string } & OriginRights)[] {
   return [...new Set([...Object.keys(all.origins), ...Object.keys(all.timed)])].map((origin) => ({ origin, ...rightsIn(all, origin) }))
 }
 
-const unreadable = () => `${allowFile()} cannot be read, so no page is allowed - correct it, or delete it to start again`
+const unreadable = () => `${allowFile()} or ${timedFile()} cannot be read, so no page is allowed - correct it, or delete it to start again`
 
 /** The owner's word on one origin, written whole; two at once take their turn. `again`: undoes an earlier no. `until`: a
  *  grant for a while, in place of one that lasts. `forget`: nothing on file for it, a no included. */
@@ -185,7 +188,8 @@ export async function decideOrigin(origin: string, say: 'allow' | 'disallow' | '
     delete all.timed[origin]
     if (say === 'allow' && o.until !== undefined) all.timed[origin] = { hands: !!o.hands, until: o.until }
     else if (say !== 'forget') all.origins[origin] = { allow: say === 'allow', hands: say === 'allow' && !!o.hands }
-    writeAtomic(allowFile(), JSON.stringify({ v: 1, origins: all.origins, ...(Object.keys(all.timed).length ? { timed: all.timed } : {}) }, null, 2) + '\n')
+    writeAtomic(allowFile(), JSON.stringify({ v: 1, origins: all.origins }, null, 2) + '\n')
+    if (Object.keys(all.timed).length || existsSync(timedFile())) writeAtomic(timedFile(), JSON.stringify({ v: 1, origins: all.timed }, null, 2) + '\n')
     return 'done'
   } finally { release() }
 }

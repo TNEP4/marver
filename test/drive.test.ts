@@ -186,7 +186,7 @@ describe('the origins that may drive', () => {
   const was = process.env.MARVER_HOME
   const dirs: string[] = []
   const home = () => { const d = mkdtempSync(join(tmpdir(), 'mv-drive-')); dirs.push(d); return process.env.MARVER_HOME = join(d, 'home') }
-  const file = () => join(process.env.MARVER_HOME!, 'drive.json')
+  const file = () => join(process.env.MARVER_HOME!, 'drive.json'), timedFile = () => join(process.env.MARVER_HOME!, 'drive-timed.json')
   afterEach(() => { process.env.MARVER_HOME = was; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
   const ROOM = 'http://localhost:7010'
   const no = { allowed: false, hands: false }
@@ -251,15 +251,15 @@ describe('the origins that may drive', () => {
       const until = Date.now() + 3600_000
       await decideOrigin(ROOM, 'allow', { hands: true, until })
       expect(originRights(ROOM)).toEqual({ allowed: true, hands: true, until })
-      const onFile = JSON.parse(readFileSync(file(), 'utf8'))
-      // what 0.47.0 reads - `origins` - holds nothing for it
-      expect(onFile).toEqual({ v: 1, origins: {}, timed: { [ROOM]: { hands: true, until } } })
+      // what 0.47.0 reads holds nothing for it: it is in a file of its own
+      expect(JSON.parse(readFileSync(file(), 'utf8'))).toEqual({ v: 1, origins: {} })
+      expect(JSON.parse(readFileSync(timedFile(), 'utf8'))).toEqual({ v: 1, origins: { [ROOM]: { hands: true, until } } })
       vi.setSystemTime(until)
       expect(originRights(ROOM)).toEqual(no)
       expect(listOrigins()).toEqual([])
       // ended, it is no decision: a later allow needs no --again, and the next write drops it
       await decideOrigin('http://localhost:1', 'allow')
-      expect(JSON.parse(readFileSync(file(), 'utf8')).timed).toBeUndefined()
+      expect(JSON.parse(readFileSync(timedFile(), 'utf8'))).toEqual({ v: 1, origins: {} })
       expect(await decideOrigin(ROOM, 'allow')).toBe('done')
     } finally { vi.useRealTimers() }
   })
@@ -287,15 +287,29 @@ describe('the origins that may drive', () => {
     await decideOrigin(ROOM, 'forget')
     await decideOrigin('http://localhost:2', 'forget')
     expect(JSON.parse(readFileSync(file(), 'utf8'))).toEqual({ v: 1, origins: {} })
+    expect(JSON.parse(readFileSync(timedFile(), 'utf8'))).toEqual({ v: 1, origins: {} })
     expect(await decideOrigin(ROOM, 'allow')).toBe('done')
   })
 
-  it('a timed section that cannot be read whole allows nobody', async () => {
+  it('a 0.47.0 allow, which writes drive.json whole, leaves every grant for a while as it was', async () => {
+    home()
+    const until = Date.now() + 60_000
+    await decideOrigin(ROOM, 'allow', { until })
+    // 0.47.0's writer: {v, origins}, read and written whole
+    const old = JSON.parse(readFileSync(file(), 'utf8'))
+    writeFileSync(file(), JSON.stringify({ v: 1, origins: { ...old.origins, 'http://localhost:2': { allow: true, hands: false } } }))
+    expect(originRights(ROOM)).toEqual({ allowed: true, hands: false, until })
+    expect(originRights('http://localhost:2')).toEqual({ allowed: true, hands: false })
+  })
+
+  it('a file of grants for a while that cannot be read whole allows nobody, and is not written over', async () => {
     home()
     await decideOrigin(ROOM, 'allow')
-    for (const timed of [[], { [ROOM]: { hands: true } }, { '*': { hands: true, until: Date.now() + 1000 } }]) {
-      writeFileSync(file(), JSON.stringify({ v: 1, origins: { [ROOM]: { allow: true, hands: false } }, timed }))
-      expect(originRights(ROOM), JSON.stringify(timed)).toEqual(no)
+    for (const text of ['{', JSON.stringify({ v: 1, origins: [] }), JSON.stringify({ v: 1, origins: { [ROOM]: { hands: true } } }), JSON.stringify({ v: 1, origins: { '*': { hands: true, until: Date.now() + 1000 } } })]) {
+      writeFileSync(timedFile(), text)
+      expect(originRights(ROOM), text).toEqual(no)
+      await expect(decideOrigin('http://localhost:1', 'allow')).rejects.toThrow(/cannot be read/)
+      expect(readFileSync(timedFile(), 'utf8')).toBe(text)
     }
   })
 
@@ -310,13 +324,17 @@ describe('the origins that may drive', () => {
       expect(await say('allow', ROOM, '--for', '12h')).toBe(0)
       expect(await say('allow', 'http://localhost:2', '--hands', '--for', '7d')).toBe(0)
       expect(await say('allow', 'http://localhost:3')).toBe(0)
+      expect(await say('allow', 'http://localhost:4', '--for', '1499m')).toBe(0)
+      expect(await say('forget', 'http://localhost:4')).toBe(0)
       vi.setSystemTime(Date.now() + 61 * 60_000)
       expect(await say('allowed')).toBe(0)
       expect(lines).toEqual([
         `${ROOM}: may move and point (--hands adds click and type), on every canvas of this Mac, for the next 12h`,
         'http://localhost:2: may move, point, click and type, on every canvas of this Mac, for the next 7d',
         'http://localhost:3: may move and point (--hands adds click and type), on every canvas of this Mac',
-        `http://localhost:3: may move and point (--hands adds click and type)\n${ROOM}: may move and point (--hands adds click and type), 10h 59m left\nhttp://localhost:2: may move, point, click and type, 6d 22h left`,
+        'http://localhost:4: may move and point (--hands adds click and type), on every canvas of this Mac, for the next 1d 59m',
+        'http://localhost:4: forgotten - it may do nothing until it is allowed again',
+        `http://localhost:3: may move and point (--hands adds click and type)\n${ROOM}: may move and point (--hands adds click and type), 10h 59m left\nhttp://localhost:2: may move, point, click and type, 6d 22h 59m left`,
       ])
       lines.length = 0
       expect(await say('disallow', ROOM)).toBe(0)

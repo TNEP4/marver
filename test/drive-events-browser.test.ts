@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { createServer, type Server } from 'node:http'
-import { readFileSync, rmSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Browser } from './browser.ts'
 import { fixtureRoot, startDev, type Dev } from './dev-server.ts'
@@ -140,6 +140,12 @@ describe('what the canvas tells the page that embeds it', () => {
     const left = await t.told()
     expect(kinds(left)).toEqual(['hand esc', 'ui'])
     expect(left[1].state).toMatchObject({ mode: 'canvas', ui: { all: true } })
+    // `marver show` out of play brings the UI back too: nobody's doing
+    await t.asks({ do: 'ui', all: false }, { do: 'play', frame: 'deck/02-b' })
+    expect(await t.inside(`__mvShow.showTarget({ board: 'deck', seq: ${Date.now()} }, 'server')`)).toBe('shown')
+    expect((await t.asks({ do: 'state' })).state).toMatchObject({ mode: 'canvas', ui: { all: true } })
+    await wait(600)
+    expect(kinds(await t.told())).toEqual([])
   }, 90_000)
 
   it('a full reload from Vite: said first, and the page that says hello again is answered', async (ctx) => {
@@ -157,9 +163,18 @@ describe('prepare, alone', () => {
   it('answers once the frame is warm, and says so; at once, and not warm, when it cannot be', async (ctx) => {
     if (!browser) return ctx.skip()
     const t = await visit()
-    // on the canvas: a stage parked at it, then taken by the play that comes
-    expect(await t.asks({ do: 'prepare', frame: 'deck/02-b' })).toMatchObject({ ok: true, warm: true, state: { mode: 'canvas' } })
-    expect(await t.asks({ do: 'prepare', frame: 'deck/02-b' })).toMatchObject({ ok: true, warm: true })
+    // on the canvas: a stage parked at it - as the play that comes plays it (a slide as slides, on any board) - and taken
+    expect(await t.asks({ do: 'prepare', frame: 'deck/05-slow' })).toMatchObject({ ok: true, warm: true, state: { mode: 'canvas' } })
+    expect(await t.asks({ do: 'prepare', frame: 'deck/05-slow' })).toMatchObject({ ok: true, warm: true })
+    const taken = await t.asks({ do: 'play', frame: 'deck/05-slow' })
+    expect(taken).toMatchObject({ ok: true, state: { frame: 'deck/05-slow', mode: 'slides' } })
+    expect(taken.ms).toBeLessThan(1000)   // its module waits 1.5 s: the stage parked is the one shown
+    await t.asks({ do: 'exit' })
+    // one parked, and its frame edited since: no longer what it shows, and never put aside for another
+    expect(await t.asks({ do: 'prepare', frame: 'deck/03-c' })).toMatchObject({ ok: true, warm: true })
+    writeFileSync(join(root, 'design/scenes/deck/03-c.tsx'), readFileSync(join(root, 'design/scenes/deck/03-c.tsx'), 'utf8').replace('<h1>', '<h1 data-edit="1">'))
+    await t.inside(`new Promise((r) => { const m0 = JSON.stringify(__mvStore.getState().marks); const t0 = Date.now(); const k = () => JSON.stringify(__mvStore.getState().marks) !== m0 || Date.now() - t0 > 5000 ? r(1) : setTimeout(k, 50); k() })`)
+    expect(await t.asks({ do: 'prepare', frame: 'deck/03-c' })).toMatchObject({ ok: true, warm: false })
     expect(await t.asks({ do: 'play', frame: 'deck/02-b' })).toMatchObject({ ok: true, state: { frame: 'deck/02-b' } })
     // in play: imported in the open stage; one it does not know, at once
     expect(await t.asks({ do: 'prepare', frame: 'deck/05-slow' })).toMatchObject({ ok: true, warm: true, state: { frame: 'deck/02-b' } })

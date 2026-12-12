@@ -117,10 +117,13 @@ export function dropNext(): void {
 }
 
 /** Loads `stage` behind the view, for `owner`, until its first frame is there to see, whole. */
+/** The candidate already loading serves this stage: the same board, mode, frame and theme, no edit since it was served. */
+const serves = (c: { stage: Stage; said: Msg[] }, stage: Stage): boolean => sameStage(c.stage, stage.board, stage.play) && c.stage.play.at === stage.play.at
+  && c.stage.play.theme === stage.play.theme && !stage.src.includes('&r=') && current(c.said)
+
 async function load(stage: Stage, owner: object, ctx: Ctx): Promise<Done> {
   const c = candidate
-  if (c && sameStage(c.stage, stage.board, stage.play) && c.stage.play.at === stage.play.at && c.stage.play.theme === stage.play.theme
-    && !stage.src.includes('&r=') && current(c.said)) {
+  if (c && serves(c, stage)) {
     // pressed twice, or warmed ahead: the same document, for this ask
     c.stage = { ...stage, id: c.stage.id, src: c.stage.src }
     c.owner = owner
@@ -286,8 +289,7 @@ export async function bring(o: {
  *  loading already is never put aside: warm if it is this one, parked before. */
 export async function park(stage: Stage): Promise<boolean> {
   const c = candidate
-  if (c) return !!c.stage.parked && sameStage(c.stage, stage.board, stage.play) && c.stage.play.at === stage.play.at && c.stage.play.theme === stage.play.theme
-    && (await c.up).ok && candidate === c
+  if (c) return !!c.stage.parked && serves(c, stage) && (await c.up).ok && candidate === c && serves(c, stage)
   const idle = () => { const c = candidate; if (c?.stage.parked && c.stage.id === stage.id) { c.end(OVER); drop(stage.id) } }
   setTimeout(idle, PARK_MS)   // from now: one that never loads goes as well
   const r = await load({ ...stage, parked: true }, {}, { alive: () => true, still: true, signal: new AbortController().signal })
