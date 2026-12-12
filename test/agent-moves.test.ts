@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { agentMove, agentMoving } from '../src/client/shell/agent-moves.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { agentMove, agentMoving, personActed } from '../src/client/shell/agent-moves.ts'
 import { leaveDrawing, useDrawPlay } from '../src/client/shell/draw/play-state.ts'
 
 /**
@@ -41,6 +41,39 @@ describe('an agent\'s move', () => {
     const off = useDrawPlay.subscribe((s) => { if (!s.at) atClose.push(agentMoving()) })
     leaveDrawing()
     await wait(30)
+    off()
+    expect(atClose).toEqual([false])
+  })
+
+  it('however late the save lands - 10 s and more - its close is the agent\'s; and nothing else is meanwhile', async () => {
+    vi.useFakeTimers()
+    try {
+      playing(10_400)
+      const atClose: boolean[] = []
+      const off = useDrawPlay.subscribe((s) => { if (!s.at) atClose.push(agentMoving()) })
+      agentMove(() => true)()   // a move that asked, and stopped waiting
+      const done = agentMove(() => true)
+      leaveDrawing()
+      done()
+      vi.advanceTimersByTime(5000)
+      expect(agentMoving()).toBe(false)   // the person's H now would be theirs
+      vi.advanceTimersByTime(5400)
+      off()
+      expect(atClose).toEqual([true])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(agentMoving()).toBe(false)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('the person doing anything while it saves: the close that lands is theirs', async () => {
+    playing(40)
+    const atClose: boolean[] = []
+    const off = useDrawPlay.subscribe((s) => { if (!s.at) atClose.push(agentMoving()) })
+    const done = agentMove(() => true)
+    leaveDrawing()
+    done()
+    personActed()
+    await wait(80)
     off()
     expect(atClose).toEqual([false])
   })

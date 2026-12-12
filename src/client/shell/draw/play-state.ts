@@ -5,7 +5,7 @@
  * importing drawing play.
  */
 import { create } from 'zustand'
-import { agentUntil } from '../agent-moves.ts'
+import { agentLanded, agentLater } from '../agent-moves.ts'
 
 export const useDrawPlay = create<{ at: string | null; node: string | null; open(id: string, node?: string | null): void; close(): void
   /** play's own way out - its last save first (set by drawing play while it is open) */
@@ -17,11 +17,13 @@ export const useDrawPlay = create<{ at: string | null; node: string | null; open
   close: () => set({ at: null, node: null }),
 }))
 
-/** Out of the drawing that plays, its last save first. Asked during an agent's move, what its closing brings back is the
- *  agent's doing however late the save lands (agent-moves.ts). */
+/** Out of the drawing that plays, its last save first. Asked during an agent's move, its close is the agent's however late
+ *  the save lands (agent-moves.ts). */
 export function leaveDrawing(): void {
   const { at, leave } = useDrawPlay.getState()
   if (!at || !leave) return
-  agentUntil((done) => useDrawPlay.subscribe((s) => { if (s.at !== at) done() }))
+  agentLater(`draw:${at}`)
   leave()
 }
+// before anyone else hears of it: the close lands
+useDrawPlay.subscribe((s, p) => { if (p.at && s.at !== p.at) agentLanded(`draw:${p.at}`) })

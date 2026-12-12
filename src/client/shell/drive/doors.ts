@@ -15,6 +15,7 @@
  * The full dev shell alone loads this, behind a compile-time gate (App.tsx): no build carries any of it.
  */
 import { EVENTS, STEP_NAMES, type DriveState, type Input, type ToParent } from '../../../shared/drive.ts'
+import { personActed } from '../agent-moves.ts'
 import { onAppSays } from '../app-bridge.ts'
 import { onMenuRelay } from '../goto.ts'
 import { APP } from '../marver-app.ts'
@@ -41,7 +42,7 @@ const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn'])
 export function watchPerson(win: Window = window, escape: () => boolean = () => false, out: () => boolean = () => false): Person & { stop(): void; listening(): number } {
   const heard = new Set<(kind: Input) => void>(), offs = new Map<Document, () => void>()
   let count = 0, last: number | null = null
-  const did = (kind: Input) => { count++; last = performance.now(); for (const fn of [...heard]) fn(kind) }
+  const did = (kind: Input) => { count++; last = performance.now(); personActed(); for (const fn of [...heard]) fn(kind) }
   const press = (e: Event) => { if (e.isTrusted) did('press') }
   const key = (e: KeyboardEvent) => {
     if (!e.isTrusted || e.repeat) return
