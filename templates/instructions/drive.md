@@ -33,6 +33,9 @@ brings the tab forward.
 - **The person wins.** Their press, key or scroll stops a command
   (`interrupted`). Let them look. Move again after 20 quiet seconds, or when
   they ask - `state` says how long ago they moved (`hand`).
+- **The UI they bring back stays.** Once the person shows what you hid - Esc,
+  H, the toolbar, leaving play - do not hide it again for the rest of the
+  presentation, after 20 quiet seconds too, unless they ask you to.
 - `held`: they have words not sent yet, or a capture is recording. Nothing
   moves until they are done. Ask, never work around it.
 - After any refusal read `state` before you send another move.
@@ -54,7 +57,8 @@ npx marver drive run '[{"do":"go","n":6},{"do":"spotlight","on":"price"}]'
 4. A question the deck does not answer: make the slide (`06b-<name>.tsx`, on
    the board after slide 6), then `play` it. The other numbers do not move.
 5. `exit`, and `ui --show all`. What you hid stays hidden until then, through
-   `exit` and `open` - unless the person leaves play themselves, or presses Esc.
+   `exit` and `open` - unless the person leaves play themselves, or presses Esc:
+   then it stays shown until the end of the presentation.
 
 A frame with `slide: true` plays as slides, with its number, on any board.
 

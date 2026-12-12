@@ -44,8 +44,14 @@ The owner allows its exact origin once, on their Mac, for every canvas:
 ```sh
 npx marver drive allow http://localhost:7000          # move, read, point
 npx marver drive allow http://localhost:7000 --hands  # click and type too
+npx marver drive allow http://localhost:7000 --for 12h  # for a while: 30m, 12h, 7d (30 days at most)
 npx marver drive disallow http://localhost:7000       # a no that stays, until allow --again
+npx marver drive forget http://localhost:7000         # nothing on file for it, a no included
+npx marver drive allowed                              # each one, and how long a grant for a while has left
 ```
+
+A grant for a while ends by itself and leaves nothing behind: once it has
+ended the page may do nothing, and a later `allow` needs no `--again`.
 
 Load the iframe once and keep it. Never change its address to move the canvas.
 Add `?view=<name>` before the `#` to give the page a name of its own for
@@ -63,8 +69,11 @@ Add `?view=<name>` before the `#` to give the page a name of its own for
   const post = (message) => frame.contentWindow.postMessage(message, origin)
   const log = (line) => { document.getElementById('log').textContent += line + '\n' }
 
-  // ask until the canvas answers: it may still be loading
-  const hello = setInterval(() => post({ marver: 'hello', v: 1 }), 250)
+  // ask until the canvas answers: it may still be loading - and again each time it loads
+  let hello
+  const greet = () => { clearInterval(hello); hello = setInterval(() => post({ marver: 'hello', v: 1 }), 250) }
+  greet()
+  frame.addEventListener('load', () => { ready = null; greet() })
 
   addEventListener('message', (e) => {
     if (e.source !== frame.contentWindow || e.origin !== origin) return
@@ -73,11 +82,18 @@ Add `?view=<name>` before the `#` to give the page a name of its own for
     if (m.marver === 'refused') { clearInterval(hello); log('not allowed: npx marver drive allow ' + location.origin) }
     if (m.marver === 'hand') log('the person did something: ' + m.kind)   // stop talking, let them look
     if (m.marver === 'answer') { waiting.get(m.id)?.(m); waiting.delete(m.id) }
+    // what this canvas sends beyond those: ready.events lists them
+    if (m.marver === 'reloading') { ready = null; log('the canvas loads again') }
+    if (m.marver === 'visibility') log(m.visible ? 'in sight again' : 'out of sight')
+    if (m.marver === 'held') log(m.held ? 'held: ' + m.held : 'free to move')
+    if (m.marver === 'ui') log('the person brought the UI back: keep it')
   })
 
+  // an answer that never comes - the canvas loaded again meanwhile - is given up on
   const drive = (...steps) => new Promise((done) => {
     const id = `${Date.now()}-${++n}`
     waiting.set(id, done)
+    setTimeout(() => { if (waiting.delete(id)) done({ ok: false, error: { code: 'timeout', message: 'no answer' } }) }, 15000)
     post({ marver: 'drive', v: 1, id, steps })
   })
   async function point() {
@@ -96,10 +112,15 @@ Add `?view=<name>` before the `#` to give the page a name of its own for
   if?: { page: string, place?: number, input?: number }, // refused when the canvas moved since you read its state
   motion?: 'none', timeout?: number }                    // ms, 12000 at most
 // from the canvas
-{ marver: 'ready', v: 1, version: string, steps: string[], hands: boolean, state: State }
+{ marver: 'ready', v: 1, version: string, steps: string[], events: string[], hands: boolean, state: State }
 { marver: 'refused', v: 1, why: 'origin' }
-{ marver: 'hand', v: 1, kind: 'press' | 'key' | 'wheel' | 'go', state: State }   // the person, 4 times a second at most
-{ marver: 'answer', v: 1, id, ok: true, done: number, ms: number, visible: boolean, state: State, edge?: true, elements?: Element[] }
+{ marver: 'hand', v: 1, kind: 'press' | 'key' | 'wheel' | 'go' | 'esc', state: State }   // the person, 4 times a second at most
+{ marver: 'reloading', v: 1 }                                  // about to load again: best effort
+{ marver: 'visibility', v: 1, visible: boolean, state: State }  // what `visible` says, changed by itself
+{ marver: 'held', v: 1, held: 'words' | 'capture' | null, state: State }
+{ marver: 'ui', v: 1, by: 'person', state: State }             // the person brought back what you hid
+{ marver: 'answer', v: 1, id, ok: true, done: number, ms: number, visible: boolean, state: State, edge?: true, elements?: Element[],
+  warm?: boolean }                                             // a command of `prepare` alone
 { marver: 'answer', v: 1, id, ok: false, done: number, ms: number, state?: State,
   error: { code: string, message: string, step?: number, options?: { name, nth?, node?, text? }[], input?: string } }
 ```
@@ -120,6 +141,28 @@ Add `?view=<name>` before the `#` to give the page a name of its own for
   answer and runs nothing.
 - One command runs at a time. A newer one ends the one before (`superseded`).
 - No answer to `hello` at all: an older Marver, or a canvas that did not load.
+- `ready.events` lists the messages this canvas sends. Test it -
+  `ready.events?.includes('visibility')` - never the version.
+- `hand` with `kind: 'esc'`: the person pressed Escape in play, or while you
+  hid some of the UI. They want out: stop, and let them.
+- `ui` comes when the person brings back what you hid - Esc, H, the toolbar,
+  leaving play - never when your own command, `reset` or a lost grant does. For
+  the rest of the presentation, do not hide it again unless they ask.
+- `visibility` and `held` come when what an answer would say changes by itself:
+  the tab in front again, a search closed, the person's words sent. Wait for
+  `visible: true` and `held: null` instead of reading `state` again and again.
+  What your own command changes, its answer says.
+
+### When the canvas loads again
+
+Vite may load the page again (after it optimises a dependency), and so may the
+person. The canvas says `reloading` first when it can; a reload by hand says
+nothing. Either way:
+
+- An answer still to come never comes: give up on it after a while. Ids do not
+  survive a reload.
+- Send `hello` again on the iframe's `load` event, until `ready`.
+- Read `state` before you send a move again: the canvas may be somewhere else.
 
 ### The steps
 
@@ -130,7 +173,7 @@ Add `?view=<name>` before the `#` to give the page a name of its own for
 | `{do:"pan", x?, y?}` | The camera, in views |
 | `{do:"play", frame?, board?, as?, device?, theme?}` | Plays at a frame, from anywhere; `as` is `slides`, `prototype` or `focus`. A slide (`slide: true`) plays as slides without it |
 | `{do:"next"}`, `{do:"back"}`, `{do:"go", n \| label \| frame}`, `{do:"exit"}` | Moves in what plays, or leaves it |
-| `{do:"prepare", frame}` | Loads a frame ahead; nothing moves |
+| `{do:"prepare", frame}` | Loads a frame ahead; nothing moves. Alone in its command, it answers once the frame is loaded, with `warm: true` - or at once with `warm: false` when it cannot be (an unknown frame, a canvas not up yet, another frame loading) |
 | `{do:"scroll", to}`, `{do:"scroll", by, in?}` | To an element, `"top"` or `"bottom"`, or by screens |
 | `{do:"click", on}`, `{do:"type", on, text, enter?}` | Needs `--hands` |
 | `{do:"spotlight", on, frame? \| node?}`, `{do:"spotlight", off:true}` | Dims everything but one element |
