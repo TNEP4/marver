@@ -356,8 +356,10 @@ export function affectedFrameIds(absFile: string, root: string, manifest: Manife
 }
 
 function walk(dir: string, out: string[] = []): string[] {
-  if (!existsSync(dir)) return out
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
+  let entries
+  // a folder removed while it is read (an agent deleting a scene) is a folder that is not there
+  try { entries = readdirSync(dir, { withFileTypes: true }) } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return out; throw e }
+  for (const e of entries) {
     if (e.name.startsWith('.')) continue
     const p = join(dir, e.name)
     if (e.isDirectory()) walk(p, out)
@@ -512,7 +514,9 @@ export function scanFrames(root: string, project?: ProjectInfo): Manifest {
       if (note) entry.note = note
       if (kind === 'draw') Object.assign(entry, drawMeta(abs))
       if (kind === 'tsx') {
-        const src = readFileSync(abs, 'utf8')
+        let src: string
+        // a frame deleted between the folder's read and its own is no frame: the next scan, which the delete starts, agrees
+        try { src = readFileSync(abs, 'utf8') } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; throw e }
         const meta = extractMeta(src)
         if (meta.title) entry.title = meta.title
         if (meta.viewport) entry.viewport = meta.viewport
