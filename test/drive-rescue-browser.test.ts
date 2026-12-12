@@ -161,7 +161,7 @@ describe('the UI an agent hid', () => {
     await t.until(`!!__mvStore.getState().playStage.next`)
     expect(await t.ev(HIDDEN)).toBe(true)
     await t.key('Escape')
-    expect(await a).toMatchObject({ ok: false, error: { code: 'interrupted', input: 'key' } })
+    expect(await a).toMatchObject({ ok: false, error: { code: 'interrupted', input: 'esc' } })
     await wait(1800)
     expect((await drive([{ do: 'state' }])).state).toMatchObject({ mode: 'canvas', ui: { all: true } })
     expect(await t.ev(`!!document.querySelector('.sh-play')`)).toBe(false)

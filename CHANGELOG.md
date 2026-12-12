@@ -2,6 +2,23 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
+## Unreleased
+
+### Added
+
+- A page that embeds your canvas, like the live voice room, now hears what changes without asking: the tab out of sight
+  and back, your words not sent yet and sent, you pressing Esc to get out, and you bringing back the UI an agent hid. It
+  also hears when the canvas is about to load again, so it can wait for it instead of talking over a blank frame.
+  `ready.events` lists these messages. See [docs/agent-drive.md](docs/agent-drive.md#the-messages).
+- `npx marver drive allow <origin> --for 12h` lets a page in for a while (`30m`, `12h`, `7d`, 30 days at most). It ends
+  by itself and leaves nothing behind. `npx marver drive allowed` shows how long each grant has left.
+- `npx marver drive forget <origin>` takes a page off your list, a no included.
+
+### Changed
+
+- An agent warming up a slide (`prepare`) hears back once it is ready to show, and whether it could be warmed at all.
+- Once you bring back the UI an agent hid, the agent guide tells it to leave it for the rest of the presentation.
+
 ## 0.47.0 - 2026-12-12
 
 ### Highlights
