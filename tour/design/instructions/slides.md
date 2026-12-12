@@ -1,4 +1,4 @@
-<!-- marver:managed e490700a3be3d782fcfaf3ab0db2616b090d32745def0f0cf49c1bdaf6262633 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
+<!-- marver:managed 39bdd562793720e0c33b220b31bbf23527602d794e31f1940f2024945692680f - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
 # Slides - decks in code
 
 Run this when the work is a DECK: the human asks for slides, a presentation,
@@ -49,6 +49,9 @@ export default function Frame() {
   bottom, left to right) is the play order - drag slides to reorder the deck.
 - **Notes.** `<slide>.note.md` beside the frame is its sticky note - the
   presenter's script and the next agent's memory (the method, below).
+- **Named parts.** Put `data-part="price"` on what a presenter will talk
+  about: an agent presenting the deck points at it by that name
+  (instructions/drive.md).
 - `<Slide>` from `@marver-design/marver/content` is an optional wrapper that
   fills the frame; earlier decks use it. Nothing requires it.
 
