@@ -25,6 +25,8 @@ export const codexAdapter: JamAdapter = {
   name: 'codex',
   supportsSubagents: true,
   forks: true,
+  // Codex names no `max`: its highest is xhigh
+  effort: (level) => (level === 'max' ? 'xhigh' : level),
   spawnArgs(goal, o) {
     // --skip-git-repo-check: the workspace may not be a git root; workspace-write jails edits.
     if (!o) return { cmd: 'codex', args: ['exec', '--json', '-s', 'workspace-write', '--skip-git-repo-check', goal] }
@@ -37,9 +39,10 @@ export const codexAdapter: JamAdapter = {
     const listed = o.mcp ? [] : codexMcpServers(o.root)
     if (!listed) throw new Error('MCP servers are off for Jam runs, and Codex could not list them to turn them off - run `codex mcp list` here, or turn MCP back on in the start sheet')
     const mcpOff = listed.flatMap((n) => ['-c', `mcp_servers.${n}.enabled=false`])
+    const effort = o.effort ? ['-c', `model_reasoning_effort="${o.effort}"`] : []
     return o.fork
-      ? { cmd: 'codex', args: ['exec', 'fork', o.fork, '--json', '--skip-git-repo-check', ...review, ...mcpOff, goal] }
-      : { cmd: 'codex', args: ['exec', '--json', '--skip-git-repo-check', ...review, ...mcpOff, goal] }
+      ? { cmd: 'codex', args: ['exec', 'fork', o.fork, '--json', '--skip-git-repo-check', ...review, ...mcpOff, ...effort, goal] }
+      : { cmd: 'codex', args: ['exec', '--json', '--skip-git-repo-check', ...review, ...mcpOff, ...effort, goal] }
   },
   earlyText(line) {
     try {

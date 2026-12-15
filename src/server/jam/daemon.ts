@@ -31,7 +31,7 @@ import { localProfile } from '../profile.ts'
 import { adapters } from './adapter/index.ts'
 import { workActivity } from '../work.ts'
 import { acquireLock, releaseLock } from './journal.ts'
-import { buildPacket, goalText, packetBrief, packetPath, parseAgentText, parseMembers, refusedAsk, sharedWhy, type Leftovers } from './packet.ts'
+import { buildPacket, goalText, packetBrief, packetPath, parseAgentText, parseMembers, refusedAsk, sharedWhy, type Leftovers, type Runner } from './packet.ts'
 import { isDrawAnchor, uncheckedAnchor, type AnchorCheck, type AnchorLook, type AnchorTarget } from '../../shared/anchor.ts'
 import { deletedEvents, dropDeleted, liveThreads, tombstonesOf, withdrawnCaptures, ownerOnly, act, addCapture, addWrapup, endSession, moreWrapup, startSession, textOf, wrapupIntact, wrapupOf, answeredSince, captureIntact, beginStep, captureComment, conflictStep, createQueue, ctxFor, endStep, looksGood, payloadKey, redelivering, requeue, joinAlone, runsAlone, sameComment, stillOwned, undelivered, fail, failCard, form, pending, prune, settle, type Queue, type Settled } from './queue.ts'
 import { jamReservations, restoreHolds } from './reserve.ts'
@@ -153,6 +153,9 @@ const SANDBOX_SAYS: Partial<Record<string, string>> = {
   codex: 'the repo is writable, no network; Codex\'s reviewer judges anything more',
   cursor: 'the repo is writable, no network',
 }
+/** How a spawned lead sets each worker's effort (spec 48), by tool: Claude Code's Agent call takes `effort`, Codex's
+ *  spawn_agent `reasoning_effort`. The others: their workers run at the lead's. */
+const WORKER_EFFORT: Partial<Record<string, Runner['workerEffort']>> = { claude: 'agent-effort', codex: 'spawn_agent' }
 
 /** Kill a whole process group (the child is detached, so pid === pgid). Best-effort. */
 const fenceGroup = (pid?: number) => { try { if (pid) process.kill(-pid, 'SIGKILL') } catch { /* already gone */ } }
@@ -931,7 +934,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
       timed = true
       const waits = batchWaits.get(b.batchId)
       batchWaits.delete(b.batchId)
-      logJam(root, { kind: 'run', batch: b.batchId, attempts: b.attempts, ...timing, ...(failure ? { failure } : {}),
+      logJam(root, { kind: 'run', batch: b.batchId, attempts: b.attempts, ...timing, ...(failure ? { failure } : {}), ...(b.runner?.effort ? { effort: b.runner.effort } : {}),
         members: members0.map((m) => { const c = q.j.cards.find((x) => x.id === m.card); return { kind: c?.kind, waitMs: waits?.get(m.card), outcome: failure || !b.members.includes(m) ? 'failed' : c?.state } }) })
     }
     // every end writes its line - setup that threw included (any end not timed below is "other")
@@ -1230,11 +1233,13 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
         const ad = agent === cfg.agent ? adapter : adapters[agent]
         const s = { mcp: b.power?.mcp ?? true, skills: b.power?.skills ?? true }
         const full = agent === 'claude' || agent === 'codex' || agent === 'cursor'
-        const opts: SpawnOpts | undefined = full ? { root, mcp: s.mcp, skills: s.skills, ...(ch.kind === 'fork' && ch.session ? { fork: ch.session } : {}), marver: marverCmd() } : undefined
+        // spec 48: the lead's effort, as its tool names it - none when `inherit`, or when the tool cannot be told
+        const effort = full && cfg.effort !== 'inherit' ? ad.effort?.(cfg.effort ?? 'medium') : undefined
+        const opts: SpawnOpts | undefined = full ? { root, mcp: s.mcp, skills: s.skills, ...(ch.kind === 'fork' && ch.session ? { fork: ch.session } : {}), marver: marverCmd(), ...(effort ? { effort } : {}) } : undefined
         // the runner is the decision now: saved before it runs, and the handoff it came from is spent - and what it was
         // formed for: no session's run any more (heldBy, kept)
         // (spec 32 F2: its run has not begun yet - it waits for a process slot first, shown as waiting, never as working)
-        await q.lock(() => { slotWaiting.add(b.batchId); preparing.delete(b.batchId); b.runner = { kind: ch.kind, agent, ...(ch.kind === 'fork' && ch.session ? { session: ch.session } : {}), ...(ch.why ? { why: ch.why } : {}) }; delete b.handoff; delete b.share; q.persist() })
+        await q.lock(() => { slotWaiting.add(b.batchId); preparing.delete(b.batchId); b.runner = { kind: ch.kind, agent, ...(ch.kind === 'fork' && ch.session ? { session: ch.session } : {}), ...(ch.why ? { why: ch.why } : {}), ...(effort ? { effort } : {}) }; delete b.handoff; delete b.share; q.persist() })
         queueChanged()
         // a process slot of its own, whatever brought it here (jam.concurrency is the most Marver spawns at once)
         const permit = await takePermit()
@@ -1264,7 +1269,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
             // a copy that fails is tried once more fresh (the session it copied may be gone, or too long since)
             // (from the saved runner, a restart included; it turns fresh only after a copy was tried and failed, below)
             const forked = b.runner?.kind === 'fork' ? b.runner.session : undefined
-            const goal = goalText(packet, cfg.subagents && ad.supportsSubagents, full ? { kind: forked ? 'fork' : 'fresh', shell: true, mcp: s.mcp, skills: s.skills, sandbox: SANDBOX_SAYS[agent], ...(CANVAS_UNREACHABLE.has(agent) ? { canvas: false } : {}), ...(LOOK_TOOL.has(agent) ? { look: 'tool' as const } : {}) } : undefined, jamLayoutOn(cfg), rulesFile, b.attempts > 1 ? leftovers() : undefined)
+            const goal = goalText(packet, cfg.subagents && ad.supportsSubagents, full ? { kind: forked ? 'fork' : 'fresh', agent, shell: true, mcp: s.mcp, skills: s.skills, sandbox: SANDBOX_SAYS[agent], ...(CANVAS_UNREACHABLE.has(agent) ? { canvas: false } : {}), ...(LOOK_TOOL.has(agent) ? { look: 'tool' as const } : {}), ...(WORKER_EFFORT[agent] ? { workerEffort: WORKER_EFFORT[agent] } : {}) } : undefined, jamLayoutOn(cfg), rulesFile, b.attempts > 1 ? leftovers() : undefined)
             run = await runAgent(ad, opts && { ...opts, fork: forked }, goal, handleOf(b, b.gen ?? 0), (pid) => { b.pgid = pid; q.persist() },
               one?.thread && !b.early ? (text, asks, model) => {
                 if (stopped) return   // output buffered past stop(): a successor owns the log
@@ -1275,7 +1280,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
                 b.early = { body: text, asks, commentId: p.commentId, ts: p.ts }; q.persist()
                 hooks.changed?.(one.board)
               } : undefined)
-            if (!run.ok && forked) await q.lock(() => { b.runner = { kind: 'fresh', agent, why: 'the copy of your session could not run - a fresh agent took it' }; q.persist() })
+            if (!run.ok && forked) await q.lock(() => { b.runner = { kind: 'fresh', agent, why: 'the copy of your session could not run - a fresh agent took it', ...(effort ? { effort } : {}) }; q.persist() })
           } finally { clearInterval(beat); timing.agentMs.push(performance.now() - tAgent) }
           logRun(b.batchId, run.raw)
           if (run.ok) break

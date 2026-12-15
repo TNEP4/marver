@@ -7,7 +7,10 @@ import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { appendEvents, readLog, replay, type CommentEvent } from '../src/server/comments.ts'
 import { createJam, type JamHooks } from '../src/server/jam/daemon.ts'
-import { claudeAdapter, sandboxReady } from '../src/server/jam/adapter/claude.ts'
+import { claudeAdapter, claudeHelp, sandboxReady } from '../src/server/jam/adapter/claude.ts'
+import { codexAdapter } from '../src/server/jam/adapter/codex.ts'
+import { adapters } from '../src/server/jam/adapter/index.ts'
+import { flushJam, readJam } from '../src/server/perf-jam.ts'
 import { record } from '../src/server/jam/ledger.ts'
 import { connId, endConn, listConns, patchConn, readConn, readOffers, upsertConn, writePrefs, type Conn } from '../src/server/jam/conn.ts'
 import { ensureConnectors, OURS } from '../src/server/jam/connectors.ts'
@@ -1840,6 +1843,57 @@ describe('review 3', { timeout: 30_000 }, () => {
     expect(sandboxReady('darwin')).toBe(true)
     expect(sandboxReady('linux', { PATH: '' })).toBe(false)
     expect(sandboxReady('win32')).toBe(false)
+  })
+
+  it('spec 48: a spawned lead runs at jam.effort - Claude Code only when its --help lists the flag, Codex with max as xhigh', () => {
+    const o = { root: '/r/repo', mcp: true, skills: true, sandbox: true }
+    const after = (args: string[], flag: string) => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined
+    const was = claudeHelp.effort
+    try {
+      claudeHelp.effort = true
+      for (const level of ['low', 'medium', 'high', 'xhigh', 'max'] as const) {
+        expect(claudeAdapter.effort!(level)).toBe(level)
+        const { args } = claudeAdapter.spawnArgs('goal', { ...o, effort: claudeAdapter.effort!(level) })
+        expect(after(args, '--effort')).toBe(level)
+        expect(args.indexOf('--effort')).toBeLessThan(args.indexOf('--output-format'))
+      }
+      // an older Claude Code would refuse a flag it does not know: nothing passed, the run takes its own
+      claudeHelp.effort = false
+      expect(claudeAdapter.effort!('high')).toBeUndefined()
+    } finally { claudeHelp.effort = was }
+    expect(claudeAdapter.spawnArgs('goal', o).args).not.toContain('--effort')
+    for (const level of ['low', 'medium', 'high', 'xhigh', 'max'] as const) {
+      const named = codexAdapter.effort!(level)
+      expect(named).toBe(level === 'max' ? 'xhigh' : level)
+      for (const fork of [undefined, 'ses-1']) {
+        const { args } = codexAdapter.spawnArgs('goal', { ...o, fork, effort: named })
+        // a config before the goal, both branches
+        expect(args.slice(-3)).toEqual(['-c', `model_reasoning_effort="${named}"`, 'goal'])
+      }
+    }
+    expect(codexAdapter.spawnArgs('goal', o).args.join(' ')).not.toContain('model_reasoning_effort')
+    // the other tools are never told one
+    for (const name of ['cursor', 'droid', 'opencode', 'grok', 'pi']) expect(adapters[name as keyof typeof adapters].effort).toBeUndefined()
+  })
+
+  it('spec 48: the daemon passes the lead\'s effort, keeps it on the run and in the timing log, and jam status says it; inherit passes none', async () => {
+    for (const effort of ['high', 'inherit', undefined] as const) {
+      const seen: (string | undefined)[] = []
+      const slow: JamAdapter = { ...spawned, effort: (l) => l, spawnArgs(_g, o) { seen.push(o?.effort); return { cmd: process.execPath, args: ['-e', `setTimeout(()=>process.stdout.write(JSON.stringify({result:'A background agent did it.'})),1500)`] } } }
+      const s = await setup({ cfg: { runner: 'background', effort }, adapter: slow })
+      tag(s.root, s.dir)
+      const t = s.jam.tick()
+      expect(await until(() => seen.length > 0, 15_000, () => s.jam.runs.tick())).toBe(true)
+      const want = effort === undefined ? 'medium' : effort === 'inherit' ? undefined : effort
+      expect(seen[0]).toBe(want)
+      const status = String((await s.ask('status')).text)
+      expect(status).toMatch(new RegExp(`in the background: run [0-9a-f]{8} \\(demo/hero\\) - a (fresh agent|copy of your session), claude${want ? ` at ${want} effort` : ''}$`, 'm'))
+      await t
+      expect(s.jam.snapshot().batches[0].runner?.effort).toBe(want)
+      await flushJam(s.root)
+      expect(readJam(s.root).events.find((e) => e.kind === 'run')?.effort).toBe(want)
+      s.jam.stop(); s.done()
+    }
   })
 
   it('a mute sent again after its session ended never brings the registration back', async () => {

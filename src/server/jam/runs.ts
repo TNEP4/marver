@@ -509,7 +509,10 @@ export function createRuns(d: RunsDeps): Runs {
     if (req.op === 'status') {
       const mine = open().filter((b) => b.offer?.conn === conn.id || b.claim?.conn === conn.id)
       const line = (b: Batch) => b.offer ? `offered: run ${b.batchId.slice(0, 8)} (${b.frames.join(', ')}) - take it with ${cmdFor(conn, 'next')}` : `${b.claim!.stopping ? `stopping - release it: ${cmdFor(conn, 'release', handleOf(b, b.claim!.gen))}` : b.claim!.result !== undefined ? 'handed back' : b.claim!.stalled ? 'stalled' : 'yours'}: ${handleOf(b, b.claim!.gen)} (${b.frames.join(', ')})`
-      return { ok: true, text: [`Connected: ${conn.agent} session ${conn.id}${selected(now)?.id === conn.id ? ' - it takes the work' : ''}${d.jamOn() ? '' : ' (no Jam session runs on the canvas now)'}.`, ...(mine.length ? mine.map(line) : ['No runs for it now.'])].join('\n') }
+      // spec 48: the runs Marver spawned, and the effort each is led at
+      const spawned = open().filter((b) => b.runner && b.runner.kind !== 'session' && !b.offer && !b.claim)
+        .map((b) => `in the background: run ${b.batchId.slice(0, 8)} (${b.frames.join(', ')}) - ${b.runner!.kind === 'fork' ? 'a copy of your session' : 'a fresh agent'}, ${b.runner!.agent}${b.runner!.effort ? ` at ${b.runner!.effort} effort` : ''}`)
+      return { ok: true, text: [`Connected: ${conn.agent} session ${conn.id}${selected(now)?.id === conn.id ? ' - it takes the work' : ''}${d.jamOn() ? '' : ' (no Jam session runs on the canvas now)'}.`, ...(mine.length ? mine.map(line) : ['No runs for it now.']), ...spawned].join('\n') }
     }
     if (req.op === 'own') {
       // a run's new frame (a variant beside the frame it works on), given to it before it is placed: no other runner gets it

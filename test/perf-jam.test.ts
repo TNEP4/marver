@@ -36,6 +36,10 @@ describe('the Jam timing log', () => {
     rmSync(root, { recursive: true, force: true })
   })
 
+  it('spec 48: a run keeps the effort its lead ran at, by name only', () => {
+    expect(cleanJamEvent({ kind: 'run', batch: BATCH, effort: 'xhigh' })).toMatchObject({ effort: 'xhigh' })
+    expect(cleanJamEvent({ kind: 'run', batch: BATCH, effort: SENTINEL })!.effort).toBeUndefined()
+  })
   it('a capture event sent twice (a resend) is written once; a value that cannot be known is left out, never 0', async () => {
     const root = temp()
     logJam(root, { kind: 'capture', capture: CAP2, wordsWaitMs: 300 })

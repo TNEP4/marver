@@ -8,6 +8,7 @@ import { drawingSubject } from './drawing.ts'
 import type { CommentEvent } from '../../shared/events.ts'
 import { readTarget } from '../../shared/anchor.ts'
 import type { JobPacket, PacketMember, Reanchor } from './types.ts'
+import type { JamAgent } from './agent.ts'
 import { jamRules, RULES_PATH } from './rules.ts'
 
 const CAP = 4096
@@ -116,6 +117,11 @@ export function packetFilesLines(packet: JobPacket): string[] {
  *  with no shell (droid, opencode, grok, pi). A session's run is briefed by session-brief.ts instead. */
 export interface Runner {
   kind: 'fresh' | 'fork'
+  /** its tool */
+  agent?: JamAgent
+  /** how its lead sets a worker's effort (spec 48): Claude Code's Agent call `effort`, Codex's spawn_agent
+   *  `reasoning_effort` - absent: it cannot, and its brief never says it can (rule 7's effort line is conditional) */
+  workerEffort?: 'agent-effort' | 'spawn_agent'
   /** a spawned run's power: the shell (in the tool's sandbox), MCP servers, skills */
   shell?: boolean
   mcp?: boolean
@@ -129,6 +135,12 @@ export interface Runner {
   /** 'tool': the run looks through the look tool of Marver's own MCP server (spec 46 Part 5) - a spawned Claude run,
    *  which can look but still cannot draw. */
   look?: 'tool'
+}
+
+/** Spec 48: a lead's brief says it can set each worker's effort, and how, only where its tool can (rules, 7). */
+export const WORKER_EFFORT_HOW: Record<NonNullable<Runner['workerEffort']>, string> = {
+  'agent-effort': "You can set a worker's effort (rules, 7). Set it as each Agent call's `effort` - these instructions ask you to.",
+  spawn_agent: 'You can set a worker\'s effort (rules, 7). Set it as spawn_agent\'s `reasoning_effort`, with `fork_turns: "none"` (give the worker its whole brief in `message`).',
 }
 
 /** What an earlier try of this run left: the frames that appeared since the run first started - the owner's or another
@@ -207,7 +219,7 @@ export function goalText(packet: JobPacket, subagents = true, runner?: Runner, l
       : 'TO LOOK AT A FRAME: write design/.local/shots/<scene>--<frame>.request.json holding {"frame":"<scene/frame>","theme":"light"} ({"scene":"<scene>"} for a whole scene); the canvas writes <same name>.result.json beside it, naming the PNG or the error - read it, then the PNG.',
     ...(noShell ? ['NO SHELL HERE: the `npx marver` commands in the rules (boards, show) do not run in this run - say in your reply what should go on, or come off, which board.'] : []),
     subagents
-      ? `YOU LEAD THIS RUN, and you are its one worker unless the split rules (7) say to split: then your subagents are its workers. You hand it back, never a worker: your final message. This run ends when you end your turn, so start its workers together in one message and wait for all of them - never in the background (Agent calls without run_in_background). Your workers do not look: once all have reported, look once at every frame they made${runner?.look === 'tool' ? ' (the look tool takes up to 4 frames a call)' : ''}, then write the reply.${rulesFile ? '' : ` ${RULES_PATH} could not be written: give each worker the rules below in its prompt, not the path.`}`
+      ? `YOU LEAD THIS RUN, and you are its one worker unless the split rules (7) say to split: then your subagents are its workers. You hand it back, never a worker: your final message. This run ends when you end your turn, so start its workers together in one message and wait for all of them - never in the background${runner?.agent === 'claude' ? ' (Agent calls without run_in_background)' : ''}.${runner?.workerEffort ? ` ${WORKER_EFFORT_HOW[runner.workerEffort]}` : ''} Your workers do not look: once all have reported, look once at every frame they made${runner?.look === 'tool' ? ' (the look tool takes up to 4 frames a call)' : ''}, then write the reply.${rulesFile ? '' : ` ${RULES_PATH} could not be written: give each worker the rules below in its prompt, not the path.`}`
       // no reason given on purpose: this branch is reached BOTH by `jam.subagents: false` and by
       // an adapter with no subagents at all, and naming the wrong one would be a lie
       : 'ONE AGENT: do this run yourself, on a single agent - start no subagent (the split rules, 7, do not apply).',

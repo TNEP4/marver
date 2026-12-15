@@ -15,6 +15,10 @@ import { delimiter, isAbsolute, join } from 'node:path'
 
 export type JamAgent = 'claude' | 'codex' | 'cursor' | 'droid' | 'opencode' | 'grok' | 'pi'
 
+/** A spawned lead's effort (spec 48, `jam.effort`), in Claude Code's names; each adapter says it in its own (`effort`). */
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+export type JamEffort = typeof EFFORTS[number]
+
 /** Ordered by preference when a machine has several installed and none is running us. */
 const AGENTS: JamAgent[] = ['claude', 'codex', 'cursor', 'droid', 'opencode', 'grok', 'pi']
 

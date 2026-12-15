@@ -16,6 +16,7 @@ import { appendFile } from 'node:fs/promises'
 import { lstatSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { adoptLive, closeLive, dueToClose, enforceCap, lineTs, pruneAged, readSegmented, type LiveState } from './perf-segments.ts'
+import { EFFORTS } from './jam/agent.ts'
 
 export const jamLog = (root: string) => join(root, 'design', '.local', 'perf', 'jam.jsonl')
 const FILE = 'jam.jsonl'
@@ -65,7 +66,7 @@ export function cleanJamEvent(raw: Record<string, unknown>): Record<string, unkn
       if (!batch) return null
       const members = Array.isArray(raw.members) ? raw.members.slice(0, 50).map((m: any) => prune({ kind: oneOf(m?.kind, KINDS), waitMs: ms(m?.waitMs), outcome: oneOf(m?.outcome, RUN_OUTCOMES) })) : undefined
       return prune({ kind: 'run', batch, members, beforeMs: ms(raw.beforeMs), agentMs: msList(raw.agentMs, 10), afterMs: ms(raw.afterMs), deliverMs: ms(raw.deliverMs),
-        attempts: count(raw.attempts), failure: oneOf(raw.failure, FAILURES), redelivered: raw.redelivered === true ? true : undefined })
+        attempts: count(raw.attempts), failure: oneOf(raw.failure, FAILURES), effort: oneOf(raw.effort, EFFORTS), redelivered: raw.redelivered === true ? true : undefined })
     }
     case 'shot': return prune({ kind: 'shot', frame: frameId(raw.frame), scale: count(raw.scale), ms: ms(raw.ms), recaptures: count(raw.recaptures), outcome: oneOf(raw.outcome, SHOT_OUTCOMES) })
     default: return null

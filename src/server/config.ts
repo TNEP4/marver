@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { AGENT_BIN, AGENT_NAMES, detectAgent, onPath, type JamAgent } from './jam/agent.ts'
+import { AGENT_BIN, AGENT_NAMES, detectAgent, EFFORTS, onPath, type JamAgent, type JamEffort } from './jam/agent.ts'
 import { readDescription } from '../shared/board-tree.ts'
 import { lookFromName, type DeviceLook } from '../shared/devices.ts'
 import { resolveDevices } from './device-icons.ts'
@@ -30,6 +30,7 @@ export interface JamConfig {
   sessionMax?: number          // runs one session holds at once (unset: 8 for Claude Code, which dispatches each to a background subagent; 3 for Codex and Cursor)
   versions?: boolean           // 0.44: Marver keeps <scene>-v<N> on the archive board before a run changes a scene (unset: on)
   layout?: boolean             // 0.45 (spec 45 L12): Live Jam's board layout rules - placement at write time, boards check/tidy, kept views, arranged boards (unset: on; false = as 0.44)
+  effort?: JamEffort | 'inherit'   // 0.48 (spec 48): the effort a run Marver spawns is led at (unset: 'medium'; 'inherit': none passed, the CLI's own)
 }
 export interface ShConfig {
   mode: 'studio' | 'embedded'
@@ -230,6 +231,8 @@ function resolveJam(v: unknown): JamConfig | ShConfig['jamOff'] {
     // on unless turned off: only `false` is said
     ...(pick('versions', j.versions, bool, true, 'true or false') ? {} : { versions: false }),
     ...(pick('layout', j.layout, bool, true, 'true or false') ? {} : { layout: false }),
+    // medium unless set: only another value is said
+    ...((e) => (e === 'medium' ? {} : { effort: e }))(pick<JamEffort | 'inherit'>('effort', j.effort, (v) => v === 'inherit' || (EFFORTS as readonly unknown[]).includes(v), 'medium', `${EFFORTS.map((x) => `'${x}'`).join(', ')} or 'inherit'`)),
   }
 }
 

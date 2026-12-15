@@ -416,6 +416,12 @@ describe('Live Jam: config.jam (on by default)', async () => {
     expect(layoutOn(await load(`export default {}\n`))).toBe(true)
     expect(layoutOn(await load(`export default { jam: false }\n`))).toBe(false)
   })
+  it('0.48 jam.effort (spec 48): medium unless set; only another value is said; a bad value warns and takes medium', async () => {
+    expect((await load(`export default { jam: { effort: 'medium' } }\n`)).jam).toEqual(ON)
+    for (const effort of ['low', 'high', 'xhigh', 'max', 'inherit']) expect((await load(`export default { jam: { effort: '${effort}' } }\n`)).jam).toEqual({ ...ON, effort })
+    expect((await load(`export default { jam: { effort: 'turbo' } }\n`)).jam).toEqual(ON)
+    expect(vi.mocked(console.warn).mock.calls.map((a) => String(a[0])).filter((m) => m.includes('jam.effort'))).toEqual([`[marver] design/config.ts: jam.effort must be 'low', 'medium', 'high', 'xhigh', 'max' or 'inherit' - got "turbo". Using "medium".`])
+  })
   it('a config.ts that fails to load → off, because it may have said jam: false', async () => {
     expect((await load(`export default { jam: {`)).jam).toBeUndefined()
   })
