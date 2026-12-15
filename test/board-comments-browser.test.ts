@@ -158,6 +158,43 @@ describe('comments anywhere on the board (spec 48 C), in a real browser', () => 
     await ev(`window.__mvComments.getState().setMode(false)`)
   })
 
+  it('only a click opens it: not a press with Space held over a frame, not a drag that comes back; C and T each take their own clicks', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await ev(`(window.__mvComments.getState().setActive(null), window.__mvComments.getState().setDraft(null), window.__copies = [], 1)`)
+    await b.press(s, 'c')
+    await until(`window.__mvComments.getState().commentMode`)
+    // Space held: frames let the pointer go - a press over one lands on the canvas, and pans
+    const cart = await ev(`(() => { const r = document.querySelector('[data-node="n_cart"]').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } })()`)
+    await b.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 }, s)
+    await until(`document.body.classList.contains('sh-space')`)
+    await click(cart.x, cart.y)
+    await b.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 }, s)
+    await sleep(300)
+    expect(await ev(`window.__mvComments.getState().draft`)).toBeNull()
+    // a drag that wanders off and comes back
+    const p = await pageOf(2800, 600)
+    await mouse('mouseMoved', p.x, p.y); await mouse('mousePressed', p.x, p.y)
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x + 40, y: p.y, button: 'left', buttons: 1 }, s)
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y, button: 'left', buttons: 1 }, s)
+    await mouse('mouseReleased', p.x, p.y)
+    await sleep(300)
+    expect(await ev(`window.__mvComments.getState().draft`)).toBeNull()
+    await settle()
+    // T: the Target copies, opens nothing; C again: it opens, copies nothing
+    await b.press(s, 't')
+    await until(`window.__mvStore.getState().laser && !window.__mvComments.getState().commentMode`)
+    const q = await pageOf(2800, 650)
+    await click(q.x, q.y)
+    await until(`window.__copies.length === 1`, 5000)
+    expect(await ev(`window.__mvComments.getState().draft`)).toBeNull()
+    await b.press(s, 'c')
+    await until(`!window.__mvStore.getState().laser && window.__mvComments.getState().commentMode`)
+    await click(q.x, q.y)
+    await until(`window.__mvComments.getState().draft?.kind === 'board'`, 5000)
+    expect(await ev(`window.__copies.length`)).toBe(1)
+    await ev(`(window.__mvComments.getState().setDraft(null), window.__mvComments.getState().setMode(false), 1)`)
+  }, 60_000)
+
   it('the pin stays at its world point through a tidy and a reload, keeps its size through a zoom, and follows ⇧C and Hide UI', async (ctx) => {
     if (!b) return ctx.skip('no Chrome')
     const at = await pinAt(thread)

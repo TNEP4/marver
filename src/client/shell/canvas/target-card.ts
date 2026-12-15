@@ -40,19 +40,31 @@ const onEmpty = (t: EventTarget | null): boolean => {
   return el.matches('.sh-canvas, .sh-content, #sh-world')
 }
 
-/** A click on the empty canvas: pressed and let go there, moved under 4 px - a press that panned the canvas is not a click
- *  on it. The Target's rule, and comment mode's (spec 48 C); the returned function stops listening. */
+/** A click on the empty canvas: pressed and let go there, never more than 4 px from where it was pressed. A press that
+ *  panned is not one - the pointer wandering off and back, Space held (its pan lets frames go: a click over one lands on
+ *  the canvas), a cancelled pointer. The Target's rule, and comment mode's (spec 48 C); the returned function stops it. */
 export function onEmptyClick(canvas: HTMLElement, fn: (e: MouseEvent) => void): () => void {
-  let down: XY | null = null
-  const onDown = (e: PointerEvent) => { down = e.button === 0 && onEmpty(e.target) ? { x: e.clientX, y: e.clientY } : null }
+  let down: { x: number; y: number } | null = null
+  const panning = () => document.body.classList.contains('sh-space') || document.body.classList.contains('sh-panning')
+  const away = (e: { clientX: number; clientY: number }) => !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 4
+  const onDown = (e: PointerEvent) => { down = e.button === 0 && onEmpty(e.target) && !panning() ? { x: e.clientX, y: e.clientY } : null }
+  const onMove = (e: PointerEvent) => { if (down && (panning() || away(e))) down = null }
+  const onCancel = () => { down = null }
   const onClick = (e: MouseEvent) => {
-    const from = down
+    const ok = !!down && !away(e) && !panning() && onEmpty(e.target)
     down = null
-    if (from && onEmpty(e.target) && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 4) fn(e)
+    if (ok) fn(e)
   }
   canvas.addEventListener('pointerdown', onDown, true)
+  canvas.addEventListener('pointermove', onMove, { capture: true, passive: true })
+  canvas.addEventListener('pointercancel', onCancel, true)
   canvas.addEventListener('click', onClick, true)
-  return () => { canvas.removeEventListener('pointerdown', onDown, true); canvas.removeEventListener('click', onClick, true) }
+  return () => {
+    canvas.removeEventListener('pointerdown', onDown, true)
+    canvas.removeEventListener('pointermove', onMove, true)
+    canvas.removeEventListener('pointercancel', onCancel, true)
+    canvas.removeEventListener('click', onClick, true)
+  }
 }
 
 /** The frames on the canvas now, world px (the nodes the store lays out), for the relation words. */
