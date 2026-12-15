@@ -8,6 +8,7 @@ import type { ShowTarget } from '../../../shared/deep-link.ts'
 import { api, canvasStopped, STOPPED_WAY } from '../api.ts'
 import { boardNodeKeys } from '../../../shared/board-geometry.ts'
 import { appState, onAppSays } from '../app-bridge.ts'
+import { admitNow } from '../canvas/admission.ts'
 import { cancelBoot, canvasCtl } from '../canvas/ctl.ts'
 import { useComments } from '../comments-store.ts'
 import { leaveDrawing, useDrawPlay } from '../draw/play-state.ts'
@@ -246,7 +247,9 @@ export const shell: Shell = {
     if (!r.ok || (!step.frame && !step.node)) return r
     // one frame asked for: there once it has something to show
     const node = () => { const s = store(); return s.nodes.find((n) => s.selection.includes(n.key)) }
-    await holds(() => node()?.status !== 'loading', ctx, Infinity)
+    // asked for by name: it boots, also where the queue waits (an embedded canvas hidden, a very heavy board) - once it is
+    // registered, which may come later than the move
+    await holds(() => { const n = node(); if (n?.status === 'loading') admitNow(n.key); return n?.status !== 'loading' }, ctx, Infinity)
     const n = node()
     // the error itself stays on its card: a prototype's own words may hold what the person typed
     return n?.status === 'error' ? { ...fail('failed', `${n.frame} ${ERROR}`), detail: n.error } : OK
