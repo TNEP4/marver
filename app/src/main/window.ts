@@ -655,18 +655,20 @@ function composeOnce(o: { focus?: 'shown' }): void {
 const hidesUi = (t: Tab | undefined): boolean => t?.kind === 'local' && !!t.reports.menu?.some((m) => m.id === 'hide-ui' && m.checked === true)
 
 /**
- * Spec 48 D2: the pointer polled while the strip is away by the setting and could wake - the window focused and
- * shown - and while something is revealed (to see the pointer leave). Each reading that changes what shows composes.
+ * Spec 48 D2: the pointer polled while the strip is away by the setting, the window shown and focused - to wake it, or
+ * to see the pointer leave what is revealed. Each reading that changes what shows composes.
  */
 function syncWake(): void {
   // the window first: never polled while hidden or minimised, whatever is revealed (Codex r1)
   const shown = !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()
-  const can = shown && !!wakeMode && (wake.shown !== null || (wakeMode !== 'off' && win!.isFocused()))
+  // and focused (Codex r2): a window in the background reads no pointer - a reveal is ended or kept below
+  const can = shown && win!.isFocused() && !!wakeMode && (wake.shown !== null || wakeMode !== 'off')
   if (can && !wakeTimer) wakeTimer = setInterval(wakeTick, WAKE.pollMs)
   else if (!can && wakeTimer) {
     clearInterval(wakeTimer)
     wakeTimer = undefined
-    // suspended: what the pointer revealed goes (a hold stays - the next compose or tick reconciles it on return)
+    // suspended (hidden, minimised, in the background): what the pointer revealed goes; a hold stays - the next
+    // compose or tick reconciles it on return
     if (wake !== HELD && wake.shown) { wake = ASLEEP; compose() } else if (!wake.shown) wake = ASLEEP
   }
 }

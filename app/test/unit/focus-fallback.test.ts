@@ -39,4 +39,17 @@ describe('the strip as a last resort (spec 48 D)', () => {
     expect(f.focusOwner()).toEqual({ part: 'strip' })
     expect(f.keyboardInStrip()).toBe(true)
   })
+
+  it('F6 on a fallback focus makes it the person\'s (Codex r2): the content never takes it back after; F6 again goes to the content', () => {
+    f.focusShown()
+    expect(f.keyboardInStrip()).toBe(false)
+    f.f6()
+    expect(f.focusOwner()).toEqual({ part: 'strip' })
+    expect(f.keyboardInStrip()).toBe(true)
+    content = wc()
+    f.afterShow(undefined, true)
+    expect(f.focusOwner()).toEqual({ part: 'strip' })
+    f.f6()
+    expect(f.focusOwner()).toEqual({ part: 'content', tab: 't1' })
+  })
 })

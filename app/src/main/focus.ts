@@ -153,7 +153,8 @@ export function afterShow(directive?: 'shown', stripAway = false): void {
 
 /** F6 and ⇧F6: the strip and the page, one toggle with two stops. */
 export function f6(): void {
-  if (owner?.part === 'strip') focusShown()
+  // spec 48 D: a fallback focus in the strip is not the person's: F6 makes it theirs, never moves it on (Codex r2)
+  if (keyboardInStrip()) focusShown()
   else focusStrip()
 }
 
