@@ -57,6 +57,7 @@ beforeAll(async () => {
   for (const e of readdirSync(join(repoRoot, 'node_modules'))) { if (e !== '.bin' && e !== '.vite' && e !== '.vite-marver' && e !== '@marver-design') symlinkSync(join(repoRoot, 'node_modules', e), join(root, 'node_modules', e)) }
   symlinkSync(repoRoot, join(root, 'node_modules', '@marver-design', 'marver'))
   put('design/config.ts', 'export default { jam: false }\n')
+  put('tsconfig.json', { compilerOptions: { jsx: 'react-jsx' } })
   put('design/theme.css', 'body { margin: 0 }\n')
   put('design/scenes/kit/react.tsx', frame('react', "Cannot read properties of null (reading 'useContext')", 'n === 1', 'render'))
   put('design/scenes/kit/gone.tsx', frame('gone', `Failed to fetch dynamically imported module: ${ORIGIN}/node_modules/.vite-marver/deps/chunk-GONE.js?v=1a2b3c4d`, 'n === 1', 'boot'))
@@ -121,6 +122,17 @@ describe('a frame hit by a dependency rebuild heals itself (spec 48 G)', () => {
     expect(await browser.eval(s, `${nodeOf('k-typo')}.error`)).toContain('pricing is not defined')
     expect(await browser.eval(s, `document.querySelector('[data-node="k-react"] .sh-card.err')?.innerText ?? ''`)).toContain('frame failed')
   }, 60_000)
+
+  it('a page-wide reload that renamed no pre-bundle (a tsconfig edit) is no rebuild: two Reacts still show the card', async () => {
+    if (!browser) return
+    await browser.eval(s, 'window.__mark = 1')
+    put('tsconfig.json', { compilerOptions: { jsx: 'react-jsx', strict: true } })
+    await browser.until(s, 'window.__mark === undefined && window.__mvStore?.getState().nodes.length === 6', 60_000)
+    expect(log).toContain('changed tsconfig file detected')
+    await browser.until(s, `${nodeOf('k-react')}?.status === 'error'`, 30_000)
+    expect(await docs('react')).toBe(1)
+    expect(await fetch(`${ORIGIN}/__mv/api/hello`).then((r) => r.json())).not.toHaveProperty('depsAgoMs')
+  }, 120_000)
 
   it('after the dev server renames its pre-bundles: two Reacts heal once; failing twice shows the card', async () => {
     if (!browser) return

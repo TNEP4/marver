@@ -232,8 +232,10 @@ export function marverPlugin(ctx: PluginCtx): Plugin[] {
   }
   const observeMarks = () => observed(observe(root, manifest.frames))
   const observeLater = () => whenSettled(() => { if (observeMarks()) { devServer?.ws.send('sh:marks', {}); liveChanged() } })
-  /** when a page-wide reload last passed - the dependency optimiser's, its pre-bundles renamed (spec 48 G) */
-  let depsAt = 0
+  /** when the dependency optimiser last renamed the pre-bundles (spec 48 G): a page-wide reload that passed with their
+   *  browser hash changed - Vite keeps that hash unless it must reload; a tsconfig edit reloads with it unchanged */
+  let depsAt = 0, depsHash: string | undefined
+  const depsHashNow = () => (devServer?.environments.client as { depsOptimizer?: { metadata?: { browserHash?: string } } } | undefined)?.depsOptimizer?.metadata?.browserHash
   const hooks: UpdateHooks = {
     // a tick later: Vite finishes this update after the hooks (it invalidates the modules it walks), so
     // a revision is published - and a document stamped with it - only once its code is there to serve.
@@ -242,7 +244,11 @@ export function marverPlugin(ctx: PluginCtx): Plugin[] {
       const release = changes.hold(at)
       setTimeout(() => whenSettled(() => { try { record(t, cause, at) } finally { release() } }), 0)
     },
-    onReload(p, passed, at) { if (passed) depsAt = Date.now(); changes.fullReload(p, passed, at) },
+    onReload(p, passed, at) {
+      const h = passed ? depsHashNow() : undefined
+      if (h && h !== depsHash) { if (depsHash) depsAt = Date.now(); depsHash = h }
+      changes.fullReload(p, passed, at)
+    },
   }
   function record(t: Touched, cause: UpdateCause, at: Attribution) {
     const seen = observe(root, manifest.frames, t.file ? { file: t.file } : {})   // this edit's frames only
@@ -480,6 +486,9 @@ export function marverPlugin(ctx: PluginCtx): Plugin[] {
       // server go while that one serves on (a restart whose new server could not be made)
       const before = devServer
       devServer = server
+      // the pre-bundles this server serves from: once it listens, the optimiser has loaded its cache
+      depsHash = depsHashNow()
+      server.httpServer?.once('listening', () => { if (devServer === server) depsHash = depsHashNow() })
       onClose(() => { if (devServer === server) devServer = before })
       guardUpdates(server, root, () => manifest, hooks, changes, (sheets) => rescanTheme(sheets), join(clientDir, 'frame-host', 'registry.ts'))   // this server's: a restart that fails leaves the old one its own
       // Boot manifest + watcher (scenes/components only; boards, .local, manifest.json excluded by scope).
