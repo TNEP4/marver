@@ -6,7 +6,8 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { boardRev, composedBoard, type GeoFrame, type GeoInput, type Viewports } from '../shared/board-geometry.ts'
+import { boardRev, composedBoard, layoutBoard, nodeSize, type GeoFrame, type GeoInput, type Viewports } from '../shared/board-geometry.ts'
+import { relationTo, type NodeBox, type XY } from '../shared/where.ts'
 import type { LintContext } from '../shared/board-lint.ts'
 import { readArranged, readTidied, type Tidied } from '../shared/layout-fields.ts'
 import { ALL_SCENES, isBoardName } from '../shared/board-tree.ts'
@@ -128,6 +129,27 @@ export function readGeoBoard(ctx: GeoCtx, board: string, opts: { recipe?: unknow
     composed: composedBoard({ layout, sceneRows: b.sceneRows, auto: b.auto }), type, archive,
     lint: { board, titles, type, archive, arranged, versionHomes },
   }
+}
+
+/** The frames of a board where the page draws them, world px (spec 48 C): a board that lays itself out where its layout
+ *  puts them, any other where its file says. Frames gone from the manifest are left out, as the page leaves them. */
+export function boardBoxes(ctx: GeoCtx, board: string): NodeBox[] {
+  const g = readGeoBoard(ctx, board)
+  const laid = g.composed ? layoutBoard(g.input).positions : new Map<string, { x: number; y: number }>()
+  const byId = new Map(ctx.frames.map((f) => [f.id, f]))
+  return g.input.nodes.filter((n) => byId.has(n.frame)).map((n) => {
+    const p = laid.get(n.key), { w, h } = nodeSize(n, byId.get(n.frame), ctx.viewports, ctx.heights)
+    return { id: n.frame, x: p?.x ?? n.x ?? 0, y: p?.y ?? n.y ?? 0, w, h }
+  })
+}
+
+/** What a point on a board is near, in where.ts's words (`between A and B`), from the board as it is now - never from a
+ *  reader's copy of it. design/manifest.json as the dev server keeps it; null on an empty board, or one that cannot be read. */
+export function boardRelation(root: string, board: string, at: XY, viewports: Viewports = {}): string | null {
+  try {
+    const manifest = readManifestFile(root)
+    return manifest ? relationTo(at, boardBoxes(geoContext(root, manifest, viewports), board)) : null
+  } catch { return null }
 }
 
 /** The board's type as the sidebar resolves it (spec 20): its own, else its folder's, else that folder's parent's. */

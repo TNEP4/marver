@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { scanFrames } from '../manifest.ts'
 import { listBoards, readLog, replay, type Thread } from '../comments.ts'
-import { isDrawAnchor, validDrawAnchor, type Anchor, type AnchorCheck, type AnchorLook, type AnchorTarget } from '../../shared/anchor.ts'
+import { isDrawAnchor, validBoardAnchor, validDrawAnchor, type Anchor, type AnchorCheck, type AnchorLook, type AnchorTarget } from '../../shared/anchor.ts'
 import type { DrawElement } from '../../shared/draw-protocol.ts'
 import { drawHash, drawLogKey } from './history.ts'
 import { parseDrawFile, type DrawDoc } from './file.ts'
@@ -54,6 +54,7 @@ export function checkDrawingAnchor(doc: DrawDoc, target: AnchorTarget, others: {
 }
 export function anchorDescription(root: string, frame: string | undefined, anchor: unknown): string {
   if (!anchor) return ''
+  if (validBoardAnchor(anchor)) return `on the canvas (${anchor.at.x}, ${anchor.at.y})${anchor.near ? ` · ${anchor.near}` : ''}`
   if (isDrawAnchor(anchor)) {
     const d = anchor.el.draw
     if ('at' in d) return `paper ${d.at.x},${d.at.y}`

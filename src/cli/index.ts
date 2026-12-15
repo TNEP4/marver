@@ -144,6 +144,7 @@ cli
   .option('--at <selector>', 'new / move: pin on the element this data-testid or CSS selector names (an element without words, like an icon)')
   .option('--element <id>', 'new / move: exact element id in a drawing (one of --on / --at / --element / --paper)')
   .option('--paper <x,y>', 'new / move: point on drawing paper')
+  .option('--point <x,y>', 'new: a note on the board itself, no frame (with --board): x,y in board coordinates, or the Target\'s copied "[board] canvas (x, y)"')
   .option('--nth <n>', 'new / move: which of several matching elements (1 = the first)')
   .option('--viewport <name>', 'new / move: check the frame at this viewport (default: its own)')
   .option('--theme <name>', 'new / move: check the frame in this theme (default: light)')
@@ -577,6 +578,6 @@ cli.version(version())
 // cac reads a negative coordinate pair after a space as another option. Accept both --by -10,20 and --by=-10,20.
 const argv = [...process.argv]
 if (argv[2] === 'draw' || argv[2] === 'comments') for (let i = 3; i < argv.length - 1; i++) {
-  if ((argv[i] === '--at' || argv[i] === '--by' || argv[i] === '--paper') && /^-\d[^,]*,/.test(argv[i + 1])) argv.splice(i, 2, `${argv[i]}=${argv[i + 1]}`)
+  if ((argv[i] === '--at' || argv[i] === '--by' || argv[i] === '--paper' || argv[i] === '--point') && /^-\d[^,]*,/.test(argv[i + 1])) argv.splice(i, 2, `${argv[i]}=${argv[i + 1]}`)
 }
 cli.parse(argv)

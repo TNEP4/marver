@@ -79,6 +79,17 @@ export function canvasAddress(board: string, w: XY, relation: string | null): st
   return `[${board}] canvas (${r(w.x)}, ${r(w.y)})${relation ? ` · ${relation}` : ''}`
 }
 
+/** A point an agent names on the board (spec 48 C, `comments new --point`): `x,y`, or a coordinates copy as
+ *  `canvasAddress` writes it - `[board] canvas (x, y)`, the words after it not read. A string is why it is not one. */
+export function readPoint(raw: unknown): { board?: string; at: XY } | string {
+  const t = String(raw ?? '').trim()
+  const copy = /^\[([^\]\s]+)\]\s*canvas\s*\(\s*([^,()]+),([^,()]+)\)/.exec(t)
+  const plain = /^([^,]+),([^,]+)$/.exec(t)
+  const [x, y] = (copy ? [copy[2], copy[3]] : plain ? [plain[1], plain[2]] : []).map((v) => (v?.trim() ? Number(v) : NaN))
+  if (![x, y].every((v) => Number.isFinite(v) && Math.abs(v) <= 1e7)) return '--point: use x,y in board coordinates (each within +/-10000000), or the Target\'s copied "[board] canvas (x, y)"'
+  return { ...(copy ? { board: copy[1] } : {}), at: { x, y } }
+}
+
 /** What a Target click inside a frame posts (`sh:laser-copy`, its plumbing name): a DOM element's css path and source
  *  line, or a drawing's element; `at` the frame-local point (spec 40 section 2), absent from a frame built before it. */
 export interface TargetCopy {
