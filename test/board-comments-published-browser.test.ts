@@ -1,7 +1,8 @@
 /**
  * Spec 48 C on a published canvas: a real `marver build` + `serve` (Marver ID roster), a real Chrome signed in as an invited
- * reviewer. A comment on the board itself shows its pin at its point; the reviewer makes one on the empty board, and the
- * server stores it with its point and no frame; one naming a frame with a board point is refused.
+ * reviewer. A comment on the board itself, written on the dev canvas, is published by the build and shows its pin at its
+ * point; Marver's note left from the CLI stays on the machine. The reviewer makes one on the empty board - and on a board
+ * with no frame at all - and the server stores it with its point and no frame; one naming a frame is refused.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
@@ -21,7 +22,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 describe('comments on the board itself, on a published canvas (spec 48 C)', () => {
   let root = '', data = '', server: ChildProcess | null = null, log = '', b: Browser | null = null, tab = '', ORIGIN = ''
   const authFile = () => join(data, 'auth.json')
-  const stored = () => { try { return readFileSync(join(data, 'comments', 'main.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) } catch { return [] } }
+  const stored = (board = 'main') => { try { return readFileSync(join(data, 'comments', `${board}.jsonl`), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) } catch { return [] } }
 
   beforeAll(async () => {
     if (!findChrome()) return
@@ -31,17 +32,20 @@ describe('comments on the board itself, on a published canvas (spec 48 C)', () =
       'design/boards/main.json': JSON.stringify({ version: 1, name: 'main', order: 0, auto: false, nodes: [
         { key: 'p1', frame: 'app/one', x: 0, y: 0, w: 800, h: 500 }, { key: 'p2', frame: 'app/two', x: 1000, y: 0, w: 800, h: 500 },
       ] }),
-      'design/publish.json': JSON.stringify({ version: 2, boards: { main: 'comment' } }),
+      'design/boards/blank.json': JSON.stringify({ version: 1, name: 'blank', order: 1, auto: false, nodes: [] }),
+      'design/publish.json': JSON.stringify({ version: 2, boards: { main: 'comment', blank: 'comment' } }),
+      // a comment the owner left on the board itself, between the two frames, on the dev canvas
+      'design/comments/main.jsonl': JSON.stringify({ id: 'ev-board-seed', ts: Date.now() - 60_000, type: 'create', commentId: 'th-board-seed', board: 'main', anchor: { at: { x: 900, y: 250 }, near: 'between app/one and app/two' }, author: { email: 'owner@studio.test', name: 'Owner' }, body: 'A divider here?' }) + '\n',
     })
     data = join(root, 'data')
-    mkdirSync(join(data, 'comments'), { recursive: true })
+    mkdirSync(data)
+    // Marver's note from the CLI: never published
+    execFileSync(process.execPath, [CLI, 'comments', 'new', '--board', 'main', '--point', '900,600', '--body', 'agent note', '--root', root], { stdio: 'pipe', encoding: 'utf8' })
     execFileSync(process.execPath, [CLI, 'build', '--root', root], { stdio: 'pipe', encoding: 'utf8' })
     writeFileSync(authFile(), JSON.stringify({ users: [
       { email: 'owner@studio.test', name: 'Owner', role: 'owner', auth: 'marver-id', createdAt: Date.now() },
       { email: REVIEWER, name: 'Ana', role: 'member', auth: 'marver-id', createdAt: Date.now() },
     ], invites: [], sessions: [] }, null, 2), { mode: 0o600 })
-    // a comment the owner left on the board itself, between the two frames
-    writeFileSync(join(data, 'comments', 'main.jsonl'), JSON.stringify({ id: 'ev-board-seed', ts: Date.now() - 60_000, type: 'create', commentId: 'th-board-seed', board: 'main', anchor: { at: { x: 900, y: 250 }, near: 'between app/one and app/two' }, author: { email: 'owner@studio.test', name: 'Owner' }, body: 'A divider here?' }) + '\n')
     const base = Number(process.env.MARVER_SLOT_BASE)
     let port = Number.isFinite(base) && base > 0 ? base + 188 : 47_640
     while (await portInUse(port)) port++
@@ -101,6 +105,9 @@ describe('comments on the board itself, on a published canvas (spec 48 C)', () =
     await b.go(tab, `${ORIGIN}/#/b/main`)
     await until(`document.querySelectorAll('.sh-node').length === 2`, 60_000)
     await until(`!!document.querySelector('.cm-board .cm-pin[data-thread="th-board-seed"]')`, 30_000)
+    // published from the source log; Marver's CLI note stayed on the machine
+    expect(stored().map((e) => e.body)).toEqual(['A divider here?'])
+    expect(await ev(`document.querySelectorAll('.cm-board .cm-pin').length`)).toBe(1)
     expect(await ev(`(() => { const p = document.querySelector('.cm-board .cm-pin'); return [parseFloat(p.style.left), parseFloat(p.style.top)] })()`)).toEqual([900, 250])
     await until(`!!document.querySelector('.sh-pill-btn') && !document.querySelector('.sh-pill-btn[aria-disabled]')`, 20_000)
     await key('c', 'KeyC', 67)
@@ -122,6 +129,25 @@ describe('comments on the board itself, on a published canvas (spec 48 C)', () =
     expect(made.anchor.near).toBe('between app/one and app/two')
     await until(`!!document.querySelector('.cm-board .cm-pin[data-thread="${made.commentId}"]')`)
   }, 180_000)
+
+  it('a board with no frame at all takes a comment at its point - nothing near it', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await b.go(tab, `${ORIGIN}/#/b/blank`)
+    await until(`window.location.hash.startsWith('#/b/blank') && !!document.querySelector('.sh-canvas')`, 30_000)
+    await sleep(800)
+    if (!(await ev(`document.body.classList.contains('sh-commenting')`))) await key('c', 'KeyC', 67)
+    await until(`document.body.classList.contains('sh-commenting')`)
+    const at = await ev(`(() => { const r = document.querySelector('.sh-canvas').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } })()`)
+    await click(at.x, at.y)
+    await until(`!!document.querySelector('.cm-board .cm-draft textarea')`, 5000)
+    await b.send('Input.insertText', { text: 'start here' }, tab)
+    await key('Enter', 'Enter', 13)
+    for (let i = 0; i < 80 && !stored('blank').some((e) => e.type === 'create'); i++) await sleep(150)
+    const made = stored('blank').find((e) => e.type === 'create')
+    expect(made, log).toMatchObject({ board: 'blank', body: 'start here' })
+    expect(made.anchor.near).toBeUndefined()
+    expect(made.frame).toBeUndefined()
+  }, 60_000)
 
   it('refuses a board comment that names a frame', async (ctx) => {
     if (!b) return ctx.skip('no Chrome')
