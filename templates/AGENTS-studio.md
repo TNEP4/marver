@@ -118,7 +118,9 @@ Two channels carry element-precise feedback - honor both:
 - **A pinned comment** on an element: run `npx marver comments list --open --json` - each
   thread carries the anchored element (tag, quoted text, css path, frame for a screen;
   exact element id and file-derived words, or paper coordinates, for a drawing) and each
-  message's files with their `path` (open the owner's; others' are context). Work that
+  message's files with their `path` (open the owner's; others' are context). A thread on the board
+  itself has no frame: its anchor is `at` (a board point) and `near` (the frames it was left near,
+  in the commenter's copy - context). Work that
   queue per instructions/iterate.md; read the anchor before the words. For drawings read
   instructions/draw.md, hold with `work start <drawing>` (in chat), keep ids, and re-pin with
   `comments move <thread> --element <id>` or `--paper x,y`. Polish in place, no scene snapshot.
@@ -222,7 +224,9 @@ The human reviews on the canvas, not in the chat - so the reply puts them there:
   icon). With `marver dev` running the frame is checked: words it does not show are refused with
   what it does show, several matches need `--nth <n>`, and a target only another viewport or
   theme shows needs `--viewport` / `--theme`. Also for a judgment call you took that they should
-  check, or a change they would not spot. A note asks; one that asks nothing says `--fyi`.
+  check, or a change they would not spot. A note asks; one that asks nothing says `--fyi`. A note
+  that belongs on no frame (where a new frame should go) goes on the board itself:
+  `npx marver comments new --board <board> --point x,y --body "..."`.
 - **One thread per topic, each on its element; never a changelog.** A list of decisions is one
   note per decision, each on its own line. A follow-up is a reply (`comments reply`, or `comments
   new --thread <id>` on your own note), never a second note on the same subject. A note in the

@@ -5,6 +5,7 @@
  * capture records. The pieces are presentational (jam-lane.tsx, jam-panel.tsx); this file feeds
  * them from the three stores and turns their clicks into queue actions.
  */
+import { boardPlace, validBoardAnchor } from '../../shared/anchor.ts'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { captureCounts, discardRefused, endedToReview, saveRefused, useJamCapture } from './jam-capture.ts'
 import { useJamVoice, voiceSession, voiceSessionEnd, voiceSessionId, type Heard } from './jam-voice.ts'
@@ -408,7 +409,7 @@ function ThreadPanel({ board, id }: { board: string; id: string }) {
   return (
     <div className="jm-panel jm-thread" data-jam-thread-panel={id} {...(t?.resolved ? { 'data-resolved': '' } : {})}>
       <div className="top">
-        <h3>{frame ?? 'Thread'}</h3>
+        <h3>{frame ?? (t && validBoardAnchor(t.anchor) ? boardPlace(t.anchor) : 'Thread')}</h3>
         {t?.resolved && <span className="dim" data-jam-thread-resolved="">Resolved</span>}
       </div>
       <div className="jm-body">

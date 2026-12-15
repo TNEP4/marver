@@ -237,6 +237,25 @@ describe('sticky notes on the canvas', { timeout: 45_000 }, () => {
     await browser.until(s, `!document.querySelector('[data-node="n-home"] .cm-draft') && !document.querySelector('[data-sh-lock]')`)
   })
 
+  it('comment mode: the teardrop shows over the whole note, and a click on its paper comments on it (spec 48 C)', async () => {
+    if (!browser) return
+    const s = await open(browser)
+    await browser.press(s, 'c')
+    await wait(200)
+    // the cursor a person sees on the paper (its padding, outside the text) and on its words: the comment teardrop
+    const cursors = await browser.eval(s, `(() => {
+      const paper = document.querySelector('[data-node="n-home"] [data-sticky="frame"]')
+      return { paper: getComputedStyle(paper).cursor, words: getComputedStyle(paper.querySelector('.sh-sticky-body p')).cursor }
+    })()`)
+    expect(cursors.paper).toContain('0088ff')
+    expect(cursors.words).toContain('0088ff')
+    // a click on the paper's top-left padding: the note's first block is what it comments on
+    const paper = await centre(browser, s, '[data-node="n-home"] [data-sticky="frame"]')
+    await click(browser, s, { x: paper.left + 5, y: paper.top + 5 })
+    await browser.until(s, `!!document.querySelector('[data-node="n-home"] .cm-draft')`, 5_000)
+    expect(await browser.eval(s, `document.querySelector('[data-node="n-home"] [data-sticky="frame"] .sh-sticky-body h2').hasAttribute('data-sh-lock')`)).toBe(true)
+  })
+
   it('a goto: link in a note selects its target on the board', async () => {
     if (!browser) return
     const s = await open(browser)

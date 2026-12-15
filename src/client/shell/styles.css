@@ -147,6 +147,8 @@ button svg { pointer-events: none }   /* event targets stay on the button - pan 
 .sh-app { --sh-cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 26 26'%3E%3Cdefs%3E%3Cfilter id='s' x='-40%' y='-40%' width='180%' height='180%'%3E%3CfeDropShadow dx='0.4' dy='0.9' stdDeviation='0.7' flood-color='%23000000' flood-opacity='0.4'/%3E%3C/filter%3E%3C/defs%3E%3Cg filter='url(%23s)'%3E%3Cg transform='rotate(-20 6 3)'%3E%3Cpath fill='%23000000' stroke='%23FFFFFF' stroke-width='1.6' stroke-linejoin='round' stroke-linecap='round' d='M5.5 3.21V20.8c0 .45.54.67.85.35l4.86-4.86a1 1 0 0 1 .7-.3h6.87a1 1 0 0 0 .7-1.7L6.35 2.85a.5.5 0 0 0-.85.35Z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E") 5 2, default; cursor: var(--sh-cursor) }
 .sh-app.dark { --sh-cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 26 26'%3E%3Cdefs%3E%3Cfilter id='s' x='-40%' y='-40%' width='180%' height='180%'%3E%3CfeDropShadow dx='0.4' dy='0.9' stdDeviation='0.7' flood-color='%23000000' flood-opacity='0.4'/%3E%3C/filter%3E%3C/defs%3E%3Cg filter='url(%23s)'%3E%3Cg transform='rotate(-20 6 3)'%3E%3Cpath fill='%23FFFFFF' stroke='%2318181b' stroke-width='1.6' stroke-linejoin='round' stroke-linecap='round' d='M5.5 3.21V20.8c0 .45.54.67.85.35l4.86-4.86a1 1 0 0 1 .7-.3h6.87a1 1 0 0 0 .7-1.7L6.35 2.85a.5.5 0 0 0-.85.35Z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E") 5 2, default }
 .sh-app.interacting { cursor: auto }
+/* inspect.js PICK_CURSOR: the pin's teardrop in the comment blue, hotspot at its tail */
+.sh-app { --sh-comment-cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 256 256'%3E%3Cpath d='M132,24A100.11,100.11,0,0,0,32,124v84a16,16,0,0,0,16,16h84a100,100,0,0,0,0-200Z' fill='none' stroke='%23fff' stroke-width='40'/%3E%3Cpath d='M132,24A100.11,100.11,0,0,0,32,124v84a16,16,0,0,0,16,16h84a100,100,0,0,0,0-200Z' fill='%230088ff' stroke='%230069c9' stroke-width='12'/%3E%3Ccircle cx='138' cy='118' r='46' fill='%23fff' opacity='.32'/%3E%3C/svg%3E") 4 21, crosshair }
 .sh-app { position: relative; height: 100%; color: var(--glass-ink); outline: none;
   transition: --accent .4s ease, --accent-ring .4s ease, --beam .4s ease,
     --edge-accent .4s ease, --inner-tint .4s ease, --accent-wash .4s ease,
@@ -1134,6 +1136,8 @@ body.sh-hide-ui:not(.sh-keep-bar) .sh-slides-strip { transform: translateX(-50%)
   outline: 2px solid var(--cm-line, var(--comment)); outline-offset: -1px;
   box-shadow: 0 0 0 4px var(--cm-line-ring, var(--comment-ring)), 0 1px 2px rgba(24,24,27,.18), 0 6px 16px -6px rgba(24,24,27,.35) }
 .cm-pin.orphan { border-style: dashed; opacity: .75 }
+/* spec 48 C: words written on the board and not sent - a dashed pin at their point opens them again */
+.cm-pin.kept { border: 1.5px dashed var(--comment); color: var(--comment); padding: 6px 9px }
 /* spec 39: a drawing pin whose element is outside the drawing's own view - parked in the column, a click brings it in */
 .cm-pin.off { border-style: dotted; opacity: .85 }
 /* a drawing mid-gesture: pins move by translation only (written to their style); leads hide until they land */
@@ -1431,6 +1435,10 @@ body.sh-hide-ui:not(.sh-keep-bar) .sh-slides-strip { transform: translateX(-50%)
 /* the unclipped comment plane over each frame: itself transparent to the pointer,
    its children (pins, cards, stacks) fully interactive */
 .cm-layer { position: absolute; left: 0; width: 100%; pointer-events: none; z-index: 25 }
+/* comments on the board itself (spec 48 C): world px from the world's origin, over the frames; gone with Hide UI */
+.cm-board { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 31 }
+.cm-board > * { pointer-events: auto }
+body.sh-hide-ui .cm-board { display: none }
 .cm-layer > * { pointer-events: auto }
 
 /* v1.1: an unseen mention of YOU pulses the pin - accent lights until the
@@ -1505,7 +1513,10 @@ body.sh-hide-ui:not(.sh-keep-bar) .sh-slides-strip { transform: translateX(-50%)
 @media (prefers-reduced-motion: reduce) { .sh-sticky, .sh-notes-fold { transition: none } }
 /* comment mode: hover names the element the click would pick; the lock is the shell's own outline */
 body.sh-commenting .sh-sticky-body :is(p, li, h1, h2, h3, h4, blockquote, pre, img, table, .sh-sticky-diagram):hover { outline: 1.5px solid var(--accent, #2f6df6); outline-offset: 2px; border-radius: 3px }
-body.sh-commenting .sh-sticky-body { cursor: crosshair }
+/* comment mode (spec 48 C): the comment teardrop over the empty board and over a note's whole paper - frames draw their
+   own (inspect.js); a frame's card keeps the arrow */
+body.sh-commenting:not(.sh-space) .sh-canvas, body.sh-commenting:not(.sh-space) .sh-canvas .sh-content, body.sh-commenting .sh-sticky, body.sh-commenting .sh-sticky * { cursor: var(--sh-comment-cursor) }
+body.sh-commenting .sh-canvas .sh-node { cursor: var(--sh-cursor) }
 .sh-sticky-body [data-sh-lock] { outline: 2px solid hsl(var(--cm-h, 48) 80% 42%); outline-offset: 3px; border-radius: 3px;
   box-shadow: 0 0 0 5px hsl(var(--cm-h, 48) 90% 60% / .28) }
 /* prose: the Md block's vocabulary, sized for an aside */

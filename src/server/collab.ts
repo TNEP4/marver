@@ -27,7 +27,7 @@ import { notifyCommentActivity, relayNotify, transitionId, type NotifyCtx } from
 import { deletedMessages, withoutDeletedWords, type Mention } from '../shared/events.ts'
 import { ALL_SCENES } from '../shared/board-tree.ts'
 import { secureSuffix } from './secure-cookie.ts'
-import { isDrawAnchor, validDrawAnchor } from '../shared/anchor.ts'
+import { anchorProblems, isDrawAnchor } from '../shared/anchor.ts'
 import { isThreadMove, operatorId, publicCommentEvent, publishableAgentEvent, reservedMarverName } from '../shared/agent-events.ts'
 
 const MONTH = 30 * 24 * 3600
@@ -143,7 +143,8 @@ export function validateEvents(incoming: CommentEvent[], log: CommentEvent[], u:
   }
   const me = u.email.toLowerCase()
   const context = [...log, ...incoming]
-  for (const ev of incoming) {
+  const anchorWhy = anchorProblems(incoming, log)
+  for (const [i, ev] of incoming.entries()) {
     if (!ev || typeof ev !== 'object') return 'malformed event'
     if (typeof ev.id !== 'string' || !ID_RE.test(ev.id)) return 'event id must be an 8-64 char token'
     if (!EVENT_TYPES.has(ev.type as string)) return `unknown event type "${ev.type}"`
@@ -152,7 +153,7 @@ export function validateEvents(incoming: CommentEvent[], log: CommentEvent[], u:
     if (ev.author && 'agent' in ev.author) return 'agent provenance belongs on the event'
     if ((ev.agent !== undefined || ev.agentMeta !== undefined) && (!opts.operator || !publishableAgentEvent(ev, context)))
       return 'agent provenance is daemon-only'
-    if ((ev.type === 'create' || ev.type === 'reanchor') && isDrawAnchor(ev.anchor) && !validDrawAnchor(ev.anchor)) return 'invalid drawing anchor'
+    if (anchorWhy[i]) return anchorWhy[i]
     // the opaque author id is a SERVER-projected field - a client-sent one would
     // land in the canonical log and fork it from every other copy
     if (ev.author && (ev.author as { id?: unknown }).id !== undefined)

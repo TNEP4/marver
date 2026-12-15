@@ -1,5 +1,6 @@
 /** The drawing part of a packet is rebuilt from the file, outside the frozen brief. */
-import { isDrawAnchor } from '../../shared/anchor.ts'
+import { isBoardAnchor, isDrawAnchor, validBoardAnchor } from '../../shared/anchor.ts'
+import { boardPoint } from '../board-geometry.ts'
 import type { Thread } from '../comments.ts'
 import { ownsMessage } from '../own.ts'
 import { drawingThreads, elementWords, readDrawing } from '../draw/comments.ts'
@@ -7,9 +8,16 @@ import type { DrawElement } from '../../shared/draw-protocol.ts'
 import { sanitize } from './packet.ts'
 import type { PacketDraw, PacketMember } from './types.ts'
 
-export function drawingContext(root: string, board: string, thread?: Thread): Pick<PacketMember, 'anchor' | 'draw'> {
+export function drawingContext(root: string, board: string, thread?: Thread): Pick<PacketMember, 'anchor' | 'draw' | 'canvas'> {
   if (!thread) return {}
   const a = thread.anchor
+  // a comment on the board itself (spec 48 C): its point, checked, and the frames around it as the board is now - never
+  // the comment's own `near` words, which anyone who can comment writes
+  if (isBoardAnchor(a)) {
+    if (!validBoardAnchor(a)) return {}
+    const p = boardPoint(root, board, a.at)
+    return { canvas: { at: { x: a.at.x, y: a.at.y }, ...(p ? { ...(p.near ? { near: sanitize(p.near, 600) } : {}), ...(p.nearest ? { nearest: sanitize(p.nearest, 300) } : {}), place: p.place } : {}) } }
+  }
   // The copied anchor of someone else's thread carries identifiers only, including for screens.
   const mine = ownsMessage(root, board, thread.id)
   const anchor = a === undefined ? {} : { anchor: mine ? a : isDrawAnchor(a) ? { el: { draw: 'id' in a.el.draw ? { id: a.el.draw.id } : {} } } : {} }
@@ -35,6 +43,16 @@ export function drawingContext(root: string, board: string, thread?: Thread): Pi
     ...(d?.epoch && d.epoch === doc.header.epoch && d.rev !== undefined && d.rev <= doc.header.rev ? { since: d.rev } : {}),
   }
   return { ...anchor, draw }
+}
+/** A member on the board itself, as a brief says it (spec 48 C): where it points and how new frames go there - from the
+ *  packet's checked data. Its board's geometry unread: the point alone. */
+export function canvasSubject(m: PacketMember): string {
+  const c = m.canvas!, at = `(${c.at.x}, ${c.at.y})`
+  const head = `${m.id}: a comment on the board itself - the owner points at the canvas at ${at}`
+  if (c.place === 'pin') return `${head}${c.near ? `, ${c.near}` : ', on an empty board'}. New frames go on it: \`npx marver boards pin ${m.board} <scene/frame>\`.`
+  if (!c.place) return `${head}. New frames go near that point.`
+  const where = c.place === 'after' && c.nearest ? `--after ${c.nearest}` : `--at ${c.at.x},${c.at.y}`
+  return `${head}${c.near ? `, ${c.near}` : ''}. New frames go there: \`npx marver boards place ${m.board} <scene/frame> ${where}\`.`
 }
 export function drawingSubject(d: PacketDraw): string {
   const e = d.element

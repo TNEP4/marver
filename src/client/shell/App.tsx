@@ -1,6 +1,7 @@
 import { DropCatcher } from './composer.tsx'
 import { frameReady, onFrameMessage, recordCopy } from './jam-capture.ts'
-import { jamKey, jamRepeat } from './jam-keys.ts'
+import { jamKey, jamRepeat, openThreadAt } from './jam-keys.ts'
+import { validBoardAnchor } from '../../shared/anchor.ts'
 import { letGoOfTile, useJamUi } from './jam-state.ts'
 import { JamSurface, useLaneLift } from './JamSurface.tsx'
 import { JamButton } from './jam-session.tsx'
@@ -651,7 +652,8 @@ export function App() {
         useStore.setState({ selection: keys })
         s.look(keys)   // a link opened is a look
         if (!keys.length && h.f?.length) void revealFrame(h.f[0])   // not on this board - where it lives
-        else setTimeout(() => { if (isLatest(nav)) (keys.length ? canvasCtl.fitNodes(keys) : canvasCtl.fitAll()) }, 60)   // unless a newer navigation has the camera
+        // (a link naming only a thread: its own open moves the camera - Comments.tsx - never a fit of the board over it)
+        else if (keys.length || !h.c) setTimeout(() => { if (isLatest(nav)) (keys.length ? canvasCtl.fitNodes(keys) : canvasCtl.fitAll()) }, 60)   // unless a newer navigation has the camera
       }
     }
     // hashchange too: pasting a link into the same tab or editing the URL bar changes
@@ -876,7 +878,7 @@ export function App() {
         // the CommentLayer opens the composer at the pin
         const c = commentsStore()
         if (c.active) c.setActive(null)
-        if (c.commentMode) { cmd('comment-pick', { via: 'click', in: 'frame', frame: String(data.id ?? '') }); c.setDraft({ nodeKey, frame: String(data.id ?? ''), anchor: data.anchor }) }
+        if (c.commentMode) { cmd('comment-pick', { via: 'click', in: 'frame', frame: String(data.id ?? '') }); c.setDraft({ kind: 'frame', nodeKey, frame: String(data.id ?? ''), anchor: data.anchor }) }
       } else if (data.type === 'sh:go') {
         // a goto from inside an interacting frame CARRIES interact mode to the target - walking
         // a flow must not eject you to design mode at every hop (and must survive a board switch)
@@ -1421,6 +1423,16 @@ function JamAvatar({ author }: { author: { name?: string; avatar?: string; id?: 
  *  cross-board note must never be a destructive no-op. */
 async function viewNote(note: import('./store.ts').JamNote, dismiss: () => void, h: CmdHandle) {
   navigatedByHand()   // the person chose View (spec 31 D3): a show or link still loading gives way
+  // a comment on the board itself (spec 48 C): its board, play left, pins on, the camera on it, then its card - the notice
+  // goes only once the card is drawn
+  const bt = useComments.getState().threads.find((t) => t.id === note.threadId && validBoardAnchor(t.anchor))
+  if (bt?.board) {
+    // one navigation throughout: the board switched under it first, so the open never starts another
+    const nav = navigated(), alive = () => isLatest(nav)
+    if (useStore.getState().board !== bt.board && !await switchFor(bt.board, nav, alive)) return h.fail('missing')
+    if (await openThreadAt(bt.board, bt.id, { alive })) { h.done(); dismiss() } else h.fail('missing')
+    return
+  }
   if (revealThread(note.threadId)) { h.done(); dismiss(); return }
   const s = useStore.getState()
   // a navigation: a link still finding its board gives way to it - and it to a newer one, wherever this one has got to

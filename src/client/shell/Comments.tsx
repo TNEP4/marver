@@ -19,6 +19,7 @@ import { CONFIG, PUBLISHED, useStore, type Node } from './store.ts'
 import { threadHostKey } from './keys.ts'
 import { isNoteAnchor, resolveNoteAnchor, useNotes } from './notes.ts'
 import { bootCancelled, canvasCtl } from './canvas/ctl.ts'
+import { validBoardAnchor } from '../../shared/anchor.ts'
 import { navigatedByHand } from './goto.ts'
 import { MARKER, placeMarkers, type Placed } from './pin-layout.ts'
 import { bootHash, buildHash, parseHash, writeHash } from './hash.ts'
@@ -56,7 +57,7 @@ export function hueVars(hue?: number): React.CSSProperties {
     '--cm-solid': `hsl(${h} 85% ${l}%)`,
   } as React.CSSProperties
 }
-const anchorHue = (a: unknown): number | undefined => (a as any)?.el?.hue
+const anchorHue = (a: unknown): number | undefined => (a as any)?.el?.hue ?? (a as any)?.hue
 
 const rel = (ts: number) => {
   const m = Math.round((Date.now() - ts) / 60_000)
@@ -482,6 +483,10 @@ export function CommentLayer({ node, frameId, iframe }: { node: Node; frameId: s
   )
 }
 
+/** The camera on a point of the board: one fit around it, awaited (spec 48 C). */
+export const fitBoardPoint = (at: { x: number; y: number }): Promise<boolean> =>
+  canvasCtl.fitRect({ left: at.x - 400, top: at.y - 300, right: at.x + 400, bottom: at.y + 300 })
+
 /** The open thread card - shared by canvas (bounds = node size, `at` in frame coords) and
  *  prototype (bounds = the on-screen stage size, `at` in screen coords). Geometry only. */
 // ---- Live Jam: @marver rendering + Marver identity ----------------------
@@ -501,7 +506,7 @@ function useRenderPeople(): { people: MentionPerson[]; isMe: (p: MentionPerson) 
 }
 
 /** Threads holding an unseen mention of me - drives the pin/stack pulse. */
-function useMentionAlerts(): Set<string> {
+export function useMentionAlerts(): Set<string> {
   const events = useComments((s) => s.events)
   const me = useComments((s) => s.me)
   const seen = useComments((s) => s.mentionSeen)
@@ -672,7 +677,10 @@ function ComposeAvatar() {
   return <EditableAvatar author={me ?? undefined} size={24} />
 }
 
-export function ThreadCard({ thread, at, bounds, nodeKey, side = 'r', flank, stage }: { thread: Thread; at: { x: number; y: number }; bounds: { w: number; h: number }; nodeKey?: string; side?: 'l' | 'r'; flank?: 'badge' | 'shim' | 'note' | null; stage?: boolean }) {
+/** No frame around it (a comment on the board itself, spec 48 C): nothing to clamp to or flip from. */
+const NO_BOUNDS = { w: Infinity, h: Infinity }
+
+export function ThreadCard({ thread, at, bounds = NO_BOUNDS, nodeKey, side = 'r', flank, stage }: { thread: Thread; at: { x: number; y: number }; bounds?: { w: number; h: number }; nodeKey?: string; side?: 'l' | 'r'; flank?: 'badge' | 'shim' | 'note' | null; stage?: boolean }) {
   const { resolve, setActive } = useComments.getState()
   const me = useComments((s) => s.me)
   const local = useComments((s) => s.local)
@@ -994,7 +1002,7 @@ export function ThreadCard({ thread, at, bounds, nodeKey, side = 'r', flank, sta
 
 /** The draft composer - shared by canvas and prototype, geometry via `bounds`, tinted with
  *  the picked element's hue. */
-export function DraftComposer({ at, bounds, hue }: { at: { x: number; y: number }; bounds: { w: number; h: number }; hue?: number }) {
+export function DraftComposer({ at, bounds = NO_BOUNDS, hue }: { at: { x: number; y: number }; bounds?: { w: number; h: number }; hue?: number }) {
   const { create, setDraft } = useComments.getState()
   const local = useComments((s) => s.local)
   const frame = useComments((s) => s.draft?.frame)
@@ -1018,7 +1026,7 @@ export function DraftComposer({ at, bounds, hue }: { at: { x: number; y: number 
       onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
       {/* the draft is JUST the tight pill - no avatar chrome on a first comment */}
       <div className="cm-compose">
-        <Composer place="comment" value={text} onChange={setText} onSubmit={send} onCancel={discard} placeholder={(useComments.getState().draft?.anchor as any)?.el?.draw?.at ? 'Comment here…' : 'Comment on this element…'} autoFocus sendLabel="Comment" owner={local} sendCmd="comment-send" frame={frame}
+        <Composer place="comment" value={text} onChange={setText} onSubmit={send} onCancel={discard} placeholder={draft?.kind === 'board' || (draft?.anchor as any)?.el?.draw?.at ? 'Comment here…' : 'Comment on this element…'} autoFocus sendLabel="Comment" owner={local} sendCmd="comment-send" frame={frame}
           files={filesCap ? files : undefined} onFiles={setFiles} board={draft?.board ?? null} draftKey={draft ? newDraftKey(draft) : undefined} />
       </div>
     </div>
@@ -1196,6 +1204,14 @@ export function IdentityDialog() {
 export function revealThread(c: string, alive: () => boolean = () => true): boolean {
   const t = useComments.getState().threads.find((t) => t.id === c)
   if (!t) return false
+  // a comment on the board itself (spec 48 C) opens on its own board only - the board switch that can show it comes
+  // first - through the one board-thread path (jam-keys.ts openThreadAt): play left, pins on, one fit, then the card
+  if (validBoardAnchor(t.anchor)) {
+    if (!t.board || t.board !== useStore.getState().board) return false
+    const board = t.board
+    void import('./jam-keys.ts').then((m) => m.openThreadAt(board, c, { alive }))
+    return true
+  }
   // resolve the host BEFORE activating: a thread whose frame is not on this board
   // must not consume the deep link (the board switch that CAN show it comes later)
   const key = threadHostKey(t, useStore.getState().nodes)

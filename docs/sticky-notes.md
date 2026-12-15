@@ -41,8 +41,9 @@ own theme.
 - Fold: the dog-ear at the note's corner folds the column to a tab; the tab brings it back.
 - `N` hides every note on the canvas and shows them again.
 - Both are per viewer, in the browser - never saved to the board, never shared.
-- Comments: in comment mode (`C`) click any element of a note; the pin sits on the note, follows a
-  fold onto the tab, and the thread card opens beside the column.
+- Comments: in comment mode (`C`) the comment cursor shows over the whole note, and a click anywhere on its paper
+  comments on it - the element under the pointer, else the block nearest the click (its padding, a gap), else the note
+  itself. The pin sits on the note, follows a fold onto the tab, and the thread card opens beside the column.
 
 ## On a slide
 

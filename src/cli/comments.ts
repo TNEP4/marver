@@ -12,6 +12,7 @@
  *                 "<selector or data-testid>") - Marver's voice, the owner's pill: what an agent
  *                 leaves where it needs the human's eyes. Checked against the rendered frame when
  *                 `dev` runs; it asks (--fyi: it does not). --thread <id> adds it to an open thread.
+ *                 --board <b> --point <x,y> (no frame): a note on the board itself, at that point (spec 48 C).
  * reply <thread>  append a reply (--body, --file <path> repeatable: words, files or both) - the agent's voice in the
  *                 loop: Marver's on a thread started here; on a collaborator's, Marver when the canvas accepts agent
  *                 events, else the owner's; --ask when the reply asks the human something. Files are stored in
@@ -35,7 +36,8 @@ import { connect, connectClaim, connectToken, identityBindings, loadCollab, serv
 import { localProfile } from '../server/profile.ts'
 import { runningAgent } from '../server/jam/agent.ts'
 import { readDevInfo } from '../server/work.ts'
-import { isDrawAnchor, readTarget, uncheckedAnchor, type Anchor, type AnchorCheck, type AnchorTarget } from '../shared/anchor.ts'
+import { boardAnchor, isDrawAnchor, readTarget, uncheckedAnchor, validBoardAnchor, type Anchor, type AnchorCheck, type AnchorTarget } from '../shared/anchor.ts'
+import { readPoint, relationTo } from '../shared/where.ts'
 import { FILE_LIMITS, filesPath, type FileRef } from '../shared/files.ts'
 import { checkMessageFiles, localStore, storeFile, verifyRef } from '../server/files.ts'
 
@@ -118,7 +120,7 @@ export async function commentsCommand(root: string, action: string, value: strin
       if (!threads.length) return void console.log(`  no ${opts.open ? 'open ' : ''}comments`)
       for (const t of threads) {
         const element = anchorDescription(root, t.frame, t.anchor)
-        const anchor = `${t.frame ? ` on ${t.frame}` : ''}${element ? ` · ${element}` : ''}`
+        const anchor = validBoardAnchor(t.anchor) ? ` ${element}` : `${t.frame ? ` on ${t.frame}` : ''}${element ? ` · ${element}` : ''}`
         console.log(`  ${t.resolved ? '✓' : '○'} ${t.id}${anchor} - ${t.deleted ? '(comment deleted)' : `${t.agent ? 'Marver' : t.author?.name ?? '?'}: ${t.body ?? ''}${filesNote(t.files)}`}${t.replies.length ? ` (+${t.replies.length})` : ''}${t.addressedIn ? ` → ${t.addressedIn}` : ''}`)
         // a reply's files are named under its thread - its words are in --json, as before
         for (const r of t.replies) if (r.files?.length) console.log(`      ↳ ${r.id} - ${r.agent ? 'Marver' : r.author?.name ?? '?'}:${filesNote(r.files)}`)
@@ -161,6 +163,7 @@ export async function commentsCommand(root: string, action: string, value: strin
     }
     case 'new': {
       if (opts.thread !== undefined) return addToThread(root, String(opts.thread), value, opts)
+      if (opts.point !== undefined) return boardNote(root, value, opts)
       if (!value || !opts.body) throw new Error('usage: comments new <scene/frame> --body "..." --on "<words it shows>" | --at "<selector or data-testid>" [--nth <n>] [--fyi] [--board <board>]')
       const { resolveLink, devOrigin, linkFor } = await import('./link.ts')
       const r = resolveLink(root, [value], opts.board)
@@ -192,6 +195,7 @@ export async function commentsCommand(root: string, action: string, value: strin
       if (!value) throw new Error('usage: comments move <thread-id> --on "<words it shows>" | --at "<selector or data-testid>" [--nth <n>]')
       const t = allThreads(root).find((t) => t.id === value)
       if (!t) throw new Error(`no thread ${value} in design/comments/`)
+      if (validBoardAnchor(t.anchor)) throw new Error(`thread ${value} is on the board itself - it stays at its point`)
       if (!t.frame || isNoteThread(t)) throw new Error(`thread ${value} is not pinned in a frame - move it on the canvas`)
       const target = commentTarget(root, t.frame, opts)
       const draw = target.element !== undefined || target.paper !== undefined
@@ -342,6 +346,30 @@ const addToThread = (root: string, id: string, frame: string | undefined, opts: 
 }
 
 /** A thread pinned on a sticky note (spec 18), not in the frame document. */
+/** `comments new --board <b> --point <x,y>` (spec 48 C): a note on the board itself, at a point - no frame. Its relation
+ *  words come from the board as it is now; a copied Target text naming another board than --board is refused. */
+async function boardNote(root: string, value: string | undefined, opts: any) {
+  const usage = 'usage: comments new --board <board> --point <x,y | "[board] canvas (x, y)"> --body "..." [--fyi]'
+  if (value !== undefined) throw new Error(`a note on the board itself names no frame - drop "${value}" or --point\n${usage}`)
+  if (!opts.body) throw new Error(usage)
+  const p = readPoint(opts.point)
+  if (typeof p === 'string') throw new Error(p)
+  const board = opts.board === undefined ? p.board : String(opts.board)
+  if (p.board && board !== p.board) throw new Error(`--point is on board ${p.board}, not ${board} - name one board`)
+  if (!board) throw new Error(`name the board: --board <board> (or paste the Target's copied "[board] canvas (x, y)")\n${usage}`)
+  const { loadGeoContext, boardBoxes, readGeoBoard } = await import('../server/board-geometry.ts')
+  const ctx = await loadGeoContext(root)
+  const anchor = boardAnchor(p.at, relationTo(p.at, boardBoxes(ctx, readGeoBoard(ctx, board))))
+  const threadId = randomUUID()
+  appendEvents(join(root, 'design', 'comments'), board, [{
+    id: randomUUID(), ts: Date.now(), type: 'create', commentId: threadId, board, anchor,
+    ...marverAuthor(root), body: plainDashes(String(opts.body)), asks: !opts.fyi,
+  }])
+  const { devOrigin, linkFor } = await import('./link.ts')
+  const origin = await devOrigin(root)
+  console.log(`  pinned a note ${anchorDescription(root, undefined, anchor)} (board ${board})${origin ? `: ${linkFor(root, origin, `#/b/${board}?c=${threadId}`)}` : ''}`)
+}
+
 const isNoteThread = (t: Thread) => !!(t.anchor as { el?: { note?: unknown } } | undefined)?.el?.note
 
 /** The anchor for a target: checked against the rendered frame when `dev` runs (the full element

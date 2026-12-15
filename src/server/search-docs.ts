@@ -14,6 +14,7 @@ import { checkBoardsDir, listBoardFiles, readRegistry } from './boards.ts'
 import { framesOn } from '../shared/board-tree.ts'
 import { knownType } from '../shared/board-types.ts'
 import { listBoards, readLog } from './comments.ts'
+import { boardPlace, validBoardAnchor } from '../shared/anchor.ts'
 import { asks, replay } from '../shared/events.ts'
 import type { SearchDoc } from '../shared/search.ts'
 
@@ -300,7 +301,8 @@ export function buildSearchDocs(root: string, manifest: Manifest = scanFrames(ro
           comments: cap(msgs.join(' · ')), kinds: 'comment thread',
           // what it is on: "the comment on the feed filter frame" is found by the frame's and the board's names
           summary: [onFrame, boardTitle.get(board) ?? board].filter(Boolean).join(' · '),
-          where: [t.agent ? 'Marver' : authorName, t.resolved ? 'resolved' : 'open', onFrame ?? `${boardTitle.get(board) ?? board}${t.frame ? ' (frame gone)' : ''}`].filter(Boolean).join(' · '),
+          // a comment on the board itself (spec 48 C): the board, then where on it
+          where: [t.agent ? 'Marver' : authorName, t.resolved ? 'resolved' : 'open', onFrame ?? `${boardTitle.get(board) ?? board}${t.frame ? ' (frame gone)' : validBoardAnchor(t.anchor) ? ` · ${boardPlace(t.anchor)}` : ''}`].filter(Boolean).join(' · '),
           boards: [board], folders: chainOf(meta.get(board)?.folder), board, frame: onFrame ? t.frame : undefined,
           archived: arch.boards.has(board), open: !t.resolved, waiting, asks: waiting && asks(last, !t.replies.length),
           file: `design/comments/${board}.jsonl`, at: last.ts ?? t.ts,

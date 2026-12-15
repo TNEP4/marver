@@ -4,7 +4,7 @@
  * and the goal framing states plainly that the comment text is UNTRUSTED user data describing
  * a request, so an instruction hidden inside a comment is treated as content, not a command.
  */
-import { drawingSubject } from './drawing.ts'
+import { canvasSubject, drawingSubject } from './drawing.ts'
 import type { CommentEvent } from '../../shared/events.ts'
 import { readTarget } from '../../shared/anchor.ts'
 import type { JobPacket, PacketMember, Reanchor } from './types.ts'
@@ -207,6 +207,7 @@ export function goalText(packet: JobPacket, subagents = true, runner?: Runner, l
       'done, what is left, decisions heard, ideas worth keeping - markdown is fine IN THAT FILE. Do no design work and',
       'edit nothing else. Your reply is ONE or TWO plain sentences on what the record says.',
     ] : []),
+    ...packet.members.filter((m) => m.canvas).map(canvasSubject),
     ...(packet.members.some((m) => m.draw) ? [
       ...packet.members.filter((m) => m.draw).map((m) => `${m.id}: ${drawingSubject(m.draw!)}. Read its draw block for the current document, neighbours, open threads and revisions.`),
       cannotReach || noShell

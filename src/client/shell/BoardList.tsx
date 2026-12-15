@@ -9,7 +9,7 @@ import { PHASE_LABEL, STATUS_LABEL } from '../../shared/status.ts'
 import { canvasCtl } from './canvas/Canvas.tsx'
 import { isLatest, navigated, switchFor } from './goto.ts'
 import { rollup } from '../../shared/marks.ts'
-import { Bubble, markSeenFrom, resolveAllFrom, useAsks, type ResolveScope } from './marks-ui.tsx'
+import { Bubble, markSeenFrom, resolveAllFrom, useAsks, useBoardAsks, type ResolveScope } from './marks-ui.tsx'
 import { exportPdf } from './pdf-export.tsx'
 import { Tip } from './Tip.tsx'
 import { copyToClipboard, type MenuItem, type MenuOpener } from './ContextMenu.tsx'
@@ -78,6 +78,9 @@ export function BoardList({ onMenu }: { onMenu: MenuOpener }) {
   const marks = useStore((s) => s.marks)
   const asks = useAsks()
   const framesOf = (boards: string[]) => boards.flatMap((b) => marks?.boards[b] ?? [])
+  // questions on no frame (a comment on the board itself, spec 48 C) count on their board's row - the one you are on too
+  const boardAsks = useBoardAsks()
+  const withBoardAsks = (r: { asks: number; fresh: number }, boards: string[]) => ({ ...r, asks: r.asks + boards.reduce((n, b) => n + (boardAsks.get(b)?.ask ?? 0), 0) })
   // Mark all as seen, and beside it Resolve all comments (spec 31 B.1) - for what the row stands for: a board, a folder
   const seeAll = (boards: string[], scope: ResolveScope): MenuItem[] => (!PUBLISHED ? [
     { label: 'Mark all as seen', icon: <CheckIcon size={15} />, onClick: () => markSeenFrom({ via: 'context', in: 'shell' }, framesOf(boards)) },
@@ -559,7 +562,7 @@ export function BoardList({ onMenu }: { onMenu: MenuOpener }) {
     const canDrag = !PUBLISHED
     const item: Drag = { kind: 'board', name: n }
     // the board you are on shows nothing: its rows below speak for themselves
-    const r = n === board ? { asks: 0, fresh: 0 } : rollup(marks, asks, framesOf([n]))
+    const r = withBoardAsks(n === board ? { asks: 0, fresh: 0 } : rollup(marks, asks, framesOf([n])), [n])
     return (
       <button key={`b:${n}`} data-board-row data-board={n} data-folder={parent ?? undefined} data-depth={depth} data-reorderable={canDrag || undefined}
         className={`it board${indent(depth)}${n === board ? ' cur' : ''}${r.asks ? ' mk-ask' : r.fresh ? ' mk-new' : ''}${dragging ? ' dragging' : ''}${s.cls}`} style={s.style}
@@ -640,7 +643,7 @@ export function BoardList({ onMenu }: { onMenu: MenuOpener }) {
             // a closed folder's one slot rolls up what it hides: a question first, else a blue count
             // spec 31 B.7: closed, its number is its asks only - new is a blue dot, never a count; open, its board count
             if (open) return <small>{boards.length}</small>
-            const r = rollup(marks, asks, framesOf(boards))
+            const r = withBoardAsks(rollup(marks, asks, framesOf(boards)), boards)
             return r.asks ? <Bubble n={r.asks} /> : r.fresh ? <i className="mk-slot"><i className="mk-dot" data-mark="new" aria-label="new inside" /></i> : null
           })()}
         </button>,

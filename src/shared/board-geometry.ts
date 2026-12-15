@@ -341,6 +341,13 @@ export function insertBand(layout: unknown, sceneRows: unknown, scene: string): 
   return {}
 }
 
+/** What a board's load does with the nodes its file gives no place (spec 45 Part 1 load time, Part 4): with the layout
+ *  rules on, a board the owner arranged, a board laid out by hand, or one whose layout would run over a held card, parks
+ *  them alone - nothing else moves; otherwise the whole board is laid out (a board with no place at all, always). The
+ *  page's load (store.ts) and the server's reading of a board (board-geometry.ts boardBoxes) decide it here alike. */
+export const parksPlaceless = (o: { layoutOn: boolean; placed: number; arranged: boolean; composed: boolean; heldOverlap: () => boolean }): boolean =>
+  o.layoutOn && o.placed > 0 && (o.arranged || !o.composed || o.heldOverlap())
+
 /** The margin a parked node keeps from every card (the newcomer spacing of auto-place.ts). */
 export const PARK_MARGIN = 96
 

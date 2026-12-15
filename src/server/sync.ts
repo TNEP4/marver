@@ -20,7 +20,7 @@ import { appendEvents, diffEvents, listBoards, readLog, shareable, type CommentE
 import { blobPath, LocalStoreError, localStore, storeExpected, validBoard, verifyRef, type Store } from './files.ts'
 import { deletedMessages, replay } from '../shared/events.ts'
 import { AS_HEADER, FILE_ID, FILES_CAP_QUERY, FILE_LIMITS, hasContent, parseFilesCap, sameStored, TOUCH_HEADER, validFileRef, validFileRefs, type FileRef, type FilesCap } from '../shared/files.ts'
-import { isDrawAnchor, validDrawAnchor } from '../shared/anchor.ts'
+import { anchorProblems, isDrawAnchor } from '../shared/anchor.ts'
 import { isThreadMove, operatorId, publicCommentEvent, publishableAgentEvent, reservedMarverName } from '../shared/agent-events.ts'
 import { CLI_TOKEN_CHARS, MIN_CLI_TOKEN } from './auth.ts'
 import { marverHome } from './slots.ts'
@@ -388,6 +388,9 @@ export function unauthorized(events: CommentEvent[], log: CommentEvent[], accoun
   // the log's order: by time, then as written
   const at = new Map(events.map((e, i) => [e, i]))
   const before = (a: CommentEvent, b: CommentEvent) => a.ts < b.ts || (a.ts === b.ts && at.get(a)! < at.get(b)!)
+  // the anchor rules the canvas checks (spec 48 C): against what it holds before these
+  const sending = new Set(events.map((e) => e.id))
+  const anchorWhy = new Map(anchorProblems(events, log.filter((e) => !sending.has(e.id))).map((w, i) => [events[i], w]))
   for (const e of events) {
     let why: Held['why'] | null = null
     const target = e.commentId ?? ''
@@ -403,7 +406,7 @@ export function unauthorized(events: CommentEvent[], log: CommentEvent[], accoun
     // one event no request can carry (0.43): the server reads at most 256 KB a request, sync cuts at 200 KB
     else if (eventBytes(e) + BODY_OVERHEAD > POST_BYTES) why = 'too-big-to-send'
     else if (pre?.has(e.id)) why = pre.get(e.id)!
-    else if (draw && !validDrawAnchor(e.anchor)) why = 'anchor-refused'
+    else if (anchorWhy.get(e)) why = 'anchor-refused'
     else if (e.body !== undefined && (typeof e.body !== 'string' || e.body.length > 10_000)) why = 'body-refused'
     else if ((e.agent || draw) && caps && caps.operator === false) why = 'needs-operator'
     else if ((e.agent && caps && !caps.agentEvents) || (draw && caps && !caps.drawAnchors) || (caps && !caps.threadMoves && isThreadMove(e))) why = 'old-canvas'
