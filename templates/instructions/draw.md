@@ -17,7 +17,8 @@ edits the file directly, and looks at the result with its look tool.
    to see changes since your last read.
 2. Edit. Prefer `draw add` with elements for new structure; use `set`, `move` and
    `rm` for small, exact changes.
-3. Run `npx marver shot <frame>`, look at the image, and fix what needs work.
+3. Run `npx marver check <frame>` (never done while it fails), then `npx marver shot <frame>`, look at
+   the image, and fix what needs work.
    Repeat until the drawing reads clearly. Never rewrite a drawing from memory.
 
 Create and pin a drawing with `npx marver draw new <board> --scene checkout

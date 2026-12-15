@@ -142,12 +142,17 @@ current design.
 Drawings are polished in place: the scene version rule above does not apply.
 Before a commented change in chat, `npx marver work start <drawing>`; read
 `design/instructions/draw.md`, keep element ids, use set/move on elements with open
-threads, and check with `npx marver shot <drawing>`. Finish with `work done`.
+threads, then `npx marver check <drawing>` and look with `npx marver shot <drawing>`. Finish with `work done`.
 The drawing's revisions and git are the before; name the revision in each reply.
 If commits are authorized, stage only the paths touched under
 `design/scenes/<scene> design/comments`. Never version an entire scene for a drawing round.
 Siblings here are elements of the same kind in the same drawing: change them
 only when asked, otherwise ask in the thread.
+
+## Check before you say done
+
+After changing frames, run `npx marver check` - as a compiler: it loads each frame you changed fresh and
+prints `ok`, or `failed` with the first error. Never say done while one fails: fix it and check again.
 
 ## Comments are your work queue
 

@@ -152,8 +152,11 @@ describe('spec 48 H: check the frames you changed before you hand back', () => {
       expect(r).toContain('Never hand back while one fails: fix it and check again.')
     }
   })
-  it('the agent guide says it in its verify step', () => {
-    for (const rel of ['templates/AGENTS-studio.md', 'templates/AGENTS-embedded.md']) {
+  it('the agent guide says it in its verify step, and the instruction files where they say to look', () => {
+    expect(flat(read('templates/instructions/iterate.md'))).toContain('After changing frames, run `npx marver check`')
+    expect(flat(read('templates/instructions/draw.md'))).toContain('Run `npx marver check <frame>` (never done while it fails)')
+    expect(flat(read('templates/instructions/slides.md'))).toContain('`npx marver check --scene <deck>`: every slide `ok`')
+    for (const rel of ['templates/AGENTS-studio.md', 'templates/AGENTS-embedded.md', 'templates/instructions/iterate.md']) {
       const t = flat(read(rel))
       expect(t, rel).toContain('After changing frames, run `npx marver check`')
       expect(t, rel).toContain('Never say done while one fails: fix it and check again.')

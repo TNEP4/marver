@@ -260,6 +260,7 @@ are stuck.
 
 ## Review - before you present
 
+- **It works.** `npx marver check --scene <deck>`: every slide `ok` - never present while one fails.
 - **The contact sheet.** `npx marver shot --scene <deck>`, then look at every
   slide small, side by side. Does it read as one deck with range, or one
   shape repeated with different words? Squint: where does the eye land on each?
