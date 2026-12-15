@@ -1882,12 +1882,31 @@ describe('review 3', { timeout: 30_000 }, () => {
     it('listed: the level; not listed, a near name, an error: none - the run inherits', async () => {
       const yes = await withHelp('Options:\n  --effort <level>   Effort level for the current session\n')
       expect(await yes.ad.effort!('high', at)).toBe('high')
-      expect(yes.calls).toEqual([{ cmd: 'claude', args: ['--help'], o: expect.objectContaining({ cwd: '/r/repo', env: at.env, timeout: 15_000 }) }])
+      expect(yes.calls).toEqual([{ cmd: 'claude', args: ['--help'], o: expect.objectContaining({ cwd: '/r/repo', env: at.env }) }])
       expect(yes.calls[0]!.o.env).not.toHaveProperty('CLAUDE_CODE_SESSION_ID')
       for (const help of ['Options:\n  --model <m>\n', '  --effort-level <l>  not this one\n', new Error('spawn claude ENOENT')]) {
         const no = await withHelp(help)
         expect(await no.ad.effort!('high', at), String(help)).toBeUndefined()
       }
+    })
+    it('a claude that never answers is killed after 15 s and is no; its late answer changes nothing', async () => {
+      vi.useFakeTimers()
+      try {
+        let late: (e: Error | null, out: string) => void = () => {}
+        const kill = vi.fn()
+        vi.resetModules()
+        vi.doMock('node:child_process', async (orig) => ({ ...(await orig<typeof import('node:child_process')>()),
+          execFile: (_c: string, _a: string[], _o: object, cb: typeof late) => { late = cb; return { kill } } }))
+        const { claudeAdapter: ad } = await import('../src/server/jam/adapter/claude.ts').finally(() => vi.doUnmock('node:child_process'))
+        const asked = ad.effort!('high', at)
+        await vi.advanceTimersByTimeAsync(14_999)
+        expect(kill).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(1)
+        expect(await asked).toBeUndefined()
+        expect(kill).toHaveBeenCalledWith('SIGKILL')
+        late(null, '  --effort <level>\n')
+        expect(await ad.effort!('high', at)).toBeUndefined()
+      } finally { vi.useRealTimers() }
     })
     it('asked once per process: again, and by runs that ask at the same time', async () => {
       const h = await withHelp('  --effort <level>\n', 30)

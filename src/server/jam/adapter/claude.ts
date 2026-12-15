@@ -33,9 +33,13 @@ const cleanModel = (raw: unknown): string | undefined =>
  *  ask at once. Anything but the flag listed (an error, a timeout) is no: the run takes the tool's own effort. */
 let takesEffort: Promise<boolean> | undefined
 export const claudeTakesEffort = (cwd: string, env: NodeJS.ProcessEnv): Promise<boolean> => takesEffort ??= new Promise((done) => {
+  let child: ReturnType<typeof execFile> | undefined
+  // its own clock: a `claude` that never ends is killed and is no - a late answer changes nothing
+  const late = setTimeout(() => { try { child?.kill('SIGKILL') } catch { /* gone */ } done(false) }, 15_000)
+  late.unref?.()
   try {
-    execFile('claude', ['--help'], { cwd, env, encoding: 'utf8', timeout: 15_000, maxBuffer: 1 << 20 }, (err, out) => done(!err && /(?:^|[\s,])--effort(?![\w-])/m.test(String(out))))
-  } catch { done(false) }
+    child = execFile('claude', ['--help'], { cwd, env, encoding: 'utf8', maxBuffer: 1 << 20 }, (err, out) => { clearTimeout(late); done(!err && /(?:^|[\s,])--effort(?![\w-])/m.test(String(out))) })
+  } catch { clearTimeout(late); done(false) }
 })
 
 export const claudeAdapter: JamAdapter = {
