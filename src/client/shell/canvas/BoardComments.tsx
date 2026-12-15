@@ -17,11 +17,12 @@ import { relationTo } from '../../../shared/where.ts'
 
 /** Comments on the board itself (spec 48 C), in #sh-world at their world point: a frame moved, tidied or deleted never
  *  moves a pin (Figma's rule for canvas comments). Pins, card and composer are the frame's own, unclamped; zoom-steady as
- *  frame pins; hidden with ⇧C, and with Hide UI (CSS). In comment mode a click on the empty board opens the composer
+ *  frame pins; hidden with ⇧C, with Hide UI (CSS), and under play or focus. In comment mode a click on the empty board opens the composer
  *  there - the Target's 4 px rule, never while the Target or the laser has the pointer. A malformed anchor shows no pin. */
 export function BoardCommentLayer() {
   const board = useStore((s) => s.board)
   const scale = useStore((s) => s.scale)
+  const playing = useStore((s) => !!s.play)   // play and focus draw over the board: none of its comments under them
   const show = useComments((s) => s.show)
   const active = useComments((s) => s.active)
   const draft = useComments((s) => s.draft)
@@ -47,7 +48,7 @@ export function BoardCommentLayer() {
     const [x, y] = rest.split(',').map(Number)
     return [x, y].every(Number.isFinite) && (!drafting || newDraftKey(drafting) !== `${boardDraftPrefix(board)}${rest}`) ? [{ x, y }] : []
   })
-  if (!show || (!open.length && !drafting && !kept.length)) return null
+  if (!show || playing || (!open.length && !drafting && !kept.length)) return null
   const inv = 1 / Math.max(0.01, scale)
   const placed = placePins(open, new Map(open.map((t) => [t.id, (t.anchor as BoardAnchor).at])), 0, inv)
   const card = active ? open.find((t) => t.id === active) : undefined
