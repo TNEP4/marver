@@ -69,6 +69,9 @@ let keepPending: (() => void) | undefined
 let flight: Camera | null = null
 /** Each flight's number: a background tab's landing re-applies itself only while it is still the newest */
 let flyGen = 0
+/** spec 48 Part E: a fit asked for while the canvas has no box (its page hid the iframe) cannot be measured - the latest
+ *  is kept and runs once, at once, when it has one again; any camera move meanwhile replaces it */
+let blindFit: (() => void) | null = null
 function keepCamera(x: number, y: number, scale: number) {
   if (!WS) return
   const board = useStore.getState().board
@@ -251,6 +254,7 @@ export function Canvas() {
   // every camera move the canvas aims (a fit, a zoom, a camera restored): where it lands, while rzpp flies there, and the
   // boot queue told - the first frame of a board starts now, ranked on that view, not once the flight is over
   const fly = (x: number, y: number, scale: number, msAsked: number) => {
+    blindFit = null
     // a tab in the background draws no frames: its camera lands at once, where a flight nobody sees would wait for it
     // to come forward (`marver show` to a background tab, spec 31 D3)
     const hidden = shownPage.visibilityState === 'hidden'
@@ -264,6 +268,22 @@ export function Canvas() {
     // ...but its frame queued before that still lands its own end when it runs (the library cannot cancel it; in a tab
     // in the background, when frames resume): this landing goes again right after it, unless a newer flight came since
     if (landed) requestAnimationFrame(() => { if (gen === flyGen) ref.current?.setTransform(x, y, scale, 0) })
+    // hidden while it flies (an embedding page's display: none, the tab sent back): no frame comes to carry it on - it lands
+    // where it was going, now, as this same flight (what waits for it sees it land; its own last frame, when frames come
+    // again, lands it there too)
+    if (ms) {
+      const hide = () => {
+        if (shownPage.visibilityState !== 'hidden') return
+        off()
+        if (gen !== flyGen || !flight || !ref.current) return
+        flight = null
+        ref.current.instance.animation = null
+        ref.current.setTransform(x, y, scale, 0)
+      }
+      const off = () => { shownPage.removeEventListener('visibilitychange', hide); clearTimeout(over) }
+      const over = setTimeout(off, ms + 250)
+      shownPage.addEventListener('visibilitychange', hide)
+    }
     aimed()
   }
   const scaleTimer = useRef(0)
@@ -279,6 +299,9 @@ export function Canvas() {
 
   useEffect(() => {
     const wrap = () => document.querySelector('.sh-canvas') as HTMLElement | null
+    // no box to fit in: an embedding page hid the canvas (a tab in the background keeps its size)
+    const blind = () => { const el = wrap(); return !!el && (!el.clientWidth || !el.clientHeight) }
+    let replaying = false
     // focus=true (selection fits): center on the TRUE viewport center for a proper focus
     // state, then clamp back into the chrome-free band only if the content would slide
     // under the sidebar or pill. Small frames land dead center; wide selections degrade
@@ -286,6 +309,7 @@ export function Canvas() {
     const fitRect = (x: number, y: number, w: number, h: number, focus = false, max = 1, ms = 320) => {
       const el = wrap()
       if (!el || !ref.current) return
+      if (replaying) ms = 0
       const p = insets(el)
       const vw = el.clientWidth, vh = el.clientHeight
       const aw = vw - p.left - p.right
@@ -305,6 +329,7 @@ export function Canvas() {
       fly(tx, ty, scale, ms)
     }
     const fitKeys = (keys: string[], focus: boolean) => {
+      if (blind()) { blindFit = () => fitKeys(keys, focus); return }
       const st = useStore.getState()
       const sel = new Set(keys)
       const ns = st.nodes.filter((n) => sel.has(n.key))
@@ -354,6 +379,7 @@ export function Canvas() {
     canvasCtl.fitRect = (r, { of = 'world', max = 1, pad = 0, still, signal } = {}) => {
       const el = wrap(), t = ref.current?.instance.transformState
       if (!el || !t || signal?.aborted) return Promise.resolve(false)
+      if (blind()) { blindFit = () => void canvasCtl.fitRect(r, { of, max, pad, still: true }); return Promise.resolve(true) }
       const c = el.getBoundingClientRect()
       const x = (n: number) => (of === 'world' ? n : (n - c.left - t.positionX) / t.scale), y = (n: number) => (of === 'world' ? n : (n - c.top - t.positionY) / t.scale)
       // the air is on the screen, the fit in the world: grown by what it will be at the scale it lands on, at most `max`
@@ -362,12 +388,22 @@ export function Canvas() {
       fitRect(x(r.left) - pad / s, y(r.top) - pad / s, w + 2 * pad / s, h + 2 * pad / s, true, max, still ? 0 : 320)
       return canvasCtl.settled({ signal })
     }
+    // shown again with a box: the fit kept for it runs once, with no flight
+    const seen = () => {
+      if (!blindFit || blind()) return
+      const fit = blindFit
+      blindFit = null
+      replaying = true
+      try { fit() } finally { replaying = false }
+    }
+    shownPage.addEventListener('visibilitychange', seen)
     canvasCtl.settled = async ({ still, signal } = {}) => {
       if (still && flight && canvasCtl.cameraBusy()) fly(flight.x, flight.y, flight.scale, 0)
       const gen = flyGen
       while (gen === flyGen && !signal?.aborted) {
         if (!canvasCtl.cameraBusy()) return true
-        await new Promise((r) => requestAnimationFrame(r))
+        // a frame, or 100 ms where none come (a page hidden meanwhile: its flight has landed)
+        await new Promise((r) => { const late = setTimeout(r, 100); requestAnimationFrame(() => { clearTimeout(late); r(null) }) })
       }
       const t = ref.current?.instance.transformState
       if (signal?.aborted && gen === flyGen && t && canvasCtl.cameraBusy()) fly(t.positionX, t.positionY, t.scale, 0)   // called off: here, not there
@@ -424,7 +460,7 @@ export function Canvas() {
       // the reflow commits before the next frame; an anchor nothing consumed must never steer a later change
       requestAnimationFrame(() => { if (heldView === held) heldView = null })
     }
-    return unkeep
+    return () => { unkeep(); shownPage.removeEventListener('visibilitychange', seen) }
   }, [])
 
   // first load opens on the whole board (same as ⇧1) - the default 100% transform is an
