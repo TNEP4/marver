@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { appendEvents, readLog, replay, type CommentEvent } from '../src/server/comments.ts'
-import { createJam, type JamHooks } from '../src/server/jam/daemon.ts'
-import { claudeAdapter, claudeHelp, sandboxReady } from '../src/server/jam/adapter/claude.ts'
+import { agentEnv, createJam, type JamHooks } from '../src/server/jam/daemon.ts'
+import { claudeAdapter, sandboxReady } from '../src/server/jam/adapter/claude.ts'
 import { codexAdapter } from '../src/server/jam/adapter/codex.ts'
 import { adapters } from '../src/server/jam/adapter/index.ts'
 import { flushJam, readJam } from '../src/server/perf-jam.ts'
@@ -18,7 +18,7 @@ import { macOf, request, verify, takeRequests, reqDir } from '../src/server/jam/
 import { decide } from '../src/server/jam/permit.ts'
 import { hook, ownHost } from '../src/cli/jam.ts'
 import { claudeSlug, FORK_MAX_BYTES, newestClaude, newestCodex } from '../src/server/jam/fork.ts'
-import { createRuns, NO_SESSION, STALL_MS, OFFER_MS } from '../src/server/jam/runs.ts'
+import { backgroundLine, createRuns, NO_SESSION, STALL_MS, OFFER_MS } from '../src/server/jam/runs.ts'
 import { createQueue } from '../src/server/jam/queue.ts'
 import type { Batch, CaptureRecord, JamAdapter, JobPacket } from '../src/server/jam/types.ts'
 import { packetPath } from '../src/server/jam/packet.ts'
@@ -1845,25 +1845,18 @@ describe('review 3', { timeout: 30_000 }, () => {
     expect(sandboxReady('win32')).toBe(false)
   })
 
-  it('spec 48: a spawned lead runs at jam.effort - Claude Code only when its --help lists the flag, Codex with max as xhigh', () => {
+  it('spec 48: a spawned lead runs at jam.effort - the flag where the tool takes it, Codex with max as xhigh', async () => {
     const o = { root: '/r/repo', mcp: true, skills: true, sandbox: true }
     const after = (args: string[], flag: string) => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined
-    const was = claudeHelp.effort
-    try {
-      claudeHelp.effort = true
-      for (const level of ['low', 'medium', 'high', 'xhigh', 'max'] as const) {
-        expect(claudeAdapter.effort!(level)).toBe(level)
-        const { args } = claudeAdapter.spawnArgs('goal', { ...o, effort: claudeAdapter.effort!(level) })
-        expect(after(args, '--effort')).toBe(level)
-        expect(args.indexOf('--effort')).toBeLessThan(args.indexOf('--output-format'))
-      }
-      // an older Claude Code would refuse a flag it does not know: nothing passed, the run takes its own
-      claudeHelp.effort = false
-      expect(claudeAdapter.effort!('high')).toBeUndefined()
-    } finally { claudeHelp.effort = was }
-    expect(claudeAdapter.spawnArgs('goal', o).args).not.toContain('--effort')
     for (const level of ['low', 'medium', 'high', 'xhigh', 'max'] as const) {
-      const named = codexAdapter.effort!(level)
+      const { args } = claudeAdapter.spawnArgs('goal', { ...o, effort: level })
+      expect(after(args, '--effort')).toBe(level)
+      expect(args.indexOf('--effort')).toBeLessThan(args.indexOf('--output-format'))
+    }
+    expect(claudeAdapter.spawnArgs('goal', o).args).not.toContain('--effort')
+    const at = { cwd: '/r/repo', env: {} }
+    for (const level of ['low', 'medium', 'high', 'xhigh', 'max'] as const) {
+      const named = await codexAdapter.effort!(level, at)
       expect(named).toBe(level === 'max' ? 'xhigh' : level)
       for (const fork of [undefined, 'ses-1']) {
         const { args } = codexAdapter.spawnArgs('goal', { ...o, fork, effort: named })
@@ -1874,6 +1867,46 @@ describe('review 3', { timeout: 30_000 }, () => {
     expect(codexAdapter.spawnArgs('goal', o).args.join(' ')).not.toContain('model_reasoning_effort')
     // the other tools are never told one
     for (const name of ['cursor', 'droid', 'opencode', 'grok', 'pi']) expect(adapters[name as keyof typeof adapters].effort).toBeUndefined()
+  })
+
+  describe('spec 48: whether Claude Code takes --effort is asked once, off the event loop, in the runs\' env', () => {
+    /** a fresh adapter module whose `claude --help` answers `help` (or fails), after `ms` */
+    const withHelp = async (help: string | Error, ms = 0) => {
+      const calls: { cmd: string; args: string[]; o: { cwd?: string; env?: NodeJS.ProcessEnv } }[] = []
+      vi.resetModules()
+      vi.doMock('node:child_process', async (orig) => ({ ...(await orig<typeof import('node:child_process')>()),
+        execFile: (cmd: string, args: string[], o: object, cb: (e: Error | null, out: string) => void) => { calls.push({ cmd, args, o }); setTimeout(() => (help instanceof Error ? cb(help, '') : cb(null, help)), ms) } }))
+      try { return { calls, ad: (await import('../src/server/jam/adapter/claude.ts')).claudeAdapter } } finally { vi.doUnmock('node:child_process') }
+    }
+    const at = { cwd: '/r/repo', env: { ...agentEnv({ PATH: '/bin', CLAUDE_CODE_SESSION_ID: 'mine' }), PWD: '/r/repo' } }
+    it('listed: the level; not listed, a near name, an error: none - the run inherits', async () => {
+      const yes = await withHelp('Options:\n  --effort <level>   Effort level for the current session\n')
+      expect(await yes.ad.effort!('high', at)).toBe('high')
+      expect(yes.calls).toEqual([{ cmd: 'claude', args: ['--help'], o: expect.objectContaining({ cwd: '/r/repo', env: at.env, timeout: 15_000 }) }])
+      expect(yes.calls[0]!.o.env).not.toHaveProperty('CLAUDE_CODE_SESSION_ID')
+      for (const help of ['Options:\n  --model <m>\n', '  --effort-level <l>  not this one\n', new Error('spawn claude ENOENT')]) {
+        const no = await withHelp(help)
+        expect(await no.ad.effort!('high', at), String(help)).toBeUndefined()
+      }
+    })
+    it('asked once per process: again, and by runs that ask at the same time', async () => {
+      const h = await withHelp('  --effort <level>\n', 30)
+      const first = await Promise.all([h.ad.effort!('low', at), h.ad.effort!('max', at), h.ad.effort!('medium', at)])
+      expect(first).toEqual(['low', 'max', 'medium'])
+      expect(await h.ad.effort!('high', at)).toBe('high')
+      expect(h.calls).toHaveLength(1)
+      // an answer of no is kept as well
+      const n = await withHelp(new Error('timed out'))
+      await n.ad.effort!('high', at); await n.ad.effort!('high', at)
+      expect(n.calls).toHaveLength(1)
+    })
+  })
+
+  it('spec 48: jam status says a spawned run waits or runs, and whose copy it is', () => {
+    const b = { batchId: 'abcdef12-0000', frames: ['demo/hero'], runner: { kind: 'fork', agent: 'claude', session: 'ses-a', effort: 'high' } } as unknown as Batch
+    expect(backgroundLine(b, { session: 'ses-a' }, false)).toBe('running in the background: run abcdef12 (demo/hero) - a copy of your session, claude at high effort')
+    expect(backgroundLine(b, { session: 'ses-b' }, true)).toBe('waiting in the background: run abcdef12 (demo/hero) - a copy of another session, claude at high effort')
+    expect(backgroundLine({ ...b, runner: { kind: 'fresh', agent: 'codex' } } as Batch, { session: 'ses-a' }, false)).toBe('running in the background: run abcdef12 (demo/hero) - a fresh agent, codex')
   })
 
   it('spec 48: the daemon passes the lead\'s effort, keeps it on the run and in the timing log, and jam status says it; inherit passes none', async () => {
@@ -1887,13 +1920,29 @@ describe('review 3', { timeout: 30_000 }, () => {
       const want = effort === undefined ? 'medium' : effort === 'inherit' ? undefined : effort
       expect(seen[0]).toBe(want)
       const status = String((await s.ask('status')).text)
-      expect(status).toMatch(new RegExp(`in the background: run [0-9a-f]{8} \\(demo/hero\\) - a (fresh agent|copy of your session), claude${want ? ` at ${want} effort` : ''}$`, 'm'))
+      expect(status).toMatch(new RegExp(`^running in the background: run [0-9a-f]{8} \\(demo/hero\\) - a (fresh agent|copy of your session), claude${want ? ` at ${want} effort` : ''}$`, 'm'))
       await t
       expect(s.jam.snapshot().batches[0].runner?.effort).toBe(want)
       await flushJam(s.root)
       expect(readJam(s.root).events.find((e) => e.kind === 'run')?.effort).toBe(want)
       s.jam.stop(); s.done()
     }
+  })
+
+  it('spec 48: jam status - a spawned run that waits for its process slot says it waits', async () => {
+    const slow: JamAdapter = { ...spawned, effort: (l) => l, spawnArgs() { return { cmd: process.execPath, args: ['-e', `setTimeout(()=>process.stdout.write(JSON.stringify({result:'A background agent did it.'})),3000)`] } } }
+    const s = await setup({ cfg: { sessionMax: undefined, concurrency: 1 }, adapter: slow })
+    for (let i = 1; i <= 2; i++) put(s.root, `design/scenes/demo/f${i}.tsx`)
+    for (let i = 1; i <= 2; i++) tag(s.root, s.dir, `@marver ask ${i}`, undefined, `demo/f${i}`)
+    const t = s.jam.tick()
+    expect(await until(() => (readOffers(s.root, s.conn.id)?.n ?? 0) === 2, 15_000, () => s.jam.runs.tick())).toBe(true)
+    await s.jam.runs.tick(Date.now() + OFFER_MS + 1_000)   // not taken: both go to the background, one process at a time
+    // (the second's runner is set while the first takes its slot)
+    let status = ''
+    for (const end = Date.now() + 15_000; Date.now() < end && !/^running in/m.test(status); await new Promise((r) => setTimeout(r, 50))) status = String((await s.ask('status')).text)
+    expect(status).toMatch(/^running in the background: run [0-9a-f]{8} \(demo\/f\d\) - a (fresh agent|copy of your session), claude at medium effort$/m)
+    expect(status).toMatch(/^waiting in the background: run [0-9a-f]{8} \(demo\/f\d\) - a (fresh agent|copy of your session), claude at medium effort$/m)
+    s.jam.stop(); await t.catch(() => {}); s.done()
   })
 
   it('a mute sent again after its session ended never brings the registration back', async () => {

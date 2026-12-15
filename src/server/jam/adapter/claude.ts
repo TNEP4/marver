@@ -4,7 +4,7 @@
  * message the moment it exists (the real quick ack / clarifying question - not a canned fake),
  * and the final `result` event as the completion reply.
  */
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { onPath } from '../agent.ts'
 import { PROTECTED_GLOBS } from '../permit.ts'
 import { secretGlobs } from '../../secret-homes.ts'
@@ -29,17 +29,20 @@ const cleanModel = (raw: unknown): string | undefined =>
   typeof raw === 'string' ? raw.replace(/\[[^\]]*\]$/, '') || undefined : undefined   // drop the [1m] variant tag
 
 /** Does the installed Claude Code take `--effort` (spec 48)? An older one refuses a flag it does not know, so its
- *  `--help` is read once per process and the answer kept here (a test sets it). */
-export const claudeHelp: { effort?: boolean } = {}
-export const claudeTakesEffort = (): boolean => claudeHelp.effort ??= (() => {
-  try { return /--effort\b/.test(execFileSync('claude', ['--help'], { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'ignore'] })) } catch { return false }
-})()
+ *  `--help` is read once per process - off the event loop, in the runs' own folder and env, one call however many runs
+ *  ask at once. Anything but the flag listed (an error, a timeout) is no: the run takes the tool's own effort. */
+let takesEffort: Promise<boolean> | undefined
+export const claudeTakesEffort = (cwd: string, env: NodeJS.ProcessEnv): Promise<boolean> => takesEffort ??= new Promise((done) => {
+  try {
+    execFile('claude', ['--help'], { cwd, env, encoding: 'utf8', timeout: 15_000, maxBuffer: 1 << 20 }, (err, out) => done(!err && /(?:^|[\s,])--effort(?![\w-])/m.test(String(out))))
+  } catch { done(false) }
+})
 
 export const claudeAdapter: JamAdapter = {
   name: 'claude',
   supportsSubagents: true,
   forks: true,
-  effort: (level) => (claudeTakesEffort() ? level : undefined),
+  effort: async (level, o) => ((await claudeTakesEffort(o.cwd, o.env)) ? level : undefined),
   spawnArgs(goal, o) {
     // Full power (spec 29b, Part 1): Bash runs inside Claude Code's own sandbox (writes in the repo only, no
     // network, keys unreadable, no way out of it), edits in the repo are accepted, and every other question

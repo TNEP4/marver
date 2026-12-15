@@ -434,6 +434,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
     // the session record a wrap-up queues belongs to the session it closes: it goes to your session too
     // a Jam session runs (its own record, written once it ended, is offered to your session by runs.ts - nothing else)
     jamOn: () => !!q.j.session,
+    waiting: (id) => slotWaiting.has(id) || preparing.has(id),
     canSpawn: (agent) => Object.hasOwn(AGENT_BIN, agent) && onPath(AGENT_BIN[agent as JamAgent]),
     own: (b, frame) => {
       if (!/^[\w.@+-]+(\/[\w.@+-]+)+$/.test(frame)) return 'name a frame: <scene>/<name>'
@@ -1234,7 +1235,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
         const s = { mcp: b.power?.mcp ?? true, skills: b.power?.skills ?? true }
         const full = agent === 'claude' || agent === 'codex' || agent === 'cursor'
         // spec 48: the lead's effort, as its tool names it - none when `inherit`, or when the tool cannot be told
-        const effort = full && cfg.effort !== 'inherit' ? ad.effort?.(cfg.effort ?? 'medium') : undefined
+        const effort = full && cfg.effort !== 'inherit' ? await ad.effort?.(cfg.effort ?? 'medium', { cwd: root, env: { ...agentEnv(), PWD: root } }) : undefined
         const opts: SpawnOpts | undefined = full ? { root, mcp: s.mcp, skills: s.skills, ...(ch.kind === 'fork' && ch.session ? { fork: ch.session } : {}), marver: marverCmd(), ...(effort ? { effort } : {}) } : undefined
         // the runner is the decision now: saved before it runs, and the handoff it came from is spent - and what it was
         // formed for: no session's run any more (heldBy, kept)

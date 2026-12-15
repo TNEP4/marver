@@ -43,8 +43,9 @@ export interface JamAdapter {
   spawnArgs(goal: string, opts?: SpawnOpts): { cmd: string; args: string[]; env?: Record<string, string> }
   /** Can it copy one of its own sessions (`opts.fork`)? */
   forks?: boolean
-  /** `jam.effort` as this tool names it, when a run can be led at it (spec 48) - none: the run takes the tool's own */
-  effort?(level: JamEffort): string | undefined
+  /** `jam.effort` as this tool names it, when a run can be led at it (spec 48) - none: the run takes the tool's own.
+   *  `cwd`, `env`: the runs' own, for a tool that is asked first */
+  effort?(level: JamEffort, o: { cwd: string; env: NodeJS.ProcessEnv }): string | undefined | Promise<string | undefined>
   /** Parse the agent's stdout + exit code into the reply, whether it asks, best-effort model id,
    *  and any reanchors - through the one shared parser (packet.ts `parseAgentText`). `said` is
    *  the agent's whole final message, which the daemon splits by member. */
