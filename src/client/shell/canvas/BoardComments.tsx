@@ -5,8 +5,7 @@
 import { useEffect } from 'react'
 import { DraftComposer, Pins, ThreadCard, placePins, useMentionAlerts } from '../Comments.tsx'
 import { boardDraftPrefix, newDraftKey, useComments } from '../comments-store.ts'
-import { draftKeys } from '../drafts.ts'
-import { useAccount } from '../account.ts'
+import { useDraftKeys } from '../drafts.ts'
 import { PencilSimpleIcon } from '../icons.tsx'
 import { useStore } from '../store.ts'
 import { cmd } from '../commands.ts'
@@ -42,9 +41,9 @@ export function BoardCommentLayer() {
   }, [commentMode])
   const open = allThreads.filter((t) => t.board === board && !t.resolved && validBoardAnchor(t.anchor))
   const drafting = draft?.kind === 'board' && draft.board === board ? draft : null
-  // words written on the board and not sent (kept by their point, drafts.ts): a dashed pin there opens them again
-  useAccount()
-  const kept = draftKeys(boardDraftPrefix(board)).flatMap((rest) => {
+  // a first comment written on the board and not sent - words, files or both, kept by their point (drafts.ts): a dashed
+  // pin there opens it again
+  const kept = useDraftKeys(boardDraftPrefix(board), board).flatMap((rest) => {
     const [x, y] = rest.split(',').map(Number)
     return [x, y].every(Number.isFinite) && (!drafting || newDraftKey(drafting) !== `${boardDraftPrefix(board)}${rest}`) ? [{ x, y }] : []
   })
@@ -63,7 +62,8 @@ export function BoardCommentLayer() {
           <PencilSimpleIcon size={16} />
         </button>
       ))}
-      {drafting && <DraftComposer at={drafting.anchor.at} hue={drafting.anchor.hue} />}
+      {/* keyed by its point: another point is another composer, focused */}
+      {drafting && <DraftComposer key={newDraftKey(drafting)} at={drafting.anchor.at} hue={drafting.anchor.hue} />}
     </div>
   )
 }

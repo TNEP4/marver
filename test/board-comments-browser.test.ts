@@ -113,8 +113,30 @@ describe('comments anywhere on the board (spec 48 C), in a real browser', () => 
     await ev(`document.querySelector('.cm-board .cm-pin.kept').click()`)
     await until(`document.querySelector('.cm-board .cm-draft textarea')?.value === 'half a thought'`, 5000)
     expect(await ev(`window.__mvComments.getState().draft.anchor.at`)).toEqual(where)
+    // another point again: the composer there is a new one, focused
+    await click(c.x, c.y)
+    await until(`document.activeElement === document.querySelector('.cm-board .cm-draft textarea') && document.activeElement.value === ''`, 5000)
     await ev(`(window.__mvComments.getState().setDraft(null), window.__mvComments.getState().setMode(false), 1)`)
-  }, 60_000)
+    // files alone are a draft too: a record of one stored file, kept at another point
+    await ev(`(() => {
+      const words = Object.keys(localStorage).find((k) => k.startsWith('mv-draft:board:checkout:'))
+      const suffix = words.replace(/^mv-draft:board:checkout:-?\\d+,-?\\d+/, '')
+      localStorage.setItem('mv-draft-files:board:checkout:2600,900' + suffix, JSON.stringify({ v: 1, account: 'local', board: 'checkout', files: [{ id: 'f-' + 'a'.repeat(64), name: 'spec.pdf', type: 'application/pdf', size: 1200 }] }))
+      return 1
+    })()`)
+    // a reload: both are still there, each at its point
+    await open()
+    await until(`!!document.querySelector('.cm-board .cm-pin.kept[data-kept-draft="${where.x},${where.y}"]') && !!document.querySelector('.cm-board .cm-pin.kept[data-kept-draft="2600,900"]')`, 30_000)
+    // another board shows neither; back, both
+    await open('#/b/other')
+    await sleep(800)
+    expect(await ev(`document.querySelectorAll('.cm-pin.kept').length`)).toBe(0)
+    await open()
+    await until(`document.querySelectorAll('.cm-board .cm-pin.kept').length === 2`, 30_000)
+    await ev(`document.querySelector('.cm-board .cm-pin.kept[data-kept-draft="2600,900"]').click()`)
+    await until(`(document.querySelector('.cm-board .cm-draft')?.textContent ?? '').includes('spec.pdf')`, 5000)
+    await ev(`(window.__mvComments.getState().setDraft(null), 1)`)
+  }, 90_000)
 
   it('the dev server refuses a board comment that names a frame, and a re-pin between the board and a frame', async (ctx) => {
     if (!b) return ctx.skip('no Chrome')

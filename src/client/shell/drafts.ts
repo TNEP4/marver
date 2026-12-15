@@ -37,6 +37,7 @@ export function readDraft(key: string, a: string | null = currentAccount()): str
 }
 export function writeDraft(key: string, words: string, a: string | null = currentAccount()) {
   if (!a) return
+  queueMicrotask(() => keyChanged(key))
   const m = memKey(key, a)
   // on disk when storage takes them; this page keeps its own copy only of words storage refused
   try {
@@ -46,30 +47,11 @@ export function writeDraft(key: string, words: string, a: string | null = curren
     if (words.trim()) { mem.set(m, words); unsaved.add(m) } else { mem.delete(m); unsaved.delete(m) }
   }
 }
-/** The drafts with words kept under `prefix`, for the account signed in - the rest of each key (spec 48 C: a board's
- *  first comments written and not sent, each kept by its point). In this page and on disk. */
-export function draftKeys(prefix: string, a: string | null = currentAccount()): string[] {
-  if (!a) return []
-  const out = new Set<string>()
-  const mhead = memKey(prefix, a)
-  for (const [k, v] of mem) if (k.startsWith(mhead) && v.trim()) out.add(k.slice(mhead.length))
-  try {
-    // a key on disk is `scoped(PREFIX + acctKey(prefix + rest))`: this canvas's own suffix (if any) after the rest
-    const head = PREFIX + acctKey(prefix, a), tail = scoped('')
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i)
-      if (!k || !k.startsWith(head) || !k.endsWith(tail) || k.length <= head.length + tail.length) continue
-      const rest = k.slice(head.length, k.length - tail.length)
-      if (storageKey(prefix + rest, a) === k && localStorage.getItem(k)?.trim()) out.add(rest)
-    }
-  } catch { /* this page's alone */ }
-  return [...out]
-}
-
 /** These words were sent: every copy of them goes - on disk and in this page - and only of them. Newer words in
  *  the same place (another tab's, or typed here while storage refused them) stay. */
 export function clearSent(key: string, words: string, a: string | null = currentAccount()) {
   if (!a) return
+  queueMicrotask(() => keyChanged(key))
   const m = memKey(key, a)
   if (mem.get(m)?.trim() === words) { mem.delete(m); unsaved.delete(m) }
   try { if (localStorage.getItem(storageKey(key, a))?.trim() === words) localStorage.removeItem(storageKey(key, a)) } catch { /* nothing on disk */ }
@@ -169,6 +151,7 @@ export function writeDraftFiles(key: string, board: string | null | undefined, f
     else localStorage.removeItem(filesKey(key, a))
   } catch { /* this page keeps them */ }
   told(m)
+  keyChanged(key)
   workChanged()
 }
 /** Change `key`'s chips by `fn`, from whatever they are now - whether or not a composer shows them (an upload that
@@ -208,6 +191,7 @@ export function clearSentFiles(key: string, sent: readonly FileRef[], a: string 
     }
   } catch { /* nothing on disk */ }
   told(m)
+  keyChanged(key)
   workChanged()
 }
 /** Does this page hold chips under a key starting with `prefix` that are work (anything but a refusal) - the account
@@ -238,6 +222,56 @@ export function dropDraftFiles(prefix: string, keep: (rest: string) => boolean) 
     for (const k of gone) localStorage.removeItem(k)
   } catch { /* nothing on disk */ }
   if (dropped) workChanged()
+  keyChanged('')
+}
+
+// ---- the drafts kept under a prefix (spec 48 C: a board's first comments, kept by their point) ---------------------
+
+const keySubs = new Set<(key: string) => void>()
+/** A draft's words or files changed (`''`: maybe many) - the listings below follow. */
+const keyChanged = (key: string) => { for (const f of [...keySubs]) f(key) }
+/** Does `key` hold a draft - words, or files - for account `a`? */
+const holds = (key: string, board: string, a: string) => !!readDraft(key, a).trim() || readDraftFiles(key, board, a).length > 0
+
+/** The drafts kept under `prefix` with words or files, account `a`'s - the rest of each key. This page's, and on disk. */
+export function draftKeys(prefix: string, board: string, a: string | null = currentAccount()): string[] {
+  if (!a) return []
+  const found = new Set<string>()
+  const mhead = memKey(prefix, a)
+  for (const k of [...mem.keys(), ...chipsMem.keys()]) if (k.startsWith(mhead)) found.add(k.slice(mhead.length))
+  try {
+    // a key on disk is `scoped(<words or files prefix> + acctKey(prefix + rest))`: this canvas's suffix (if any) last
+    const tail = scoped('')
+    for (const head of [PREFIX + acctKey(prefix, a), FILES_PREFIX + acctKey(prefix, a)]) {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i)
+        if (k && k.startsWith(head) && k.endsWith(tail) && k.length > head.length + tail.length) found.add(k.slice(head.length, k.length - tail.length))
+      }
+    }
+  } catch { /* this page's alone */ }
+  return [...found].filter((rest) => holds(prefix + rest, board, a))
+}
+
+/** `draftKeys`, kept current: read once, then changed key by key as drafts change - here, and in another tab. */
+export function useDraftKeys(prefix: string, board: string): string[] {
+  const a = useAccount()
+  const [keys, setKeys] = useState<string[]>([])
+  useEffect(() => {
+    if (!a) { setKeys([]); return }
+    const scan = () => setKeys(draftKeys(prefix, board, a))
+    scan()
+    const onKey = (key: string) => {
+      if (!key) return scan()
+      if (!key.startsWith(prefix)) return
+      const rest = key.slice(prefix.length), has = holds(key, board, a)
+      setKeys((cur) => (cur.includes(rest) === has ? cur : has ? [...cur, rest] : cur.filter((x) => x !== rest)))
+    }
+    const onStorage = (e: StorageEvent) => { if (!e.key || e.key.startsWith(PREFIX) || e.key.startsWith(FILES_PREFIX)) scan() }
+    keySubs.add(onKey)
+    addEventListener('storage', onStorage)
+    return () => { keySubs.delete(onKey); removeEventListener('storage', onStorage) }
+  }, [prefix, board, a])
+  return keys
 }
 
 /** A composer's chips, kept under `key` beside its words (for the account signed in). The setter takes a list or an
