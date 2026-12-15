@@ -738,7 +738,7 @@ async function boot(root: string, opts: DevOptions, instance: string, t: Startup
   if (config.jam) {
     const { startJam } = await import('./jam/daemon.ts')
     const { checkAnchor } = await import('./anchor-check.ts')
-    ;(await import('./board-geometry.ts')).rememberViewports(root, config.viewports)
+    ;(await import('./board-geometry.ts')).rememberCanvas(root, { viewports: config.viewports, layoutOn: (await import('./layout-state.ts')).layoutOn(config) })
     const jam = startJam(root, config.jam, (m) => console.log(m),
       (board) => { server.ws.send('sh:jam-comment', { board } as any); liveChanged() },   // reply landed - fetch now, don't wait the 30s poll
       // a re-pin is found in the rendered frame, as `comments move` finds it

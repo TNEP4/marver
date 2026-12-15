@@ -10,6 +10,7 @@ import { drawingContext } from '../src/server/jam/drawing.ts'
 import { buildPacket, goalText } from '../src/server/jam/packet.ts'
 import { sessionBrief } from '../src/server/jam/session-brief.ts'
 import { jamRules } from '../src/server/jam/rules.ts'
+import { parksPlaceless } from '../src/shared/board-geometry.ts'
 import { resolveAll, undoResolveAll, type Receipt } from '../src/server/comment-actions.ts'
 import { anchorProblems, boardAnchor, isBoardAnchor, validBoardAnchor } from '../src/shared/anchor.ts'
 import type { CommentEvent, Thread } from '../src/shared/events.ts'
@@ -202,9 +203,24 @@ describe('the CLI and Live Jam on a board comment', () => {
     // the same, arranged by hand since: --at
     board('rev2', { layout: { rows: [['shop']] }, arranged: true, nodes: [{ key: 'r-pay', frame: 'shop/pay', x: 0, y: 0, w: 390, h: 844 }] })
     expect(at('rev2', 450, 100).canvas?.place).toBe('at')
-    // the auto board lists none of its frames yet: they are there, as the page places them - not an empty board
+    // the auto board lists none of its frames yet: they are there, as the page places them - not an empty board - but
+    // `boards place --after` takes only a frame its file lists: none to name, so pin (its layout places the frame)
     board('everything', { auto: true })
-    expect(at('everything', 100, 100).canvas).toMatchObject({ nearest: expect.stringMatching(/^shop\//), place: 'after' })
+    const auto = at('everything', 100, 100)
+    expect(auto).toEqual({ canvas: { at: { x: 100, y: 100 }, near: 'on shop/cart', place: 'pin' } })
+    for (const w of brief('everything', auto)) expect(w).toContain('(100, 100), on shop/cart. New frames go on it: `npx marver boards pin everything <scene/frame>`.')
+    // a node with no place: the page lays a board it lays out all out again (cart leaves its saved 2000), and parks the
+    // node alone on one arranged by hand (cart stays) - one decision, shared
+    const mixed = [{ key: 'm-cart', frame: 'shop/cart', x: 2000, y: 0, w: 390, h: 844 }, { key: 'm-pay', frame: 'shop/pay' }]
+    board('mixed', { layout: { rows: [['shop']] }, nodes: mixed })
+    expect(at('mixed', 100, 100).canvas).toMatchObject({ near: 'on shop/cart', nearest: 'shop/cart', place: 'after' })
+    board('mixed2', { layout: { rows: [['shop']] }, arranged: true, nodes: mixed })
+    expect(at('mixed2', 100, 100).canvas).toMatchObject({ near: '1900 left of shop/cart', nearest: 'shop/cart', place: 'at' })
+    expect(parksPlaceless({ layoutOn: true, placed: 1, arranged: false, composed: true, heldOverlap: () => false })).toBe(false)
+    expect(parksPlaceless({ layoutOn: true, placed: 1, arranged: true, composed: true, heldOverlap: () => false })).toBe(true)
+    expect(parksPlaceless({ layoutOn: true, placed: 1, arranged: false, composed: false, heldOverlap: () => false })).toBe(true)
+    expect(parksPlaceless({ layoutOn: true, placed: 0, arranged: true, composed: false, heldOverlap: () => false })).toBe(false)
+    expect(parksPlaceless({ layoutOn: false, placed: 1, arranged: true, composed: false, heldOverlap: () => false })).toBe(false)
     // an empty board says so; one whose geometry cannot be read says nothing but the point
     board('blank', {})
     const blank = at('blank', 10, 20)
@@ -216,6 +232,12 @@ describe('the CLI and Live Jam on a board comment', () => {
     // a malformed one gives nothing
     expect(drawingContext(root, 'flow', { ...t, anchor: { at: { x: 1e9, y: 0 } } })).toEqual({})
     for (const layout of [true, false]) expect(jamRules({ layout })).toContain('A member with `canvas` is a comment on the board itself')
+    // with the layout rules on, --at is forbidden only where the canvas lays the board out - never a blanket "never --at"
+    const packet = buildPacket('b-1', [{ id: 'm1', card: 'c-1', kind: 'comment', board: 'flow', thread: t.id, frames: [], brief: { asks: [], history: [] }, ...ctx }], [])
+    for (const w of [jamRules({ layout: true }), sessionBrief(packet, 'r-12345678.1', undefined, { layout: true })]) {
+      expect(w).not.toMatch(/never --at[,.]/)
+      expect(w).toContain('never --at on a board the canvas lays out')
+    }
   })
 })
 

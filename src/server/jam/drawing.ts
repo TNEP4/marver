@@ -49,7 +49,7 @@ export function drawingContext(root: string, board: string, thread?: Thread): Pi
 export function canvasSubject(m: PacketMember): string {
   const c = m.canvas!, at = `(${c.at.x}, ${c.at.y})`
   const head = `${m.id}: a comment on the board itself - the owner points at the canvas at ${at}`
-  if (c.place === 'pin') return `${head}, on an empty board. New frames go on it: \`npx marver boards pin ${m.board} <scene/frame>\`.`
+  if (c.place === 'pin') return `${head}${c.near ? `, ${c.near}` : ', on an empty board'}. New frames go on it: \`npx marver boards pin ${m.board} <scene/frame>\`.`
   if (!c.place) return `${head}. New frames go near that point.`
   const where = c.place === 'after' && c.nearest ? `--after ${c.nearest}` : `--at ${c.at.x},${c.at.y}`
   return `${head}${c.near ? `, ${c.near}` : ''}. New frames go there: \`npx marver boards place ${m.board} <scene/frame> ${where}\`.`

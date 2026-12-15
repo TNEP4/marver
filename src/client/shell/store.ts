@@ -3,7 +3,7 @@ import { ROUTE } from '../const.ts'
 import { tidy, parseLayout, type BoardLayout, type TidyNode } from './tidy.ts'
 import { clearNoteHeights, noteHeight, noteReserve, notesCramped, sceneNoteHost, scopeNotes, setNoteHeight, tidyNodes } from './notes.ts'
 import { stableNodeKey } from './keys.ts'
-import { frameSize as geoFrameSize, hostsSceneNote, layoutBoard, noteColumnKey, parkNode, type GeoInput } from '../../shared/board-geometry.ts'
+import { frameSize as geoFrameSize, hostsSceneNote, layoutBoard, noteColumnKey, parkNode, parksPlaceless, type GeoInput } from '../../shared/board-geometry.ts'
 import { jamLayoutOn, readArranged, readTidied, type Tidied } from '../../shared/layout-fields.ts'
 import { canvasCtl } from './canvas/ctl.ts'
 import { api, beforeResume, canvasStopped, holdsReload, lostInResume, mvFetch, noteUnsaved, onLinkNotice, resumeOwed, savedInResume, scoped, STOPPED_WAY, withWs } from './api.ts'
@@ -1497,9 +1497,9 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       let parked = 0
       // (an auto board's prune above may have dropped some of them)
       const left = new Set(nodes.filter((n) => positionless.has(n)))
-      if (on && tidied && boardHash && left.size < nodes.length) {
-        const keep = arranged || !composedNow
-          || (nodes.some((n) => n.placed) && layoutBoard(geoInput({ nodes, manifest, layout, layoutRaw, sceneRows, boardAuto })).heldOverlaps.length > 0)
+      if (tidied && boardHash) {
+        const keep = parksPlaceless({ layoutOn: on, placed: nodes.length - left.size, arranged, composed: composedNow,
+          heldOverlap: () => nodes.some((n) => n.placed) && layoutBoard(geoInput({ nodes, manifest, layout, layoutRaw, sceneRows, boardAuto })).heldOverlaps.length > 0 })
         if (keep) {
           tidied = false
           parkNodes(nodes, left, manifest, true)

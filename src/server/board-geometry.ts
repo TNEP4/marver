@@ -6,7 +6,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { boardRev, composedBoard, frameSize, layoutBoard, nodeSize, type GeoFrame, type GeoInput, type GeoNode, type Viewports } from '../shared/board-geometry.ts'
+import { boardRev, composedBoard, frameSize, hostsSceneNote, layoutBoard, nodeSize, parkNode, parksPlaceless, type GeoFrame, type GeoInput, type GeoNode, type Viewports } from '../shared/board-geometry.ts'
 import { placeNewcomers } from '../shared/auto-place.ts'
 import { relationTo, type NodeBox, type XY } from '../shared/where.ts'
 import type { LintContext } from '../shared/board-lint.ts'
@@ -133,42 +133,62 @@ export function readGeoBoard(ctx: GeoCtx, board: string, opts: { recipe?: unknow
 }
 
 /** The frames of a board where the page draws them, world px (spec 48 C), as store.ts materializes them at load: each
- *  where its file puts it, a node the file gives no place where the layout puts it, and on the auto board the frames it
- *  does not list yet placed as the page places newcomers (its frames gone left out). */
-export function boardBoxes(ctx: GeoCtx, g: GeoBoard): NodeBox[] {
+ *  where its file puts it; nodes the file gives no place parked alone or the whole board laid out, as the page decides
+ *  (parksPlaceless); on the auto board the frames it does not list yet placed as the page places newcomers (its frames
+ *  gone left out). `listed`: the frame is on the file's nodes once - what `boards place --after` takes. */
+export function boardBoxes(ctx: GeoCtx, g: GeoBoard, layoutOn = true): (NodeBox & { listed: boolean })[] {
   const byId = new Map(ctx.frames.map((f) => [f.id, f]))
   const auto = g.json.auto === true
-  const nodes = auto ? g.input.nodes.filter((n) => byId.has(n.frame)) : g.input.nodes
-  const placed = (n: GeoNode) => typeof n.x === 'number' && typeof n.y === 'number'
-  const laid = nodes.every(placed) ? null : layoutBoard(g.input).positions
-  const out = nodes.map((n) => {
-    const p = placed(n) ? { x: n.x!, y: n.y! } : laid?.get(n.key) ?? { x: 0, y: 0 }
-    return { frame: n.frame, ...p, ...nodeSize(n, byId.get(n.frame), ctx.viewports, ctx.heights) }
-  })
-  if (auto) placeNewcomers(out, ctx.frames, (f) => frameSize(f, ctx.viewports, ctx.heights), (f, x, y, w, h) => ({ frame: f.id, x, y, w, h }))
-  return out.filter((n) => byId.has(n.frame)).map((n) => ({ id: n.frame, x: n.x, y: n.y, w: n.w, h: n.h }))
+  const fileNodes = auto ? g.input.nodes.filter((n) => byId.has(n.frame)) : g.input.nodes
+  const has = (n: GeoNode) => typeof n.x === 'number' && typeof n.y === 'number'
+  const nodes = fileNodes.map((n) => ({ key: n.key, frame: n.frame, x: has(n) ? n.x! : 0, y: has(n) ? n.y! : 0, ...nodeSize(n, byId.get(n.frame), ctx.viewports, ctx.heights) }))
+  const placeless = new Set(nodes.filter((_, i) => !has(fileNodes[i])))
+  if (placeless.size) {
+    const park = parksPlaceless({ layoutOn, placed: nodes.length - placeless.size, arranged: g.arranged, composed: g.composed,
+      heldOverlap: () => fileNodes.some((n) => n.placed) && layoutBoard(g.input).heldOverlaps.length > 0 })
+    if (park) {
+      // store.ts parkNodes, fresh: each among the placed ones and those parked before it
+      const done = new Set<typeof nodes[number]>()
+      for (const n of nodes) {
+        if (!placeless.has(n)) continue
+        const others = nodes.filter((o) => o !== n && (!placeless.has(o) || done.has(o)))
+        const f = byId.get(n.frame) ?? { id: n.frame, scene: '' }
+        Object.assign(n, parkNode(others, f, n, (id) => byId.get(id)?.variantGroup, undefined, hostsSceneNote(others, f, ctx.scenes, (id) => byId.get(id)?.scene)))
+        done.add(n)
+      }
+    } else for (const [k, p] of layoutBoard(g.input).positions) Object.assign(nodes.find((n) => n.key === k) ?? {}, p)
+  }
+  const once = (frame: string) => g.input.nodes.filter((n) => n.frame === frame).length === 1
+  const out = nodes.map((n) => ({ frame: n.frame, x: n.x, y: n.y, w: n.w, h: n.h, listed: once(n.frame) }))
+  if (auto) placeNewcomers(out, ctx.frames, (f) => frameSize(f, ctx.viewports, ctx.heights), (f, x, y, w, h) => ({ frame: f.id, x, y, w, h, listed: false }))
+  return out.filter((n) => byId.has(n.frame)).map(({ frame, x, y, w, h, listed }) => ({ id: frame, x, y, w, h, listed }))
 }
 
-/** The config's viewports, per repo, as the dev server read them (dev.ts): a frame's size on the board needs them. */
-const viewportsOf = new Map<string, Viewports>()
-export const rememberViewports = (root: string, v: Viewports): void => { viewportsOf.set(root, v) }
+/** What the dev server read of the config, per repo (dev.ts): the viewports a frame's size needs, and whether Live Jam's
+ *  layout rules are on (how a board's placeless nodes are placed). */
+const canvasOf = new Map<string, { viewports: Viewports; layoutOn: boolean }>()
+export const rememberCanvas = (root: string, c: { viewports: Viewports; layoutOn: boolean }): void => { canvasOf.set(root, c) }
 
 /** Where a point on a board is (spec 48 C), from the board as it is now - never from a reader's copy of it: the frames
- *  around it in where.ts's words, the nearest frame, and how a run puts new frames there - `after` that frame on a board
- *  the canvas lays out, `at` the point on one laid out by hand, `pin` on an empty board. Null when the board's geometry
- *  cannot be read (no manifest yet, no such board): then nothing is said about it. */
+ *  around it in where.ts's words, the nearest frame `boards place --after` takes, and how a run puts new frames there -
+ *  `after` that frame on a board the canvas lays out (`pin` when it lists none), `at` the point on one laid out by hand,
+ *  `pin` on an empty board. Null when the board's geometry cannot be read (no manifest yet, no such board): then
+ *  nothing is said about it. */
 export interface BoardPoint { near: string | null; nearest: string | null; place: 'after' | 'at' | 'pin' }
 export function boardPoint(root: string, board: string, at: XY): BoardPoint | null {
   try {
     const manifest = readManifestFile(root)
     if (!manifest) return null
-    const ctx = geoContext(root, manifest, viewportsOf.get(root) ?? {})
+    const c = canvasOf.get(root)
+    const ctx = geoContext(root, manifest, c?.viewports ?? {})
     const g = readGeoBoard(ctx, board)
-    const boxes = boardBoxes(ctx, g)
+    const boxes = boardBoxes(ctx, g, c?.layoutOn ?? true)
     if (!boxes.length) return { near: null, nearest: null, place: 'pin' }
     const away = (b: NodeBox) => Math.hypot(Math.max(b.x - at.x, 0, at.x - (b.x + b.w)), Math.max(b.y - at.y, 0, at.y - (b.y + b.h)))
-    const nearest = boxes.reduce((a, b) => (away(b) < away(a) ? b : a)).id
-    return { near: relationTo(at, boxes), nearest, place: g.composed && !g.arranged ? 'after' : 'at' }
+    const listed = boxes.filter((b) => b.listed)
+    const nearest = listed.length ? listed.reduce((a, b) => (away(b) < away(a) ? b : a)).id : null
+    // a board the canvas lays out takes no run's --at: `after` a frame it lists, else `pin` (its layout places it)
+    return { near: relationTo(at, boxes), nearest, place: g.composed && !g.arranged ? (nearest ? 'after' : 'pin') : 'at' }
   } catch { return null }
 }
 
