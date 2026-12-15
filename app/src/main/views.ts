@@ -982,8 +982,9 @@ export function runCommand(c: AppCommand, via: 'key' | 'menu', key?: KeyFrom): v
       // takes focus (the compose shows it before the focus moves). Not the toggle: while immersive the strip is where
       // focus goes, whoever the recorded owner is (one left on the strip by a menu that closed as the grant came)
       const at = activeTab()
-      if (at?.kind === 'local' && at.reports.immersiveGrant === 'on') { mainEnds.add(at.id); compose(); focusStrip() }
-      else { wakeStrip(); f6() }   // spec 48 D4: a strip the setting has away comes first, then takes focus
+      // spec 48 D4: a strip the Tab strip setting has away comes first (after the grant ends), then takes focus
+      if (at?.kind === 'local' && at.reports.immersiveGrant === 'on') { mainEnds.add(at.id); compose(); wakeStrip(); focusStrip() }
+      else { wakeStrip(); f6() }
       h.done(); return
     }
     case 'mark-flash':

@@ -36,12 +36,20 @@ let owner: Owner | null = null
  * makes the strip first responder before its `tab:menu` arrives, so main reads here who had focus before the press.
  */
 let before: Owner | null = null
+/**
+ * Spec 48 D (Codex r1): the strip holds focus only because nothing else showed (focusShown's last resort) - not the
+ * person's doing, so it does not hold a strip the Tab strip setting has away, and goes to the content once it shows.
+ */
+let fallback = false
 export function setFocusPorts(p: FocusPorts): void { ports = p }
 export const focusOwner = (): Owner | null => owner
+/** Spec 48 D: the keyboard is in the strip by the person's doing (F6, its menu, a press in it), not as a fallback. */
+export const keyboardInStrip = (): boolean => owner?.part === 'strip' && !fallback
 /** Spec 32 B14.2: the last owner that was not the strip (null when none). */
 export const beforeStrip = (): Owner | null => before
 /** Spec 32 B14: `owner`, set as a webContents' own `focus` event would - keeping `beforeStrip` as `track()` does. */
 function own(o: Owner): void {
+  if (o.part !== 'strip') fallback = false
   if (o.part === 'strip' && owner && owner.part !== 'strip') before = owner
   owner = o
 }
@@ -78,6 +86,7 @@ const sameOwner = (a: Owner, b: Owner) => a.part === b.part && (a.part === 'stri
 
 /** The strip, and through `page:focus` its active tab (C8.1's F6 while immersive calls it directly, not the toggle). */
 export function focusStrip(): void {
+  fallback = false
   const s = ports?.strip()
   if (!s || s.isDestroyed()) return
   s.focus()
@@ -91,6 +100,7 @@ export function focusStrip(): void {
  * active tab (pages/strip/main.ts), and so would take focus back from the menu's first row.
  */
 export function focusStripQuiet(): void {
+  fallback = false
   const s = ports?.strip()
   if (!s || s.isDestroyed()) return
   s.focus()
@@ -115,15 +125,24 @@ export function focusShown(): void {
   const content = p.content(id)
   if (content && !content.isDestroyed()) { content.focus(); own({ part: 'content', tab: id }); p.log?.('focus', { to: owner }); return }
   focusStrip()
+  fallback = true
 }
 
-/** Step 4 of compose (after the shows, before the hides): the rule, or a directive from an activation. */
-export function afterShow(directive?: 'shown'): void {
+/**
+ * Step 4 of compose (after the shows, before the hides): the rule, or a directive from an activation. `stripAway` (spec
+ * 48 D): the Tab strip setting has the strip away - a fallback focus there goes to what the active tab shows once it
+ * shows something (with the strip always shown, it stays, as before).
+ */
+export function afterShow(directive?: 'shown', stripAway = false): void {
   const p = ports
   if (!p) return
   if (directive === 'shown') return focusShown()
   if (!owner) return
-  if (owner.part === 'strip') return
+  if (owner.part === 'strip') {
+    const id = p.active()
+    if (stripAway && fallback && id && (p.page(id) || p.content(id))) { p.log?.('focus', { fallback: 'returned' }); focusShown() }
+    return
+  }
   const id = p.active()
   const o = owner
   const lost = o.tab !== id

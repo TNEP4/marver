@@ -17,7 +17,10 @@ interface StripState { mode: string | null; wake: 'strip' | 'lights' | null; pol
 
 let w: WindowRun
 let fake: FakeCanvas
+let old: FakeCanvas
 let id = ''
+/** a canvas with no inset: placed below the strip (an older canvas) */
+let below = ''
 beforeAll(async () => {
   w = await launchWindow('pw', { extraEnv: { MARVER_APP_FAKE_TRUST: '0' } })
   fake = await startFakeCanvas({ home: w.env.home, slotBase: w.slotBase, slot: 5, name: 'Strip', features: ['bridge', 'inset'], script: GROUND_SHELL })
@@ -29,8 +32,16 @@ beforeAll(async () => {
   await waitFor('the hello', () => exec<boolean>(id, '!!(window.__ground && window.__ground.helloAt)'))
   // what the canvas hears of the strip (spec 48 D: onStrip), from its first document on
   await exec(id, 'window.__st = []; window.marverApp.onStrip((s) => window.__st.push(s.shown)); 1')
+  old = await startFakeCanvas({ home: w.env.home, slotBase: w.slotBase, slot: 6, name: 'Old', features: ['bridge'], script: GROUND_SHELL })
+  await old.ready
+  const s2 = await w.until((x) => x.tabs.some((t) => t.reg?.instance === old.instance && t.reg.state === 'ready'), 10_000, 'the older canvas tab')
+  below = s2.tabs.find((t) => t.reg?.instance === old.instance)!.id
+  await front()
 })
-afterAll(async () => { await w?.close(); await fake?.close().catch(() => {}) })
+afterAll(async () => { await w?.close(); await fake?.close().catch(() => {}); await old?.close().catch(() => {}) })
+
+/** the window in front: the pointer is read only for a focused, shown window (the test port stands in for the pointer alone) */
+const front = () => w.run.pw!.evaluate(({ BaseWindow }) => { const b = BaseWindow.getAllWindows()[0]!; b.show(); b.focus() })
 
 const exec = <T>(target: string, js: string) => w.run.call<T>('exec', { target, js })
 const st = () => w.run.call<StripState>('strip:state')
@@ -150,6 +161,108 @@ describe('spec 48 D: the Tab strip setting, each mode', () => {
     await w.run.call('activate', { id })
     await waitFor('the canvas told it is back', async () => (await heard()).at(-1) === true)
     expect(await page()).toEqual({ band: false, overlay: false, immersive: false })
+    await w.run.call('strip:pointer', null)
+  })
+})
+
+describe('Codex r1: the transitions', () => {
+  const activeRole = () => exec<string | null>('strip', `document.hasFocus() && document.activeElement ? document.activeElement.getAttribute('role') : null`)
+  const hideUi = (on: boolean) => exec(id, `window.marverApp.menu([{ id: 'hide-ui', group: 'view', label: 'Hide UI', hint: 'H', checked: ${on} }]); 1`)
+  const wish = (on: boolean) => exec(id, `(window.__imm ||= [], window.__immOff ||= window.marverApp.onImmersive((s) => window.__imm.push(s)), window.marverApp.immersive({ on: ${on} }), 1)`)
+  const granted = () => waitFor('immersive granted', async () => { const a = await exec<{ on: boolean }[]>(id, 'window.__imm || []'); return a.at(-1)?.on === true })
+  const setup = async (m: string) => { await mode(m); await w.run.call('activate', { id }); await hideUi(m === 'hideUi'); await pointer(600, 500); await front(); await away() }
+
+  it('F6 in every mode puts the keyboard on a shown tab of a shown strip, also during immersive play (the grant ends first); F6 back lets it go', async () => {
+    for (const m of ['hover', 'never', 'hideUi']) {
+      await setup(m)
+      await w.run.call('command', { cmd: 'focus-strip' })
+      await shown()
+      expect(await waitFor(`${m}: a tab focused`, activeRole), m).toBe('tab')
+      await w.run.call('command', { cmd: 'focus-strip' })
+      await away()
+      // immersive play: F6 ends it, then the strip comes and takes the keyboard
+      await wish(true)
+      await granted()
+      await w.run.call('command', { cmd: 'focus-strip' })
+      expect(await shown(), m).toMatchObject({ wake: 'strip' })
+      expect(await waitFor(`${m}: a tab focused after play`, activeRole), m).toBe('tab')
+      await wish(false)
+      await w.run.call('command', { cmd: 'focus-strip' })
+      await away()
+    }
+    await hideUi(false)
+  })
+
+  it('a mode change starts asleep: hover\'s strip at the edge does not stay under never; never\'s lights do not stay under hover', async () => {
+    await setup('hover')
+    await pointer(600, 3)
+    await shown()
+    await mode('never')
+    expect(await away()).toMatchObject({ mode: 'never', wake: null, lights: false })
+    await pointer(30, 3)
+    await waitFor('the lights', async () => (await st()).wake === 'lights')
+    await pointer(600, 300)
+    await mode('hover')
+    expect(await away()).toMatchObject({ mode: 'hover', wake: null, lights: false })
+  })
+
+  it('the strip\'s menu holds it; dismissed, it goes 500 ms later', async () => {
+    await setup('hover')
+    await w.run.call('tabMenu', { id })
+    // the menu grows the strip view to the window (spec 32 B1.1)
+    await waitFor('revealed for the menu', async () => { const x = await st(); return !x.hidden && x.wake === 'strip' && (await stripView()).bounds.height > 44 })
+    await waitFor('the menu open', async () => !!(await w.run.call<{ shown: boolean } | null>('tabMenu:state'))?.shown)
+    await sleep(800)
+    expect((await st()).wake).toBe('strip')
+    await exec('strip', `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), 1`)
+    await waitFor('the menu closed', async () => (await w.run.call('tabMenu:state')) === null)
+    expect((await w.state()).focus).toEqual({ part: 'content', tab: id })
+    await away()
+  })
+
+  it('a reveal during the 240 ms run-out lands whole: the strip at 44, its controls, no band', async () => {
+    await mode('always')
+    await w.run.call('activate', { id })
+    await front()
+    await shown()
+    await pointer(600, 3)
+    await mode('hover')
+    const s = await shown()
+    expect(s).toMatchObject({ wake: 'strip', band: false, overlay: true })
+    expect(await page()).toMatchObject({ band: false, overlay: true, immersive: false })
+    await pointer(600, 400)
+    await away()
+  })
+
+  it('while hidden, the band is 44 px over a canvas placed below the strip and 16 px over a full one, switching with the tab', async () => {
+    await setup('hover')
+    await w.run.call('activate', { id: below })
+    await w.until((x) => { const t = x.tabs.find((q) => q.id === below); return !!t?.doc?.lifted && !!t.doc.trusted }, 10_000, 'the older canvas lifted')
+    expect((await away()).bandRect).toEqual({ x: 0, y: 0, width: expect.any(Number), height: 44 })
+    expect((await w.run.call<{ cover: { visible: boolean } }>('ground:state')).cover.visible).toBe(false)
+    await w.run.call('activate', { id })
+    await waitFor('the 16 px band', async () => (await stripView()).bounds.height === 16)
+  })
+
+  it('a hidden or minimised window polls nothing, a pointer reveal goes with it; an F6 hold is kept while away and reconciled with the keyboard on return', async () => {
+    await setup('hover')
+    await pointer(600, 3)
+    await shown()
+    await w.run.pw!.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]!.minimize())
+    await waitFor('suspended', async () => { const s = await st(); return !s.polling && s.wake === null })
+    await pointer(600, 400)
+    await front()
+    await away()
+    await w.run.call('command', { cmd: 'focus-strip' })
+    await shown()
+    await w.run.pw!.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]!.hide())
+    await waitFor('suspended, held', async () => { const s = await st(); return !s.polling && s.wake === 'strip' })
+    await front()
+    expect(await waitFor('polled again', async () => { const s = await st(); return s.polling ? s : null })).toMatchObject({ wake: 'strip' })
+    // reconciled on return: the strip follows where the keyboard is now (macOS gives it back to the canvas: it goes)
+    if (((await w.state()).focus as { part?: string } | null)?.part === 'strip') await w.run.call('command', { cmd: 'focus-strip' })
+    await away()
+    await mode('always')
     await w.run.call('strip:pointer', null)
   })
 })

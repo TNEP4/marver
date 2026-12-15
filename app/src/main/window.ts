@@ -49,7 +49,7 @@ import { BAND_HEIGHT, STRIP_HEIGHT, full, ground, plan, type Plan, type PlanTab 
 import { activeTab, allTabs, darkOf, getTab, ordered, viewOf, type Layout, type Tab } from './tabs.ts'
 import { pageFor, snapshotKey, type PageBody } from './tabpage.ts'
 import { recompute as recomputePill, onVisibility } from './pill.ts'
-import { afterShow, focusOwner, setFocusPorts, track } from './focus.ts'
+import { afterShow, keyboardInStrip, setFocusPorts, track } from './focus.ts'
 import { invalidateMenu } from './menu.ts'
 import { note, noteTopic, provide, testMode } from './testing/index.ts'
 import { T } from './timings.ts'
@@ -559,9 +559,12 @@ function composeOnce(o: { focus?: 'shown' }): void {
   const mode = composePorts?.stripMode?.() ?? 'always'
   const away = (t: Tab | undefined) => mode === 'hover' || mode === 'never' || (mode === 'hideUi' && hidesUi(t))
   for (const t of allTabs()) if (t.kind === 'local') composePorts?.strip?.(t, !away(t))
-  wakeMode = away(a) && !immersive ? (mode === 'hover' || mode === 'never' ? mode : 'off') : null
-  if (!wakeMode) wake = ASLEEP
-  else if (menu || focusOwner()?.part === 'strip') wake = HELD
+  const nextMode: WakeMode | null = away(a) && !immersive ? (mode === 'hover' || mode === 'never' ? mode : 'off') : null
+  // a new mode (or none) starts asleep - what the pointer revealed under another mode is not this one's (Codex r1) -
+  // then the real holds: the strip's menu open, or the keyboard in it by the person's doing
+  if (nextMode !== wakeMode) wake = ASLEEP
+  wakeMode = nextMode
+  if (wakeMode && (menu || keyboardInStrip())) wake = HELD
   overlay = wake.shown === 'strip'
   corner = wake.shown === 'lights'
   const p: Plan = plan({ tabs: allTabs().map((t) => planTab(t, appDark, t === a && eligible && presented, t === a && immersive)), active: a?.id ?? 'home', w, h, appDark, resizing, menu, stripOff: !!wakeMode && !overlay })
@@ -615,7 +618,7 @@ function composeOnce(o: { focus?: 'shown' }): void {
     }, MOTION.out.strip)
   }
   // 4. focus, before the hides: what the active tab shows now holds it (A2.13)
-  afterShow(o.focus)
+  afterShow(o.focus, !!wakeMode)
   // 5. hides
   for (const v of p.views) {
     const a = applied.get(v.key)
@@ -656,10 +659,16 @@ const hidesUi = (t: Tab | undefined): boolean => t?.kind === 'local' && !!t.repo
  * shown - and while something is revealed (to see the pointer leave). Each reading that changes what shows composes.
  */
 function syncWake(): void {
-  const can = !!win && !win.isDestroyed() && !!wakeMode
-    && (wake.shown !== null || (wakeMode !== 'off' && (testPointer !== null || (win.isFocused() && win.isVisible() && !win.isMinimized()))))
+  // the window first: never polled while hidden or minimised, whatever is revealed (Codex r1)
+  const shown = !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()
+  const can = shown && !!wakeMode && (wake.shown !== null || (wakeMode !== 'off' && win!.isFocused()))
   if (can && !wakeTimer) wakeTimer = setInterval(wakeTick, WAKE.pollMs)
-  else if (!can && wakeTimer) { clearInterval(wakeTimer); wakeTimer = undefined; wake = ASLEEP }
+  else if (!can && wakeTimer) {
+    clearInterval(wakeTimer)
+    wakeTimer = undefined
+    // suspended: what the pointer revealed goes (a hold stays - the next compose or tick reconciles it on return)
+    if (wake !== HELD && wake.shown) { wake = ASLEEP; compose() } else if (!wake.shown) wake = ASLEEP
+  }
 }
 
 function wakeTick(): void {
@@ -667,7 +676,7 @@ function wakeTick(): void {
   const b = win.getContentBounds()
   let at = testPointer
   if (!at) { const c = screen.getCursorScreenPoint(); at = { x: c.x - b.x, y: c.y - b.y } }
-  const next = stepWake(wake, { now: Date.now(), mode: wakeMode, ...at, w: b.width, held: menuWas || focusOwner()?.part === 'strip' })
+  const next = stepWake(wake, { now: Date.now(), mode: wakeMode, ...at, w: b.width, held: menuWas || keyboardInStrip() })
   const changed = next.shown !== wake.shown
   wake = next
   if (changed) { j('strip', { wake: next.shown }); compose() }
