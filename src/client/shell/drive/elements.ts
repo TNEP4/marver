@@ -106,14 +106,20 @@ function pictures(book: Omit<Book, 'figure'>): Named[] {
     const c = (el.matches('figure') ? el : el.closest('figure'))?.querySelector('figcaption')
     return c && !written(c) && !c.querySelector(`${FIELD}, ${EDITABLE}`) ? wordsOf(c) : ''
   }
-  const words = (el: Element) => norm(el.getAttribute('alt') ?? el.querySelector('img[alt]')?.getAttribute('alt')) || norm(el.getAttribute('aria-label')) || norm(el.getAttribute('title')) || caption(el)
-  // a name an earlier rule already gives (a heading "Venue" and a picture "Venue"): the picture goes by its number, so
-  // every name listed finds its own
-  const taken = new Set([...book.part, ...book.testid].map((x) => x.name))
-  const labels = new Set(book.label.map((x) => x.name.toLowerCase()))
+  // ...and nothing inside what the person can type in names it either: an image pasted into an editable caption
+  const own = (el: Element | null | undefined): el is Element => !!el && !written(el)
+  const attr = (el: Element, a: string) => (own(el) ? norm(el.getAttribute(a)) : '')
+  const words = (el: Element) => attr(el, 'alt') || attr([...el.querySelectorAll('img[alt]')].find(own) ?? el, 'alt') || attr(el, 'aria-label') || attr(el, 'title') || caption(el)
+  // a name another element already has by an earlier rule (a heading "Venue", a part "figure 1"): the picture goes by a
+  // number no one has, so every name listed finds its own
+  const claimed = new Map<string, Element>()
+  for (const x of [...book.part, ...book.testid, ...book.label]) if (!claimed.has(x.name.toLowerCase())) claimed.set(x.name.toLowerCase(), x.el)
+  const free = (name: string, el: Element) => { const by = claimed.get(name.toLowerCase()); return !by || by === el }
   return outer.map((el, i) => {
-    const w = words(el)
-    return { el, name: w && !taken.has(w) && !labels.has(w.toLowerCase()) ? w : `figure ${i + 1}` }
+    let name = words(el)
+    if (!name || !free(name, el)) { let n = i + 1; while (!free(`figure ${n}`, el)) n++; name = `figure ${n}` }
+    if (!claimed.has(name.toLowerCase())) claimed.set(name.toLowerCase(), el)
+    return { el, name }
   })
 }
 
@@ -211,7 +217,7 @@ export function visibleBox(el: Element): Box | null {
 }
 /** A box's part that shows: cut by every box that clips it - their client boxes, inside borders and scrollbars - and the
  *  viewport's. */
-function clipped(el: Element, from: Box): Box | null {
+function clipped(el: Element, from: Box, any = false): Box | null {
   const win = realm(el), doc = el.ownerDocument
   let { left, top, right, bottom } = from
   const cut = (b: Box, x = true, y = true) => {
@@ -229,7 +235,7 @@ function clipped(el: Element, from: Box): Box | null {
     position = s.position
   }
   cut(pageBox(doc))
-  return right - left > 0 && bottom - top > 0 ? { left, top, right, bottom } : null
+  return any || (right - left > 0 && bottom - top > 0) ? { left, top, right, bottom } : null
 }
 /** What shows of an element's content: its box inside its borders and scrollbars. */
 function clientBox(el: Element): Box {
@@ -243,8 +249,10 @@ const pageBox = (doc: Document): Box => ({ left: 0, top: 0, right: doc.documentE
  *  part, all read. */
 function viewOf(s: Element): Box {
   if (s === pageOf(s.ownerDocument)) return pageBox(s.ownerDocument)
-  const c = clientBox(s)
-  return clipped(s, c) ?? { ...c, right: c.left, bottom: c.top }
+  const c = clientBox(s), v = clipped(s, c, true)!
+  // each way on its own: one cut away entirely (the scroller out of view that way) is its whole span - a scroller around
+  // it brings it in
+  return { ...(v.right - v.left > 0 ? { left: v.left, right: v.right } : { left: c.left, right: c.right }), ...(v.bottom - v.top > 0 ? { top: v.top, bottom: v.bottom } : { top: c.top, bottom: c.bottom }) }
 }
 /** Half a pixel: what subpixel layout may leave between two edges that meet. */
 const EDGE = 0.5
@@ -332,7 +340,7 @@ function scrolls(el: Element): boolean {
   // the body's own overflow is the viewport's, unless <html> has one of its own
   if (el === doc.body && win.getComputedStyle(doc.documentElement).overflow === 'visible') return false
   const can = (o: string) => o === 'auto' || o === 'scroll'
-  return (can(s.overflowY) && room(el) > 1) || (can(s.overflowX) && el.scrollWidth - el.clientWidth > 1)
+  return (can(s.overflowY) && room(el) > EDGE) || (can(s.overflowX) && el.scrollWidth - el.clientWidth > EDGE)
 }
 /** What scrolls it, from the inside out; the page last. */
 function scrollersOf(el: Element): Element[] {
@@ -346,9 +354,15 @@ function scrollersOf(el: Element): Element[] {
 /** The page - or, in an app whose page stands still, the largest scroller in it. */
 function mainScroller(doc: Document): Element {
   const page = pageOf(doc)
-  if (room(page) > 1) return page
-  const size = (el: Element) => { const b = visibleBox(el); return b ? (b.right - b.left) * (b.bottom - b.top) : 0 }
-  return [...doc.querySelectorAll('body, body *')].filter((el) => scrolls(el) && room(el) > 1).sort((a, b) => size(b) - size(a))[0] ?? page
+  if (room(page) > EDGE) return page
+  // one pass, each measured once
+  let best = page, most = 0
+  for (const el of doc.querySelectorAll('body, body *')) {
+    if (!scrolls(el) || room(el) <= EDGE) continue
+    const b = visibleBox(el), size = b ? (b.right - b.left) * (b.bottom - b.top) : 0
+    if (size > most) { best = el; most = size }
+  }
+  return best
 }
 
 interface Move { of: Element; top: number; left: number }
@@ -367,7 +381,9 @@ function movesTo(el: Element, align: Align = 'center'): Move[] {
     const dy = height > h || align === 'top' ? atTop : align === 'center' ? top + height / 2 - (y + h / 2) : least(top, height, y, h)
     const dx = width > w ? left - x : align === 'nearest' ? least(left, width, x, w)
       : left >= x && left + width <= x + w ? 0 : left + width / 2 - (x + w / 2)
-    const to = { of: s, top: Math.max(0, Math.min(room(s), s.scrollTop + dy)), left: Math.max(0, Math.min(s.scrollWidth - s.clientWidth, s.scrollLeft + dx)) }
+    // across, in the scroller's own range: right to left runs from minus its travel to 0
+    const across = s.scrollWidth - s.clientWidth, rtl = realm(s).getComputedStyle(s).direction === 'rtl'
+    const to = { of: s, top: Math.max(0, Math.min(room(s), s.scrollTop + dy)), left: Math.max(rtl ? -across : 0, Math.min(rtl ? 0 : across, s.scrollLeft + dx)) }
     top -= to.top - s.scrollTop; left -= to.left - s.scrollLeft   // the next one out finds it there
     return to
   })
@@ -399,8 +415,10 @@ async function go(moves: Move[], ctx: Ctx): Promise<boolean> {
 async function scroll(doc: Document, o: Parameters<ElementOps['scroll']>[1], ctx: Ctx): Promise<Done> {
   if (!ctx.alive()) return ended()
   if ('by' in o) {
-    const of = o.in ? (scrolls(o.in) && room(o.in) > 1 ? o.in : scrollersOf(o.in).find((s) => room(s) > 1) ?? pageOf(doc)) : mainScroller(doc)
-    const top = Math.max(0, Math.min(room(of), of.scrollTop + o.by * of.clientHeight))
+    const of = o.in ? (scrolls(o.in) && room(o.in) > EDGE ? o.in : scrollersOf(o.in).find((s) => room(s) > EDGE) ?? pageOf(doc)) : mainScroller(doc)
+    // a screen is what shows of it: a scroller half cut away moves by the half that shows
+    const v = viewOf(of), screen = v.bottom - v.top > 0 ? v.bottom - v.top : of.clientHeight
+    const top = Math.max(0, Math.min(room(of), of.scrollTop + o.by * screen))
     return (await go([{ of, top, left: of.scrollLeft }], ctx)) ? OK : ended()
   }
   if (o.to === 'top' || o.to === 'bottom') {

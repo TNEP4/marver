@@ -133,6 +133,8 @@ Element: { name, nth?, by: 'part' | 'testid' | 'label' | 'figure' | 'words', rol
   seen: 'full' | 'part' | 'out', box: { x, y, w, h } }   // all of it in view, some, none; px from the view's top left
 ```
 
+A box inside a scroller the design scales or turns with a CSS transform is approximate: read `seen` before you trust it.
+
 - `ok` comes once the last step is on screen. `visible: false` means the
   canvas is in the background, or something covers it (`state.over`): do not
   speak on it yet. `over` also names the tool the person has on: `comment`,
