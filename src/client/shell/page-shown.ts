@@ -14,8 +14,9 @@
  */
 type Shown = EventTarget & { readonly visibilityState: DocumentVisibilityState }
 
-const framed = typeof window !== 'undefined' && (() => { try { return window.top !== window } catch { return true } })()
-const displayed = () => document.documentElement.getClientRects().length > 0 && innerWidth > 0 && innerHeight > 0
+const framed = typeof window !== 'undefined' && (() => { try { return !!window.top && window.top !== window } catch { return true } })()
+// (a document with no root - a test's stand-in - is the tab's rule alone)
+const displayed = () => !document.documentElement || (document.documentElement.getClientRects().length > 0 && innerWidth > 0 && innerHeight > 0)
 export const pageShown = (): boolean => typeof document === 'undefined' || (document.visibilityState === 'visible' && (!framed || displayed()))
 export const shownPage: Shown = framed
   ? Object.defineProperty(new EventTarget(), 'visibilityState', { get: () => (pageShown() ? 'visible' : 'hidden') }) as Shown
@@ -24,16 +25,18 @@ export const shownPage: Shown = framed
 export const embeddedHidden = (): boolean => framed && !pageShown()
 
 if (framed) {
-  let was = pageShown()
+  // what it was, read once the importing module is done - never while it loads
+  let was: boolean | undefined
+  queueMicrotask(() => { was ??= pageShown() })
   const changed = () => {
     const now = pageShown()
-    if (now === was) return
+    if (now === (was ??= now)) return
     was = now
     shownPage.dispatchEvent(new Event('visibilitychange'))
   }
   document.addEventListener('visibilitychange', changed)
-  addEventListener('resize', changed)
+  window.addEventListener?.('resize', changed)
   const sized = typeof ResizeObserver === 'function' ? new ResizeObserver(changed) : null
   sized?.observe(document.documentElement)
-  import.meta.hot?.dispose(() => { document.removeEventListener('visibilitychange', changed); removeEventListener('resize', changed); sized?.disconnect() })
+  import.meta.hot?.dispose(() => { document.removeEventListener('visibilitychange', changed); window.removeEventListener?.('resize', changed); sized?.disconnect() })
 }
