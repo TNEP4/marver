@@ -162,7 +162,9 @@ export function boardBoxes(ctx: GeoCtx, g: GeoBoard, layoutOn = ctx.layoutOn ?? 
   }
   if (auto) {
     const before = nodes.length
-    placeNewcomers(nodes, ctx.frames, (f) => frameSize(f, ctx.viewports, ctx.heights), (f, x, y, w, h) => ({ key: `new:${f.id}`, frame: f.id, x, y, w, h, listed: false }))
+    // at the board's device view's size when it has one, as the page sizes them
+    const vp = g.deviceView ? ctx.viewports[g.deviceView] : undefined
+    placeNewcomers(nodes, ctx.frames, (f) => (vp ? { w: vp.width, h: vp.height } : frameSize(f, ctx.viewports, ctx.heights)), (f, x, y, w, h) => ({ key: `new:${f.id}`, frame: f.id, x, y, w, h, listed: false }))
     if (layoutOn && nodes.length > before) park(new Set(nodes.slice(before)), false)
   }
   if (placeless.size) {

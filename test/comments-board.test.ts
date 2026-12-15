@@ -11,6 +11,7 @@ import { buildPacket, goalText } from '../src/server/jam/packet.ts'
 import { sessionBrief } from '../src/server/jam/session-brief.ts'
 import { jamRules } from '../src/server/jam/rules.ts'
 import { parksPlaceless } from '../src/shared/board-geometry.ts'
+import { boardBoxes, geoContext, readGeoBoard, readManifestFile } from '../src/server/board-geometry.ts'
 import { resolveAll, undoResolveAll, type Receipt } from '../src/server/comment-actions.ts'
 import { anchorProblems, boardAnchor, isBoardAnchor, validBoardAnchor } from '../src/shared/anchor.ts'
 import type { CommentEvent, Thread } from '../src/shared/events.ts'
@@ -247,6 +248,20 @@ describe('the CLI and Live Jam on a board comment', () => {
       expect(w).not.toMatch(/never --at[,.]/)
       expect(w).toContain('never --at on a board the canvas lays out')
     }
+  })
+})
+
+describe('the server sizes the auto board\'s newcomers as the page does', () => {
+  it('at the board\'s device view when it has one', () => {
+    const root = mkdtempSync(join(tmpdir(), 'mv-board-dv-'))
+    try {
+      mkdirSync(join(root, 'design', 'boards'), { recursive: true })
+      writeFileSync(join(root, 'design', 'manifest.json'), JSON.stringify({ frames: [{ id: 'web/home', scene: 'web', viewport: 'laptop' }], scenes: [{ name: 'web' }] }))
+      for (const [name, extra] of [['plain', {}], ['phone', { deviceView: 'mobile' }]] as const) writeFileSync(join(root, 'design', 'boards', `${name}.json`), JSON.stringify({ version: 1, name, auto: true, nodes: [], ...extra }))
+      const ctx = geoContext(root, readManifestFile(root)!, { mobile: { width: 390, height: 844 }, laptop: { width: 1280, height: 800 } })
+      expect(boardBoxes(ctx, readGeoBoard(ctx, 'plain'))[0]).toMatchObject({ id: 'web/home', w: 1280, h: 800 })
+      expect(boardBoxes(ctx, readGeoBoard(ctx, 'phone'))[0]).toMatchObject({ id: 'web/home', w: 390, h: 844 })
+    } finally { rmSync(root, { recursive: true, force: true }) }
   })
 })
 
