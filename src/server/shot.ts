@@ -41,6 +41,9 @@ export interface ShotRequest {
   /** A laser stroke drawn on the page before the shot (spec 40 10.14, checked by `checkStroke`): its runs and numbered
    *  marks injected as one SVG in document px, and the shot clipped to its crop (none: the whole frame). Excludes clip. */
   stroke?: StrokeOverlay
+  /** Spec 48 H (`marver check`): render, settle and stop - no picture. The first exception the page threw fails it too,
+   *  not only one that kept it from rendering. */
+  check?: boolean
 }
 export type ShotResult =
   | { ok: true; width: number; height: number; scale: number; truncated?: boolean; unsettled?: boolean; note?: string; recaptures: number; ms?: number }
@@ -281,6 +284,34 @@ export async function shootBatch(opts: {
   return Promise.race([all, late]).finally(() => clearTimeout(t))
 }
 
+/** Spec 48 H (`marver check`): does each frame render? The shot's own render path - navigate, mount, settle, its error
+ *  card and the page's exceptions - in one browser, several frames at a time, with no picture. Every entry answers for
+ *  itself; only a browser that could not start fails the whole check (the thrown error). */
+export function checkBatch(o: { root: string; viewports: Record<string, { width: number; height: number }>; frames: string[]; theme: string; origin: string }): Promise<BatchCheck[]> {
+  return withBrowser('check', (b) => pool(shotConcurrency(), o.frames, async (frame): Promise<BatchCheck> => {
+    const f = manifestFrame(o.root, frame)
+    if (!f) return { frame, ok: false, error: `unknown frame "${frame}" - ids are in design/manifest.json` }
+    const plan = planShot(f, o.viewports)
+    const r = await captureIn({ url: frameUrl(o.origin, f, o.theme), width: plan.width, height: plan.initialHeight, out: '', check: true }, b).catch((e) => ({ ok: false as const, error: (e as Error).message }))
+    return r.ok ? { frame, ok: true } : { frame, ok: false, error: await importError(o.origin, r.error) }
+  }))
+}
+export type BatchCheck = { frame: string; ok: true } | { frame: string; ok: false; error: string }
+
+/** A module the page could not import says only its URL; the dev server says why (Vite's error page for it: a missing
+ *  file, a syntax error). That reason, when there is one, follows the browser's words. */
+async function importError(origin: string, error: string): Promise<string> {
+  const url = /dynamically imported module:? (\S+)/.exec(error)?.[1]
+  if (!url || !url.startsWith(origin + '/')) return error
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(5000) })
+    if (r.ok) return error
+    const m = /const error = (\{.*\})/.exec(await r.text())   // one line of JSON (vite: errorMiddleware)
+    const why = m ? String((JSON.parse(m[1]) as { message?: unknown }).message ?? '') : ''
+    return why ? `${error} - ${why.split('\n')[0]}` : error
+  } catch { return error }
+}
+
 /** Kill the headless browsers earlier versions left behind (they outlived their server, and
  *  on macOS such a ghost of the user's own Chrome can swallow every link the machine opens),
  *  then remove the profile directories nothing references. Runs once at `dev()` start,
@@ -471,7 +502,7 @@ export async function captureIn(req: ShotRequest, b: Browser): Promise<ShotResul
   return { ...r, ms: Math.round(performance.now() - t0) }
 }
 
-async function captureOnce({ url, width, height, out, fullHeight = false, timeoutMs = 30_000, scale: wantScale = 2, clip, stroke }: ShotRequest, b: Browser): Promise<ShotResult> {
+async function captureOnce({ url, width, height, out, fullHeight = false, timeoutMs = 30_000, scale: wantScale = 2, clip, stroke, check }: ShotRequest, b: Browser): Promise<ShotResult> {
   // retakes so far - kept on a failure too, a retake that threw included
   let recaptures = 0
   // fixed-size frames: step the scale down until the bitmap fits the budget (never up)
@@ -488,7 +519,7 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
   let registered: 'window' | 'unknown' | null = null
   let off = () => {}
   try {
-    let lastException = ''
+    let lastException = '', firstException = ''
     const send = (method: string, params: Record<string, unknown> = {}, sid?: string) => b.send(method, params, sid, me)
     // Per-call deadline: the outer watchdog only fires at timeoutMs+15s, so a single hung CDP
     // call (a wedged measure, a stuck setDeviceMetricsOverride/captureScreenshot) would hold the
@@ -563,6 +594,7 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
       if (m.sessionId === sessionId && m.method === 'Runtime.exceptionThrown') {
         const d = m.params?.exceptionDetails
         lastException = String(d?.exception?.description ?? d?.text ?? '').split('\n')[0]
+        if (!/ResizeObserver loop/.test(lastException)) firstException ||= lastException   // Chrome's benign layout notice
       }
     })
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false }, sessionId)
@@ -641,6 +673,7 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
     const errEval = await send('Runtime.evaluate', { expression: 'window.__mvFrameError || ""', returnByValue: true }, sessionId).catch(() => null)
     const frameError = typeof errEval?.result?.value === 'string' ? errEval.result.value : ''
     if (frameError) return { ok: false, error: `the frame rendered an error - ${frameError}` }
+    if (check) return firstException ? { ok: false, error: `the page threw: ${firstException}` } : { ok: true, width, height, scale, recaptures }
 
     // Capture geometry. Non-content frames keep the fixed viewport set above (at `scale`). Content
     // frames auto-fit height: grow the viewport so all content lays out (lazy images load, LOD

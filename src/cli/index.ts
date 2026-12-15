@@ -566,6 +566,21 @@ cli
   })
 
 cli
+  .command('check [...frames]', 'Does each frame work? Run it after changing frames, as a compiler (needs `dev` running): each one loaded fresh in the headless browser, `ok` or `failed` with its first error. No frame named: the frames changed since the last check (--changed). Exit 0 all ok, 1 one failed, 2 could not check')
+  .option('--root <dir>', 'Host repo root', { default: '.' })
+  .option('--scene <name>', 'Every frame of one scene')
+  .option('--changed', 'The frames whose files, or anything they import, changed since the last check, and the ones that failed then (before any check: the git working tree\'s)')
+  .option('--json', 'Print the results as JSON ({ ok, results: [{ frame, ok, error }] })')
+  .action(async (frames: string[], opts) => {
+    const { checkCommand } = await import('./check.ts')
+    try { process.exit(await checkCommand(resolve(opts.root), frames, opts)) }
+    catch (err) {
+      console.error(`[${NAME}] could not check - ${(err as Error).message}`)
+      process.exit(2)
+    }
+  })
+
+cli
   .command('pdf [board]', 'A board as a PDF (needs `dev` running): a slides board\'s deck one page per slide, any other board one page per frame - design/exports/<board>.pdf')
   .option('--root <dir>', 'Host repo root', { default: '.' })
   .option('--theme <name>', 'Theme to print (default: each page\'s theme on the board, else its frame\'s own, else light)')

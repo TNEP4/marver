@@ -1,0 +1,145 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { Browser } from './browser.ts'
+
+/**
+ * Spec 48 H: `npx marver check` on a real dev server - the frame that renders is ok, the one that throws and the one
+ * that imports a missing module fail with their reason, the exit code says which, --json is the same answer, and
+ * --changed checks what changed since the last check (before any: the git working tree's). Skips without Chrome.
+ */
+
+const PORT = 9350 + Math.floor(Math.random() * 200)
+const CLI = join(import.meta.dirname, '..', 'dist', 'cli.mjs')
+let ORIGIN = `http://localhost:${PORT}`
+let root = ''
+let server: ChildProcess | null = null
+let chrome = false
+let log = ''
+
+const put = (rel: string, body: string | object) => {
+  const f = join(root, rel)
+  mkdirSync(dirname(f), { recursive: true })
+  writeFileSync(f, typeof body === 'string' ? body : JSON.stringify(body, null, 2) + '\n')
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const frame = (body: string, head = '') => `${head}export const meta = { viewport: 'desktop' }\nexport default function F() {\n  ${body}\n}\n`
+const check = (...args: string[]) => {
+  const r = spawnSync(process.execPath, [CLI, 'check', '--root', root, ...args], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, MARVER_SHOT_INBOX_WAIT_MS: '5000' } })
+  return { code: r.status, out: r.stdout, err: r.stderr }
+}
+const lines = (out: string) => out.trim().split('\n')
+
+beforeAll(async () => {
+  root = mkdtempSync(join(tmpdir(), 'mv-check-'))
+  put('package.json', { name: 'check-fixture', private: true, type: 'module' })
+  const repoRoot = join(import.meta.dirname, '..')
+  mkdirSync(join(root, 'node_modules', '@marver-design'), { recursive: true })
+  for (const e of readdirSync(join(repoRoot, 'node_modules'))) { if (e !== '.bin' && e !== '.vite' && e !== '.vite-marver' && e !== '@marver-design') symlinkSync(join(repoRoot, 'node_modules', e), join(root, 'node_modules', e)) }
+  symlinkSync(repoRoot, join(root, 'node_modules', '@marver-design', 'marver'))
+  put('.gitignore', 'node_modules\ndesign/.local\n')
+  put('design/config.ts', 'export default { jam: false }\n')
+  put('design/theme.css', 'body { margin: 0 }\n')
+  put('src/Title.tsx', 'export function Title() { return <h1>title</h1> }\n')
+  put('design/scenes/kit/good.tsx', frame('return <main>good</main>'))
+  put('design/scenes/kit/titled.tsx', frame('return <main><Title /></main>', "import { Title } from '../../../src/Title.tsx'\n"))
+  put('design/scenes/kit/throws.tsx', frame("const plans: any = undefined\n  return <main>{plans.map((p: string) => p)}</main>"))
+  put('design/scenes/kit/missing.tsx', frame('return <main><Nope /></main>', "import { Nope } from './nope.tsx'\n"))
+  // a committed canvas: only what changes after this is --changed's first answer
+  execFileSync('git', ['init', '-q'], { cwd: root })
+  execFileSync('git', ['add', '-A'], { cwd: root })
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'canvas'], { cwd: root })
+  chrome = !!(await Browser.launch().then(async (b) => { await b?.close(); return b }))
+  if (!chrome) return
+  server = spawn(process.execPath, [CLI, 'dev', '--root', root, '--port', String(PORT)], { cwd: root, stdio: 'pipe', env: { ...process.env, BROWSER: 'none', CI: '1' } })
+  server.stdout?.on('data', (d) => { log += d; const m = log.match(/→ (http:\/\/localhost:\d+)\//); if (m) ORIGIN = m[1] })
+  server.stderr?.on('data', (d) => { log += d })
+  const t0 = Date.now()
+  while (Date.now() - t0 < 60_000 && !/→ http:\/\/localhost:\d+\//.test(log)) await sleep(100)
+  while (Date.now() - t0 < 60_000) { if (await fetch(`${ORIGIN}/`).then((r) => r.ok, () => false)) break; await sleep(200) }
+}, 120_000)
+
+afterAll(() => {
+  server?.kill()
+  if (root) rmSync(root, { recursive: true, force: true })
+})
+
+describe('npx marver check (spec 48 H)', () => {
+  it('a good frame is ok; one that throws and one importing a missing module fail with their reason; exit 1', () => {
+    if (!chrome) return
+    const r = check('kit/good', 'kit/throws', 'kit/missing')
+    expect(r.code, r.err).toBe(1)
+    const [good, throws, missing, sum] = lines(r.out)
+    expect(good).toBe('ok      kit/good')
+    expect(throws).toMatch(/^failed {2}kit\/throws: .*Cannot read properties of undefined \(reading 'map'\)/)
+    expect(missing).toMatch(/^failed {2}kit\/missing: .*Failed to resolve import "\.\/nope\.tsx"/)
+    expect(sum).toBe('3 frames: 2 failed - fix them and check again')
+  }, 120_000)
+
+  it('all ok exits 0; --json is the same answer; an unknown frame fails alone', () => {
+    if (!chrome) return
+    const ok = check('kit/good', 'kit/titled')
+    expect(ok.code, ok.err).toBe(0)
+    expect(lines(ok.out)).toEqual(['ok      kit/good', 'ok      kit/titled', '2 frames: all ok'])
+    const j = check('kit/good', 'kit/nothing', '--json')
+    expect(j.code).toBe(1)
+    const data = JSON.parse(j.out)
+    expect(data.ok).toBe(false)
+    expect(data.results[0]).toEqual({ frame: 'kit/good', ok: true })
+    expect(data.results[1]).toMatchObject({ frame: 'kit/nothing', ok: false, error: expect.stringContaining('unknown frame') })
+    const scene = check('--scene', 'kit', '--json')
+    expect(JSON.parse(scene.out).results.map((x: { frame: string }) => x.frame)).toEqual(['kit/good', 'kit/missing', 'kit/throws', 'kit/titled'])
+  }, 120_000)
+
+  it('inside a sandbox it cannot reach the server: the same check goes through the file inbox - same output, same exit code', async () => {
+    if (!chrome) return
+    const dev = join(root, 'design', '.local', 'dev.json')
+    const real = readFileSync(dev, 'utf8')
+    // a port nothing listens on: refused, as a sandbox's blocked network refuses it
+    const closed = await new Promise<number>((r) => { const t = createServer(); t.listen(0, '127.0.0.1', () => { const p = (t.address() as { port: number }).port; t.close(() => r(p)) }) })
+    writeFileSync(dev, JSON.stringify({ ...JSON.parse(real), port: closed }))
+    try {
+      const r = spawnSync(process.execPath, [CLI, 'check', '--root', root, 'kit/good', 'kit/missing'], { encoding: 'utf8', timeout: 120_000 })
+      expect(r.status, r.stderr).toBe(1)
+      expect(lines(r.stdout)[0]).toBe('ok      kit/good')
+      expect(lines(r.stdout)[1]).toMatch(/^failed {2}kit\/missing: .*Failed to resolve import/)
+    } finally { writeFileSync(dev, real) }
+  }, 120_000)
+
+  it('--changed (the default): the working tree first, then what changed since the last check and what failed then', () => {
+    if (!chrome) return
+    // before any check: git says nothing changed
+    let r = check()
+    expect(r.code, r.err).toBe(0)
+    expect(r.out.trim()).toBe('nothing changed since the last check')
+    // an edit to a component reaches the frame that imports it; the failing frames are fixed in the working tree
+    put('src/Title.tsx', 'export function Title() { return <h1>title 2</h1> }\n')
+    put('design/scenes/kit/throws.tsx', frame("throw new Error('still broken')"))
+    r = check()
+    expect(r.code).toBe(1)
+    expect(lines(r.out).slice(0, 2)).toEqual(['failed  kit/throws: the frame rendered an error - still broken', 'ok      kit/titled'])
+    // nothing edited since: the frame that failed is checked again, nothing else
+    r = check('--changed')
+    expect(lines(r.out)).toEqual(['failed  kit/throws: the frame rendered an error - still broken'])
+    // fixed: checked once more, then nothing is left
+    put('design/scenes/kit/throws.tsx', frame('return <main>fixed</main>'))
+    r = check()
+    expect(r.code).toBe(0)
+    expect(lines(r.out)).toEqual(['ok      kit/throws'])
+    expect(check().out.trim()).toBe('nothing changed since the last check')
+  }, 180_000)
+
+  it('exit 2 when it cannot check: no dev server, or a scene that does not exist', () => {
+    if (!chrome) return
+    expect(check('--scene', 'nowhere').code).toBe(2)
+    const away = mkdtempSync(join(tmpdir(), 'mv-check-none-'))
+    try {
+      const r = spawnSync(process.execPath, [CLI, 'check', 'kit/good', '--root', away], { encoding: 'utf8' })
+      expect(r.status).toBe(2)
+      expect(r.stderr).toContain('is not running in this repo')
+    } finally { rmSync(away, { recursive: true, force: true }) }
+  }, 60_000)
+})

@@ -27,7 +27,7 @@ export function cannotConnect(err: unknown): boolean {
 /** The same request through the file inbox the dev server watches (design/.local/shots): a name of its own, written
  *  whole, its own result read and both files removed. Waiting stops at `ms` - it does not cancel; a request still
  *  unclaimed then is removed, so it never runs later. */
-async function viaInbox(root: string, spec: Record<string, unknown>, ms: number): Promise<Record<string, unknown>> {
+export async function viaInbox(root: string, spec: Record<string, unknown>, ms: number): Promise<Record<string, unknown>> {
   const inbox = join(root, 'design', '.local', 'shots')
   const name = `cli-${randomBytes(8).toString('hex')}`
   const request = join(inbox, `${name}.request.json`), result = join(inbox, `${name}.result.json`)

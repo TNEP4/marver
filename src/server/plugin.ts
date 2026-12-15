@@ -810,17 +810,20 @@ export function marverPlugin(ctx: PluginCtx): Plugin[] {
               if (ways.length !== 1) { write({ ok: false, error: 'name the frames one way: frame (an id), frames (an array of ids), scene (a name) or all (true)' }); return }
               const o = origin()
               if (!o) { write({ ok: false, error: 'dev server has no address yet - retry' }); return }
-              const { shootFrame, shootBatch, resolveFrames } = await import('./shot.ts')
-              if (ways[0] === 'frame') {
+              const { checkBatch, shootFrame, shootBatch, resolveFrames } = await import('./shot.ts')
+              if (ways[0] === 'frame' && spec.check !== true) {
                 if (typeof spec.frame !== 'string') { write({ ok: false, error: 'frame must be a frame id' }); return }
                 write(await shootFrame({ root, viewports: config.viewports, frameId: spec.frame, theme, origin: o, scale: scale as number | undefined }))
                 return
               }
               // a batch: {frames:[...]} | {scene:"name"} | {all:true} - one browser, several at a time
-              const sel = resolveFrames(root, spec)
+              // `check: true` (spec 48 H, `marver check` in a sandbox): does each frame render - no picture
+              const sel = resolveFrames(root, ways[0] === 'frame' ? { frames: [spec.frame] } : spec)
               if (!sel.ok) { write({ ok: false, error: sel.error }); return }
               try {
-                const results = await shootBatch({ root, viewports: config.viewports, frames: sel.frames, theme, origin: o, scale: scale as number | undefined })
+                const results = spec.check === true
+                  ? await checkBatch({ root, viewports: config.viewports, frames: sel.frames, theme, origin: o })
+                  : await shootBatch({ root, viewports: config.viewports, frames: sel.frames, theme, origin: o, scale: scale as number | undefined })
                 write({ ok: true, results })
               } catch (err) { write({ ok: false, error: (err as Error).message }) }
             } finally {
