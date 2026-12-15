@@ -76,7 +76,8 @@ function world() {
       const el1 = elements[`${at} ${name}`] ??= { name, at } as unknown as Element
       return w.has[at]?.includes(name) ? { ok: true, el: el1, name } : { ok: false, code: 'missing', message: `no "${name}"` }
     },
-    list: () => [{ name: 'price', by: 'part', role: 'text', text: '$9', onScreen: true }],
+    list: () => [{ name: 'price', by: 'part', role: 'text', text: '$9', onScreen: true, seen: 'full', box: { x: 10, y: 20, w: 100, h: 30 } }],
+    view: (doc) => ({ w: 1280, h: 720, top: (doc as unknown as { at: string }).at === 'deck/close' ? 300 : 0, height: 2000 }),
     // as the real one: its bound, its showing and the command's end each stop it - finished at once when still
     async untilStill(doc, ctx, o) {
       w.stills.push({ ...o, still: ctx.still }); w.log.push(`still? ${(doc as unknown as { at: string }).at}`)
@@ -823,6 +824,19 @@ describe('round three', () => {
     })()
     expect(a).toMatchObject({ ok: false, done: 1, error: { code: 'stopped', step: 1 } })
     expect(t.w.log).not.toContain('click at 7,9')
+  })
+})
+
+describe('spec 48 Part F: what the viewer sees', () => {
+  it('the state says the view of what plays - none on the canvas; scroll hands its align on', async () => {
+    const { w, run } = world()
+    expect((await run([{ do: 'state' }])).state!.view).toBeNull()
+    await run([{ do: 'play', frame: 'deck/06-price' }])
+    expect((await run([{ do: 'state' }])).state!.view).toEqual({ w: 1280, h: 720, top: 0, height: 2000 })
+    expect(await run([{ do: 'scroll', to: 'price', align: 'nearest' }])).toMatchObject({ ok: true })
+    expect(w.log.at(-1)).toBe('scroll {"to":{"name":"price","at":"deck/06-price"},"align":"nearest"}')
+    expect(await run([{ do: 'scroll', to: 'price' }])).toMatchObject({ ok: true })
+    expect(w.log.at(-1)).toBe('scroll {"to":{"name":"price","at":"deck/06-price"}}')
   })
 })
 

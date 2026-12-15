@@ -74,6 +74,21 @@ export default () => <main><style>{'@keyframes in { from { opacity: 0; transform
   <p data-part="late" style={{ animation: 'in .4s .3s both' }}>Late</p><p data-part="pulse" style={{ animation: 'in 1s infinite alternate' }}>Pulse</p>
   <p data-part="later" style={{ animation: 'in .3s .8s both' }}>Later</p></main>
 `
+// spec 48 Part F: pictures, and parts placed against the view's edges (vh: whatever size the frame has)
+const PICS = `export const meta = { title: 'Pics', viewport: 'laptop' }
+const svg = (w: number, h: number) => 'data:image/svg+xml,' + encodeURIComponent(\`<svg xmlns="http://www.w3.org/2000/svg" width="\${w}" height="\${h}"><rect width="\${w}" height="\${h}" fill="teal"/></svg>\`)
+export default () => <main style={{ margin: 0, height: 5000 }}>
+  <img src={svg(200, 150)} alt="Wedding arch" width={200} height={150} style={{ display: 'block' }} />
+  <figure style={{ margin: 0 }}><img src={svg(160, 120)} width={160} height={120} style={{ display: 'block' }} /><figcaption>The venue</figcaption></figure>
+  <svg width="100" height="100"><circle cx="50" cy="50" r="40" /></svg>
+  <svg width="20" height="20"><circle cx="10" cy="10" r="8" /></svg>
+  <div data-part="whole" style={{ position: 'absolute', left: 300, top: 'calc(100vh - 100px)', width: 50, height: 100 }} />
+  <div data-part="cut" style={{ position: 'absolute', left: 400, top: 'calc(100vh - 50px)', width: 50, height: 100 }} />
+  <div data-part="below" style={{ position: 'absolute', left: 500, top: '100vh', width: 50, height: 100 }} />
+  <div data-part="target" style={{ position: 'absolute', left: 600, top: 1500, width: 50, height: 100 }} />
+  <div data-part="tall" style={{ position: 'absolute', left: 700, top: 2000, width: 50, height: 2000 }} />
+</main>
+`
 // a button named by a note the person writes, and a field under a panel
 const NOTE = tsx('Note', `
   return (
@@ -105,15 +120,15 @@ const find = (frame: string, name: unknown, hands = false) =>
 
 beforeAll(async () => {
   root = fixtureRoot('mv-drive-', {
-    'design/scenes/a/shop.tsx': SHOP, 'design/scenes/a/form.tsx': FORM, 'design/scenes/a/enter.tsx': ENTER, 'design/scenes/a/note.tsx': NOTE,
-    'design/boards/main.json': JSON.stringify({ version: 1, name: 'main', order: 0, auto: false, nodes: ['shop', 'form', 'enter', 'note'].map((f, i) => ({ key: `n-${f}`, frame: `a/${f}`, x: i * 1400, y: 0, w: 1280, h: 800 })) }),
+    'design/scenes/a/shop.tsx': SHOP, 'design/scenes/a/form.tsx': FORM, 'design/scenes/a/enter.tsx': ENTER, 'design/scenes/a/note.tsx': NOTE, 'design/scenes/a/pics.tsx': PICS,
+    'design/boards/main.json': JSON.stringify({ version: 1, name: 'main', order: 0, auto: false, nodes: ['shop', 'form', 'enter', 'note', 'pics'].map((f, i) => ({ key: `n-${f}`, frame: `a/${f}`, x: i * 1400, y: 0, w: 1280, h: 800 })) }),
   })
   dev = await startDev(root)
   browser = await Browser.launch()
   if (!browser) return
   s = await browser.tab({ width: 1400, height: 900 })
   await browser.go(s, `${dev.origin}/`)
-  await browser.until(s, `window.__mvStore?.getState().nodes.filter((n) => n.status === 'ready').length === 4`, 60_000)
+  await browser.until(s, `window.__mvStore?.getState().nodes.filter((n) => n.status === 'ready').length === 5`, 60_000)
   await browser.eval(s, `(async () => {
     const store = performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/shell/store.ts'))
     window.__drive = { ...await import(store.replace('store.ts', 'drive/elements.ts')) }
@@ -164,8 +179,8 @@ describe('the list, and what it never says', () => {
   test('parts first, then headings, buttons, links, fields; on screen or not; `find` narrows it', async () => {
     const l = await run<any[]>('a/shop', `return e.list(doc)`)
     expect(l.slice(0, 4).map((x) => x.name)).toEqual(['price', 'far', 'list', 'row'])
-    expect(l[0]).toEqual({ name: 'price', by: 'part', role: 'p', text: '$29 a month', onScreen: true })
-    expect(l[1]).toMatchObject({ name: 'far', role: 'button', onScreen: false })
+    expect(l[0]).toEqual({ name: 'price', by: 'part', role: 'p', text: '$29 a month', onScreen: true, seen: 'full', box: expect.objectContaining({ x: expect.any(Number) }) })
+    expect(l[1]).toMatchObject({ name: 'far', role: 'button', onScreen: false, seen: 'out' })
     const roles = l.slice(4).map((x) => x.role)
     expect(roles.indexOf('heading')).toBeLessThan(roles.indexOf('button'))
     expect(roles.indexOf('button')).toBeLessThan(roles.indexOf('link'))
@@ -312,6 +327,39 @@ describe('seen, and scrolled to', () => {
     expect(r).toMatchObject({ quiet: false, unarmed: false, pastCmd: false, inCmd: true, leftIn: 0, slow: false, finished: 2, zero: true, op: '1' })
     expect(r.leftCmd).toBeGreaterThan(0)
     expect(r.left).toBeGreaterThan(0)
+  })
+})
+
+describe('spec 48 Part F: what the viewer sees', () => {
+  test('the view: its size, where it is scrolled to, how tall the page is', async () => {
+    expect(await run('a/pics', `doc.scrollingElement.scrollTo({ top: 500, behavior: 'instant' }); const v = e.view(doc); doc.scrollingElement.scrollTo({ top: 0, behavior: 'instant' })
+      return [v.top, v.height === doc.scrollingElement.scrollHeight && v.height > 5000, v.w === doc.documentElement.clientWidth, v.h === win.innerHeight]`)).toEqual([500, true, true, true])
+  })
+  test('seen: whole at the very edge, part across it, out past it - with its box from the view\'s top left', async () => {
+    const r = await run('a/pics', `doc.scrollingElement.scrollTo({ top: 0, behavior: 'instant' })
+      const all = e.list(doc), at = (n) => all.find((x) => x.name === n)
+      return { h: win.innerHeight, whole: at('whole'), cut: at('cut'), below: at('below') }`)
+    expect(r.whole).toMatchObject({ seen: 'full', onScreen: true, box: { x: 300, y: r.h - 100, w: 50, h: 100 } })
+    expect(r.cut).toMatchObject({ seen: 'part', onScreen: true, box: { y: r.h - 50 } })
+    expect(r.below).toMatchObject({ seen: 'out', onScreen: false })
+  })
+  test('pictures are named: by alt, by caption, else figure n in document order; an icon is not one', async () => {
+    const r = await run('a/pics', `return { list: e.list(doc).filter((x) => x.by === 'figure').map((x) => [x.name, x.role]), third: (() => { const f = e.find(doc, 'figure 3'); return f.ok && f.el.tagName.toLowerCase() })(), venue: e.find(doc, 'the venue').ok }`)
+    expect(r).toEqual({ list: [['Wedding arch', 'img'], ['The venue', 'figure'], ['figure 3', 'svg']], third: 'svg', venue: true })
+  })
+  test('scroll to with align: nearest moves least (none when all of it shows), center, top; a part taller than the view, its top', async () => {
+    const r = await run('a/pics', `
+      const page = doc.scrollingElement, h = win.innerHeight, at = (n) => el(n).getBoundingClientRect()
+      const to = async (n, align, from) => { if (from !== undefined) page.scrollTo({ top: from, behavior: 'instant' }); await e.scroll(doc, { to: el(n), ...(align ? { align } : {}) }, ctx()); return page.scrollTop }
+      const out = { h }
+      await to('target', 'nearest', 0); out.below = Math.round(at('target').bottom)
+      const was = page.scrollTop; out.still = (await to('target', 'nearest')) === was
+      await to('target', 'nearest', 3000); out.above = Math.round(at('target').top)
+      await to('target', undefined, 0); out.center = Math.round(at('target').top + 50)
+      await to('target', 'top', 0); out.top = Math.round(at('target').top)
+      await to('tall', 'nearest', 0); out.tall = Math.round(at('tall').top)
+      return out`)
+    expect(r).toMatchObject({ below: r.h, still: true, above: 0, center: Math.round(r.h / 2), top: Math.round(Math.min(64, r.h / 10)), tall: Math.round(Math.min(64, r.h / 10)) })
   })
 })
 

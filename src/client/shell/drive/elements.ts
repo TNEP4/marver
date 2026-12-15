@@ -10,7 +10,7 @@
  * own masking (frame-host/inspect.js) - never what a field or an editable holds, nor the words of a secret one.
  */
 import { EDITABLE, FIELD, MASK, SKIP, byWords, matching, norm, ofSecret, rendered, safeText, sensitive, shown, tiny } from '../../frame-host/inspect.js'
-import { ELEMENTS_MAX, type Code, type DriveElement, type Option } from '../../../shared/drive.ts'
+import { ELEMENTS_MAX, type Align, type Code, type DriveElement, type Option } from '../../../shared/drive.ts'
 import type { Ctx, Done, ElementOps, Fail } from './contract.ts'
 import { pageShown } from '../page-shown.ts'
 
@@ -24,6 +24,9 @@ const BUTTON = `button, summary, ${PUSH}, :is([role="button"], [role="tab"], [ro
 const LINK = 'a[href], [role="link"], [data-goto]'
 const FIELDS = `:is(${FIELD}, ${EDITABLE}):not([type="hidden" i], ${PUSH})`
 const HEADING = 'h1, h2, h3, h4, h5, h6, [role="heading"]'
+/** spec 48 Part F: a picture of a real size has a name too - its words for it, else `figure <n>` */
+const PICTURE = 'img, svg, canvas, video, figure'
+const PICTURE_MIN = 48
 const CONTROL = `${BUTTON}, ${LINK}, ${FIELDS}`
 
 const OPTIONS_MAX = 20
@@ -78,14 +81,25 @@ function stand(el: Element): Element {
 
 interface Named { el: Element; name: string }
 /** Every name the document has, by rule, read once for a whole answer. */
-type Book = Record<'part' | 'testid' | 'label', Named[]> & { doc: Document }
+type Book = Record<'part' | 'testid' | 'label' | 'figure', Named[]> & { doc: Document }
 function read(doc: Document): Book {
   const all = (sel: string) => [...doc.querySelectorAll(sel)]
   const attr = (a: string) => all(`[${a}]`).map((el) => ({ el, name: el.getAttribute(a)! }))
   return {
     doc, part: attr('data-part'), testid: attr('data-testid'),
     label: all(`${CONTROL}, ${HEADING}, [aria-label]`).filter((el) => !typed(el)).map((el) => ({ el: stand(el), name: labelOf(el) })).filter((x) => x.name && !tiny(x.el)),
+    figure: pictures(doc),
   }
+}
+
+/** The pictures a person would point at (spec 48 Part F): 48 px or more both ways, the outermost of those nested (a
+ *  figure, not its image), in document order - each by its alt, aria-label, title or caption, else `figure <n>`. */
+function pictures(doc: Document): Named[] {
+  const big = [...doc.querySelectorAll(PICTURE)].filter((el) => { const r = el.getBoundingClientRect(); return r.width >= PICTURE_MIN && r.height >= PICTURE_MIN && !typed(el) })
+  const outer = big.filter((el) => !big.some((o) => o !== el && o.contains(el)))
+  const words = (el: Element) => norm(el.getAttribute('alt') ?? el.querySelector('img[alt]')?.getAttribute('alt')) || norm(el.getAttribute('aria-label')) || norm(el.getAttribute('title'))
+    || norm((el.matches('figure') ? el : el.closest('figure'))?.querySelector('figcaption')?.textContent)
+  return outer.map((el, i) => ({ el, name: words(el) || `figure ${i + 1}` }))
 }
 
 /** A link in a heading, a heading in a button: one thing with one label - the one that acts, else the outer. */
@@ -100,8 +114,8 @@ function resolve(book: Book, name: string, hands = false): { by: By; els: Elemen
   if (!q) return { by: 'words', els: [] }
   // shown ones first; one still transparent (an entrance to come, a control that shows on hover) only where none is
   const seenFirst = (els: Element[]) => { const u = [...new Set(els)], on = u.filter(shown); return on.length ? on : u.filter(rendered) }
-  for (const by of ['part', 'testid', 'label'] as const) {
-    const els = seenFirst(book[by].filter((x) => (by === 'label' ? x.name.toLowerCase() === q : x.name === name)).map((x) => x.el))
+  for (const by of ['part', 'testid', 'label', 'figure'] as const) {
+    const els = seenFirst(book[by].filter((x) => (by === 'label' || by === 'figure' ? x.name.toLowerCase() === q : x.name === name)).map((x) => x.el))
     if (els.length) return { by, els: by === 'label' ? whole(els) : els }
   }
   return { by: 'words', els: hands || !book.doc.body ? [] : matching(() => byWords(name, book.doc.body, `${SKIP}, ${FIELD}, ${EDITABLE}`)) }
@@ -150,6 +164,7 @@ function rows(book: Book, only = ''): (Named & { by: By })[] {
     const id = ids.get(el)
     if (id) add(el, id, 'testid'); else add(el, labels.get(el) ?? '', 'label')
   }
+  for (const x of book.figure) add(x.el, ids.get(x.el) ?? x.name, ids.has(x.el) ? 'testid' : 'figure')
   const q = norm(only).toLowerCase()
   if (!q) return [...out.values()]
   const has = (x: Named & { by: By }) => `${nameOf(x.el, x.name, x.by)} ${textOf(x.el)}`.toLowerCase().includes(q)
@@ -210,6 +225,22 @@ function seen(el: Element): boolean {
 /** The finite animations running in a document - its entrances, a view transition; an endless or a longer one is the
  *  design's own. (An animation still in its delay runs: a staggered entrance is waited for whole.) */
 const finite = (doc: Document): Animation[] => doc.getAnimations().filter((a) => a.playState === 'running' && Number((a.effect as KeyframeEffect | null)?.getComputedTiming().endTime) <= ENTRANCE_MS)
+
+/** spec 48 Part F: how much of it the person sees - all of it, some, or none (laid out, not transparent, in the view and
+ *  every box that clips it) */
+function seenHow(el: Element): DriveElement['seen'] {
+  const b = el.isConnected && shown(el) && opacityOf(el) > 0.05 ? visibleBox(el) : null
+  if (!b) return 'out'
+  const r = el.getBoundingClientRect()
+  return b.right - b.left >= r.width - 1 && b.bottom - b.top >= r.height - 1 ? 'full' : 'part'
+}
+/** The view's top left in the frame's px: the main scroller's box (the page's is the viewport's) */
+function viewBox(doc: Document): { left: number; top: number } {
+  const s = mainScroller(doc)
+  if (s === pageOf(doc)) return { left: 0, top: 0 }
+  const r = s.getBoundingClientRect()
+  return { left: r.left + s.clientLeft, top: r.top + s.clientTop }
+}
 
 /** The entrances and transitions still moving it, or a view transition over the whole page. */
 function entrances(el: Element): Animation[] {
@@ -294,13 +325,18 @@ function mainScroller(doc: Document): Element {
 interface Move { of: Element; top: number; left: number }
 /** Where each scroller must be for the element to sit in the middle of the view (its top near the top, when it is
  *  taller). Worked out here: scrollIntoView goes on up through the iframe and moves the shell. */
-function movesTo(el: Element): Move[] {
+function movesTo(el: Element, align: Align = 'center'): Move[] {
   const page = pageOf(el.ownerDocument)
   let { left, top, width, height } = el.getBoundingClientRect()
   return scrollersOf(el).map((s) => {
     const r = s === page ? { left: 0, top: 0 } : s.getBoundingClientRect()
     const x = r.left + s.clientLeft, y = r.top + s.clientTop, w = s.clientWidth, h = s.clientHeight
-    const dy = height <= h ? top + height / 2 - (y + h / 2) : top - y - Math.min(64, h / 10)
+    // its top just below the view's top: `top`, and any part taller than the view
+    const atTop = top - y - Math.min(64, h / 10)
+    // nearest (spec 48 Part F): no move when all of it shows, else the least that shows it whole
+    const dy = height > h || align === 'top' ? atTop
+      : align === 'center' ? top + height / 2 - (y + h / 2)
+      : top < y ? top - y : top + height > y + h ? top + height - (y + h) : 0
     const dx = left >= x && left + width <= x + w ? 0 : width <= w ? left + width / 2 - (x + w / 2) : left - x
     const to = { of: s, top: Math.max(0, Math.min(room(s), s.scrollTop + dy)), left: Math.min(s.scrollWidth - w, s.scrollLeft + dx) }
     top -= to.top - s.scrollTop; left -= to.left - s.scrollLeft   // the next one out finds it there
@@ -344,7 +380,7 @@ async function scroll(doc: Document, o: Parameters<ElementOps['scroll']>[1], ctx
   }
   // once more when the page grew on the way (pictures loading as they come into view)
   for (let i = 0; i < 3; i++) {
-    const moves = movesTo(o.to).filter((m) => Math.abs(m.top - m.of.scrollTop) > 1 || Math.abs(m.left - m.of.scrollLeft) > 1)
+    const moves = movesTo(o.to, o.align).filter((m) => Math.abs(m.top - m.of.scrollTop) > 1 || Math.abs(m.left - m.of.scrollLeft) > 1)
     if (!moves.length) break
     if (!(await go(moves, ctx))) return ended()
   }
@@ -546,7 +582,16 @@ export const elements: ElementOps = {
       const els = all.get(name)!, i = els.indexOf(el)
       return els.length > 1 && i !== -1 ? { nth: i + 1 } : {}
     }
-    return rows(book, find).slice(0, ELEMENTS_MAX).map(({ el, name, by }) => ({ name: nameOf(el, name, by), ...nth(el, name), by, role: roleOf(el), text: textOf(el), onScreen: seen(el) }))
+    const view = viewBox(doc)
+    return rows(book, find).slice(0, ELEMENTS_MAX).map(({ el, name, by }) => {
+      const r = el.getBoundingClientRect(), where = seenHow(el)
+      return { name: nameOf(el, name, by), ...nth(el, name), by, role: roleOf(el), text: textOf(el), onScreen: where !== 'out', seen: where,
+        box: { x: Math.round(r.left - view.left), y: Math.round(r.top - view.top), w: Math.round(r.width), h: Math.round(r.height) } }
+    })
   },
   seen, untilSeen, untilStill, scroll, pointOf, click, type,
+  view(doc) {
+    const s = mainScroller(doc)
+    return { w: s.clientWidth, h: s.clientHeight, top: Math.round(s.scrollTop), height: s.scrollHeight }
+  },
 }

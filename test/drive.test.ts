@@ -41,6 +41,13 @@ describe('checkCommand', () => {
     for (const settle of [false, 'yes', 1]) expect(error(command([{ do: 'next' }], { settle })), String(settle)).toMatchObject({ code: 'bad', message: '"settle" takes true, or nothing' })
   })
 
+  it('spec 48 Part F: scroll takes an align; `by` is in screens, from -3 to 3, and says so', () => {
+    for (const align of ['nearest', 'center', 'top']) expect(check({ do: 'scroll', to: 'figure 2', align })).toEqual({ ok: true, command: command([{ do: 'scroll', to: 'figure 2', align }]) })
+    expect(error(command([{ do: 'scroll', to: 'x', align: 'middle' }]))).toMatchObject({ code: 'bad', message: 'scroll: "align" takes nearest, center, top' })
+    for (const by of [3, -3, 0.25]) expect(check({ do: 'scroll', by }).ok).toBe(true)
+    for (const by of [3.5, 25, -40, '1']) expect(error(command([{ do: 'scroll', by }])), String(by)).toEqual({ code: 'bad', step: 0, message: 'scroll: "by" is in screens: 0.25 is a quarter screen down, -1 a screen up' })
+  })
+
   it('an unknown step lists the steps, and says which one it was', () => {
     for (const name of ['jump', 'constructor', '__proto__'])
       expect(error(command([{ do: 'next' }, { do: name }]))).toEqual({ code: 'unknown-step', step: 1, message: expect.stringContaining('the steps: open, zoom') })
@@ -79,7 +86,7 @@ describe('checkCommand', () => {
 
 const STATE: DriveState = {
   page: 'p', place: 1, input: 0, board: 'deck', mode: 'slides', frame: 'deck/06-price', title: 'Price', slide: { n: 6, of: 11, label: '6' }, selected: [], visible: [],
-  zoom: 1, device: 'slide', spotlight: null, ui: { all: true, sidebar: true, toolbar: true, pins: true, notes: true, folders: true }, over: null, held: null, hand: null,
+  zoom: 1, device: 'slide', spotlight: null, ui: { all: true, sidebar: true, toolbar: true, pins: true, notes: true, folders: true }, over: null, held: null, hand: null, view: { w: 1280, h: 720, top: 0, height: 720 },
 }
 const done = (id = 'c1', more: object = {}) => ({ marver: 'answer' as const, v: 1 as const, id, ok: true as const, done: 1, ms: 140, visible: true, state: STATE, ...more })
 
@@ -407,6 +414,15 @@ describe('marver drive, as steps and lines', () => {
     expect(doneLine(done('c1', { settled: true }), 'next')).toBe('slide 6 of 11 - deck/06-price, still, 140 ms')
     expect(doneLine(done('c1', { settled: false }), 'next')).toBe('slide 6 of 11 - deck/06-price, still moving when it answered, 140 ms')
     expect(driveHelp()).toContain('--settle (play, next, back, go, run)')
+  })
+
+  it('spec 48 Part F: --align; what the viewer sees, in the state and the elements', async () => {
+    expect(await stepsOf('scroll', 'figure 2', '--align', 'nearest')).toEqual([{ do: 'scroll', to: 'figure 2', align: 'nearest' }])
+    await expect(stepsOf('scroll', '--down', '25')).rejects.toThrow('"by" is in screens: 0.25 is a quarter screen down, -1 a screen up')
+    expect(doneLine(done('c1', { state: { ...STATE, view: { w: 390, h: 844, top: 400, height: 2400 } } }), 'state')).toContain('showing 400-1244 of 2400 px')
+    expect(doneLine(done('c1'), 'state')).not.toContain('showing')
+    expect(doneLine(done('c1', { elements: [{ name: 'figure 2', by: 'figure', role: 'img', text: '', onScreen: true, seen: 'part', box: { x: 0, y: 700, w: 300, h: 300 } }] }), 'elements'))
+      .toBe('1 to name on deck/06-price:\n  "figure 2"  img (partly on screen)')
   })
 
   it('says what is wrong with the words, before anything is sent', async () => {

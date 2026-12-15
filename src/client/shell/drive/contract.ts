@@ -6,7 +6,7 @@
  *    (canvas/ctl.ts) and the UI mask (`ui-mask.ts`, `UiOps`).
  *  - package 4 (`drive/run.ts`, `drive/doors.ts`) runs commands with them and owns admission, order and answers.
  */
-import type { Code, DriveElement, El, Option, PlayAs, UiState } from '../../../shared/drive.ts'
+import type { Align, Code, DriveElement, DriveState, El, Option, PlayAs, UiState } from '../../../shared/drive.ts'
 
 /** `detail`: the frame's own words for it (an error it threw) - told to the dev token's holder alone, since they may hold
  *  what the person typed */
@@ -68,7 +68,9 @@ export interface ElementOps {
    *  deck's `data-sl-entered`), no finite animation running in it for a moment; `ctx.still` finishes them at once. False
    *  at `by` (Date.now), when `same()` no longer holds (another showing, a page nobody sees), or the command ended */
   untilStill(doc: Document, ctx: Ctx, o: { by: number; same: () => boolean }): Promise<boolean>
-  scroll(doc: Document, o: { to: Element | 'top' | 'bottom' } | { by: number; in?: Element }, ctx: Ctx): Promise<Done>
+  scroll(doc: Document, o: { to: Element | 'top' | 'bottom'; align?: Align } | { by: number; in?: Element }, ctx: Ctx): Promise<Done>
+  /** spec 48 Part F: what the viewer sees of the frame - its main scroller */
+  view(doc: Document): NonNullable<DriveState['view']>
   /** Where a press on it lands (frame px) - the one point the shell's own hit-test and the press itself use; null: covered */
   pointOf(el: Element, act: 'click' | 'type'): { x: number; y: number } | null
   /** `at`: the point `pointOf` gave - pressed there, and nowhere else. `dispatch`: wraps each event that may act (the

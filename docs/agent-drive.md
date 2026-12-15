@@ -127,6 +127,10 @@ Add `?view=<name>` before the `#` to give the page a name of its own for
   settled?: boolean }                                          // `settle` asked: the slide is still (true), or still moved at the cap
 { marver: 'answer', v: 1, id, ok: false, done: number, ms: number, state?: State,
   error: { code: string, message: string, step?: number, options?: { name, nth?, node?, text? }[], input?: string } }
+// 0.48: what the viewer sees
+State.view: { w, h, top, height } | null       // what plays: its visible size, where it is scrolled to, its whole height (px); null on the canvas
+Element: { name, nth?, by: 'part' | 'testid' | 'label' | 'figure' | 'words', role, text, onScreen,
+  seen: 'full' | 'part' | 'out', box: { x, y, w, h } }   // all of it in view, some, none; px from the view's top left
 ```
 
 - `ok` comes once the last step is on screen. `visible: false` means the
@@ -200,7 +204,7 @@ nothing. Either way:
 | `{do:"play", frame?, board?, as?, device?, theme?}` | Plays at a frame, from anywhere; `as` is `slides`, `prototype` or `focus`. A slide (`slide: true`) plays as slides without it. `device: "fill"` is the full window ("show it full window"), else a viewport's name. Without `device`, play already open keeps the device in use; from the canvas, the frame's own |
 | `{do:"next"}`, `{do:"back"}`, `{do:"go", n \| label \| frame}`, `{do:"exit"}` | Moves in what plays, or leaves it. With `settle: true` on the command, `play`, `next`, `back` and `go` answer once the slide is still (`settled`) |
 | `{do:"prepare", frame}` | Loads a frame ahead; nothing moves. Alone in its command, it answers once the frame is loaded, with `warm: true` - or at once with `warm: false` when it cannot be (an unknown frame, a canvas not up yet, another frame loading) |
-| `{do:"scroll", to}`, `{do:"scroll", by, in?}` | To an element, `"top"` or `"bottom"`, or by screens |
+| `{do:"scroll", to, align?}`, `{do:"scroll", by, in?}` | To an element, `"top"` or `"bottom"`, or by screens. `align` (0.48): `"center"` (the default) puts it in the middle, `"nearest"` makes the smallest move that shows all of it - none when it already shows - and `"top"` puts its top at the top; a part taller than the view always gets its top at the top. `by` is in screens: 0.25 is a quarter screen down, -1 a screen up, from -3 to 3 - never a percent |
 | `{do:"click", on}`, `{do:"type", on, text, enter?}` | Needs `--hands` |
 | `{do:"spotlight", on, frame? \| node?}`, `{do:"spotlight", off:true}` | Dims everything but one element |
 | `{do:"ui", all?, sidebar?, toolbar?, pins?, notes?, folders?}` | Shows or hides, each `true` or `false`. What it hides stays hidden through `exit` and `open`, until `all:true`, `reset`, the person leaving play or pressing Esc, or your page losing its grant |
@@ -208,8 +212,11 @@ nothing. Either way:
 | `{do:"state"}`, `{do:"elements", frame? \| node?, find?}` | Reads, alone in their command |
 
 `on` and `in` name an element: its `data-part`, then its `data-testid`, its
-label, or the words it shows; `{name, nth}` picks one of several, and
-`elements` gives each its `nth` when a name is shared.
+label, a picture's name, or the words it shows; `{name, nth}` picks one of
+several, and `elements` gives each its `nth` when a name is shared. A picture
+(an image, an SVG, a canvas, a video or a figure, 48 px or more both ways) is
+named by its alt, aria-label, title or caption, else `figure 1`, `figure 2` ...
+in page order. Names only: never a CSS selector.
 
 ### Over HTTP
 
