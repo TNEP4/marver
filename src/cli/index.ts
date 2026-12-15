@@ -589,7 +589,7 @@ cli.help()
 cli.version(version())
 // cac reads a negative coordinate pair after a space as another option. Accept both --by -10,20 and --by=-10,20.
 const argv = [...process.argv]
-if (argv[2] === 'draw' || argv[2] === 'comments') for (let i = 3; i < argv.length - 1; i++) {
+if (argv[2] === 'draw' || argv[2] === 'comments' || argv[2] === 'boards') for (let i = 3; i < argv.length - 1; i++) {
   if ((argv[i] === '--at' || argv[i] === '--by' || argv[i] === '--paper' || argv[i] === '--point') && /^-\d[^,]*,/.test(argv[i + 1])) argv.splice(i, 2, `${argv[i]}=${argv[i + 1]}`)
 }
 cli.parse(argv)

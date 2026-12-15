@@ -229,9 +229,9 @@ describe('comments anywhere on the board (spec 48 C), in a real browser', () => 
     await b.press(s, 'C', { shift: true })
     await until(`!!document.querySelector('.cm-board .cm-pin')`)
     await b.press(s, 'h')
-    await until(`getComputedStyle(document.querySelector('.cm-board')).display === 'none'`)
+    await until(`[...document.querySelectorAll('.cm-board .cm-pin')].every((p) => getComputedStyle(p).display === 'none')`)
     await b.press(s, 'h')
-    await until(`getComputedStyle(document.querySelector('.cm-board')).display !== 'none'`)
+    await until(`[...document.querySelectorAll('.cm-board .cm-pin')].every((p) => getComputedStyle(p).display !== 'none')`)
   }, 120_000)
 
   it('opens from search (a show), a notification, a cold deep link and another board: the card at its point, the camera on it', async (ctx) => {
@@ -300,6 +300,32 @@ describe('comments anywhere on the board (spec 48 C), in a real browser', () => 
     const page = (await ev(`window.__mvStore.getState().nodes.map((n) => n.frame + '@' + Math.round(n.x) + ',' + Math.round(n.y))`) as string[]).sort()
     expect(server.map((x) => x.replace(' new', ''))).toEqual(page)
     expect(server).toContain(server.find((x) => x.startsWith('checkout/01-a@'))!.replace(/ new$/, '') + ' new')
+  }, 60_000)
+
+  it('under Hide UI: pins asked for by drive show the board\'s too, and a thread opened shows its card', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await open()
+    await until(`!!document.querySelector('.cm-board .cm-pin[data-thread="${thread}"]')`, 30_000)
+    const seen = (sel: string) => ev(`!!document.querySelector(${JSON.stringify(sel)})?.getClientRects().length`)
+    const pin = `.cm-board .cm-pin[data-thread="${thread}"]`
+    const token = JSON.parse(readFileSync(join(root, 'design', '.local', 'dev.json'), 'utf8')).token as string
+    const drive = (steps: object[]) => fetch(`${dev!.origin}/__mv/api/drive`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-mv-work': token }, body: JSON.stringify({ marver: 'drive', v: 1, id: `bc-${Date.now()}`, steps }) }).then((r) => r.json())
+    expect(await drive([{ do: 'ui', all: false, pins: true }])).toMatchObject({ ok: true })
+    await until(`document.body.classList.contains('sh-hide-ui')`)
+    expect(await seen(pin)).toBe(true)
+    expect(await drive([{ do: 'ui', all: false, pins: false }])).toMatchObject({ ok: true })
+    await until(`!document.querySelector(${JSON.stringify(pin)})?.getClientRects().length`)
+    expect(await drive([{ do: 'ui', all: true }])).toMatchObject({ ok: true })
+    await until(`!document.body.classList.contains('sh-hide-ui') && window.__mvComments.getState().show`)
+    // the person's Hide UI hides the board's pins; a thread opened shows its card all the same
+    await b.press(s, 'h')
+    await until(`document.body.classList.contains('sh-hide-ui')`)
+    expect(await seen(pin)).toBe(false)
+    expect(await ev(`window.__mvShow.showTarget({ board: 'checkout', c: ${JSON.stringify(thread)} }, 'app')`)).toBe('shown')
+    expect(await seen(`.cm-board .cm-card[data-thread="${thread}"]`)).toBe(true)
+    await ev(`window.__mvComments.getState().setActive(null)`)
+    await b.press(s, 'h')
+    await until(`!document.body.classList.contains('sh-hide-ui')`)
   }, 60_000)
 
   it('a notice opens it with the pins hidden and from Play: pins on, Play left, then the card - and only then does the notice go', async (ctx) => {

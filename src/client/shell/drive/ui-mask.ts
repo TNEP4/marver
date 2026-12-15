@@ -58,6 +58,8 @@ const apply = (): void => write(() => {
   b.toggle('sh-bare', mask.all === false)
   b.toggle('sh-keep-panel', mask.sidebar === true || theirs.has('sidebar'))
   b.toggle('sh-keep-bar', mask.toolbar === true || theirs.has('toolbar'))
+  // pins named on, though the UI is hidden: the board's own pins too (spec 48 C) - a frame's never hide with it
+  b.toggle('sh-keep-pins', mask.pins === true)
 })
 
 /** Told when the person brings back what the layer hid. */

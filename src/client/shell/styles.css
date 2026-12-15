@@ -1435,10 +1435,11 @@ body.sh-hide-ui:not(.sh-keep-bar) .sh-slides-strip { transform: translateX(-50%)
 /* the unclipped comment plane over each frame: itself transparent to the pointer,
    its children (pins, cards, stacks) fully interactive */
 .cm-layer { position: absolute; left: 0; width: 100%; pointer-events: none; z-index: 25 }
-/* comments on the board itself (spec 48 C): world px from the world's origin, over the frames; gone with Hide UI */
+/* comments on the board itself (spec 48 C): world px from the world's origin, over the frames. Their pins go with Hide
+   UI unless pins are asked for (drive's `ui`); a thread opened, or one being written, shows - as a frame's card does */
 .cm-board { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 31 }
 .cm-board > * { pointer-events: auto }
-body.sh-hide-ui .cm-board { display: none }
+body.sh-hide-ui:not(.sh-keep-pins) .cm-board > .cm-pin, body.sh-hide-ui:not(.sh-keep-pins) .cm-board > .cm-lead { display: none }
 .cm-layer > * { pointer-events: auto }
 
 /* v1.1: an unseen mention of YOU pulses the pin - accent lights until the

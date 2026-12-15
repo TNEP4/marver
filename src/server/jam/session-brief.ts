@@ -108,7 +108,7 @@ export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: 
   const rulesText = o.rules ? ['', o.rules] : []
   const what = [
     ...asks,
-    ...packet.members.filter((m) => m.canvas).map(canvasSubject),
+    ...packet.members.filter((m) => m.canvas).map((m) => canvasSubject(m, run)),
     ...packet.members.filter((m) => m.draw).map((m) => `${m.id}: ${drawingSubject(m.draw!)}. Use npx marver draw with${run} when reachable; else edit ${m.draw!.file} keeping ids and its revision header. Check with npx marver shot ${m.draw!.frame}. ${m.draw!.since !== undefined ? `describe --since ${m.draw!.since} compares this epoch.` : 'Do not use --since across epochs.'} See design/instructions/draw.md.`),
     none ? `It reserves no frame: make what it asks for as new frames on board ${board}, in a scene of their own if nothing on the board fits.`
       : `Frames you may edit: ${packet.frames.join(', ') || '(none)'}${packet.exclusive?.files.length ? `; and these shared files: ${packet.exclusive.files.join(', ')}` : ''}.`,
