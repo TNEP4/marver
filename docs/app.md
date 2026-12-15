@@ -208,9 +208,11 @@ A canvas on Marver 0.48 or later also drops the band of ground under the strip w
 runs up to the window's top edge.
 
 **For an agent:** `npx marver app strip` prints the mode; `npx marver app strip hover` (or `always`, `hideUi`, `never`)
-sets it in `~/.marver/config.json` as Settings does and waits up to 2 s for the app to confirm, then prints one line:
-applied, not applied (with why), or app not running. It needs the app running, 1.5.0 or later. Editing `config.json`
-(`"tabStrip"`) works too.
+sets it in `~/.marver/config.json` as Settings does and waits up to 2 s for the app to report exactly what it wrote,
+then prints one line: applied; written but not yet confirmed (exit 0 - the file changed again, or the app said nothing
+in time); `config.json already says <mode>` (nothing written); or why not (exit 1: the app not running or older than
+1.5.0, a file it cannot read or that is over 64 KB, a file that kept changing, or bytes the app did not take). Editing
+`config.json` (`"tabStrip"`) works too.
 
 ## Hide UI in play
 
