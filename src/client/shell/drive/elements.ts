@@ -231,9 +231,12 @@ async function untilStill(doc: Document, ctx: Ctx, o: { by: number; same: () => 
     // finished at once - never past a deadline: on the first look the command's, then `by` (one that cannot be - a
     // playback rate of 0 - is left as it is)
     if (armed && ctx.still) {
-      if (Date.now() >= (first ? ctx.by ?? Infinity : o.by)) return false
-      for (const a of moving) try { a.finish() } catch { /* InvalidStateError */ }
-      return true
+      const by = first ? ctx.by ?? Infinity : o.by
+      for (const a of moving) {
+        if (Date.now() >= by) return false   // each one may take a while: none past the deadline
+        try { a.finish() } catch { /* InvalidStateError */ }
+      }
+      return Date.now() < by
     }
     if (armed && !moving.length) { since ||= performance.now(); if (performance.now() - since >= QUIET_MS) return true } else since = 0
     await nextFrame()
