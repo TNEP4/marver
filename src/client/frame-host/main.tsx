@@ -45,7 +45,10 @@ const stackOf = (err: unknown) => {
 // This is what lets `marver shot` / the file-drop result report "the frame crashed" to an
 // agent that cannot see the PNG (only the JSON), instead of a clean-looking ok:true.
 // The first error stays, with when it came (spec 48 H: a check reports the earliest failure, never a later one over it).
-const markError = (message: string) => { const w = window as any; if (w.__mvFrameError) return; w.__mvFrameError = message; w.__mvFrameErrorAt = Date.now() }
+// Stamped whatever the words: a throw with no message (`throw new Error()`, `throw 'x'`) is a crash all the same.
+const markError = (message: string) => { const w = window as any; if (w.__mvFrameErrorAt) return; w.__mvFrameError = message || 'the frame crashed, with no message'; w.__mvFrameErrorAt = Date.now() }
+/** What a thrown value says: an Error's message, anything else as text. */
+const said = (err: unknown) => (err instanceof Error ? err.message : String(err ?? ''))
 
 function fail(message: string, err?: unknown) {
   markError(message)
@@ -63,12 +66,12 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 class Boundary extends Component<{ children: ReactNode }, { err: Error | null }> {
   state = { err: null as Error | null }
   static getDerivedStateFromError(err: Error) { return { err } }
-  componentDidCatch(err: Error) { markError(err.message); post({ type: 'sh:error', id, gen, boot: docId(), message: err.message, stack: stackOf(err) }) }
+  componentDidCatch(err: Error) { markError(said(err)); post({ type: 'sh:error', id, gen, boot: docId(), message: said(err) || 'the frame crashed, with no message', stack: stackOf(err) }) }
   render() {
     if (!this.state.err) return this.props.children
     return createElement('div', { style: { fontFamily: 'ui-monospace,monospace', fontSize: 12, padding: 16, color: '#b42318' } },
       createElement('div', { style: { fontWeight: 700, marginBottom: 8 } }, 'frame crashed'),
-      createElement('div', { style: { whiteSpace: 'pre-wrap' } }, this.state.err.message),
+      createElement('div', { style: { whiteSpace: 'pre-wrap' } }, said(this.state.err)),
       createElement('div', { style: { marginTop: 8, color: '#7c859a' } }, frameFile(id) ?? id),
     )
   }
@@ -133,7 +136,7 @@ async function boot() {
     const onRender = frameRenders(post, id, docId)
     createRoot(document.getElementById('root')!).render(onRender ? createElement(Profiler, { id: 'frame', onRender }, app) : app)
   } catch (err) {
-    fail((err as Error).message, err)
+    fail(said(err) || 'the frame crashed, with no message', err)
   } finally {
     giveStacks()
   }

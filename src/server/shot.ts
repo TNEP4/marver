@@ -314,7 +314,7 @@ export function consoleLine(args: { type?: string; value?: unknown; description?
 /** A module the page could not import says only its URL; the dev server says why (Vite's error page for it: a missing
  *  file, a syntax error). That reason, when there is one, follows the browser's words. */
 async function importError(origin: string, error: string): Promise<string> {
-  const url = /dynamically imported module:? (\S+)/.exec(error)?.[1]
+  const url = /(?:dynamically imported module:?|could not load a module:) (\S+)/.exec(error)?.[1]
   if (!url || !url.startsWith(origin + '/')) return error
   try {
     const r = await fetch(url, { signal: AbortSignal.timeout(5000) })
@@ -534,8 +534,9 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
   let off = () => {}
   try {
     // the first failure the page threw, kept as it came (a later one never replaces it), and a check's console.errors
-    const thrown: { first?: { at: number; text: string } } = {}
-    const warnings: string[] = []
+    // `said`: its own words; `line`: how a result says it
+    const thrown: { first?: { at: number; said: string; line: string } } = {}
+    const warnings: string[] = [], scripts = new Map<string, string>()
     const send = (method: string, params: Record<string, unknown> = {}, sid?: string) => b.send(method, params, sid, me)
     // Per-call deadline: the outer watchdog only fires at timeoutMs+15s, so a single hung CDP
     // call (a wedged measure, a stuck setDeviceMetricsOverride/captureScreenshot) would hold the
@@ -610,19 +611,30 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
       if (m.sessionId === sessionId && m.method === 'Runtime.exceptionThrown') {
         const d = m.params?.exceptionDetails
         const text = String(d?.exception?.description ?? d?.text ?? '').split('\n')[0]
-        if (!/ResizeObserver loop/.test(text)) thrown.first ??= { at: Number(m.params?.timestamp) || Date.now(), text }   // Chrome's benign layout notice
+        // Chrome's own layout notice, word for word - never an Error a frame throws, whatever it says
+        if (!/^(Uncaught )?ResizeObserver loop (completed with undelivered notifications\.|limit exceeded)$/.test(text)) thrown.first ??= { at: Number(m.params?.timestamp) || Date.now(), said: text, line: `the page threw: ${text}` }
+      }
+      // a check's: a script or module the page could not load is a failure of its own, even where nothing throws (an
+      // HTML frame's <script src> that is not there)
+      if (check && m.sessionId === sessionId) {
+        if (m.method === 'Network.requestWillBeSent' && m.params?.type === 'Script') scripts.set(m.params.requestId, String(m.params.request?.url ?? ''))
+        const url = scripts.get(m.params?.requestId)
+        const why = m.method === 'Network.responseReceived' && m.params?.response?.status >= 400 ? `HTTP ${m.params.response.status}`
+          : m.method === 'Network.loadingFailed' && !m.params?.canceled ? String(m.params?.errorText ?? 'failed') : ''
+        if (url && why) thrown.first ??= { at: Date.now(), said: url, line: `could not load a module: ${url} (${why})` }
       }
       if (check && m.sessionId === sessionId && m.method === 'Runtime.consoleAPICalled' && m.params?.type === 'error' && warnings.length < 10) { const w = consoleLine(m.params.args); if (w) warnings.push(w) }
     })
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false }, sessionId)
     await send('Page.enable', {}, sessionId)
     await send('Runtime.enable', {}, sessionId)
+    if (check) await send('Network.enable', {}, sessionId)
     // A failed navigation (connection refused, DNS, cert) returns errorText AND still paints
     // Chrome's own error page - which has DOM, so the readiness check below would call it a
     // successful shot. Catch it here so "the site can't be reached" never masquerades as a frame.
     const nav = await send('Page.navigate', { url }, sessionId)
     if (nav?.errorText && nav.errorText !== 'net::ERR_ABORTED') {
-      return { ok: false, error: `could not load the frame (${nav.errorText}) - is the dev server reachable at ${new URL(url).origin}?` }
+      return { ok: false, error: `could not load the frame (${nav.errorText}) - is the dev server reachable at ${new URL(url).origin}?`, ...(check ? { warnings } : {}) }
     }
 
     const t0 = Date.now()
@@ -635,7 +647,7 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
       if (r?.result?.value) { ready = true; break }
       await new Promise((r2) => setTimeout(r2, 150))
     }
-    if (!ready) return { ok: false, error: `the frame never rendered${thrown.first ? ` - the page threw: ${thrown.first.text}` : ' (no exception surfaced - is the dev server reachable from this machine?)'}` }
+    if (!ready) return { ok: false, error: `the frame never rendered${thrown.first ? ` - ${thrown.first.line}` : ' (no exception surfaced - is the dev server reachable from this machine?)'}`, ...(check ? { warnings } : {}) }
 
     // Content settle, for EVERY path (a fixed frame or a slide has charts, diagrams and images
     // too): tell the LOD pipeline the camera is at rest at 1:1 (it decodes full-res on that), then
@@ -687,10 +699,12 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
     // Spec 48 H: a check fails only on hard evidence, the earliest of it - an uncaught exception or rejection, or the error
     // card (a module that would not load shows there) - and answers ok only on what it read; console.errors are warnings
     if (check) {
+      // the card told by its stamp, not its words: a throw with no message (`throw new Error()`, `throw 'x'`) shows one too
       const v = (await send('Runtime.evaluate', { expression: '[String(window.__mvFrameError || ""), Number(window.__mvFrameErrorAt) || 0]', returnByValue: true }, sessionId).catch(() => null))?.result?.value
       if (!Array.isArray(v) || typeof v[0] !== 'string') return { ok: false, error: 'could not read the frame once it rendered - check it again', warnings }
+      if (!v[0] && v[1]) v[0] = 'the frame crashed, with no message'
       const card = v[0] ? { at: Number(v[1]) || Infinity, text: `the frame rendered an error - ${v[0]}` } : null
-      const first = [card && { ...card, said: v[0] }, thrown.first && { at: thrown.first.at, text: `the page threw: ${thrown.first.text}`, said: thrown.first.text }]
+      const first = [card && { ...card, said: v[0] }, thrown.first && { at: thrown.first.at, text: thrown.first.line, said: thrown.first.said }]
         .filter((x): x is { at: number; text: string; said: string } => !!x).sort((a, b) => a.at - b.at)[0]
       // React logs the error its boundary caught too: a warning that only repeats the failure is not said twice
       return first ? { ok: false, error: first.text, warnings: warnings.filter((w) => !w.includes(first.said)) } : { ok: true, width, height, scale, recaptures, warnings }

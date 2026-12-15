@@ -227,6 +227,37 @@ describe('npx marver check (spec 48 H)', () => {
     }
   }, 30_000)
 
+  it('a crash with no message, a throw of a string, a script that is not there and a thrown Error about ResizeObserver all fail', () => {
+    if (!chrome) return
+    put('design/scenes/late/empty.tsx', frame('throw new Error()'))
+    put('design/scenes/late/str.tsx', frame("throw 'bad input'"))
+    put('design/scenes/late/page.html', '<!doctype html><html><head></head><body><h1>page</h1><script type="module" src="/design/scenes/late/gone.js"></script></body></html>\n')
+    put('design/scenes/late/resize.tsx', frame('return <main>resize</main>', "setTimeout(() => { throw new Error('ResizeObserver loop limit exceeded') })\n"))
+    const r = check('late/empty', 'late/str', 'late/page', 'late/resize', '--json')
+    expect(r.code, r.err).toBe(1)
+    const [empty, str, page, resize] = JSON.parse(r.out).results
+    expect(empty).toMatchObject({ ok: false, error: 'the frame rendered an error - the frame crashed, with no message' })
+    expect(str).toMatchObject({ ok: false, error: 'the frame rendered an error - bad input' })
+    expect(page).toMatchObject({ ok: false, error: expect.stringMatching(/^could not load a module: \S+\/design\/scenes\/late\/gone\.js \(HTTP 404\)/) })
+    expect(resize).toMatchObject({ ok: false, error: 'the page threw: Error: ResizeObserver loop limit exceeded' })
+  }, 120_000)
+
+  it('a page that never renders keeps its warnings', () => {
+    if (!chrome) return
+    put('design/scenes/late/blank.html', '<!doctype html><html><head><script>console.error("no content yet")</script></head><body></body></html>\n')
+    const r = check('late/blank', '--json')
+    expect(r.code).toBe(1)
+    expect(JSON.parse(r.out).results[0]).toMatchObject({ ok: false, error: expect.stringContaining('the frame never rendered'), warnings: ['no content yet'] })
+  }, 120_000)
+
+  it('a scene named 01 is scene 01, never 1, through the real command line', () => {
+    if (!chrome) return
+    put('design/scenes/01/a.tsx', frame('return <main>01</main>'))
+    put('design/scenes/1/b.tsx', frame('return <main>1</main>'))
+    expect(lines(check('--scene', '01').out)).toEqual(['ok      01/a'])
+    expect(lines(check('--scene=01').out)).toEqual(['ok      01/a'])
+  }, 60_000)
+
   it('exit 2 when it cannot check: no dev server, or a scene that does not exist', () => {
     if (!chrome) return
     expect(check('--scene', 'nowhere').code).toBe(2)

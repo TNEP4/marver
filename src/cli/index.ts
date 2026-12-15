@@ -573,6 +573,11 @@ cli
   .option('--json', 'Print the results as JSON ({ ok, results: [{ frame, ok, error, warnings }] })')
   .action(async (frames: string[], opts) => {
     const { checkCommand } = await import('./check.ts')
+    // a scene is a name: the parser makes `--scene 01` the number 1 - read it back as typed
+    if (opts.scene !== undefined && !Array.isArray(opts.scene)) {
+      const at = process.argv.indexOf('--scene')
+      opts.scene = at >= 0 ? process.argv[at + 1] : process.argv.find((s) => s.startsWith('--scene='))?.slice(8) ?? opts.scene
+    }
     // exitCode, not exit(): a long --json answer piped elsewhere is written whole first
     try { process.exitCode = await checkCommand(resolve(opts.root), frames, opts) }
     catch (err) {
