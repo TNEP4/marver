@@ -2,6 +2,40 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
+## 0.48.0 - 2026-12-15
+
+### Highlights
+
+- **Comment anywhere on the board.** In comment mode (`c`), click the empty board and the comment stays at that point -
+  where a new frame should go, a question about the flow - its pin fixed there whatever moves around it. Sticky notes
+  now show the comment cursor and take a comment anywhere on their paper.
+- **Live Jam picks the effort.** A run's lead now works at medium effort and gives each worker the effort its part
+  needs: low for a small change, high for a hard, open-ended one. Small asks come back in about a minute.
+- **The Mac app's tab strip, your way** (app 1.5.0): always there, hidden with Hide UI, woken by the pointer at the top
+  edge, or never shown - your shortcuts still move between tabs, Home and Settings.
+
+### Added
+
+- Comments on the board itself: `npx marver comments new --board <board> --point x,y` (or the Target's copied
+  `canvas (x, y)`), and `comments list` says where each one is ("on the canvas (x, y) · between A and B"). They publish,
+  sync, search, count on their board and resolve with **Resolve all comments** like any other. A comment you have not
+  sent yet waits as a dashed pin where you clicked. `@marver` on one tells the run the point and the frame nearest to
+  it. See the [README](README.md#collaboration).
+- `jam.effort` in `design/config.ts` (`low`, `medium`, `high`, `xhigh`, `max` or `inherit`; default `medium`) sets how
+  hard a spawned run's lead thinks; the lead picks each worker's effort itself. `npx marver jam status` shows it. See
+  [How fast a run is](docs/live-jam.md#how-fast-a-run-is-048).
+- Agent drive: `settle: true` on a command (`--settle` in the CLI) answers once the slide's entrance has finished, with
+  `settled: true` - or `false` when it was still moving at the cap. `ready.settle` says a canvas can. See
+  [the steps](docs/agent-drive.md#the-steps).
+- A canvas embedded in a page that hides it (`display: none`) now knows: it tells the page (`visibility`), stops its own
+  timers and boots no more frames until it is shown again, with the view as it was. `ready.sleeps` says a canvas does.
+- `npx marver app strip [always|hideUi|hover|never]` sets the Mac app's tab strip from an agent (app 1.5.0). See
+  [The tab strip](docs/app.md#the-tab-strip).
+
+### Fixed
+
+- In comment mode the cursor over a sticky note was a plain arrow and most of its paper took no click.
+
 ## 0.47.1 - 2026-12-12
 
 ### Added
