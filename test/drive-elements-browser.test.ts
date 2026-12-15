@@ -293,12 +293,17 @@ describe('seen, and scrolled to', () => {
       again(); root.setAttribute('data-sl-play', '')
       p = e.untilStill(doc, ctx(true), { by: Date.now() + 50, same: () => true }); block(150, () => root.setAttribute('data-sl-entered', '')); const unarmed = await p, left = moving()
       root.removeAttribute('data-sl-play'); root.removeAttribute('data-sl-entered')
+      // motion none, but the command's own deadline already passed on the first look: false, nothing finished
+      again(); const pastCmd = await e.untilStill(doc, { ...ctx(true), by: Date.now() - 1 }, { by: Date.now() - 1, same: () => true }), leftCmd = moving()
+      // ...and on the first look with the command's time left, though the settle budget is spent: finished
+      const inCmd = await e.untilStill(doc, { ...ctx(true), by: Date.now() + 1000 }, { by: Date.now() - 1, same: () => true }), leftIn = moving()
       // a playback rate of 0 cannot be finished: the rest are
       again(); for (const a of el('late').getAnimations()) a.playbackRate = 0
       const zero = await e.untilStill(doc, ctx(true), { by: Date.now() + 1000, same: () => true }), op = win.getComputedStyle(el('later')).opacity
       for (const a of el('late').getAnimations()) a.cancel()
-      return { quiet, unarmed, left, zero, op }`)
-    expect(r).toMatchObject({ quiet: false, unarmed: false, zero: true, op: '1' })
+      return { quiet, unarmed, left, pastCmd, leftCmd, inCmd, leftIn, zero, op }`)
+    expect(r).toMatchObject({ quiet: false, unarmed: false, pastCmd: false, inCmd: true, leftIn: 0, zero: true, op: '1' })
+    expect(r.leftCmd).toBeGreaterThan(0)
     expect(r.left).toBeGreaterThan(0)
   })
 })

@@ -227,8 +227,13 @@ async function untilStill(doc: Document, ctx: Ctx, o: { by: number; same: () => 
     // a deck's entrances start once its slide has arrived (stage/main.tsx): until then nothing of them runs yet
     const armed = !root.hasAttribute('data-sl-play') || root.hasAttribute('data-sl-entered')
     const moving = finite(doc)
-    // finished at once (one that cannot be - a playback rate of 0 - is left as it is)
-    if (armed && ctx.still) { for (const a of moving) try { a.finish() } catch { /* InvalidStateError */ } return true }
+    // finished at once - never past a deadline: on the first look the command's, then `by` (one that cannot be - a
+    // playback rate of 0 - is left as it is)
+    if (armed && ctx.still) {
+      if (Date.now() >= (first ? ctx.by ?? Infinity : o.by)) return false
+      for (const a of moving) try { a.finish() } catch { /* InvalidStateError */ }
+      return true
+    }
     if (armed && !moving.length) { since ||= performance.now(); if (performance.now() - since >= QUIET_MS) return true } else since = 0
     await nextFrame()
   }
