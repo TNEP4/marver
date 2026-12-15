@@ -1204,14 +1204,12 @@ export function IdentityDialog() {
 export function revealThread(c: string, alive: () => boolean = () => true): boolean {
   const t = useComments.getState().threads.find((t) => t.id === c)
   if (!t) return false
-  // a comment on the board itself (spec 48 C) opens on its own board only - the board switch that can show it comes first
+  // a comment on the board itself (spec 48 C) opens on its own board only - the board switch that can show it comes
+  // first - through the one board-thread path (jam-keys.ts openThreadAt): play left, pins on, one fit, then the card
   if (validBoardAnchor(t.anchor)) {
-    if (t.board !== useStore.getState().board) return false
-    if (useDrawPlay.getState().at) leaveDrawing()
-    useComments.getState().setActive(c)
-    useStore.getState().select(null)
-    const at = t.anchor.at
-    setTimeout(() => { if (alive()) void fitBoardPoint(at) }, 80)
+    if (!t.board || t.board !== useStore.getState().board) return false
+    const board = t.board
+    void import('./jam-keys.ts').then((m) => m.openThreadAt(board, c, { alive }))
     return true
   }
   // resolve the host BEFORE activating: a thread whose frame is not on this board

@@ -188,4 +188,30 @@ describe('comments anywhere on the board (spec 48 C), in a real browser', () => 
     await open(`#/b/checkout?c=${thread}`)
     await until(onScreen, 30_000)
   }, 120_000)
+
+  it('a notice opens it with the pins hidden and from Play: pins on, Play left, then the card - and only then does the notice go', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    const onScreen = `!!document.querySelector('.cm-board .cm-card[data-thread="${thread}"]')`
+    const toast = () => ev(`window.__mvStore.getState().jamToast({ threadId: ${JSON.stringify(thread)}, board: 'checkout', ts: Date.now(), preview: 'A summary card here?' })`)
+    const view = async () => {
+      const v = await until(`(() => { const v = [...document.querySelectorAll('.sh-jam-view')].find((x) => x.textContent === 'View'); if (!v) return false; const r = v.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`)
+      await click(v.x, v.y)
+    }
+    await ev(`(window.__mvComments.getState().setActive(null), window.__mvComments.getState().setShow(false), 1)`)
+    await until(`!document.querySelector('.cm-board')`)
+    await toast()
+    await view()
+    await until(onScreen)
+    expect(await ev(`window.__mvComments.getState().show`)).toBe(true)
+    await until(`![...document.querySelectorAll('.sh-jam-view')].some((x) => x.textContent === 'View')`)
+    // in Play
+    await ev(`window.__mvComments.getState().setActive(null)`)
+    await ev(`window.__mvStore.getState().select('n_cart')`)
+    await b.press(s, 'p')
+    await until(`!!window.__mvStore.getState().play`)
+    await toast()
+    await view()
+    await until(`!window.__mvStore.getState().play`)
+    await until(onScreen)
+  }, 60_000)
 })

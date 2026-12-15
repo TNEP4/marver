@@ -1,6 +1,7 @@
 import { DropCatcher } from './composer.tsx'
 import { frameReady, onFrameMessage, recordCopy } from './jam-capture.ts'
-import { jamKey, jamRepeat } from './jam-keys.ts'
+import { jamKey, jamRepeat, openThreadAt } from './jam-keys.ts'
+import { validBoardAnchor } from '../../shared/anchor.ts'
 import { letGoOfTile, useJamUi } from './jam-state.ts'
 import { JamSurface, useLaneLift } from './JamSurface.tsx'
 import { JamButton } from './jam-session.tsx'
@@ -1421,6 +1422,14 @@ function JamAvatar({ author }: { author: { name?: string; avatar?: string; id?: 
  *  cross-board note must never be a destructive no-op. */
 async function viewNote(note: import('./store.ts').JamNote, dismiss: () => void, h: CmdHandle) {
   navigatedByHand()   // the person chose View (spec 31 D3): a show or link still loading gives way
+  // a comment on the board itself (spec 48 C): its board, play left, pins on, the camera on it, then its card - the notice
+  // goes only once the card is drawn
+  const bt = useComments.getState().threads.find((t) => t.id === note.threadId && validBoardAnchor(t.anchor))
+  if (bt?.board) {
+    const nav = navigated()
+    if (await openThreadAt(bt.board, bt.id, { alive: () => isLatest(nav) })) { h.done(); dismiss() } else h.fail('missing')
+    return
+  }
   if (revealThread(note.threadId)) { h.done(); dismiss(); return }
   const s = useStore.getState()
   // a navigation: a link still finding its board gives way to it - and it to a newer one, wherever this one has got to
