@@ -29,6 +29,8 @@ export interface SpawnOpts {
   sandbox?: boolean
   /** the lead's effort, as the tool names it (`JamAdapter.effort`, spec 48) - absent: the tool's own */
   effort?: string
+  /** the lead's model, as the tool names it (`jam.model`, spec 48 A2) - absent: the tool's own */
+  model?: string
 }
 
 /** One agent CLI the daemon can spawn. The full set lives in adapter/index.ts. */
@@ -277,8 +279,9 @@ export interface Batch {
   model?: string
   /** who runs it (spec 29b): the owner's session, a copy of it, or a fresh agent - and why, when it is not the obvious one */
   runner?: { kind: 'session' | 'fork' | 'fresh'; agent: string; conn?: string; session?: string; why?: string
-    /** the effort a spawned run is led at, as its tool names it (spec 48) - absent: the tool's own */
-    effort?: string }
+    /** the effort a spawned run is led at, and the model that leads it, as its tool names them (spec 48) - absent: the
+     *  tool's own */
+    effort?: string; model?: string }
   /** offered to a session (that incarnation of its connection), not taken yet */
   offer?: { conn: string; inc: string; at: number }
   /** taken by a session (`marver jam next`): which incarnation and process took it, its handle's generation, and its

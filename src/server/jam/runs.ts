@@ -176,7 +176,7 @@ type Out = Record<string, unknown>
 export const backgroundLine = (b: Batch, conn: Pick<Conn, 'session'>, waiting: boolean): string => {
   const r = b.runner!
   const who = r.kind === 'fresh' ? 'a fresh agent' : r.session === conn.session ? 'a copy of your session' : 'a copy of another session'
-  return `${waiting ? 'waiting' : 'running'} in the background: run ${b.batchId.slice(0, 8)} (${b.frames.join(', ')}) - ${who}, ${r.agent}${r.effort ? ` at ${r.effort} effort` : ''}`
+  return `${waiting ? 'waiting' : 'running'} in the background: run ${b.batchId.slice(0, 8)} (${b.frames.join(', ')}) - ${who}, ${r.agent}${r.model ? ` ${r.model}` : ''}${r.effort ? ` at ${r.effort} effort` : ''}`
 }
 
 export function createRuns(d: RunsDeps): Runs {

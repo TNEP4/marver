@@ -422,6 +422,12 @@ describe('Live Jam: config.jam (on by default)', async () => {
     expect((await load(`export default { jam: { effort: 'turbo' } }\n`)).jam).toEqual(ON)
     expect(vi.mocked(console.warn).mock.calls.map((a) => String(a[0])).filter((m) => m.includes('jam.effort'))).toEqual([`[marver] design/config.ts: jam.effort must be 'low', 'medium', 'high', 'xhigh', 'max' or 'inherit' - got "turbo". Using "medium".`])
   })
+  it('0.48 jam.model (spec 48 A2): inherit unless named; one word, else a warning and inherit', async () => {
+    expect((await load(`export default { jam: { model: 'inherit' } }\n`)).jam).toEqual(ON)
+    expect((await load(`export default { jam: { model: 'claude-sonnet-5-5' } }\n`)).jam).toEqual({ ...ON, model: 'claude-sonnet-5-5' })
+    for (const bad of [`'two words'`, `''`, '7']) expect((await load(`export default { jam: { model: ${bad} } }\n`)).jam).toEqual(ON)
+    expect(vi.mocked(console.warn).mock.calls.map((a) => String(a[0])).filter((m) => m.includes('jam.model'))).toHaveLength(3)
+  })
   it('a config.ts that fails to load → off, because it may have said jam: false', async () => {
     expect((await load(`export default { jam: {`)).jam).toBeUndefined()
   })

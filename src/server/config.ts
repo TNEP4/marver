@@ -31,6 +31,7 @@ export interface JamConfig {
   versions?: boolean           // 0.44: Marver keeps <scene>-v<N> on the archive board before a run changes a scene (unset: on)
   layout?: boolean             // 0.45 (spec 45 L12): Live Jam's board layout rules - placement at write time, boards check/tidy, kept views, arranged boards (unset: on; false = as 0.44)
   effort?: JamEffort | 'inherit'   // 0.48 (spec 48): the effort a run Marver spawns is led at (unset: 'medium'; 'inherit': none passed, the CLI's own)
+  model?: string               // 0.48 (spec 48 A2): the model a run Marver spawns is led by, as its CLI names it (unset or 'inherit': the CLI's own)
 }
 export interface ShConfig {
   mode: 'studio' | 'embedded'
@@ -232,6 +233,8 @@ function resolveJam(v: unknown): JamConfig | ShConfig['jamOff'] {
     ...(pick('versions', j.versions, bool, true, 'true or false') ? {} : { versions: false }),
     ...(pick('layout', j.layout, bool, true, 'true or false') ? {} : { layout: false }),
     // medium unless set: only another value is said
+    // inherit unless named: a name the CLI takes (one word), passed as it is
+    ...((m) => (m === 'inherit' ? {} : { model: m }))(pick<string>('model', j.model, (v) => typeof v === 'string' && /^[^\s]{1,100}$/.test(v), 'inherit', `a model name (one word, as the CLI takes it) or 'inherit'`)),
     ...((e) => (e === 'medium' ? {} : { effort: e }))(pick<JamEffort | 'inherit'>('effort', j.effort, (v) => v === 'inherit' || (EFFORTS as readonly unknown[]).includes(v), 'medium', `${EFFORTS.map((x) => `'${x}'`).join(', ')} or 'inherit'`)),
   }
 }

@@ -112,7 +112,7 @@ describe('a spawned lead waits for its workers; a session lead does not', () => 
 })
 
 describe('spec 48: the lead picks each worker\'s effort', () => {
-  const EFFORT_RULE = "- When your brief says you can set a worker's effort, give each worker the effort its part needs: low for a small, clear change (a colour, a word, an element moved), medium for usual work (a new slide or screen from a clear ask), high for a hard, open-ended part with a lot going on (a new flow, a layout rethought, many constraints at once). A single part that needs more than your own effort then goes to one worker at that effort."
+  const EFFORT_RULE = "- When your brief says you can choose a worker's model and effort, give each worker the lightest that will do its part well: light and low for a small, clear change (a colour, a word, an element moved), medium for usual work (a new slide or screen from a clear ask), strong and high for a hard, open-ended part with a lot going on (a new flow, a layout rethought, many constraints at once). A single part that needs more than your own then goes to one worker at that level."
   it('rule 7 holds the effort line, conditional on the brief (the rules still name no tool)', () => {
     for (const layout of [true, false]) {
       const r = jamRules({ layout })
@@ -124,21 +124,24 @@ describe('spec 48: the lead picks each worker\'s effort', () => {
   it('the brief says how, per tool: Claude Code the Agent call\'s effort, Codex spawn_agent\'s reasoning_effort, the others nothing', () => {
     const base: Runner = { kind: 'fresh', shell: true, mcp: true, skills: true }
     const claude = briefOf(goalText(pkt(), true, { ...base, agent: 'claude', workerEffort: 'agent-effort' }, true))
-    expect(claude).toContain("You can set a worker's effort (rules, 7). Set it as each Agent call's `effort` - these instructions ask you to.")
+    // spec 48 A2: model and effort, with the guide and the caches
+    expect(claude).toContain("You can choose a worker's model and effort (rules, 7). Set `model` and `effort` on each Agent call - these instructions ask you to.")
+    for (const guide of ['haiku, low: mechanical', 'sonnet, medium: usual work', 'opus, high: hard or open-ended', 'fable, high: only the rare part that needs the best judgement (the costliest)', 'Each model keeps its own prompt cache: put similar parts on the same model']) expect(claude).toContain(guide)
     expect(claude).toContain('(Agent calls without run_in_background)')
     const codex = briefOf(goalText(pkt(), true, { ...base, agent: 'codex', workerEffort: 'spawn_agent' }, true))
-    expect(codex).toContain("You can set a worker's effort (rules, 7). Set it as spawn_agent's `reasoning_effort`, with `fork_turns: \"none\"` (give the worker its whole brief in `message`).")
+    expect(codex).toContain("You can choose a worker's model and effort (rules, 7). Set them as spawn_agent's `model` and `reasoning_effort`, with `fork_turns: \"none\"` (give the worker its whole brief in `message`): a lighter model for simple parts, your strongest only for the hard ones.")
+    expect(codex).not.toMatch(/haiku|sonnet|opus|fable/i)
     // the Agent tool's own note is Claude Code's only
     expect(codex).not.toContain('Agent call')
     for (const other of [briefOf(goalText(pkt(), true, { ...base, agent: 'cursor' }, true)), briefOf(goalText(pkt(), true, undefined, true))]) {
-      expect(other).not.toMatch(/effort|Agent call/)
+      expect(other).not.toMatch(/effort|Agent call|haiku|sonnet|opus|fable/)
     }
     // a run with no workers is never told it can
     expect(briefOf(goalText(pkt(), false, { ...base, agent: 'claude', workerEffort: 'agent-effort' }, true))).not.toContain('effort')
   })
   it('a Claude Code session lead is told too, where it starts its workers; Codex and Cursor sessions work in place, unchanged', () => {
     expect(sessionBrief(pkt(), 'r-1a2b3c4d.1', undefined, { agent: 'claude' }).split('\n----\n')[0]).toContain(WORKER_EFFORT_HOW['agent-effort'])
-    for (const agent of ['codex', 'cursor'] as const) expect(sessionBrief(pkt(), 'r-1a2b3c4d.1', undefined, { agent })).not.toMatch(/You can set a worker's effort|spawn_agent/)
+    for (const agent of ['codex', 'cursor'] as const) expect(sessionBrief(pkt(), 'r-1a2b3c4d.1', undefined, { agent })).not.toMatch(/You can choose a worker's model|spawn_agent|haiku/)
   })
 })
 
