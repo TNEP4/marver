@@ -85,21 +85,42 @@ type Book = Record<'part' | 'testid' | 'label' | 'figure', Named[]> & { doc: Doc
 function read(doc: Document): Book {
   const all = (sel: string) => [...doc.querySelectorAll(sel)]
   const attr = (a: string) => all(`[${a}]`).map((el) => ({ el, name: el.getAttribute(a)! }))
-  return {
+  let figure: Named[] | undefined
+  const book = {
     doc, part: attr('data-part'), testid: attr('data-testid'),
     label: all(`${CONTROL}, ${HEADING}, [aria-label]`).filter((el) => !typed(el)).map((el) => ({ el: stand(el), name: labelOf(el) })).filter((x) => x.name && !tiny(x.el)),
-    figure: pictures(doc),
+    // looked for only when asked: a list, or a name no other rule had
+    get figure() { return (figure ??= pictures(book)) },
   }
+  return book
 }
 
 /** The pictures a person would point at (spec 48 Part F): 48 px or more both ways, the outermost of those nested (a
  *  figure, not its image), in document order - each by its alt, aria-label, title or caption, else `figure <n>`. */
-function pictures(doc: Document): Named[] {
-  const big = [...doc.querySelectorAll(PICTURE)].filter((el) => { const r = el.getBoundingClientRect(); return r.width >= PICTURE_MIN && r.height >= PICTURE_MIN && !typed(el) })
-  const outer = big.filter((el) => !big.some((o) => o !== el && o.contains(el)))
-  const words = (el: Element) => norm(el.getAttribute('alt') ?? el.querySelector('img[alt]')?.getAttribute('alt')) || norm(el.getAttribute('aria-label')) || norm(el.getAttribute('title'))
-    || norm((el.matches('figure') ? el : el.closest('figure'))?.querySelector('figcaption')?.textContent)
-  return outer.map((el, i) => ({ el, name: words(el) || `figure ${i + 1}` }))
+function pictures(book: Omit<Book, 'figure'>): Named[] {
+  const big = [...book.doc.querySelectorAll(PICTURE)].filter((el) => { const r = el.getBoundingClientRect(); return r.width >= PICTURE_MIN && r.height >= PICTURE_MIN && !typed(el) })
+  const all = new Set(big)
+  const outer = big.filter((el) => { for (let p = el.parentElement; p; p = p.parentElement) if (all.has(p)) return false; return true })
+  // a caption the person can type in is theirs: never a name (nor one with a field or an editable in it)
+  const caption = (el: Element) => {
+    const c = (el.matches('figure') ? el : el.closest('figure'))?.querySelector('figcaption')
+    return c && !written(c) && !c.querySelector(`${FIELD}, ${EDITABLE}`) ? wordsOf(c) : ''
+  }
+  // ...and nothing inside what the person can type in names it either: an image pasted into an editable caption
+  const own = (el: Element | null | undefined): el is Element => !!el && !written(el)
+  const attr = (el: Element, a: string) => (own(el) ? norm(el.getAttribute(a)) : '')
+  const words = (el: Element) => attr(el, 'alt') || attr([...el.querySelectorAll('img[alt]')].find(own) ?? el, 'alt') || attr(el, 'aria-label') || attr(el, 'title') || caption(el)
+  // a name another element already has by an earlier rule (a heading "Venue", a part "figure 1"): the picture goes by a
+  // number no one has, so every name listed finds its own
+  const claimed = new Map<string, Element>()
+  for (const x of [...book.part, ...book.testid, ...book.label]) if (!claimed.has(x.name.toLowerCase())) claimed.set(x.name.toLowerCase(), x.el)
+  const free = (name: string, el: Element) => { const by = claimed.get(name.toLowerCase()); return !by || by === el }
+  return outer.map((el, i) => {
+    let name = words(el)
+    if (!name || !free(name, el)) { let n = i + 1; while (!free(`figure ${n}`, el)) n++; name = `figure ${n}` }
+    if (!claimed.has(name.toLowerCase())) claimed.set(name.toLowerCase(), el)
+    return { el, name }
+  })
 }
 
 /** A link in a heading, a heading in a button: one thing with one label - the one that acts, else the outer. */
@@ -170,7 +191,7 @@ function rows(book: Book, only = ''): (Named & { by: By })[] {
   const has = (x: Named & { by: By }) => `${nameOf(x.el, x.name, x.by)} ${textOf(x.el)}`.toLowerCase().includes(q)
   const hits = [...out.values()].filter(has)
   // ...and the plain words that hold it, where no row of their own does
-  for (const el of resolve({ ...book, part: [], testid: [], label: [] }, only).els)
+  for (const el of resolve({ doc, part: [], testid: [], label: [], figure: [] }, only).els)
     if (!hits.some((x) => x.el.contains(el) || el.contains(x.el))) hits.push({ el, name: textOf(el), by: 'words' })
   return hits
 }
@@ -192,9 +213,13 @@ const opacityOf = (el: Element): number => { let o = 1; for (let p: Element | nu
 
 /** The part of it inside the viewport and every box that clips it, in its document's px; null when none is. */
 export function visibleBox(el: Element): Box | null {
+  return clipped(el, el.getBoundingClientRect())
+}
+/** A box's part that shows: cut by every box that clips it - their client boxes, inside borders and scrollbars - and the
+ *  viewport's. */
+function clipped(el: Element, from: Box, any = false): Box | null {
   const win = realm(el), doc = el.ownerDocument
-  const r = el.getBoundingClientRect()
-  let { left, top, right, bottom } = r
+  let { left, top, right, bottom } = from
   const cut = (b: Box, x = true, y = true) => {
     if (x) { left = Math.max(left, b.left); right = Math.min(right, b.right) }
     if (y) { top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom) }
@@ -206,12 +231,31 @@ export function visibleBox(el: Element): Box | null {
     // a box clips what is placed within it: an absolute element leaves the plain boxes between it and its own
     if (position === 'absolute' && s.position === 'static' && s.transform === 'none') continue
     const x = s.overflowX !== 'visible', y = s.overflowY !== 'visible'
-    if ((x || y) && s.display !== 'contents') cut(p.getBoundingClientRect(), x, y)
+    if ((x || y) && s.display !== 'contents') cut(clientBox(p), x, y)
     position = s.position
   }
-  cut({ left: 0, top: 0, right: doc.documentElement.clientWidth, bottom: win.innerHeight })
-  return right - left > 0 && bottom - top > 0 ? { left, top, right, bottom } : null
+  cut(pageBox(doc))
+  return any || (right - left > 0 && bottom - top > 0) ? { left, top, right, bottom } : null
 }
+/** What shows of an element's content: its box inside its borders and scrollbars. */
+function clientBox(el: Element): Box {
+  const r = el.getBoundingClientRect(), left = r.left + el.clientLeft, top = r.top + el.clientTop
+  return { left, top, right: left + el.clientWidth, bottom: top + el.clientHeight }
+}
+/** The viewport, its scrollbars aside. */
+const pageBox = (doc: Document): Box => ({ left: 0, top: 0, right: doc.documentElement.clientWidth, bottom: doc.documentElement.clientHeight })
+/** spec 48 Part F: what a scroller shows of what it holds - the page's viewport, or a scroller's client box cut by what
+ *  clips it (none: an empty box at its corner). The one view that `view`, each element's `box`, and where `scroll` puts a
+ *  part, all read. */
+function viewOf(s: Element): Box {
+  if (s === pageOf(s.ownerDocument)) return pageBox(s.ownerDocument)
+  const c = clientBox(s), v = clipped(s, c, true)!
+  // each way on its own: one cut away entirely (the scroller out of view that way) is its whole span - a scroller around
+  // it brings it in
+  return { ...(v.right - v.left > 0 ? { left: v.left, right: v.right } : { left: c.left, right: c.right }), ...(v.bottom - v.top > 0 ? { top: v.top, bottom: v.bottom } : { top: c.top, bottom: c.bottom }) }
+}
+/** Half a pixel: what subpixel layout may leave between two edges that meet. */
+const EDGE = 0.5
 
 /** Can the person see it now: shown, and half of it (or a half view of it, when it is taller) in view. */
 function seen(el: Element): boolean {
@@ -232,14 +276,7 @@ function seenHow(el: Element): DriveElement['seen'] {
   const b = el.isConnected && shown(el) && opacityOf(el) > 0.05 ? visibleBox(el) : null
   if (!b) return 'out'
   const r = el.getBoundingClientRect()
-  return b.right - b.left >= r.width - 1 && b.bottom - b.top >= r.height - 1 ? 'full' : 'part'
-}
-/** The view's top left in the frame's px: the main scroller's box (the page's is the viewport's) */
-function viewBox(doc: Document): { left: number; top: number } {
-  const s = mainScroller(doc)
-  if (s === pageOf(doc)) return { left: 0, top: 0 }
-  const r = s.getBoundingClientRect()
-  return { left: r.left + s.clientLeft, top: r.top + s.clientTop }
+  return b.right - b.left >= r.width - EDGE && b.bottom - b.top >= r.height - EDGE ? 'full' : 'part'
 }
 
 /** The entrances and transitions still moving it, or a view transition over the whole page. */
@@ -303,7 +340,7 @@ function scrolls(el: Element): boolean {
   // the body's own overflow is the viewport's, unless <html> has one of its own
   if (el === doc.body && win.getComputedStyle(doc.documentElement).overflow === 'visible') return false
   const can = (o: string) => o === 'auto' || o === 'scroll'
-  return (can(s.overflowY) && room(el) > 1) || (can(s.overflowX) && el.scrollWidth - el.clientWidth > 1)
+  return (can(s.overflowY) && room(el) > EDGE) || (can(s.overflowX) && el.scrollWidth - el.clientWidth > EDGE)
 }
 /** What scrolls it, from the inside out; the page last. */
 function scrollersOf(el: Element): Element[] {
@@ -317,9 +354,15 @@ function scrollersOf(el: Element): Element[] {
 /** The page - or, in an app whose page stands still, the largest scroller in it. */
 function mainScroller(doc: Document): Element {
   const page = pageOf(doc)
-  if (room(page) > 1) return page
-  const size = (el: Element) => { const b = visibleBox(el); return b ? (b.right - b.left) * (b.bottom - b.top) : 0 }
-  return [...doc.querySelectorAll('body, body *')].filter((el) => scrolls(el) && room(el) > 1).sort((a, b) => size(b) - size(a))[0] ?? page
+  if (room(page) > EDGE) return page
+  // one pass, each measured once
+  let best = page, most = 0
+  for (const el of doc.querySelectorAll('body, body *')) {
+    if (!scrolls(el) || room(el) <= EDGE) continue
+    const b = visibleBox(el), size = b ? (b.right - b.left) * (b.bottom - b.top) : 0
+    if (size > most) { best = el; most = size }
+  }
+  return best
 }
 
 interface Move { of: Element; top: number; left: number }
@@ -329,16 +372,18 @@ function movesTo(el: Element, align: Align = 'center'): Move[] {
   const page = pageOf(el.ownerDocument)
   let { left, top, width, height } = el.getBoundingClientRect()
   return scrollersOf(el).map((s) => {
-    const r = s === page ? { left: 0, top: 0 } : s.getBoundingClientRect()
-    const x = r.left + s.clientLeft, y = r.top + s.clientTop, w = s.clientWidth, h = s.clientHeight
+    // what the scroller shows of what it holds (spec 48 Part F): one cut by what clips it shows only that part
+    const v = viewOf(s), x = v.left, y = v.top, w = v.right - v.left, h = v.bottom - v.top
     // its top just below the view's top: `top`, and any part taller than the view
     const atTop = top - y - Math.min(64, h / 10)
-    // nearest (spec 48 Part F): no move when all of it shows, else the least that shows it whole
-    const dy = height > h || align === 'top' ? atTop
-      : align === 'center' ? top + height / 2 - (y + h / 2)
-      : top < y ? top - y : top + height > y + h ? top + height - (y + h) : 0
-    const dx = left >= x && left + width <= x + w ? 0 : width <= w ? left + width / 2 - (x + w / 2) : left - x
-    const to = { of: s, top: Math.max(0, Math.min(room(s), s.scrollTop + dy)), left: Math.min(s.scrollWidth - w, s.scrollLeft + dx) }
+    // nearest: no move when all of it shows (to half a pixel), else the least that shows it whole - both ways
+    const least = (at: number, size: number, from: number, room: number) => at < from - EDGE ? at - from : at + size > from + room + EDGE ? at + size - (from + room) : 0
+    const dy = height > h || align === 'top' ? atTop : align === 'center' ? top + height / 2 - (y + h / 2) : least(top, height, y, h)
+    const dx = width > w ? left - x : align === 'nearest' ? least(left, width, x, w)
+      : left >= x && left + width <= x + w ? 0 : left + width / 2 - (x + w / 2)
+    // across, in the scroller's own range: right to left runs from minus its travel to 0
+    const across = s.scrollWidth - s.clientWidth, rtl = realm(s).getComputedStyle(s).direction === 'rtl'
+    const to = { of: s, top: Math.max(0, Math.min(room(s), s.scrollTop + dy)), left: Math.max(rtl ? -across : 0, Math.min(rtl ? 0 : across, s.scrollLeft + dx)) }
     top -= to.top - s.scrollTop; left -= to.left - s.scrollLeft   // the next one out finds it there
     return to
   })
@@ -370,8 +415,10 @@ async function go(moves: Move[], ctx: Ctx): Promise<boolean> {
 async function scroll(doc: Document, o: Parameters<ElementOps['scroll']>[1], ctx: Ctx): Promise<Done> {
   if (!ctx.alive()) return ended()
   if ('by' in o) {
-    const of = o.in ? (scrolls(o.in) && room(o.in) > 1 ? o.in : scrollersOf(o.in).find((s) => room(s) > 1) ?? pageOf(doc)) : mainScroller(doc)
-    const top = Math.max(0, Math.min(room(of), of.scrollTop + o.by * of.clientHeight))
+    const of = o.in ? (scrolls(o.in) && room(o.in) > EDGE ? o.in : scrollersOf(o.in).find((s) => room(s) > EDGE) ?? pageOf(doc)) : mainScroller(doc)
+    // a screen is what shows of it: a scroller half cut away moves by the half that shows
+    const v = viewOf(of), screen = v.bottom - v.top > 0 ? v.bottom - v.top : of.clientHeight
+    const top = Math.max(0, Math.min(room(of), of.scrollTop + o.by * screen))
     return (await go([{ of, top, left: of.scrollLeft }], ctx)) ? OK : ended()
   }
   if (o.to === 'top' || o.to === 'bottom') {
@@ -380,7 +427,7 @@ async function scroll(doc: Document, o: Parameters<ElementOps['scroll']>[1], ctx
   }
   // once more when the page grew on the way (pictures loading as they come into view)
   for (let i = 0; i < 3; i++) {
-    const moves = movesTo(o.to, o.align).filter((m) => Math.abs(m.top - m.of.scrollTop) > 1 || Math.abs(m.left - m.of.scrollLeft) > 1)
+    const moves = movesTo(o.to, o.align).filter((m) => Math.abs(m.top - m.of.scrollTop) > EDGE || Math.abs(m.left - m.of.scrollLeft) > EDGE)
     if (!moves.length) break
     if (!(await go(moves, ctx))) return ended()
   }
@@ -582,7 +629,8 @@ export const elements: ElementOps = {
       const els = all.get(name)!, i = els.indexOf(el)
       return els.length > 1 && i !== -1 ? { nth: i + 1 } : {}
     }
-    const view = viewBox(doc)
+    // the view, measured once for the answer: each box from its top left
+    const view = viewOf(mainScroller(doc))
     return rows(book, find).slice(0, ELEMENTS_MAX).map(({ el, name, by }) => {
       const r = el.getBoundingClientRect(), where = seenHow(el)
       return { name: nameOf(el, name, by), ...nth(el, name), by, role: roleOf(el), text: textOf(el), onScreen: where !== 'out', seen: where,
@@ -591,7 +639,7 @@ export const elements: ElementOps = {
   },
   seen, untilSeen, untilStill, scroll, pointOf, click, type,
   view(doc) {
-    const s = mainScroller(doc)
-    return { w: s.clientWidth, h: s.clientHeight, top: Math.round(s.scrollTop), height: s.scrollHeight }
+    const s = mainScroller(doc), v = viewOf(s)
+    return { w: Math.round(v.right - v.left), h: Math.round(v.bottom - v.top), top: Math.round(s.scrollTop), height: s.scrollHeight }
   },
 }
