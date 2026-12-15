@@ -74,7 +74,7 @@ export const claudeAdapter: JamAdapter = {
       cmd: 'claude',
       args: ['-p', goal, '--permission-mode', 'acceptEdits', '--settings', JSON.stringify(settings),
         '--mcp-config', JSON.stringify(permit), ...(o.mcp ? [] : ['--strict-mcp-config']), ...(o.skills ? [] : ['--disable-slash-commands']), '--permission-prompt-tool', 'mcp__marver-jam__decide',
-        ...(o.fork ? ['--resume', o.fork, '--fork-session'] : []), ...(o.effort ? ['--effort', o.effort] : []),
+        ...(o.fork ? ['--resume', o.fork, '--fork-session'] : []), ...(o.effort ? ['--effort', o.effort] : []), ...(o.model ? ['--model', o.model] : []),
         '--output-format', 'stream-json', '--verbose'],
     }
   },

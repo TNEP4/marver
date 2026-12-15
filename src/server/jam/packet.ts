@@ -137,10 +137,11 @@ export interface Runner {
   look?: 'tool'
 }
 
-/** Spec 48: a lead's brief says it can set each worker's effort, and how, only where its tool can (rules, 7). */
+/** Spec 48 (A, A2): a lead's brief says it can choose each worker's model and effort, and how, only where its tool can
+ *  (rules, 7) - Claude Code's with the guide to its models and their caches, Codex's with no Claude model named. */
 export const WORKER_EFFORT_HOW: Record<NonNullable<Runner['workerEffort']>, string> = {
-  'agent-effort': "You can set a worker's effort (rules, 7). Set it as each Agent call's `effort` - these instructions ask you to.",
-  spawn_agent: 'You can set a worker\'s effort (rules, 7). Set it as spawn_agent\'s `reasoning_effort`, with `fork_turns: "none"` (give the worker its whole brief in `message`).',
+  'agent-effort': "You can choose a worker's model and effort (rules, 7). Set `model` and `effort` on each Agent call, with `subagent_type: \"general-purpose\"` (a copy of you keeps your own) - these instructions ask you to. haiku, low: mechanical - a colour, a word, an element moved, a file renamed. sonnet, medium: usual work - a new slide or screen from a clear ask, a contained fix. opus, high: hard or open-ended - a new flow, a layout rethought, many constraints at once. fable, high: only the rare part that needs the best judgement (the costliest). Each model keeps its own prompt cache: put similar parts on the same model, never scatter tiny workers across models, and never move a worker up a model for a small gain.",
+  spawn_agent: 'You can choose a worker\'s model and effort (rules, 7). Set them as spawn_agent\'s `model` and `reasoning_effort`, with `fork_turns: "none"` (give the worker its whole brief in `message`): a lighter model for simple parts, your strongest only for the hard ones.',
 }
 
 /** What an earlier try of this run left: the frames that appeared since the run first started - the owner's or another

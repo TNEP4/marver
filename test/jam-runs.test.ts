@@ -1865,6 +1865,11 @@ describe('review 3', { timeout: 30_000 }, () => {
       }
     }
     expect(codexAdapter.spawnArgs('goal', o).args.join(' ')).not.toContain('model_reasoning_effort')
+    // spec 48 A2: the lead's model, only when set - Claude Code --model, Codex -m before the goal, both branches
+    expect(claudeAdapter.spawnArgs('goal', { ...o, model: 'sonnet' }).args.slice(-5)).toEqual(['--model', 'sonnet', '--output-format', 'stream-json', '--verbose'])
+    for (const fork of [undefined, 'ses-1']) expect(codexAdapter.spawnArgs('goal', { ...o, fork, model: 'gpt-5.5', effort: 'high' }).args.slice(-5)).toEqual(['-m', 'gpt-5.5', '-c', 'model_reasoning_effort="high"', 'goal'])
+    expect(claudeAdapter.spawnArgs('goal', o).args).not.toContain('--model')
+    expect(codexAdapter.spawnArgs('goal', o).args).not.toContain('-m')
     // the other tools are never told one
     for (const name of ['cursor', 'droid', 'opencode', 'grok', 'pi']) expect(adapters[name as keyof typeof adapters].effort).toBeUndefined()
   })
@@ -1926,6 +1931,7 @@ describe('review 3', { timeout: 30_000 }, () => {
     expect(backgroundLine(b, { session: 'ses-a' }, false)).toBe('running in the background: run abcdef12 (demo/hero) - a copy of your session, claude at high effort')
     expect(backgroundLine(b, { session: 'ses-b' }, true)).toBe('waiting in the background: run abcdef12 (demo/hero) - a copy of another session, claude at high effort')
     expect(backgroundLine({ ...b, runner: { kind: 'fresh', agent: 'codex' } } as Batch, { session: 'ses-a' }, false)).toBe('running in the background: run abcdef12 (demo/hero) - a fresh agent, codex')
+    expect(backgroundLine({ ...b, runner: { kind: 'fresh', agent: 'claude', model: 'sonnet', effort: 'low' } } as Batch, { session: 'ses-a' }, false)).toBe('running in the background: run abcdef12 (demo/hero) - a fresh agent, claude sonnet at low effort')
   })
 
   it('spec 48: the daemon passes the lead\'s effort, keeps it on the run and in the timing log, and jam status says it; inherit passes none', async () => {
@@ -1945,6 +1951,40 @@ describe('review 3', { timeout: 30_000 }, () => {
       await flushJam(s.root)
       expect(readJam(s.root).events.find((e) => e.kind === 'run')?.effort).toBe(want)
       s.jam.stop(); s.done()
+    }
+  })
+
+  it('spec 48 A2: the daemon passes jam.model to the lead, keeps it on the run, and jam status says it; unset, none', async () => {
+    for (const model of ['sonnet', undefined] as const) {
+      const seen: (string | undefined)[] = []
+      const slow: JamAdapter = { ...spawned, spawnArgs(_g, o) { seen.push(o?.model); return { cmd: process.execPath, args: ['-e', `setTimeout(()=>process.stdout.write(JSON.stringify({result:'A background agent did it.'})),1500)`] } } }
+      const s = await setup({ cfg: { runner: 'background', model }, adapter: slow })
+      tag(s.root, s.dir)
+      const t = s.jam.tick()
+      expect(await until(() => seen.length > 0, 15_000, () => s.jam.runs.tick())).toBe(true)
+      expect(seen[0]).toBe(model)
+      const status = String((await s.ask('status')).text)
+      expect(status).toMatch(new RegExp(`^running in the background: run [0-9a-f]{8} \\(demo/hero\\) - a (fresh agent|copy of your session), claude${model ? ` ${model}` : ''}$`, 'm'))
+      await t
+      expect(s.jam.snapshot().batches[0].runner?.model).toBe(model)
+      s.jam.stop(); s.done()
+    }
+    // Cursor takes no model, and a run another CLI takes is never told the configured one's: none passed, kept or said
+    for (const [agent, cfgAgent] of [['cursor', 'cursor'], ['codex', 'claude']] as const) {
+      const seen: (string | undefined)[] = []
+      const other: JamAdapter = { ...spawned, name: agent, spawnArgs(_g, o) { seen.push(o?.model ?? 'none'); return { cmd: process.execPath, args: ['-e', `process.stdout.write(JSON.stringify({result:'A background agent did it.'}))`] } } }
+      // no session to copy, and no CLI on PATH: a real adapter, should one be taken, never starts anything here
+      vi.stubEnv('PATH', '/nonexistent')
+      const s = await setup({ cfg: { runner: 'background', agent: cfgAgent, model: 'sonnet', context: 'fresh' }, adapter: other, conn: false })
+      // (the fallback: the runner names another CLI than the configured one)
+      if (agent !== cfgAgent) (s.jam.runs as { choose: unknown }).choose = () => ({ kind: 'fresh', agent })
+      tag(s.root, s.dir)
+      await s.jam.tick()
+      await until(() => !!s.jam.snapshot().batches[0]?.runner, 15_000, () => s.jam.runs.tick())
+      expect(s.jam.snapshot().batches[0].runner, agent).toMatchObject({ agent })
+      expect(s.jam.snapshot().batches[0].runner?.model, agent).toBeUndefined()
+      if (agent === 'cursor') expect(seen).toEqual(['none'])
+      s.jam.stop(); vi.unstubAllEnvs(); s.done()
     }
   })
 

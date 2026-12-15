@@ -1236,11 +1236,15 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
         const full = agent === 'claude' || agent === 'codex' || agent === 'cursor'
         // spec 48: the lead's effort, as its tool names it - none when `inherit`, or when the tool cannot be told
         const effort = full && cfg.effort !== 'inherit' ? await ad.effort?.(cfg.effort ?? 'medium', { cwd: root, env: { ...agentEnv(), PWD: root } }) : undefined
-        const opts: SpawnOpts | undefined = full ? { root, mcp: s.mcp, skills: s.skills, ...(ch.kind === 'fork' && ch.session ? { fork: ch.session } : {}), marver: marverCmd(), ...(effort ? { effort } : {}) } : undefined
+        // spec 48 A2: the lead's model - jam.model names one of the configured CLI's, so only that CLI is told it, and only
+        // one that takes a model (Claude Code, Codex)
+        const model = agent === cfg.agent && (agent === 'claude' || agent === 'codex') ? cfg.model : undefined
+        const lead = { ...(effort ? { effort } : {}), ...(model ? { model } : {}) }
+        const opts: SpawnOpts | undefined = full ? { root, mcp: s.mcp, skills: s.skills, ...(ch.kind === 'fork' && ch.session ? { fork: ch.session } : {}), marver: marverCmd(), ...lead } : undefined
         // the runner is the decision now: saved before it runs, and the handoff it came from is spent - and what it was
         // formed for: no session's run any more (heldBy, kept)
         // (spec 32 F2: its run has not begun yet - it waits for a process slot first, shown as waiting, never as working)
-        await q.lock(() => { slotWaiting.add(b.batchId); preparing.delete(b.batchId); b.runner = { kind: ch.kind, agent, ...(ch.kind === 'fork' && ch.session ? { session: ch.session } : {}), ...(ch.why ? { why: ch.why } : {}), ...(effort ? { effort } : {}) }; delete b.handoff; delete b.share; q.persist() })
+        await q.lock(() => { slotWaiting.add(b.batchId); preparing.delete(b.batchId); b.runner = { kind: ch.kind, agent, ...(ch.kind === 'fork' && ch.session ? { session: ch.session } : {}), ...(ch.why ? { why: ch.why } : {}), ...lead }; delete b.handoff; delete b.share; q.persist() })
         queueChanged()
         // a process slot of its own, whatever brought it here (jam.concurrency is the most Marver spawns at once)
         const permit = await takePermit()
@@ -1281,7 +1285,7 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
                 b.early = { body: text, asks, commentId: p.commentId, ts: p.ts }; q.persist()
                 hooks.changed?.(one.board)
               } : undefined)
-            if (!run.ok && forked) await q.lock(() => { b.runner = { kind: 'fresh', agent, why: 'the copy of your session could not run - a fresh agent took it', ...(effort ? { effort } : {}) }; q.persist() })
+            if (!run.ok && forked) await q.lock(() => { b.runner = { kind: 'fresh', agent, why: 'the copy of your session could not run - a fresh agent took it', ...lead }; q.persist() })
           } finally { clearInterval(beat); timing.agentMs.push(performance.now() - tAgent) }
           logRun(b.batchId, run.raw)
           if (run.ok) break

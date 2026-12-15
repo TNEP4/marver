@@ -39,10 +39,10 @@ export const codexAdapter: JamAdapter = {
     const listed = o.mcp ? [] : codexMcpServers(o.root)
     if (!listed) throw new Error('MCP servers are off for Jam runs, and Codex could not list them to turn them off - run `codex mcp list` here, or turn MCP back on in the start sheet')
     const mcpOff = listed.flatMap((n) => ['-c', `mcp_servers.${n}.enabled=false`])
-    const effort = o.effort ? ['-c', `model_reasoning_effort="${o.effort}"`] : []
+    const lead = [...(o.model ? ['-m', o.model] : []), ...(o.effort ? ['-c', `model_reasoning_effort="${o.effort}"`] : [])]
     return o.fork
-      ? { cmd: 'codex', args: ['exec', 'fork', o.fork, '--json', '--skip-git-repo-check', ...review, ...mcpOff, ...effort, goal] }
-      : { cmd: 'codex', args: ['exec', '--json', '--skip-git-repo-check', ...review, ...mcpOff, ...effort, goal] }
+      ? { cmd: 'codex', args: ['exec', 'fork', o.fork, '--json', '--skip-git-repo-check', ...review, ...mcpOff, ...lead, goal] }
+      : { cmd: 'codex', args: ['exec', '--json', '--skip-git-repo-check', ...review, ...mcpOff, ...lead, goal] }
   },
   earlyText(line) {
     try {

@@ -167,7 +167,8 @@ jam: { agent: "claude", concurrency: 6 },
 | `others` | `false` | Other people's words reach the agent, labelled; off: only yours |
 | `sessionMax` | unset | Runs one session holds at once - unset: 8 for Claude Code (it dispatches each to a background subagent), 3 for Codex and Cursor; set, it caps every session |
 | `versions` | `true` | Before a run changes a scene, Marver keeps it as `<scene>-v<N>` on the archive board ([versions](#versions-044)) |
-| `effort` | `"medium"` | The effort a run Marver spawns is led at: `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`, or `"inherit"` (the CLI's own). Claude Code and Codex only ([how fast a run is](#how-fast-a-run-is-048)) |
+| `effort` | `"medium"` | The effort a run Marver spawns is led at: `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`, or `"inherit"` (the CLI's own). Claude Code and Codex only ([how fast and how costly a run is](#how-fast-and-how-costly-a-run-is-048)) |
+| `model` | `"inherit"` | The model a run Marver spawns is led by, as the CLI names it (`"sonnet"`, `"gpt-5.5"` ...): Claude Code `--model`, Codex `-m`. `"inherit"`: the CLI's own |
 | `layout` | `true` | Board layout in Live Jam: new frames placed well at write time, `boards check` and `boards tidy` for your session, views kept on reload, boards you arranged left alone ([board layout](#board-layout-045)). `false`: Live Jam leaves board layout as 0.44 did |
 
 Shorthands: `jam: "codex"` names the agent and takes the rest of the defaults, `jam: true`
@@ -455,28 +456,37 @@ permission rules (`~/.cursor/cli-config.json`, a repo's `.cursor/cli.json`) and 
 own `opencode.json` agent block can widen what those CLIs allow - that is your
 configuration speaking, and marver does not override it.
 
-## How fast a run is (0.48)
+## How fast and how costly a run is (0.48)
 
-Most of a run's time is its agent thinking, and how hard it thinks is its effort. The same slide request, timed on
-11 Dec 2026: at high effort 137 to 406 seconds, at medium 59 to 91, at low 46 to 58.
+Most of a run's time is its agent thinking, and how hard it thinks is its effort; what it costs is that thinking on
+the model that does it. The same slide request, timed on 11 Dec 2026: at high effort 137 to 406 seconds, at medium
+59 to 91, at low 46 to 58.
 
 - **The lead runs at `jam.effort`**, medium unless you set it: it reads the request, decides and splits, which does
   not need high. Claude Code gets `--effort <level>` - only when the installed Claude Code lists the flag in
   `claude --help` (asked once per `marver dev`; an older one runs at its own). Codex gets
   `-c model_reasoning_effort="<level>"`, `max` as `xhigh` (Codex's highest). `"inherit"` passes nothing: the run
   takes the CLI's own setting. The other CLIs are never told one.
-- **The lead picks each worker's effort** (the rules of a run, 7): low for a small, clear change (a colour, a word,
-  an element moved), medium for usual work (a new slide or screen from a clear ask), high for a hard, open-ended part
-  with a lot going on (a new flow, a layout rethought, many constraints at once). A single part that needs more than
-  the lead's own effort goes to one worker at that effort - a medium lead hands a hard one-frame job to one high
-  worker. The brief says how: a Claude Code lead sets each Agent call's `effort`; a Codex lead sets spawn_agent's
-  `reasoning_effort` (with `fork_turns: "none"`, the worker's whole brief in its message). Other CLIs' workers run
-  at the lead's.
-- **Your own session** keeps the effort you gave it: `jam.effort` is for the runs Marver spawns. A Claude Code
-  session that hands a run to its background workers is told it can set each worker's effort the same way; Codex
-  and Cursor sessions do the work themselves, as before.
-- **Where to see it**: `npx marver jam status` lists the runs Marver spawned with the effort each lead runs at, and
-  the timing log (`marver perf --jam`'s source) keeps it per run. The reply in the thread says nothing new.
+- **The lead runs on `jam.model`**, your CLI's own unless you name one: Claude Code `--model <name>`, Codex
+  `-m <name>`.
+- **The lead picks each worker's model and effort** (the rules of a run, 7): the lightest that will do its part
+  well - light and low for a small, clear change (a colour, a word, an element moved), medium for usual work (a new
+  slide or screen from a clear ask), strong and high for a hard, open-ended part with a lot going on (a new flow, a
+  layout rethought, many constraints at once). A single part that needs more than the lead's own goes to one worker
+  at that level - a medium lead hands a hard one-frame job to one high worker.
+- **The brief says how, per tool.** A Claude Code lead sets each Agent call's `model` and `effort`, with a guide:
+  haiku, low for the mechanical (a colour, a word, an element moved, a file renamed); sonnet, medium for usual work;
+  opus, high for the hard or open-ended; fable, high only for the rare part that needs the best judgement (the
+  costliest). Each model keeps its own prompt cache, so similar parts go on one model, tiny workers are not
+  scattered across models, and no worker moves up a model for a small gain. A Codex lead sets spawn_agent's `model`
+  and `reasoning_effort` (with `fork_turns: "none"`, the worker's whole brief in its message): a lighter model for
+  simple parts, its strongest only for the hard ones. Other CLIs' workers run as the lead does.
+- **Your own session** keeps the model and effort you gave it: `jam.model` and `jam.effort` are for the runs Marver
+  spawns. A Claude Code session that hands a run to its background workers is told it can choose each worker's
+  model and effort the same way; Codex and Cursor sessions do the work themselves, as before.
+- **Where to see it**: `npx marver jam status` lists the runs Marver spawned with the model and effort each lead
+  runs on, and the timing log (`marver perf --jam`'s source) keeps the effort per run. The reply in the thread says
+  nothing new.
 
 ## When a mention does nothing
 
