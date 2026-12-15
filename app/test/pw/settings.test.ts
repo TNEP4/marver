@@ -60,7 +60,7 @@ const style = (sel: string, props: string[], pseudo?: string) => p.page.$eval(se
 }, [props, pseudo] as const)
 
 describe('the page (A1, A2, A3)', () => {
-  it('the heading, the five groups in order, each row with its key\'s name, the footer\'s Show the files', async () => {
+  it('the heading, the six groups in order, each row with its key\'s name, the footer\'s Show the files', async () => {
     expect(await p.page.locator('main').ariaSnapshot()).toBe([
       '- main:',
       '  - heading "Settings" [level=1]',
@@ -82,6 +82,15 @@ describe('the page (A1, A2, A3)', () => {
       '      - radio "System" [checked]',
       '      - radio "Light"',
       '      - radio "Dark"',
+      '  - region "View":',
+      '    - heading "View" [level=3]',
+      '    - text: Tab strip Always above your canvases',
+      '    - code: tabStrip',
+      '    - radiogroup "Tab strip":',
+      '      - radio "Always" [checked]',
+      '      - radio "Hide UI"',
+      '      - radio "Hover"',
+      '      - radio "Never"',
       '  - region "Tabs":',
       '    - heading "Tabs" [level=3]',
       '    - text: Reopen tabs at launch The canvases you had open come back',
@@ -204,8 +213,28 @@ describe('the controls (A4)', () => {
     expect(await p.calls('settings:set')).toEqual([{ file: 'config', key: 'keepPerfDays', value: 14 }])
   })
 
+  it('spec 48 D: View\'s Tab strip - four ways, one settings:set each, its words following the mode in force; the arrows move and choose', async () => {
+    await p.answer('settings:get', view({ config: { tabStrip: 'hover' } }))
+    await ctl('config.tabStrip.hover').click()
+    await p.page.waitForFunction(() => document.querySelector('[data-ctl="config.tabStrip.hover"]')!.getAttribute('aria-checked') === 'true')
+    expect(await p.calls('settings:set')).toEqual([{ file: 'config', key: 'tabStrip', value: 'hover' }])
+    expect(await descOf('config.tabStrip.hover')).toBe('Slides in when the pointer rests at the top edgetabStrip')
+    // the group sits between Appearance and Tabs
+    expect(await p.page.$$eval('.st-group h3', (els) => els.map((e) => e.textContent))).toEqual(['Updates', 'Appearance', 'View', 'Tabs', 'Notices', 'Performance'])
+    await p.answer('settings:get', view({ config: { tabStrip: 'never' } }))
+    await ctl('config.tabStrip.hover').focus()
+    await p.page.keyboard.press('ArrowRight')
+    await p.page.waitForFunction(() => document.querySelector('[data-ctl="config.tabStrip.never"]')!.getAttribute('aria-checked') === 'true')
+    expect(await p.calls('settings:set')).toEqual([{ file: 'config', key: 'tabStrip', value: 'hover' }, { file: 'config', key: 'tabStrip', value: 'never' }])
+    expect(await descOf('config.tabStrip.never')).toBe('Hidden even at the top edge; the keys and F6 still worktabStrip')
+    for (const [mode, words] of [['always', 'Always above your canvases'], ['hideUi', 'Hidden while a canvas hides its UI (H)']] as const) {
+      await draw(view({ config: { tabStrip: mode } }))
+      expect(await descOf(`config.tabStrip.${mode}`)).toBe(`${words}tabStrip`)
+    }
+  })
+
   it('the theme by keyboard: one tab stop, the chosen one; the arrows move and choose', async () => {
-    expect(await p.page.$$eval('.st-seg [role="radio"]', (els) => els.map((e) => e.getAttribute('tabindex')))).toEqual(['0', '-1', '-1'])
+    expect(await p.page.$$eval('[aria-labelledby="l-theme-mode"] [role="radio"]', (els) => els.map((e) => e.getAttribute('tabindex')))).toEqual(['0', '-1', '-1'])
     await p.answer('settings:get', view({ mode: 'light' }))
     await ctl('theme.mode.system').focus()
     await p.page.keyboard.press('ArrowRight')

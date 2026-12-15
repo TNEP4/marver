@@ -1,7 +1,7 @@
 /**
  * Settings, a view of the files (spec 28 A2.7, A2.12, A2.13), in Home's glass (spec 33 A; design scenes settings-v2/).
  * Served as marver-app://settings/. On load and on every `status` push it asks `settings:get` and draws a centred
- * column of groups - Updates, Appearance, Tabs, Notices, Performance - each a glass card of rows from one table
+ * column of groups - Updates, Appearance, View, Tabs, Notices, Performance - each a glass card of rows from one table
  * (`ROWS`), a row only for a key this build shows (`view.shown`). A change is one `settings:set`; the control shows
  * the value sent until main answers; refused, it goes back to what is in force and the row says why. A file that does
  * not apply gets a card at the top with its problems and its text. "Show the files" opens the folder.
@@ -35,12 +35,13 @@ const pending = new Map<string, unknown>()
 const NAMES: Record<FileName, string> = { config: 'config.json', theme: 'theme.json' }
 const KEEP = [7, 14, 30, 90]
 
-type Group = 'Updates' | 'Appearance' | 'Tabs' | 'Notices' | 'Performance'
-const GROUPS: Group[] = ['Updates', 'Appearance', 'Tabs', 'Notices', 'Performance']
+type Group = 'Updates' | 'Appearance' | 'View' | 'Tabs' | 'Notices' | 'Performance'
+const GROUPS: Group[] = ['Updates', 'Appearance', 'View', 'Tabs', 'Notices', 'Performance']
 /** The rows (spec 33 A3): group, file, key, label, desc. */
 const ROWS: [Group, FileName, string, string, string][] = [
   ['Updates', 'config', 'autoUpdate', 'Download updates automatically', 'Marver checks every few hours and gets an update ready; it asks before restarting'],
   ['Appearance', 'theme', 'mode', 'Theme', 'Canvases keep their own · switch with'],
+  ['View', 'config', 'tabStrip', 'Tab strip', ''],
   ['Tabs', 'config', 'restoreTabs', 'Reopen tabs at launch', 'The canvases you had open come back'],
   ['Tabs', 'config', 'unloadUnderPressure', 'Unload hidden tabs when memory runs short', 'Never one that is busy; it reloads when you come back'],
   ['Notices', 'config', 'notifications', 'Notices', 'When a canvas needs you: a question, a review, a run that failed'],
@@ -48,7 +49,15 @@ const ROWS: [Group, FileName, string, string, string][] = [
   ['Performance', 'config', 'recorder', 'Performance recorder', 'What loads slowly, what flashes white - for you and your agent'],
   ['Performance', 'config', 'keepPerfDays', 'Keep performance files', 'Older days are deleted whole'],
 ]
-const MODES: [string, string, IconName][] = [['system', 'System', 'screen'], ['light', 'Light', 'sun'], ['dark', 'Dark', 'moon']]
+const MODES: [string, string, IconName?][] = [['system', 'System', 'screen'], ['light', 'Light', 'sun'], ['dark', 'Dark', 'moon']]
+/** spec 48 D: the Tab strip setting's four ways, and what each does (the row's words follow the choice) */
+const STRIPS: [string, string][] = [['always', 'Always'], ['hideUi', 'Hide UI'], ['hover', 'Hover'], ['never', 'Never']]
+const STRIP_WORDS: Record<string, string> = {
+  always: 'Always above your canvases',
+  hideUi: 'Hidden while a canvas hides its UI (H)',
+  hover: 'Slides in when the pointer rests at the top edge',
+  never: 'Hidden even at the top edge; the keys and F6 still work',
+}
 
 const WORDS: Record<string, string> = {
   ENOSPC: 'the disk is full', EDQUOT: 'the disk quota is full', EACCES: 'no permission', EPERM: 'no permission', EROFS: 'the disk is read-only',
@@ -89,9 +98,10 @@ function toggle(file: FileName, key: string, on: boolean, labelId: string): HTML
   }, h('i'))
 }
 
-/** System, Light, Dark: a radio group - a click, or the arrows (they move and choose, one tab stop: the chosen one). */
-function segmented(mode: string, labelId: string): HTMLElement {
-  const pick = (m: string) => { if (mode !== m) void change('theme', 'mode', m) }
+/** A radio group - System, Light, Dark; the tab strip's four - a click, or the arrows (they move and choose, one tab
+ *  stop: the chosen one). */
+function segmented(file: FileName, key: string, options: [string, string, IconName?][], mode: string, labelId: string): HTMLElement {
+  const pick = (m: string) => { if (mode !== m) void change(file, key, m) }
   return h('div', {
     class: 'st-seg', role: 'radiogroup', 'aria-labelledby': labelId,
     onkeydown: (e) => {
@@ -99,15 +109,15 @@ function segmented(mode: string, labelId: string): HTMLElement {
       const step = k === 'ArrowRight' || k === 'ArrowDown' ? 1 : k === 'ArrowLeft' || k === 'ArrowUp' ? -1 : 0
       if (!step) return
       e.preventDefault()
-      const i = MODES.findIndex(([m]) => m === mode)
-      const next = MODES[(i + step + MODES.length) % MODES.length][0]
-      document.querySelector<HTMLElement>(`[data-ctl="theme.mode.${next}"]`)?.focus()
+      const i = options.findIndex(([m]) => m === mode)
+      const next = options[(i + step + options.length) % options.length][0]
+      document.querySelector<HTMLElement>(`[data-ctl="${file}.${key}.${next}"]`)?.focus()
       pick(next)
     },
-  }, ...MODES.map(([m, label, ic]) => h('button', {
-    type: 'button', role: 'radio', 'aria-checked': String(mode === m), tabindex: mode === m ? '0' : '-1', 'data-ctl': `theme.mode.${m}`,
+  }, ...options.map(([m, label, ic]) => h('button', {
+    type: 'button', role: 'radio', 'aria-checked': String(mode === m), tabindex: mode === m ? '0' : '-1', 'data-ctl': `${file}.${key}.${m}`,
     onclick: () => pick(m),
-  }, icon(ic, 14), label)))
+  }, ic ? icon(ic, 14) : null, label)))
 }
 
 let menu: MenuHandle | null = null
@@ -153,10 +163,11 @@ function row(file: FileName, key: string, label: string, desc: string): HTMLElem
   const labelId = `l-${file}-${key}`
   const v = valueOf(file, key, f)
   const err = errors.get(id)
-  const ctl = key === 'mode' ? segmented(String(v ?? spec.def), labelId)
-    : key === 'keepPerfDays' ? select(Number(v ?? spec.def), labelId)
+  const ctl = key === 'mode' ? segmented(file, key, MODES, String(v ?? spec.def), labelId)
+    : key === 'tabStrip' ? segmented(file, key, STRIPS, String(v ?? spec.def), labelId)
+      : key === 'keepPerfDays' ? select(Number(v ?? spec.def), labelId)
       : toggle(file, key, v === true, labelId)
-  const words = err ?? desc
+  const words = err ?? (key === 'tabStrip' ? STRIP_WORDS[String(v ?? spec.def)] ?? '' : desc)
   const tail = key === 'mode' ? (err ? null : h('kbd', {}, 'D')) : h('code', {}, key)
   return h('div', { class: 'st-row' },
     h('div', { class: 'st-txt' }, h('div', { class: 'st-label', id: labelId }, label),
