@@ -268,8 +268,9 @@ A frame that never mounts, or a dev server that isn't reachable, comes back as a
 
 A frame that was open while the dev server bundled its dependencies again (an edit brought in a new library) can ask
 for pre-bundles that are gone: "Failed to fetch dynamically imported module .../.vite-marver/deps/..." or, half old and
-half new, two Reacts ("reading 'useContext'"). The canvas reloads such a frame once, quietly (0.48); a second failure
-within 30 s, or any other error, shows the card.
+half new, two Reacts ("reading 'useContext'"). The canvas reloads such a frame once, quietly (0.48) - two Reacts only
+when the dev server renamed its pre-bundles in the last two minutes; a second failure within 30 s, or any other error,
+shows the card.
 
 One prerequisite marver cannot arrange: **the CLI has to be logged in** (`droid` and
 `cursor-agent login` and `grok login` each have their own flow; opencode and pi can also
