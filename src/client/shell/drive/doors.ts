@@ -336,11 +336,13 @@ export function parentDoor(o: { win: Window; drive: Drive; person: Person; ask: 
       return { marver: 'held', v: 1, held: now.held, state: drive.state() }
     }).finally(() => { telling[what] = false })
   }
-  const offAnswer = drive.onAnswer((door) => {
+  const offAnswer = drive.onAnswer((door, answer) => {
     if (!told || !base || !last) return
     const now = drive.seen()
-    // this page's: all of it is what the answer says; another door's: what covers the view
-    if (door === grant?.origin) told = base = last = now
+    // this page's: all of it is what the answer says - when it says it: a refusal names no `visible`, so whether the person
+    // sees it is still to be told (its state says what holds); another door's: what covers the view
+    if (door === grant?.origin && 'visible' in answer) told = base = last = now
+    else if (door === grant?.origin) { told = { ...told, held: now.held }; base = last = now }
     else { told = { ...told, covered: now.covered }; base = { ...base, covered: now.covered }; last = { ...last, covered: now.covered } }
   })
 

@@ -50,8 +50,8 @@ export interface Drive {
   /** the door of the command that changes anything running now, or null: what changes meanwhile is its own, its answer
    *  says it */
   busy(): string | null
-  /** told as such a command's answer is made, in the same turn, with its door */
-  onAnswer(fn: (door: string) => void): () => void
+  /** told as such a command's answer is made, in the same turn, with its door and the answer */
+  onAnswer(fn: (door: string, answer: Answer) => void): () => void
   /** the page is about to load again: what runs ends */
   reloading(): void
 }
@@ -280,7 +280,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     f.end({ code: 'superseded', message: '' })   // closes `ctx`, for what still holds it
     const answer: Answer = !why ? done(c, from, { ...(edge ? { edge: true } : {}), ...(settled !== undefined ? { settled } : {}) })
       : { ...refusal(c.id, { ...why, step: f.step }, Math.round(performance.now() - from)), done: n, state: state() }
-    for (const fn of [...answering]) fn(o.door)   // in the same turn: what it says is what is true now
+    for (const fn of [...answering]) fn(o.door, answer)   // in the same turn: what it says is what is true now
     return answer
   }
 
@@ -552,7 +552,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     const led = went ? await play.followed(went, ctx) : null
     return led && !led.ok ? quietly(led, f) : OK
   }
-  const answering = new Set<(door: string) => void>()
+  const answering = new Set<(door: string, answer: Answer) => void>()
   /** Who set each part of the UI layer, so a page's grant ending takes back its own parts alone. */
   const owners = new Map<keyof UiState, string>()
 
