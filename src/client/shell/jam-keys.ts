@@ -340,7 +340,9 @@ export async function openThreadAt(board: string, thread: string, o: { card?: Ja
     if (!alive() || !(await fitBoardPoint(t.anchor.at)) || !alive()) return false
     if (o.status) useJamUi.getState().askStatus(o.status)
     useComments.getState().setActive(thread)
-    return ok(`.cm-card[data-thread="${CSS.escape(thread)}"]`)
+    // drawn and seen: on the page with a box (never one a hidden layer keeps)
+    const card = `.cm-board .cm-card[data-thread="${CSS.escape(thread)}"]`
+    return waitFor(() => !!document.querySelector(card)?.getClientRects().length && (!o.status || drawn(statusOpen(o.status))()), alive, ms)
   }
   // only an open thread has a card (the layer keeps open threads); Play kept, a card would draw under it
   let host = t && !t.resolved ? threadHostKey(t, useStore.getState().nodes) : null
