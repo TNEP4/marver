@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { appStripCommand, liveApp } from '../src/cli/app.ts'
@@ -116,5 +116,57 @@ describe('writing', () => {
     status('state', 1, createHash('sha256').update(body).digest('hex'))
     expect(await appStripCommand('never', { home, out, confirmMs: 300 })).toBe(1)
     expect(lines[1]).toMatch(/^not applied: the app did not confirm within 0\.3 s/)
+  })
+})
+
+describe('Codex r1: never losing the person\'s file', () => {
+  it('a config.json that cannot be read (EACCES) is refused, never replaced; only an absent one reads as the defaults', async () => {
+    live('state')
+    writeFileSync(file(), JSON.stringify({ restoreTabs: false }))
+    chmodSync(file(), 0o000)
+    try {
+      expect(await appStripCommand('hover', { home, out })).toBe(1)
+      expect(await appStripCommand(undefined, { home, out })).toBe(1)
+    } finally { chmodSync(file(), 0o600) }
+    expect(lines.every((l) => /could not be read \(EACCES\) - nothing written/.test(l))).toBe(true)
+    expect(JSON.parse(readFileSync(file(), 'utf8'))).toEqual({ restoreTabs: false })
+  })
+
+  it('a write by Settings or an editor after the first read is kept: read again before the rename, merged again', async () => {
+    live('state')
+    writeFileSync(file(), JSON.stringify({ restoreTabs: false }))
+    let n = 0
+    const beforeRename = () => { if (n++ === 0) writeFileSync(file(), JSON.stringify({ restoreTabs: false, keepPerfDays: 7 })) }
+    const stop = standIn('state')
+    try { expect(await appStripCommand('never', { home, out, beforeRename })).toBe(0) } finally { stop() }
+    expect(n).toBe(2)
+    expect(JSON.parse(readFileSync(file(), 'utf8'))).toEqual({ $schema: './schemas/config.schema.json', restoreTabs: false, keepPerfDays: 7, tabStrip: 'never' })
+    expect(readdirSync(home).filter((x) => x.endsWith('.tmp'))).toEqual([])
+  })
+
+  it('an invalid tabStrip is said, not read as always; "already" is never claimed for a file the app rejected; setting a mode fixes the typo', async () => {
+    live('state')
+    writeFileSync(file(), JSON.stringify({ tabStrip: 'typo' }))
+    expect(await appStripCommand(undefined, { home, out })).toBe(1)
+    expect(lines[0]).toBe('"typo" is not a mode - the app keeps its last good config.json')
+    // a file whose mode is "always" but which the app rejected (another key): not "already"
+    const text = JSON.stringify({ tabStrip: 'always', restoreTabs: 'yes' })
+    writeFileSync(file(), text)
+    status('state', Date.now(), createHash('sha256').update(text).digest('hex'), false, ['restoreTabs must be true or false'])
+    expect(await appStripCommand('always', { home, out })).toBe(1)
+    expect(lines[1]).toBe('not applied: config.json does not apply - restoreTabs must be true or false')
+    writeFileSync(file(), JSON.stringify({ tabStrip: 'typo' }))
+    const stop = standIn('state')
+    try { expect(await appStripCommand('always', { home, out })).toBe(0) } finally { stop() }
+    expect(lines[2]).toBe('applied: tab strip always')
+  })
+
+  it('a prerelease or a malformed version is not 1.5.0 or later; 1.5.0 and 1.10.0 are', async () => {
+    for (const [version, ok] of [['1.5.0-rc.1', false], ['1.5', false], ['1.4.9', false], ['1.5.0', true], ['1.10.0', true]] as const) {
+      live('state', { version })
+      lines = []
+      const code = await appStripCommand('always', { home, out })
+      expect([version, code, lines[0]]).toEqual([version, ok ? 0 : 1, ok ? 'already always' : `not applied: needs app 1.5.0 (this one is ${version})`])
+    }
   })
 })
