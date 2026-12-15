@@ -221,14 +221,15 @@ function entrances(el: Element): Animation[] {
 async function untilStill(doc: Document, ctx: Ctx, o: { by: number; same: () => boolean }): Promise<boolean> {
   const root = doc.documentElement
   let since = 0
-  while (ctx.alive() && !ctx.signal.aborted && o.same()) {
+  for (let first = true; ctx.alive() && !ctx.signal.aborted && o.same(); first = false) {
+    // the first look may answer whatever time is left; a later one (a frame may come late) only before `by`
+    if (!first && Date.now() >= o.by) return false
     // a deck's entrances start once its slide has arrived (stage/main.tsx): until then nothing of them runs yet
     const armed = !root.hasAttribute('data-sl-play') || root.hasAttribute('data-sl-entered')
     const moving = finite(doc)
-    // finished at once, however little time is left
-    if (armed && ctx.still) { for (const a of moving) a.finish(); return true }
+    // finished at once (one that cannot be - a playback rate of 0 - is left as it is)
+    if (armed && ctx.still) { for (const a of moving) try { a.finish() } catch { /* InvalidStateError */ } return true }
     if (armed && !moving.length) { since ||= performance.now(); if (performance.now() - since >= QUIET_MS) return true } else since = 0
-    if (Date.now() >= o.by) return false
     await nextFrame()
   }
   return false

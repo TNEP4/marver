@@ -279,6 +279,28 @@ describe('seen, and scrolled to', () => {
     expect(r.ms2).toBeLessThan(200)
     expect(r.ms3).toBeLessThan(600)
   })
+  test('spec 48: a frame that comes late is past the deadline - not still, nothing finished; one that cannot be finished is left', async () => {
+    const r = await run('a/enter', `
+      doc.getElementById('mv-sleep')?.remove()
+      const again = () => { for (const [n, a] of [['late', 'in .4s .3s both'], ['later', 'in .3s .8s both']]) { const p = el(n); p.style.animation = 'none'; void p.offsetWidth; p.style.animation = a } }
+      const block = (ms, then = () => {}) => { then(); const t = performance.now(); while (performance.now() - t < ms); }
+      const moving = () => doc.getAnimations().filter((a) => a.playState === 'running' && a.effect.getComputedTiming().endTime <= 5000).length
+      for (const a of doc.getAnimations()) if (a.effect.getComputedTiming().endTime <= 5000) a.finish()
+      // quiet, but the next frame comes after its 50 ms: false, never true
+      let p = e.untilStill(doc, ctx(false), { by: Date.now() + 50, same: () => true }); block(150); const quiet = await p
+      // a deck not armed yet, motion none: armed only after its deadline - false, and nothing finished
+      const root = doc.documentElement
+      again(); root.setAttribute('data-sl-play', '')
+      p = e.untilStill(doc, ctx(true), { by: Date.now() + 50, same: () => true }); block(150, () => root.setAttribute('data-sl-entered', '')); const unarmed = await p, left = moving()
+      root.removeAttribute('data-sl-play'); root.removeAttribute('data-sl-entered')
+      // a playback rate of 0 cannot be finished: the rest are
+      again(); for (const a of el('late').getAnimations()) a.playbackRate = 0
+      const zero = await e.untilStill(doc, ctx(true), { by: Date.now() + 1000, same: () => true }), op = win.getComputedStyle(el('later')).opacity
+      for (const a of el('late').getAnimations()) a.cancel()
+      return { quiet, unarmed, left, zero, op }`)
+    expect(r).toMatchObject({ quiet: false, unarmed: false, zero: true, op: '1' })
+    expect(r.left).toBeGreaterThan(0)
+  })
 })
 
 describe('click', () => {

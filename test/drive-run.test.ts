@@ -890,6 +890,27 @@ describe('spec 48: settle', () => {
       expect(await a).toMatchObject({ ok: true, settled: false, state: { frame: DECK[1] } })
     } finally { now.mockRestore() }
   })
+  it('the phase starts as the last step succeeds: the command\'s deadline passing as it looks is no timeout', async () => {
+    const { w, run } = world()
+    await run([{ do: 'play' }])
+    w.still = Promise.resolve()
+    const now = vi.spyOn(Date, 'now'), t0 = Date.now()
+    let jump = false, covered = false
+    Object.defineProperty(w, 'covered', { configurable: true, get: () => { if (jump) now.mockImplementation(() => t0 + 60_000); return covered }, set: (v) => { covered = v } })
+    try {
+      const a = run([{ do: 'next' }], { settle: true, timeout: 1000 })
+      jump = true
+      expect(await a).toMatchObject({ ok: true, done: 1 })
+    } finally { now.mockRestore() }
+  })
+  it('a navigation as the cap comes is the answer: superseded, never settled false', async () => {
+    const { w, run } = world()
+    await run([{ do: 'play' }])
+    w.still = new Promise(() => {})
+    const a = run([{ do: 'next' }], { settle: true, timeout: 600 })
+    setTimeout(() => { w.nav++ }, 330)   // between the command's own looks, just before its settle cap
+    expect(await a).toMatchObject({ ok: false, done: 1, error: { code: 'superseded' } })
+  })
   it('what it ends on is checked: another showing is superseded; nothing playing, or covered, says nothing', async () => {
     const { w, run } = world()
     await run([{ do: 'play' }])
@@ -903,6 +924,12 @@ describe('spec 48: settle', () => {
     const covered = await a
     expect(covered).toMatchObject({ ok: true, visible: false })
     expect(covered).not.toHaveProperty('settled')
+    // covered and replaced meanwhile: replaced first
+    w.covered = false
+    g = gate(); w.still = g.p
+    a = run([{ do: 'next' }], { settle: true })
+    await wait(20); w.covered = true; w.seq = 3; g.open()
+    expect(await a).toMatchObject({ ok: false, error: { code: 'superseded' } })
     w.covered = false
     g = gate(); w.still = g.p
     a = run([{ do: 'next' }], { settle: true })

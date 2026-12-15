@@ -284,17 +284,19 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     return answer
   }
 
-  /** `settle` (spec 48): the frame its last step left playing, still - in what is left of the command's time and never
-   *  past it (an answer that waits for this never turns into a timeout). Nothing playing, or a page nobody sees: no word */
+  /** `settle` (spec 48), a phase of its own once the last step has succeeded: the move is done, and this only says whether
+   *  the frame it left playing is still. One absolute deadline from here - min(4 s, the command's less 250 ms) - and the
+   *  command's own no longer applies: it ends with true, false, no word (nothing playing, out of sight), or superseded -
+   *  never a timeout. The person still ends it at once. */
   async function still(f: Flight): Promise<boolean | undefined> {
+    f.settling = true
+    const by = Math.min(Date.now() + LAND_MS, f.until - 250)
     const s = playing()
-    if (!s || !inSight() || !f.ctx.alive()) return undefined
+    if (!s || !inSight() || f.why) return undefined
     // the same showing throughout: another one is no longer what this command left
     const shows = (p: Surface | null) => !!p && p.boot === s.boot && p.seq === s.seq
-    // its own deadline: past it the answer is `settled: false`, never a timeout; the person and a newer command still end it
-    f.settling = true
-    const by = Math.min(Date.now() + LAND_MS, f.until - 250), over = new AbortController(), stop = () => over.abort()
-    const timer = setTimeout(stop, by - Date.now())
+    const over = new AbortController(), stop = () => over.abort()
+    const timer = setTimeout(stop, Math.max(0, by - Date.now()))
     f.ctx.signal.addEventListener('abort', stop, { once: true })
     const ctx: Ctx = { ...f.ctx, signal: over.signal, alive: () => !over.signal.aborted && f.ctx.alive() }
     let r: boolean
@@ -302,11 +304,12 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
       r = await Promise.race([els.untilStill(s.doc, ctx, { by, same: () => shows(playing()) && inSight() }),
         new Promise<false>((done) => over.signal.addEventListener('abort', () => done(false), { once: true }))])
     } finally { clearTimeout(timer); f.ctx.signal.removeEventListener('abort', stop) }
-    // what it ended on: nothing playing, or out of sight - no word; another showing - no longer this command's
+    // what it ended on, whatever ended the wait: a navigation or the person meanwhile is theirs (the command's own checks,
+    // its deadline aside); another showing is superseded - covered or not; then nothing playing, or out of sight: no word
+    if (!f.ctx.alive()) return undefined
     const now = playing()
-    if (!now || !inSight()) return undefined
-    if (!shows(now)) { f.end({ code: 'superseded', message: 'the canvas went somewhere else meanwhile' }); return undefined }
-    return r
+    if (now && !shows(now)) { f.end({ code: 'superseded', message: 'the canvas went somewhere else meanwhile' }); return undefined }
+    return now && inSight() ? r : undefined
   }
 
   function takeOff(c: Command, from: Caller, nav: number, until: number): Flight {
