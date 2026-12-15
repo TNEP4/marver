@@ -78,7 +78,7 @@ describe('the menu bar (A2.7)', () => {
     ...o,
   })
   const acts = (holds = true) => {
-    const a = { run: vi.fn(), holds: vi.fn(() => holds), canvasClick: vi.fn(), tab: vi.fn(), help: vi.fn(), perfFiles: vi.fn(), update: vi.fn(), exportReport: vi.fn(), rebuild: vi.fn() }
+    const a = { run: vi.fn(), holds: vi.fn(() => holds), canvasClick: vi.fn(), tab: vi.fn(), help: vi.fn(), perfFiles: vi.fn(), update: vi.fn(), exportReport: vi.fn(), rebuild: vi.fn(), strip: vi.fn() }
     return a as typeof a & MenuActs
   }
   const sub = (t: MenuItemConstructorOptions[], label: string) => (t.find((m) => m.label === label || m.role === label)!.submenu as MenuItemConstructorOptions[])
@@ -160,6 +160,21 @@ describe('the menu bar (A2.7)', () => {
     const main = readFileSync(join(import.meta.dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8')
     expect(main).not.toContain('NSFullScreenMenuItemEverywhere')
     expect(main).not.toContain('keepOneFullScreenItem')
+  })
+
+  it('spec 48 D: View > Tab Strip - four radio items in the setting\'s order, the mode in force marked; a pick of another writes it once, a pick of the marked one nothing; no item without the model\'s mode', () => {
+    const a = acts()
+    const strip = (m: MenuModel) => item(sub(menuTemplate(m, a), 'View'), 'tab-strip').submenu as MenuItemConstructorOptions[]
+    const items = strip(model({ strip: 'hover' }))
+    expect(items.map((i) => [i.id, i.type, i.label, i.checked])).toEqual([
+      ['strip:always', 'radio', 'Always', false], ['strip:hideUi', 'radio', 'With Hide UI', false],
+      ['strip:hover', 'radio', 'Wake on Hover', true], ['strip:never', 'radio', 'Never', false],
+    ])
+    click(item(items, 'strip:never'))
+    click(item(items, 'strip:hover'))
+    expect(a.strip.mock.calls).toEqual([['never']])
+    expect(a.rebuild).toHaveBeenCalledTimes(2)   // the radio's own toggle is never kept: built again from the setting
+    expect(sub(menuTemplate(model(), a), 'View').some((i) => i.id === 'tab-strip')).toBe(false)
   })
 
   it('Reload Canvas and Force Reload are tab items: their keys, and a click reloads the tab the menu was built for only while it holds', () => {
@@ -286,5 +301,44 @@ describe('spec 32 B1.1, C8: the plan\'s menu and immersive inputs (pure)', () =>
     expect(plan({ tabs: [tab('t1', 'local', { ...see, immersive: true, view: false })], active: 't1', w: 1280, h: 820, appDark: false }).stripShown).toBe(true)
     // without it: today's
     expect(plan({ tabs: [tab('t1', 'local', see)], active: 't1', w: 1280, h: 820, appDark: false }).stripShown).toBe(true)
+  })
+})
+
+describe('spec 48 D: the plan with the strip away by the Tab strip setting (pure)', () => {
+  const tab = (id: string, kind: 'local' | 'home' | 'settings' | 'remote', o: Record<string, unknown> = {}) =>
+    ({ id, kind, view: true, page: false, pageView: false, dark: false, ...o })
+  const see = { placed: 'full' as const, seeThrough: true, presented: true }
+  const base = { w: 1280, h: 820, appDark: false }
+  const BAND = { x: 0, y: 0, width: 1280, height: 16 }
+  const TALL = { x: 0, y: 0, width: 1280, height: 44 }
+
+  it('a full canvas: the strip away, its view and cover as without (a canvas not yet presented stays covered); the band 16 px', () => {
+    const shown = plan({ tabs: [tab('home', 'home'), tab('t1', 'local', see)], active: 't1', ...base })
+    const off = plan({ tabs: [tab('home', 'home'), tab('t1', 'local', see)], active: 't1', ...base, stripOff: true })
+    expect([shown.stripShown, off.stripShown]).toEqual([true, false])
+    expect(off.views).toEqual(shown.views)
+    expect(off.cover).toEqual(shown.cover)
+    expect(off.band).toEqual(BAND)
+    expect(plan({ tabs: [tab('t1', 'local', { ...see, presented: false })], active: 't1', ...base, stripOff: true }).cover.visible).toBe(true)
+  })
+
+  it('Home, Settings and a view placed below (an older canvas, a shared one): no cover - the window\'s ground shows; below, all 44 px are the band', () => {
+    for (const active of ['home', 'settings']) {
+      const p = plan({ tabs: [tab('home', 'home'), tab('settings', 'settings')], active, ...base, stripOff: true })
+      expect([p.stripShown, p.cover.visible, p.band]).toEqual([false, false, BAND])
+    }
+    for (const t of [tab('t1', 'local'), tab('t1', 'remote', see)]) {
+      const p = plan({ tabs: [t], active: 't1', ...base, stripOff: true })
+      expect(p.views.find((v) => v.key === 't1:view')!.rect).toEqual({ x: 0, y: 44, width: 1280, height: 776 })   // keeps its place
+      expect([p.stripShown, p.cover.visible, p.band]).toEqual([false, false, TALL])
+      expect(plan({ tabs: [t], active: 't1', ...base }).cover.visible).toBe(true)
+    }
+    // its tab page stands over it full height: the band is the usual one
+    expect(plan({ tabs: [tab('t1', 'local', { page: true, pageView: true })], active: 't1', ...base, stripOff: true }).band).toEqual(BAND)
+  })
+
+  it('immersive play owns the window whatever the setting: no cover, the 16 px band', () => {
+    const p = plan({ tabs: [tab('t1', 'local', { ...see, immersive: true })], active: 't1', ...base, stripOff: true })
+    expect([p.stripShown, p.cover.visible, p.band]).toEqual([false, false, BAND])
   })
 })

@@ -55,6 +55,9 @@ body.immersive .strip { transform: translateY(-48px); opacity: 0; pointer-events
    it paints nothing and has no pointer target - the body alone, a drag region, so the window can still be moved */
 body.band { -webkit-app-region: drag }
 body.band .strip { visibility: hidden; pointer-events: none }
+/* spec 48 D: revealed while the Tab strip setting has it away, it lies over the canvas (which does not move): a bar of
+   the panel look, a hairline under it - opaque enough to read the tabs over any board, as the strip cannot blur */
+body.overlay .strip { background: color-mix(in srgb, var(--ts-panel-look) 92%, transparent); box-shadow: 0 1px 0 var(--glass-brd), 0 8px 24px -16px rgba(0, 0, 0, .35) }
 
 #tabs { flex: 1; min-width: 0; height: 44px; display: flex; align-items: center; gap: 4px }
 

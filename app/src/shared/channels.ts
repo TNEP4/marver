@@ -158,6 +158,11 @@ export interface WindowView {
    * immersive - `body.band`: every control hidden, no pointer target, the body a drag region. Absent reads false
    */
   band?: boolean
+  /**
+   * spec 48 D: the strip revealed while the Tab strip setting has it away (the pointer at the top edge, its menu, F6) -
+   * `body.overlay`: it lies over the canvas, so it wears a glass of its own. Absent reads false
+   */
+  overlay?: boolean
 }
 
 /** `page:focus` (main to the strip and a tab page): A2.13's focus rule and F6. */

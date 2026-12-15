@@ -49,7 +49,7 @@ import { BAND_HEIGHT, STRIP_HEIGHT, full, ground, plan, type Plan, type PlanTab 
 import { activeTab, allTabs, darkOf, getTab, ordered, viewOf, type Layout, type Tab } from './tabs.ts'
 import { pageFor, snapshotKey, type PageBody } from './tabpage.ts'
 import { recompute as recomputePill, onVisibility } from './pill.ts'
-import { afterShow, setFocusPorts, track } from './focus.ts'
+import { afterShow, focusOwner, setFocusPorts, track } from './focus.ts'
 import { invalidateMenu } from './menu.ts'
 import { note, noteTopic, provide, testMode } from './testing/index.ts'
 import { T } from './timings.ts'
@@ -63,6 +63,8 @@ import { isQuitting } from './shutdown.ts'
 import { appCmd } from './commands.ts'
 import type { ViewFacts } from './immersive-gate.ts'
 import { MOTION } from '../../../src/shared/immersive.ts'
+import type { TabStrip } from '../../../src/shared/app-api.ts'
+import { ASLEEP, HELD, stepWake, WAKE, type WakeMode, type WakeState } from './strip-wake.ts'
 
 export { STRIP_HEIGHT }
 
@@ -102,6 +104,10 @@ export interface ComposePorts {
   immersive(tab: Tab, facts: ViewFacts): boolean
   corners(tab: Tab, facts: { fullScreen: boolean; placed: Layout }): void
   menuOpen(): boolean
+  /** spec 48 D: the Tab strip setting in force (config.json `tabStrip`); absent reads always */
+  stripMode?(): TabStrip
+  /** spec 48 D: whether the strip shows over this canvas by the setting (`mv:strip`, sent on change) */
+  strip?(tab: Tab, shown: boolean): void
 }
 let composePorts: ComposePorts | null = null
 export function setComposePorts(p: ComposePorts | null): void { composePorts = p }
@@ -116,6 +122,21 @@ let stripBand = false
 const bandRect = (w: number) => ({ x: 0, y: 0, width: Math.max(0, w), height: BAND_HEIGHT })
 let stripTimer: ReturnType<typeof setTimeout> | undefined
 let lightsOn = true
+
+/**
+ * Spec 48 D: the Tab strip setting. `wakeMode` is null while the strip shows by the setting (or immersive play owns the
+ * window), else what wakes it (strip-wake.ts); `wake` what the pointer, a menu or F6 revealed; `corner` the lights
+ * revealed alone (`never`); `overlay` the strip revealed over the canvas (WindowView.overlay: its glass).
+ */
+let wakeMode: WakeMode | null = null
+let wake: WakeState = ASLEEP
+let wakeTimer: ReturnType<typeof setInterval> | undefined
+let corner = false
+let overlay = false
+/** the strip's menu open at the last compose: it holds a revealed strip */
+let menuWas = false
+/** tests only: the pointer in content coordinates, standing in for the screen's (a test cannot move the real one) */
+let testPointer: { x: number; y: number } | null = null
 
 const j = (topic: string, data: unknown) => { if (__MV_TEST__) note(topic, data) }
 
@@ -301,7 +322,7 @@ function feedWindow(): void {
   // variant 4 after): a canvas keeps 0.1's look under the tabs; over Home, Settings and a tab page the cover is hidden
   // and the page's own dots show there
   // spec 32 C10: `immersive` only while the strip is away; `band` only while its view is the 16 px band (C9 amendment)
-  const body = { focused: win.isFocused(), fullScreen: win.isFullScreen(), dots: !!cover?.stripDraws && coverWas.visible, ...(stripHidden ? { immersive: true } : {}), ...(stripBand ? { band: true } : {}) }
+  const body = { focused: win.isFocused(), fullScreen: win.isFullScreen(), dots: !!cover?.stripDraws && coverWas.visible, ...(stripHidden ? { immersive: true } : {}), ...(stripBand ? { band: true } : {}), ...(overlay ? { overlay: true } : {}) }
   const s = JSON.stringify(body)
   if (s === lastWindow) return
   lastWindow = s
@@ -424,7 +445,7 @@ function setLights(on: boolean): void {
 
 /** Spec 32 C9: after either full-screen transition, the lights' visibility and `LIGHTS` both, hidden or shown. */
 function reapplyLights(): void {
-  lightsOn = !stripHidden
+  lightsOn = !stripHidden || corner
   if (!win || win.isDestroyed()) return
   try {
     win.setWindowButtonVisibility(lightsOn)
@@ -432,23 +453,22 @@ function reapplyLights(): void {
   } catch { /* not on this platform */ }
 }
 
-/** Spec 32 C9, shown to away: the strip's CSS runs out (no-drag first), the lights pop; the view shrinks to the band
- *  after it (the amendment: never hidden). */
+/** Spec 32 C9, shown to away: the strip's CSS runs out (no-drag first), the lights pop (compose, after it); the view
+ *  shrinks to the band after it (the amendment: never hidden). */
 function stripLeaves(changes: unknown[]): void {
   stripHidden = true
   feedWindow()   // WindowView.immersive: true
-  setLights(false)
   changes.push({ key: 'strip', op: 'immersive', shown: false })
 }
 
-/** Spec 32 C9, away to shown: the band grown back to 44 at once, its controls and CSS in, the lights back at `LIGHTS`. */
+/** Spec 32 C9, away to shown: the band grown back to 44 at once, its controls and CSS in; compose then puts the lights
+ *  back at `LIGHTS`. */
 function stripReturns(changes: unknown[], rect: Plan['strip']): void {
   stripHidden = false
   clearTimeout(stripTimer)
   stripTimer = undefined
   if (stripBand && strip) { stripBand = false; strip.setBounds(rect); changes.push({ key: 'strip', op: 'band', band: false, rect }) }
   feedWindow()   // WindowView.immersive and band absent
-  setLights(true)
   changes.push({ key: 'strip', op: 'immersive', shown: true })
 }
 
@@ -533,8 +553,18 @@ function composeOnce(o: { focus?: 'shown' }): void {
     }
   }
   // spec 32 B1.2: the menu's state is main's, read at every compose - a mark, a pill or a resize never shrinks it
-  const menu = composePorts?.menuOpen() ?? false
-  const p: Plan = plan({ tabs: allTabs().map((t) => planTab(t, appDark, t === a && eligible && presented, t === a && immersive)), active: a?.id ?? 'home', w, h, appDark, resizing, menu })
+  const menu = menuWas = composePorts?.menuOpen() ?? false
+  // spec 48 D: the Tab strip setting - away for this tab (each canvas told), and what wakes it; immersive play wakes
+  // nothing. A menu or keyboard focus in the strip holds it shown
+  const mode = composePorts?.stripMode?.() ?? 'always'
+  const away = (t: Tab | undefined) => mode === 'hover' || mode === 'never' || (mode === 'hideUi' && hidesUi(t))
+  for (const t of allTabs()) if (t.kind === 'local') composePorts?.strip?.(t, !away(t))
+  wakeMode = away(a) && !immersive ? (mode === 'hover' || mode === 'never' ? mode : 'off') : null
+  if (!wakeMode) wake = ASLEEP
+  else if (menu || focusOwner()?.part === 'strip') wake = HELD
+  overlay = wake.shown === 'strip'
+  corner = wake.shown === 'lights'
+  const p: Plan = plan({ tabs: allTabs().map((t) => planTab(t, appDark, t === a && eligible && presented, t === a && immersive)), active: a?.id ?? 'home', w, h, appDark, resizing, menu, stripOff: !!wakeMode && !overlay })
   lastPlan = p
   const changes: unknown[] = []
   // 1. bounds, shown or hidden, and each view's ground
@@ -560,8 +590,10 @@ function composeOnce(o: { focus?: 'shown' }): void {
   // controls and CSS in, the lights, then the cover as the plan says
   if (!p.stripShown && !stripHidden) stripLeaves(changes)
   else if (p.stripShown && stripHidden) stripReturns(changes, p.strip)
+  // the lights with the strip, or alone at the corner (spec 48 D: `never`)
+  if (p.stripShown || corner) { if (!lightsOn) setLights(true) } else if (lightsOn) setLights(false)
   cover!.setRect(p.cover.rect)
-  strip!.setBounds(stripBand ? bandRect(w) : p.strip)
+  strip!.setBounds(stripBand ? p.band : p.strip)
   if (p.cover.color !== coverWas.color) { cover!.setLook(p.cover.dark); win!.setBackgroundColor(p.cover.color) }
   if (p.cover.visible !== coverWas.visible) {
     cover!.setVisible(p.cover.visible)
@@ -577,7 +609,7 @@ function composeOnce(o: { focus?: 'shown' }): void {
       stripTimer = undefined
       if (!stripHidden || !strip || stripBand || !win || win.isDestroyed()) return
       stripBand = true
-      strip.setBounds(bandRect(win.getContentBounds().width))
+      strip.setBounds(lastPlan?.band ?? bandRect(win.getContentBounds().width))
       feedWindow()   // WindowView.band: true - no controls, the body drags
       if (__MV_TEST__) j('strip', { band: true, turn })
     }, MOTION.out.strip)
@@ -613,6 +645,39 @@ function composeOnce(o: { focus?: 'shown' }): void {
   invalidateMenu()
   deps?.afterCompose?.()
   for (const fn of [...composeFns]) fn()
+  syncWake()
+}
+
+/** spec 48 D: the canvas hides its UI (H, the button, drive's `ui`) - its own menu's Hide UI mark, as it last said */
+const hidesUi = (t: Tab | undefined): boolean => t?.kind === 'local' && !!t.reports.menu?.some((m) => m.id === 'hide-ui' && m.checked === true)
+
+/**
+ * Spec 48 D2: the pointer polled while the strip is away by the setting and could wake - the window focused and
+ * shown - and while something is revealed (to see the pointer leave). Each reading that changes what shows composes.
+ */
+function syncWake(): void {
+  const can = !!win && !win.isDestroyed() && !!wakeMode
+    && (wake.shown !== null || (wakeMode !== 'off' && (testPointer !== null || (win.isFocused() && win.isVisible() && !win.isMinimized()))))
+  if (can && !wakeTimer) wakeTimer = setInterval(wakeTick, WAKE.pollMs)
+  else if (!can && wakeTimer) { clearInterval(wakeTimer); wakeTimer = undefined; wake = ASLEEP }
+}
+
+function wakeTick(): void {
+  if (!win || win.isDestroyed() || !wakeMode) return syncWake()
+  const b = win.getContentBounds()
+  let at = testPointer
+  if (!at) { const c = screen.getCursorScreenPoint(); at = { x: c.x - b.x, y: c.y - b.y } }
+  const next = stepWake(wake, { now: Date.now(), mode: wakeMode, ...at, w: b.width, held: menuWas || focusOwner()?.part === 'strip' })
+  const changed = next.shown !== wake.shown
+  wake = next
+  if (changed) { j('strip', { wake: next.shown }); compose() }
+}
+
+/** Spec 48 D4: F6 brings the strip while it is away, before focus moves there (a hidden control takes no focus). */
+export function wakeStrip(): void {
+  if (!wakeMode || wake.shown === 'strip') return
+  wake = HELD
+  compose()
 }
 
 // ---- A4: what notices read of the window (A4.6 #20, #21, #23, #26) ----
@@ -865,9 +930,9 @@ export function openWindow(d?: WindowDeps): BaseWindow {
   // spec 32 C9: full screen re-applies the lights' visibility and LIGHTS (macOS puts them back its own way)
   win.on('enter-full-screen', () => { reapplyLights(); compose(); deferred() })
   win.on('leave-full-screen', () => { reapplyLights(); compose(); deferred() })
-  win.on('focus', () => { feedWindow(); front() })
-  win.on('blur', () => feedWindow())
-  for (const ev of ['show', 'hide', 'minimize', 'restore'] as const) win.on(ev as 'show', () => { onVisibility(); feedWindow(); if (ev === 'show' || ev === 'restore') front() })
+  win.on('focus', () => { feedWindow(); syncWake(); front() })
+  win.on('blur', () => { feedWindow(); syncWake() })
+  for (const ev of ['show', 'hide', 'minimize', 'restore'] as const) win.on(ev as 'show', () => { onVisibility(); feedWindow(); syncWake(); if (ev === 'show' || ev === 'restore') front() })
   // a locked screen is away (A4.6 #23): a notice posts for the canvas in front too
   locked = watchLock(powerMonitor, front)
   // the window hidden (on macOS also covered entirely: Electron 45 emits hide and show from its occlusion state alone):
@@ -894,7 +959,7 @@ export function openWindow(d?: WindowDeps): BaseWindow {
   })
   win.on('closed', () => { win = null })
   nativeTheme.on('updated', () => compose())
-  if (__MV_TEST__) groundHooks()
+  if (__MV_TEST__) { groundHooks(); stripHooks() }
   compose()
   return win
 }
@@ -1001,6 +1066,18 @@ function groundHooks(): void {
       return { width: W, height: H, tabsRight, pillLeft, empty: r > x ? [{ x, y: 0, width: r - x, height: H }] : [], heartbeat: { x: W - 1, y: H - 1, width: 1, height: 1 } }
     })()`)
   })
+}
+
+/** Spec 48 D's test hooks: the pointer stood in for (`{ x, y }` in content coordinates, or null: the screen's again), and
+ *  what the wake holds now. */
+function stripHooks(): void {
+  provide('strip:pointer', (a) => {
+    const p = a as { x?: unknown; y?: unknown } | null
+    testPointer = p && typeof p.x === 'number' && typeof p.y === 'number' ? { x: p.x, y: p.y } : null
+    syncWake()
+    return true
+  })
+  provide('strip:state', () => ({ mode: wakeMode, wake: wake.shown, polling: !!wakeTimer, hidden: stripHidden, band: stripBand, overlay, lights: lightsOn, bandRect: lastPlan?.band ?? null }))
 }
 
 /** Show the window: at launch (once the strip loaded, or after 300 ms), from the Dock, a second launch. */

@@ -1029,6 +1029,25 @@ describe('immersive play (spec 32 C10)', () => {
     expect(back).toMatchObject({ band: false, region: 'drag', visibility: 'visible', events: 'auto' })
     expect(back.controlsShown).toBeGreaterThan(2)
   })
+  it('spec 48 D: WindowView.overlay - revealed over the canvas, the strip wears an opaque-enough bar of its panel look in light and dark; without it, transparent as ever', async () => {
+    await show(snap('t1', FOUR))
+    const bg = () => p.page.evaluate(() => { const cs = getComputedStyle(document.querySelector('.strip')!); return { cls: document.body.classList.contains('overlay'), bg: cs.backgroundColor, shadow: cs.boxShadow !== 'none' } })
+    await p.send('window', { rev: 80, focused: true, fullScreen: false })
+    expect(await bg()).toEqual({ cls: false, bg: 'rgba(0, 0, 0, 0)', shadow: false })
+    for (const dark of [false, true]) {
+      await p.media({ 'prefers-color-scheme': dark ? 'dark' : 'light' })
+      await p.send('window', { rev: 81 + Number(dark), focused: true, fullScreen: false, overlay: true })
+      const o = await bg()
+      expect(o).toMatchObject({ cls: true, shadow: true })
+      // color-mix computes to color(srgb r g b / a); an opaque one has no alpha
+      const alpha = Number(/\/\s*([\d.]+)\s*\)$/.exec(o.bg)?.[1] ?? 1)
+      expect(o.bg, o.bg).not.toBe('rgba(0, 0, 0, 0)')
+      expect(alpha).toBeGreaterThanOrEqual(0.9)
+    }
+    await p.media({})
+    await p.send('window', { rev: 90, focused: true, fullScreen: false })
+    expect((await bg()).cls).toBe(false)
+  })
 })
 
 // ---------------------------------------------------------------------------------------------------------------

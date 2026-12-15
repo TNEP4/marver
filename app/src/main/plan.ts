@@ -65,6 +65,12 @@ export interface PlanInput {
    * the menu can draw below its row; the cover keeps its own 44 px rect
    */
   menu?: boolean
+  /**
+   * spec 48 part D: the Tab strip setting has the strip away this turn (not revealed: no hover, menu or F6 holding it).
+   * The strip runs out to its band as for immersive play; the cover goes from Home, Settings and a view placed below
+   * (the window's ground shows there); a full-height canvas keeps its cover rules
+   */
+  stripOff?: boolean
 }
 
 export interface PlanView { key: string; tab: string; part: 'view' | 'page'; rect: Rect; visible: boolean; color: string }
@@ -76,6 +82,8 @@ export interface Plan {
   /** spec 32 C8: false while the active tab is immersive (window.ts runs the strip out to its 16 px band and hides the
    *  lights, C9) */
   stripShown: boolean
+  /** C9's band while the strip is away: 16 px, or 44 over a view placed below the strip (spec 48 D: all of it drags) */
+  band: Rect
   cover: { rect: Rect; visible: boolean; color: string; dark: boolean }
 }
 
@@ -89,6 +97,8 @@ export function plan(i: PlanInput): Plan {
   let activeDark = i.appDark
   let covered = true
   let immersive = false
+  let fullCanvas = false
+  let belowShown = false
   const whole = full(i.w, i.h)
   for (const t of i.tabs) {
     const on = t.id === i.active
@@ -102,6 +112,8 @@ export function plan(i: PlanInput): Plan {
     if (t.view) views.push({ key: `${t.id}:view`, tab: t.id, part: 'view', rect, visible: viewShown, color })
     if (t.pageView) views.push({ key: `${t.id}:page`, tab: t.id, part: 'page', rect: whole, visible: on && t.page, color })
     if (!on) continue
+    fullCanvas = local && t.placed === 'full'
+    belowShown = t.view && !t.page && rect !== whole
     // spec 32 C8: the gate already holds the view at full height with no page over it - nothing to cover
     if (local && t.immersive && t.view && !t.page) { immersive = true; covered = false; continue }
     if (t.page && t.pageView) covered = false                                  // the tab page paints its own ground there
@@ -112,5 +124,9 @@ export function plan(i: PlanInput): Plan {
   // rect is always its own object, never the strip's
   const strip = i.menu && !immersive ? whole : { x: 0, y: 0, width: Math.max(0, i.w), height: STRIP_HEIGHT }
   const coverRect = { x: 0, y: 0, width: Math.max(0, i.w), height: STRIP_HEIGHT }
-  return { active: i.active, views, strip, stripShown: !immersive, cover: { rect: coverRect, visible: covered, color: ground(activeDark), dark: activeDark } }
+  // spec 48 D: away by the setting (never over immersive play, which owns the window): no cover but over a full canvas
+  const off = !immersive && !!i.stripOff
+  if (off && !fullCanvas) covered = false
+  const band = { x: 0, y: 0, width: Math.max(0, i.w), height: off && belowShown ? STRIP_HEIGHT : BAND_HEIGHT }
+  return { active: i.active, views, strip, stripShown: !immersive && !off, band, cover: { rect: coverRect, visible: covered, color: ground(activeDark), dark: activeDark } }
 }
