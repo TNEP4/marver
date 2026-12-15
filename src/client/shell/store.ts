@@ -286,7 +286,7 @@ const csrf = () => /(?:^|;\s*)mv_c=([\w-]+)/.exec(document.cookie)?.[1] ?? ''
 const TAB = Math.random().toString(36).slice(2, 8)
 /** Why a node's next document boots - a reload job, a reload by hand, the watchdog's retry; none known
  *  means a first load, or a document that reloaded itself (the reload log tells them apart). */
-const reloadCause = new Map<string, 'job' | 'manual' | 'retry'>()
+const reloadCause = new Map<string, 'job' | 'manual' | 'retry' | 'heal'>()
 export const takeReloadCause = (key: string) => { const c = reloadCause.get(key); reloadCause.delete(key); return c }
 /** A reload line with its envelope (spec 30 #16): the tab, and the page and seq the `(page, seq)` dedupe reads. */
 export const reloadLine = (entry: Record<string, unknown>): Record<string, unknown> => ({ tab: TAB, page: PAGE_ID, seq: nextSeq(), ts: Date.now(), ...entry })
@@ -847,7 +847,8 @@ interface State {
   setStatus(key: string, status: Node['status'], error?: string): void
   bumpRev(key: string): void
   setThemeOn(key: string, theme: string): void
-  reloadFrame(key: string, automatic?: boolean): void
+  /** `cause`: 'heal' - a frame left behind by a dependency rebuild (spec 48 G), logged as such */
+  reloadFrame(key: string, automatic?: boolean, cause?: 'heal'): void
   removeNode(key: string): void
   select(key: string | null, additive?: boolean): void
   selectMany(keys: string[]): void
@@ -2059,11 +2060,11 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
     // watchdog calls this with automatic=true after a silent deadline: it fires at most once per
     // load (canAutoReload gates it) and marks readyRetried so a second silence never retries and
     // never becomes an error. A manual reload passes automatic=false, granting a fresh allowance.
-    reloadFrame(key, automatic = false) {
+    reloadFrame(key, automatic = false, cause) {
       const n = get().nodes.find((x) => x.key === key)
       if (!n) return
       if (automatic && !canAutoReload(n)) return
-      reloadCause.set(key, automatic ? 'retry' : 'manual')
+      reloadCause.set(key, cause ?? (automatic ? 'retry' : 'manual'))
       bumpManifestRev()
       set((s) => ({ nodes: s.nodes.map((x) => (x.key === key
         ? { ...x, status: 'loading' as const, error: undefined, nav: (x.nav ?? 0) + 1, readyRetried: automatic }

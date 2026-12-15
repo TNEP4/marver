@@ -20,6 +20,7 @@ import { api, resumed, scoped, useLink } from './api.ts'
 import { animateLayout, Canvas, canvasCtl } from './canvas/Canvas.tsx'
 import { bootCancelled } from './canvas/ctl.ts'
 import { frameByWindow, fromLiveDocument } from './canvas/frame-registry.ts'
+import { healAction } from './canvas/ready-watch.ts'
 import { recorder } from './recorder.ts'
 import { perfSeams } from './recorder-seams.ts'
 import { takeNavToken } from './recorder-reloads.ts'
@@ -61,6 +62,8 @@ import { drawMessage } from './draw/link.ts'
 const commentsStore = () => useComments.getState()
 
 let booted = false                             // survives Fast Refresh; see the boot effect
+/** spec 48 G: per node, its last quiet reload after a dependency rebuild and the document it replaced */
+const healed = new Map<string, { at: number; boot: string }>()
 
 /** One collapsible scene group in the sidebar. `held` marks a scene that contains a
  *  selected frame - a quiet secondary wash so ancestry survives collapsing the group.
@@ -827,7 +830,11 @@ export function App() {
       } else if (data.type === 'sh:error') {
         // the same guard as sh:ready: an error from a document since replaced fails nothing and is not recorded
         if (!fromLiveDocument(el, data)) return
-        s.setStatus(nodeKey, 'error', String(data.message ?? 'unknown error'))
+        const message = String(data.message ?? 'unknown error')
+        // spec 48 G: a frame left behind by a dependency rebuild reloads once, quietly - a fresh document has its code
+        const act = healAction(healed, nodeKey, String(data.boot), message)
+        if (act !== 'card') { if (act === 'reload') { recorder.frameError(nodeKey, data); s.reloadFrame(nodeKey, false, 'heal') } return }
+        s.setStatus(nodeKey, 'error', message)
         recorder.frameError(nodeKey, data)
       } else if (data.type === 'sh:boot') {
         recorder.booted(nodeKey, data)   // a new document: its node's outcome starts over (spec 28 A1.7)
