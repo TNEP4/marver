@@ -48,7 +48,9 @@ const st = () => w.run.call<StripState>('strip:state')
 const stripView = async () => (await w.views()).find((v) => v.key === 'strip')!
 const heard = () => exec<boolean[]>(id, 'window.__st.slice()')
 const page = () => exec<{ band: boolean; overlay: boolean; immersive: boolean }>('strip', `({ band: document.body.classList.contains('band'), overlay: document.body.classList.contains('overlay'), immersive: document.body.classList.contains('immersive') })`)
-const pointer = (x: number, y: number) => w.run.call('strip:pointer', { x, y })
+/** the pointer moved - the window brought to the front first: only a focused window reads it (another app may have
+ *  taken focus meanwhile) */
+const pointer = async (x: number, y: number) => { await front(); await w.run.call('strip:pointer', { x, y }) }
 async function waitFor<T>(what: string, f: () => Promise<T | null | undefined | false>, ms = 10_000): Promise<T> {
   const end = Date.now() + ms
   for (;;) {

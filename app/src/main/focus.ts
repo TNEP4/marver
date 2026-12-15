@@ -131,7 +131,7 @@ export function focusShown(): void {
 /**
  * Step 4 of compose (after the shows, before the hides): the rule, or a directive from an activation. `stripAway` (spec
  * 48 D): the Tab strip setting has the strip away - a fallback focus there goes to what the active tab shows once it
- * shows something (with the strip always shown, it stays, as before).
+ * shows something (with the strip always shown, it stays and is the strip's own again: F6 toggles as before).
  */
 export function afterShow(directive?: 'shown', stripAway = false): void {
   const p = ports
@@ -140,7 +140,10 @@ export function afterShow(directive?: 'shown', stripAway = false): void {
   if (!owner) return
   if (owner.part === 'strip') {
     const id = p.active()
-    if (stripAway && fallback && id && (p.page(id) || p.content(id))) { p.log?.('focus', { fallback: 'returned' }); focusShown() }
+    // with the strip always shown, the fallback is simply the strip's again (F6 toggles from it, as before)
+    if (fallback && id && (p.page(id) || p.content(id))) {
+      if (stripAway) { p.log?.('focus', { fallback: 'returned' }); focusShown() } else fallback = false
+    }
     return
   }
   const id = p.active()
