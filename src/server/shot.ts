@@ -46,8 +46,8 @@ export interface ShotRequest {
   check?: boolean
 }
 export type ShotResult =
-  | { ok: true; width: number; height: number; scale: number; truncated?: boolean; unsettled?: boolean; note?: string; recaptures: number; ms?: number }
-  | { ok: false; error: string; ms?: number; recaptures?: number }
+  | { ok: true; width: number; height: number; scale: number; truncated?: boolean; unsettled?: boolean; note?: string; recaptures: number; ms?: number; warnings?: string[] }
+  | { ok: false; error: string; ms?: number; recaptures?: number; warnings?: string[] }
 
 const slug = (frameId: string) => frameId.replace(/\//g, '--')
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
@@ -290,23 +290,25 @@ export async function shootBatch(opts: {
 export function checkBatch(o: { root: string; viewports: Record<string, { width: number; height: number }>; frames: string[]; theme: string; origin: string }): Promise<BatchCheck[]> {
   return withBrowser('verify', (b) => pool(shotConcurrency(), o.frames, async (frame): Promise<BatchCheck> => {
     const f = manifestFrame(o.root, frame)
-    if (!f) return { frame, ok: false, error: `unknown frame "${frame}" - ids are in design/manifest.json` }
+    if (!f) return { frame, ok: false, error: `unknown frame "${frame}" - ids are in design/manifest.json`, warnings: [] }
     const plan = planShot(f, o.viewports)
-    const r = await captureIn({ url: frameUrl(o.origin, f, o.theme), width: plan.width, height: plan.initialHeight, out: '', check: true }, b).catch((e) => ({ ok: false as const, error: (e as Error).message }))
-    return r.ok ? { frame, ok: true } : { frame, ok: false, error: await importError(o.origin, r.error) }
+    const r = await captureIn({ url: frameUrl(o.origin, f, o.theme), width: plan.width, height: plan.initialHeight, out: '', check: true }, b).catch((e): ShotResult => ({ ok: false, error: (e as Error).message }))
+    const warnings = r.warnings ?? []
+    return r.ok ? { frame, ok: true, warnings } : { frame, ok: false, error: await importError(o.origin, r.error), warnings }
   }))
 }
-export type BatchCheck = { frame: string; ok: true } | { frame: string; ok: false; error: string }
+/** `warnings`: what the frame wrote with console.error - read, never a failure */
+export type BatchCheck = { frame: string; ok: true; warnings: string[] } | { frame: string; ok: false; error: string; warnings: string[] }
 
-/** A console.error's words (its first line), or '' for one that is not the frame's own: Vite's echo of what the dev
- *  server already says, and React's development diagnostics (a missing key, invalid nesting, the error a boundary
- *  caught - its card is read on its own). */
-export function consoleError(args: { type?: string; value?: unknown; description?: string }[] | undefined): string {
-  const first = args?.[0]
-  const text = String(typeof first?.value === 'string' ? first.value : first?.description ?? '').split('\n')[0].trim()
-  if (!text || /^\[vite\]|^\[hmr\]/i.test(text)) return ''
-  if (/^Warning: |react\.dev\/link\/|reactjs\.org\/link\/|unique "key" prop|cannot (be|contain) a (child|descendant|nested)|In HTML, |React does not recognize|Invalid DOM property|non-boolean attribute|The above error occurred|An error occurred in the </.test(text)) return ''
-  return text.slice(0, 500)
+/** A console.error as the console shows it: its format string's %s/%d/%o filled from the arguments that follow, the rest
+ *  appended, objects by their description's first line (an Error's message, not its stack) - or '' for Vite's own echo
+ *  of what the dev server already says. */
+export function consoleLine(args: { type?: string; value?: unknown; description?: string }[] | undefined): string {
+  const words = (args ?? []).map((a) => (a.value !== undefined && typeof a.value !== 'object' ? String(a.value) : (a.description ?? a.type ?? '').split('\n')[0]))
+  let rest = words.slice(1)
+  const head = (words[0] ?? '').replace(/%([sdifoOc])/g, (_, k: string) => { const v = rest.shift() ?? ''; return k === 'c' ? '' : v })
+  const text = [head, ...rest].join(' ').replace(/\s+/g, ' ').trim()
+  return /^\[vite\]/i.test(text) ? '' : text.slice(0, 400)
 }
 
 /** A module the page could not import says only its URL; the dev server says why (Vite's error page for it: a missing
@@ -531,7 +533,9 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
   let registered: 'window' | 'unknown' | null = null
   let off = () => {}
   try {
-    let lastException = '', firstException = '', firstConsole = ''
+    // the first failure the page threw, kept as it came (a later one never replaces it), and a check's console.errors
+    const thrown: { first?: { at: number; text: string } } = {}
+    const warnings: string[] = []
     const send = (method: string, params: Record<string, unknown> = {}, sid?: string) => b.send(method, params, sid, me)
     // Per-call deadline: the outer watchdog only fires at timeoutMs+15s, so a single hung CDP
     // call (a wedged measure, a stuck setDeviceMetricsOverride/captureScreenshot) would hold the
@@ -605,11 +609,10 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
     off = b.on((m) => {
       if (m.sessionId === sessionId && m.method === 'Runtime.exceptionThrown') {
         const d = m.params?.exceptionDetails
-        lastException = String(d?.exception?.description ?? d?.text ?? '').split('\n')[0]
-        if (!/ResizeObserver loop/.test(lastException)) firstException ||= lastException   // Chrome's benign layout notice
+        const text = String(d?.exception?.description ?? d?.text ?? '').split('\n')[0]
+        if (!/ResizeObserver loop/.test(text)) thrown.first ??= { at: Number(m.params?.timestamp) || Date.now(), text }   // Chrome's benign layout notice
       }
-      // a check's: a console.error the frame wrote itself, its first actionable one (consoleError)
-      if (check && m.sessionId === sessionId && m.method === 'Runtime.consoleAPICalled' && m.params?.type === 'error') firstConsole ||= consoleError(m.params.args)
+      if (check && m.sessionId === sessionId && m.method === 'Runtime.consoleAPICalled' && m.params?.type === 'error' && warnings.length < 10) { const w = consoleLine(m.params.args); if (w) warnings.push(w) }
     })
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false }, sessionId)
     await send('Page.enable', {}, sessionId)
@@ -632,7 +635,7 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
       if (r?.result?.value) { ready = true; break }
       await new Promise((r2) => setTimeout(r2, 150))
     }
-    if (!ready) return { ok: false, error: `the frame never rendered${lastException ? ` - the page threw: ${lastException}` : ' (no exception surfaced - is the dev server reachable from this machine?)'}` }
+    if (!ready) return { ok: false, error: `the frame never rendered${thrown.first ? ` - the page threw: ${thrown.first.text}` : ' (no exception surfaced - is the dev server reachable from this machine?)'}` }
 
     // Content settle, for EVERY path (a fixed frame or a slide has charts, diagrams and images
     // too): tell the LOD pipeline the camera is at rest at 1:1 (it decodes full-res on that), then
@@ -681,19 +684,24 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
     // capture viewport below and that verdict replaces this one.
     let settled = await settle(3000)
 
+    // Spec 48 H: a check fails only on hard evidence, the earliest of it - an uncaught exception or rejection, or the error
+    // card (a module that would not load shows there) - and answers ok only on what it read; console.errors are warnings
+    if (check) {
+      const v = (await send('Runtime.evaluate', { expression: '[String(window.__mvFrameError || ""), Number(window.__mvFrameErrorAt) || 0]', returnByValue: true }, sessionId).catch(() => null))?.result?.value
+      if (!Array.isArray(v) || typeof v[0] !== 'string') return { ok: false, error: 'could not read the frame once it rendered - check it again', warnings }
+      const card = v[0] ? { at: Number(v[1]) || Infinity, text: `the frame rendered an error - ${v[0]}` } : null
+      const first = [card && { ...card, said: v[0] }, thrown.first && { at: thrown.first.at, text: `the page threw: ${thrown.first.text}`, said: thrown.first.text }]
+        .filter((x): x is { at: number; text: string; said: string } => !!x).sort((a, b) => a.at - b.at)[0]
+      // React logs the error its boundary caught too: a warning that only repeats the failure is not said twice
+      return first ? { ok: false, error: first.text, warnings: warnings.filter((w) => !w.includes(first.said)) } : { ok: true, width, height, scale, recaptures, warnings }
+    }
+
     // A frame that THREW renders the frame-host's error card - which has DOM, so readiness
     // above passed. The host stamps the crash on window.__mvFrameError; surface it so an agent
     // reading only the JSON result (not the PNG) still learns the frame broke.
     const errEval = await send('Runtime.evaluate', { expression: 'window.__mvFrameError || ""', returnByValue: true }, sessionId).catch(() => null)
     const frameError = typeof errEval?.result?.value === 'string' ? errEval.result.value : ''
     if (frameError) return { ok: false, error: `the frame rendered an error - ${frameError}` }
-    if (check) {
-      // a check answers ok only on what it read: a probe that did not answer is no pass
-      if (typeof errEval?.result?.value !== 'string') return { ok: false, error: 'could not read the frame once it rendered - check it again' }
-      if (firstException) return { ok: false, error: `the page threw: ${firstException}` }
-      if (firstConsole) return { ok: false, error: `the page logged an error: ${firstConsole}` }
-      return { ok: true, width, height, scale, recaptures }
-    }
 
     // Capture geometry. Non-content frames keep the fixed viewport set above (at `scale`). Content
     // frames auto-fit height: grow the viewport so all content lays out (lazy images load, LOD

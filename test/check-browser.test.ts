@@ -52,6 +52,9 @@ beforeAll(async () => {
   put('design/scenes/more/logs.tsx', frame("useEffect(() => { console.error('Payment API answered 500') }, [])\n  return <main>logs</main>", "import { useEffect } from 'react'\n"))
   put('design/scenes/more/keys.tsx', frame("return <main>{['a', 'b'].map((x) => <p>{x}</p>)}</main>"))
   put('design/scenes/more/vite.tsx', frame("console.error('[vite] server connection lost. Polling for restart...')\n  return <main>vite</main>"))
+  put('design/scenes/more/input.tsx', frame('return <main><input value="fixed" /></main>'))
+  put('design/scenes/more/twice.tsx', frame("throw new Error('second')", "queueMicrotask(() => { throw new Error('first') })\n"))
+  put('design/scenes/2026/plan.tsx', frame('return <main>2026</main>'))
   put('design/scenes/more/probe.tsx', frame('return <main>probe</main>', "Object.defineProperty(window, '__mvFrameError', { get() { throw new Error('unreadable') } })\n"))
   // a committed canvas: only what changes after this is --changed's first answer
   execFileSync('git', ['init', '-q'], { cwd: root })
@@ -93,7 +96,7 @@ describe('npx marver check (spec 48 H)', () => {
     expect(j.code).toBe(1)
     const data = JSON.parse(j.out)
     expect(data.ok).toBe(false)
-    expect(data.results[0]).toEqual({ frame: 'kit/good', ok: true })
+    expect(data.results[0]).toEqual({ frame: 'kit/good', ok: true, warnings: [] })
     expect(data.results[1]).toMatchObject({ frame: 'kit/nothing', ok: false, error: expect.stringContaining('unknown frame') })
     const scene = check('--scene', 'kit', '--json')
     expect(JSON.parse(scene.out).results.map((x: { frame: string }) => x.frame)).toEqual(['kit/good', 'kit/missing', 'kit/throws', 'kit/titled'])
@@ -138,17 +141,31 @@ describe('npx marver check (spec 48 H)', () => {
     expect(check().out.trim()).toBe('nothing changed since the last check')
   }, 180_000)
 
-  it('a console.error the frame writes fails it; React\'s development diagnostics and Vite\'s echoes do not; an unreadable frame is no pass', () => {
+  it('only hard evidence fails a frame, the earliest of it; console.errors are warnings to read; an unreadable frame is no pass', () => {
     if (!chrome) return
-    const r = check('more/logs', 'more/keys', 'more/vite', 'more/probe')
-    expect(lines(r.out).slice(0, 4)).toEqual([
-      'failed  more/logs: the page logged an error: Payment API answered 500',
-      'ok      more/keys',
-      'ok      more/vite',
-      'failed  more/probe: could not read the frame once it rendered - check it again',
-    ])
+    const r = check('more/logs', 'more/input', 'more/vite', 'more/twice', 'more/probe', '--json')
     expect(r.code).toBe(1)
+    const [logs, input, vite, twice, probe] = JSON.parse(r.out).results
+    expect(logs).toEqual({ frame: 'more/logs', ok: true, warnings: ['Payment API answered 500'] })
+    // React 19's own words, its format string filled in
+    expect(input).toMatchObject({ frame: 'more/input', ok: true })
+    expect(input.warnings[0]).toMatch(/You provided a `value` prop to a form field without an `onChange` handler/)
+    expect(input.warnings[0]).not.toContain('%s')
+    expect(vite).toEqual({ frame: 'more/vite', ok: true, warnings: [] })   // Vite's echo of the dev server
+    expect(twice).toMatchObject({ frame: 'more/twice', ok: false, error: 'the page threw: Error: first' })   // never the later card
+    expect(probe).toMatchObject({ frame: 'more/probe', ok: false, error: 'could not read the frame once it rendered - check it again' })
+    // the lines: a warning under its frame, the exit code its failures' alone
+    const ok = check('more/logs')
+    expect(ok.code).toBe(0)
+    expect(lines(ok.out)).toEqual(['ok      more/logs', '        warning: Payment API answered 500'])
   }, 120_000)
+
+  it('a scene named with digits is a scene, through the real command line', () => {
+    if (!chrome) return
+    const r = check('--scene', '2026')
+    expect(r.code, r.err).toBe(0)
+    expect(lines(r.out)).toEqual(['ok      2026/plan'])
+  }, 60_000)
 
   it('a frame made a moment ago is checked, not missed: the files say what exists, the dev server is waited for', () => {
     if (!chrome) return

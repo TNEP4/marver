@@ -1,8 +1,9 @@
 /**
  * `marver check [scene/frame ...] [--scene <name>] [--changed] [--json]` (spec 48 H) - the agent's "is it done?" step,
  * as a compiler is: each frame loaded fresh in the headless browser `shot` uses, settled, and no picture taken. One line
- * a frame - `ok`, or `failed` with the first error (the exception text, a module it could not import, its error card, or
- * that it never rendered). Exit 0 all ok, 1 one failed, 2 nothing could be checked (dev not running or not reachable).
+ * a frame - `ok`, or `failed` with the first hard error (an uncaught exception or rejection, a module it could not
+ * import, its error card, or that it never rendered) - and under it, as warnings, what it wrote with console.error.
+ * Exit 0 all ok, 1 one failed, 2 nothing could be checked (dev not running or not reachable). Warnings change no exit.
  *
  * `--changed`, the default when nothing is named: the frames whose files - or anything they import - changed since the
  * last `--changed` check, with the ones that failed then; before any, the frames the git working tree changes, and those
@@ -22,7 +23,8 @@ import { BATCH_MAX } from '../server/shot.ts'
 import { cannotConnect, viaInbox } from './shot.ts'
 import { NAME } from './name.ts'
 
-type Result = { frame: string; ok: boolean; error?: string }
+/** `warnings`: what the frame wrote with console.error - to read, never a failure */
+type Result = { frame: string; ok: boolean; error?: string; warnings: string[] }
 /** What the last `--changed` check saw: every frame's reads by size and mtime (deps.ts), and the frames that failed. */
 type Record_ = { version: 1; observed: Observed; failed: string[] }
 
@@ -103,13 +105,15 @@ async function ask(root: string, info: { port: number; token: string }, frames: 
   }
   if (data?.check !== 1) throw new Error(OLDER)
   const results = data.results
-  const whole = Array.isArray(results) && results.length === frames.length && results.every((r, i) => r && typeof r === 'object' && r.frame === frames[i] && (r.ok === true || (r.ok === false && typeof r.error === 'string')))
+  const whole = Array.isArray(results) && results.length === frames.length && results.every((r, i) => r && typeof r === 'object' && r.frame === frames[i] && (r.ok === true || (r.ok === false && typeof r.error === 'string'))
+    && (r.warnings === undefined || (Array.isArray(r.warnings) && r.warnings.every((w: unknown) => typeof w === 'string'))))
   if (!whole) throw new Error('the dev server\'s answer is not a whole check - check again')
-  return (results as Result[]).map((r) => (r.ok ? { frame: r.frame, ok: true } : { frame: r.frame, ok: false, error: r.error }))
+  return (results as Result[]).map((r) => ({ frame: r.frame, ok: r.ok, ...(r.ok ? {} : { error: r.error }), warnings: r.warnings ?? [] }))
 }
 
 /** Runs the check and prints it; returns the exit code. Throws when nothing could be checked (the caller exits 2). */
-export async function checkCommand(root: string, named: string[], opts: { scene?: string; changed?: boolean; json?: boolean }): Promise<number> {
+export async function checkCommand(root: string, names: (string | number)[], opts: { scene?: string | number; changed?: boolean; json?: boolean }): Promise<number> {
+  const named = names.map(String)   // the argv parser makes a name of digits a number
   if (opts.scene !== undefined && (named.length || opts.changed)) throw new Error(`name the frames one way: ${NAME} check [scene/frame ...] [--changed] | --scene <name>`)
   const info = readDevInfo(root)
   if (!info) throw new Error(`\`${NAME} dev\` is not running in this repo (design/.local/dev.json not found) - start it first.`)
@@ -119,7 +123,8 @@ export async function checkCommand(root: string, named: string[], opts: { scene?
   const known = new Set(frames.map((f) => f.id))
   let ids: string[], found: { ids: string[]; now: Observed } | null = null
   if (opts.scene !== undefined) {
-    ids = frames.filter((f) => f.scene === opts.scene).map((f) => f.id).sort()
+    const scene = String(opts.scene)   // a scene named with digits only arrives as a number
+    ids = frames.filter((f) => f.scene === scene).map((f) => f.id).sort()
     if (!ids.length) throw new Error(`no frames in scene "${opts.scene}"`)
   } else {
     found = opts.changed || !named.length ? changedFrames(root, frames) : null
@@ -139,7 +144,7 @@ export async function checkCommand(root: string, named: string[], opts: { scene?
   const failed = results.filter((r) => !r.ok).length
   if (opts.json) console.log(JSON.stringify({ ok: failed === 0, results }, null, 2))
   else {
-    for (const r of results) say(r.ok ? `ok      ${r.frame}` : `failed  ${r.frame}: ${r.error}`)
+    for (const r of results) { say(r.ok ? `ok      ${r.frame}` : `failed  ${r.frame}: ${r.error}`); for (const w of r.warnings) say(`        warning: ${w}`) }
     if (results.length > 1) say(`${results.length} frames: ${failed ? `${failed} failed - fix them and check again` : 'all ok'}`)
   }
   return failed ? 1 : 0

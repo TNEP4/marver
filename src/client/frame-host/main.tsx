@@ -44,7 +44,8 @@ const stackOf = (err: unknown) => {
 // hear it - so also stamp the error on the document, where the shot capture can read it.
 // This is what lets `marver shot` / the file-drop result report "the frame crashed" to an
 // agent that cannot see the PNG (only the JSON), instead of a clean-looking ok:true.
-const markError = (message: string) => { (window as any).__mvFrameError = message }
+// The first error stays, with when it came (spec 48 H: a check reports the earliest failure, never a later one over it).
+const markError = (message: string) => { const w = window as any; if (w.__mvFrameError) return; w.__mvFrameError = message; w.__mvFrameErrorAt = Date.now() }
 
 function fail(message: string, err?: unknown) {
   markError(message)
