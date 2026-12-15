@@ -93,6 +93,13 @@ cli
   .action(async (opts) => { (await import('./ls.ts')).lsCommand({ json: opts.json === true }) })
 
 cli
+  .command('app <action> [mode]', 'The Mac app\'s settings, for agents (no repo needed) · strip: print the tab strip setting · strip <always|hideUi|hover|never>: set it in ~/.marver/config.json, as Settings does, and wait for the running app (1.5.0 or later) to confirm')
+  .action(async (action: string, mode: string | undefined) => {
+    if (action !== 'strip') { console.error(`[${NAME}] app ${action}: the one action is strip`); process.exit(1) }
+    process.exit(await (await import('./app.ts')).appStripCommand(mode))
+  })
+
+cli
   .command('build', 'Static export → design/.dist (what ships comes from design/publish.json - publishing is default-closed)')
   .option('--boards <names>', 'Publish only these boards (comma-separated); overrides the publish policy')
   .option('--all-boards', 'Publish every board - the loud override for the default-closed policy')
