@@ -75,8 +75,9 @@ describe('writing', () => {
     expect(existsSync(file())).toBe(false)
   })
 
-  it('the mode in force already: said, nothing written', async () => {
+  it('the mode in force already: said once the app has judged the file as it is, nothing written', async () => {
     live('state')
+    status('state', Date.now(), '')   // the app's record of an absent config.json
     expect(await appStripCommand('always', { home, out })).toBe(0)
     expect(lines).toEqual(['already always'])
     expect(existsSync(file())).toBe(false)
@@ -164,9 +165,47 @@ describe('Codex r1: never losing the person\'s file', () => {
   it('a prerelease or a malformed version is not 1.5.0 or later; 1.5.0 and 1.10.0 are', async () => {
     for (const [version, ok] of [['1.5.0-rc.1', false], ['1.5', false], ['1.4.9', false], ['1.5.0', true], ['1.10.0', true]] as const) {
       live('state', { version })
+      status('state', Date.now(), '')
       lines = []
       const code = await appStripCommand('always', { home, out })
       expect([version, code, lines[0]]).toEqual([version, ok ? 0 : 1, ok ? 'already always' : `not applied: needs app 1.5.0 (this one is ${version})`])
     }
+  })
+})
+
+describe('Codex r2', () => {
+  it('a file that keeps changing under the write: the temp removed, a conflict said, never renamed over the newest write', async () => {
+    live('state')
+    writeFileSync(file(), JSON.stringify({ keepPerfDays: 1 }))
+    let n = 1
+    const beforeRename = () => { n += 1; writeFileSync(file(), JSON.stringify({ keepPerfDays: n })) }
+    expect(await appStripCommand('hover', { home, out, beforeRename, confirmMs: 300 })).toBe(1)
+    expect(lines).toEqual([`not applied: ${file()} kept changing while it was being written - nothing written, try again`])
+    expect(JSON.parse(readFileSync(file(), 'utf8'))).toEqual({ keepPerfDays: n })
+    expect(readdirSync(home).filter((x) => x.endsWith('.tmp'))).toEqual([])
+  })
+
+  it('a config.json over 64 KB, which the app never reads, is refused before anything: no "already", no write', async () => {
+    live('state')
+    const big = JSON.stringify({ tabStrip: 'always', $schema: 'x'.repeat(70 * 1024) })
+    writeFileSync(file(), big)
+    expect(await appStripCommand('always', { home, out })).toBe(1)
+    expect(await appStripCommand('hover', { home, out })).toBe(1)
+    expect(lines.every((l) => l.endsWith('is over 64 KB: the app does not read it - make it smaller first'))).toBe(true)
+    expect(readFileSync(file(), 'utf8')).toBe(big)
+  })
+
+  it('an edit the app has not judged yet (its watcher\'s debounce): "already" waits for the app\'s word on those bytes, and says its rejection', async () => {
+    live('state')
+    status('state', Date.now(), 'an-older-file')
+    writeFileSync(file(), JSON.stringify({ tabStrip: 'always', restoreTabs: 'yes' }))
+    let stop = () => {}
+    const later = setTimeout(() => { stop = standIn('state', { ok: false }) }, 300)
+    try { expect(await appStripCommand('always', { home, out })).toBe(1) } finally { clearTimeout(later); stop() }
+    expect(lines[0]).toMatch(/^not applied: config\.json does not apply - /)
+    // never judged at all: said, not "already"
+    writeFileSync(file(), JSON.stringify({ tabStrip: 'always' }))
+    expect(await appStripCommand('always', { home, out, confirmMs: 200 })).toBe(1)
+    expect(lines[1]).toMatch(/^not applied: the app has not judged .* as it is now within 0\.2 s/)
   })
 })

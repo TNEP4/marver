@@ -18,6 +18,8 @@ import { TAB_STRIP, type TabStrip } from '../shared/app-api.ts'
 /** The first app that takes `tabStrip`. */
 export const STRIP_FROM = '1.5.0'
 const CONFIRM_MS = 2000
+/** The biggest settings file the app reads (app/src/shared/settings-keys.ts `FILE_MAX`): a bigger one never applies. */
+export const FILE_MAX = 64 * 1024
 
 /** `version` is `from` or later (three numbers each; a prerelease is not) */
 const atLeast = (version: string, from: string): boolean => version === from || newerVersion(version, from)
@@ -54,6 +56,7 @@ function load(file: string): Loaded | string {
     const code = (err as NodeJS.ErrnoException).code
     if (code !== 'ENOENT') return `${file} could not be read (${code ?? (err as Error).message}) - nothing written`
   }
+  if (text !== null && Buffer.byteLength(text) > FILE_MAX) return `${file} is over ${FILE_MAX / 1024} KB: the app does not read it - make it smaller first`
   let parsed: unknown = {}
   if (text !== null) { try { parsed = JSON.parse(text.replace(/^\uFEFF/, '')) } catch { parsed = null } }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return `${file} is not one JSON object - fix it (or change the setting in the app's Settings) first`
@@ -85,9 +88,10 @@ export async function appStripCommand(mode: string | undefined, o: { home?: stri
     cur = now
     const inForce = cur.mode === 'absent' ? 'always' : cur.mode
     if (inForce === mode) {
-      // the app rejected this very file: not "already" - its status says why
-      const s = readStatus(app.state)
-      if (s && cur.text !== null && s.sha === shaOf(cur.text) && !s.ok) { out(`not applied: config.json does not apply - ${s.problems.join('; ') || 'see status.json'}`); return 1 }
+      // "already" only once the app has judged these very bytes (an edit may be in its watcher's debounce) and took them
+      const s = await judged(app.state, cur.text === null ? '' : shaOf(cur.text), 0, o.confirmMs ?? CONFIRM_MS)
+      if (!s) { out(`not applied: the app has not judged ${file} as it is now within ${(o.confirmMs ?? CONFIRM_MS) / 1000} s - see ${join(app.state, 'status.json')}`); return 1 }
+      if (!s.ok) { out(`not applied: config.json does not apply - ${s.problems.join('; ') || 'see status.json'}`); return 1 }
       out(`already ${mode}`)
       return 0
     }
@@ -99,7 +103,13 @@ export async function appStripCommand(mode: string | undefined, o: { home?: stri
       // changed while the temp was written: merge again from the newer bytes (at most three times)
       const again = load(file)
       if (typeof again === 'string') { rmSync(tmp, { force: true }); out(again); return 1 }
-      if (again.text !== cur.text && tries < 3) { rmSync(tmp, { force: true }); continue }
+      if (again.text !== cur.text) {
+        rmSync(tmp, { force: true })
+        if (tries < 3) continue
+        // still changing under us: never rename over someone's newer write
+        out(`not applied: ${file} kept changing while it was being written - nothing written, try again`)
+        return 1
+      }
       renameSync(tmp, file)
     } catch (err) {
       rmSync(tmp, { force: true })
@@ -108,16 +118,20 @@ export async function appStripCommand(mode: string | undefined, o: { home?: stri
     }
     break
   }
-  const sha = shaOf(body)
-  const end = Date.now() + (o.confirmMs ?? CONFIRM_MS)
+  const s = await judged(app.state, shaOf(body), before?.at ?? 0, o.confirmMs ?? CONFIRM_MS)
+  if (!s) { out(`not applied: the app did not confirm within ${(o.confirmMs ?? CONFIRM_MS) / 1000} s (written to ${file}; ${join(app.state, 'status.json')} says what it did)`); return 1 }
+  if (!s.ok) { out(`not applied: config.json did not apply - ${s.problems.join('; ') || 'see status.json'}`); return 1 }
+  out(`applied: tab strip ${mode}`)
+  return 0
+}
+
+/** The app's judgement of the bytes with this sha256, in a status.json newer than `after`; null within `ms`. */
+async function judged(state: string, sha: string, after: number, ms: number): Promise<Status | null> {
+  const end = Date.now() + ms
   for (;;) {
-    const s = readStatus(app.state)
-    if (s && s.sha === sha && s.at > (before?.at ?? 0)) {
-      if (s.ok) { out(`applied: tab strip ${mode}`); return 0 }
-      out(`not applied: config.json did not apply - ${s.problems.join('; ') || 'see status.json'}`)
-      return 1
-    }
-    if (Date.now() > end) { out(`not applied: the app did not confirm within ${(o.confirmMs ?? CONFIRM_MS) / 1000} s (written to ${file}; ${join(app.state, 'status.json')} says what it did)`); return 1 }
+    const s = readStatus(state)
+    if (s && s.sha === sha && s.at > after) return s
+    if (Date.now() > end) return null
     await sleep(50)
   }
 }
