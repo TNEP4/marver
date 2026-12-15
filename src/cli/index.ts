@@ -167,8 +167,8 @@ cli
         const at = process.argv.indexOf('--element')
         opts.element = at >= 0 ? process.argv[at + 1] : process.argv.find((s) => s.startsWith('--element='))?.slice(10) ?? opts.element
       }
-      // a board is a slug: the parser makes `--board 001` the number 1 - read it back as typed
-      if (opts.board !== undefined) {
+      // a board is a slug: the parser makes `--board 001` the number 1 - read it back as typed (twice is refused later)
+      if (opts.board !== undefined && !Array.isArray(opts.board)) {
         const at = process.argv.indexOf('--board')
         opts.board = at >= 0 ? process.argv[at + 1] : process.argv.find((s) => s.startsWith('--board='))?.slice(8) ?? opts.board
       }
