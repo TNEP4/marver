@@ -36,6 +36,7 @@ import { check, defaults, FILE_MAX, judgeObject, keySpec, shownIn, shownKeys, ST
 import { tilde } from '../shared/command.ts'
 import type { FilesPorts } from './ports.ts'
 import type { TabsFile } from './tabs.ts'
+import type { TabStrip } from '../../../src/shared/app-api.ts'
 import type { NoticesFile } from './notify.ts'
 import { effects, provideEffectHooks } from './effects.ts'
 import { faults, readCapped, readCappedSync, readState, stateWriter, sweepTemps, writeWhole, writeWholeSync, type Capped, type StateWriter, type WriteHooks } from './fsx.ts'
@@ -62,6 +63,8 @@ export interface Config {
   keepPerfDays: number
   /** spec 33 C6: the automatic checks, from app 1.2.1 (the defaults set it; absent reads on) */
   autoUpdate?: boolean
+  /** spec 48 D: the tab strip, from app 1.5.0 (the defaults set it; absent reads always) */
+  tabStrip?: TabStrip
 }
 /** theme.json. */
 export interface ThemeFile { mode: 'system' | 'light' | 'dark' }

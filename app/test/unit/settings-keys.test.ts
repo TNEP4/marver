@@ -27,12 +27,12 @@ describe('check()', () => {
 
 describe('the table', () => {
   it('holds every v1 key of the spec, and only those', () => {
-    expect(Object.keys(KEYS.config).sort()).toEqual(['autoUpdate', 'dockBadge', 'keepPerfDays', 'notifications', 'recorder', 'restoreTabs', 'unloadUnderPressure'])
+    expect(Object.keys(KEYS.config).sort()).toEqual(['autoUpdate', 'dockBadge', 'keepPerfDays', 'notifications', 'recorder', 'restoreTabs', 'tabStrip', 'unloadUnderPressure'])
     expect(Object.keys(KEYS.theme)).toEqual(['mode'])
   })
 
   it('defaults: restoreTabs on, mode system, notifications absent until chosen (A2.14 #23, A4.2)', () => {
-    expect(defaults('config')).toEqual({ restoreTabs: true, unloadUnderPressure: true, recorder: true, keepPerfDays: 14, dockBadge: true, autoUpdate: true })
+    expect(defaults('config')).toEqual({ restoreTabs: true, unloadUnderPressure: true, recorder: true, keepPerfDays: 14, dockBadge: true, autoUpdate: true, tabStrip: 'always' })
     expect(defaults('config')).not.toHaveProperty('notifications')
     expect(defaults('theme')).toEqual({ mode: 'system' })
   })
@@ -41,8 +41,17 @@ describe('the table', () => {
     expect(shownKeys('a2')).toEqual(['config.restoreTabs', 'theme.mode'])
     expect(shownKeys('a3')).toEqual(['config.restoreTabs', 'config.unloadUnderPressure', 'config.recorder', 'config.keepPerfDays', 'theme.mode'])
     // spec 33 C6: autoUpdate joins at a4, used from app 1.2.1
-    expect(shownKeys('a4')).toHaveLength(8)
+    expect(shownKeys('a4')).toHaveLength(9)
     expect(shownKeys('a4')).toContain('config.autoUpdate')
+    // spec 48 D: tabStrip joins at a4, used from app 1.5.0
+    expect(shownKeys('a4')).toContain('config.tabStrip')
+  })
+
+  it('spec 48 D: tabStrip - always, hideUi, hover or never, always by default; anything else keeps the file from applying', () => {
+    const k = KEYS.config.tabStrip
+    expect(k).toMatchObject({ type: 'enum', values: ['always', 'hideUi', 'hover', 'never'], def: 'always', since: 'a4', from: '1.5.0', label: 'Tab strip' })
+    expect(judgeObject('config', { tabStrip: 'hover' })).toEqual({ ok: true, values: { tabStrip: 'hover' } })
+    expect(judgeObject('config', { tabStrip: 'auto' })).toEqual({ ok: false, problems: [{ key: 'tabStrip', message: 'tabStrip must be "always", "hideUi", "hover" or "never"' }] })
   })
 
   it('unloadUnderPressure, from A3: its label, its note and A3.8 #46\'s words exactly, in the README\'s row', () => {

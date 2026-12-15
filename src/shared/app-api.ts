@@ -35,6 +35,11 @@
  * wire `{ doc, tl, tr, br, bl }`), the window's corner radii in CSS px, each 0 to 64, sent only on change to the
  * admitted, trusted document, with the optional `MarverAppV1.onCorners` (0.41.0's shell gates on the method; an app
  * before 1.3.1 sends nothing and the ring stays faded).
+ *
+ * Spec 48 part D (app 1.5.0, marver 0.48.0), `v` still 1, no new FEATURE name: `mv:strip` (main to canvas; on the wire
+ * `{ doc, shown }`), whether the app's tab strip shows over this document by the person's Tab strip setting, sent only
+ * on change (never while it stays shown) to the admitted, trusted document, with the optional `MarverAppV1.onStrip`.
+ * The shell drops its scroll edge while the strip is away; an older app sends nothing and the edge stays.
  */
 
 export const APP_API_VERSION = 1
@@ -49,6 +54,10 @@ export const WHY: readonly Why[] = [...UNSAVED_WHY, ...BUSY_ONLY_WHY]
 export const TOP_INSET = 44
 /** The scroll edge fades out over this many px below the inset (A2.9 v1.8 #8): `VISIBLE_TOP = TOP + EDGE_FADE`. */
 export const EDGE_FADE = 16
+/** Spec 48 part D (app 1.5.0): the Tab strip setting (`config.json` `tabStrip`): always shown, hidden while the canvas
+ *  hides its UI, hidden until the pointer rests at the top edge, never shown (F6 and the keys still reach the tabs). */
+export const TAB_STRIP = ['always', 'hideUi', 'hover', 'never'] as const
+export type TabStrip = (typeof TAB_STRIP)[number]
 /** What a document may apply: 44 only when main placed it full height (A3.8 #26). */
 export type Inset = 0 | 44
 
@@ -183,6 +192,8 @@ export const CANVAS_CHANNELS = {
   immersiveState: 'mv:immersive-state',
   /** spec 41 section 2 (app 1.3.1): the window's corner radii (main to canvas, `{ doc, ...Corners }`), sent on change */
   corners: 'mv:corners',
+  /** spec 48 part D (app 1.5.0): the tab strip shown or away over this document (main to canvas, `{ doc, shown }`), on change */
+  strip: 'mv:strip',
 } as const
 
 /** Bounds main checks again (A2.14 #19): unknown fields are stripped, a known one of the wrong type or past its bound refuses the message. */
@@ -478,6 +489,11 @@ export interface MarverAppV1 {
    * they are unknown. Main sends the value on every change and replays the last one to a late listener
    */
   onCorners?(fn: (c: Corners | null) => void): void
+  /**
+   * spec 48 part D (app 1.5.0): whether the app's tab strip shows over this document (the Tab strip setting), so the
+   * shell drops its scroll edge while it is away. Told on change only; a late listener hears the last value at once
+   */
+  onStrip?(fn: (s: { shown: boolean }) => void): () => void
 }
 
 /** spec 41 section 2: the window's corner radii, CSS px, each 0 to 64 (0: a square corner, as in full screen). */

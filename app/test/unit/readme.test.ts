@@ -16,6 +16,11 @@ describe('README.md', () => {
     expect(isWhole('README.md', '')).toBe(false)
   })
 
+  it('spec 48 D: tabStrip is used from app 1.5.0, with its four values and npx marver app strip', () => {
+    const row = renderReadme('1.5.0').split('\n').find((l) => l.startsWith('| `tabStrip`'))
+    expect(row).toMatch(/^\| `tabStrip` \| `"always"`, `"hideUi"`, `"hover"`, `"never"` \| `"always"` \| 1\.5\.0 \| The tabs at the top of the window\..*`npx marver app strip` sets it\. \|$/)
+  })
+
   it('spec 33 C6: autoUpdate is used from app 1.2.1, its own version over its milestone\'s', () => {
     const row = renderReadme('1.2.1').split('\n').find((l) => l.startsWith('| `autoUpdate`'))
     expect(row).toMatch(/^\| `autoUpdate` \| true or false \| `true` \| 1\.2\.1 \| Check for updates every few hours/)

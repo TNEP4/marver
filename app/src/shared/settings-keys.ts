@@ -7,6 +7,7 @@
  * (a string under 2 KB), so any other unknown key still keeps the file from applying. No Electron or file-system
  * imports: Settings' page and main both read it.
  */
+import { TAB_STRIP } from '../../../src/shared/app-api.ts'
 
 export type Stage = 'a2' | 'a3' | 'a4' | 'a5'
 export const STAGES: readonly Stage[] = ['a2', 'a3', 'a4', 'a5']
@@ -53,6 +54,11 @@ export const KEYS = {
     autoUpdate: {
       type: 'boolean', def: true, since: 'a4', from: '1.2.1', label: 'Download updates automatically',
       does: 'Check for updates every few hours and download one when found; Marver asks before restarting. Off: only Check for Updates checks.',
+    },
+    tabStrip: {
+      type: 'enum', values: TAB_STRIP, def: 'always', since: 'a4', from: '1.5.0', label: 'Tab strip',
+      names: { always: 'Always', hideUi: 'Hide UI', hover: 'Hover', never: 'Never' },
+      does: 'The tabs at the top of the window. `"always"`: shown. `"hideUi"`: hidden while the canvas hides its UI (H). `"hover"`: hidden until the pointer rests at the top edge. `"never"`: hidden even there (the traffic lights come alone at the top-left corner). Every tab key and F6 still work. `npx marver app strip` sets it.',
     },
   },
   theme: {
