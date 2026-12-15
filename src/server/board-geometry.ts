@@ -6,7 +6,8 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { boardRev, composedBoard, layoutBoard, nodeSize, type GeoFrame, type GeoInput, type Viewports } from '../shared/board-geometry.ts'
+import { boardRev, composedBoard, frameSize, layoutBoard, nodeSize, type GeoFrame, type GeoInput, type GeoNode, type Viewports } from '../shared/board-geometry.ts'
+import { placeNewcomers } from '../shared/auto-place.ts'
 import { relationTo, type NodeBox, type XY } from '../shared/where.ts'
 import type { LintContext } from '../shared/board-lint.ts'
 import { readArranged, readTidied, type Tidied } from '../shared/layout-fields.ts'
@@ -131,24 +132,43 @@ export function readGeoBoard(ctx: GeoCtx, board: string, opts: { recipe?: unknow
   }
 }
 
-/** The frames of a board where the page draws them, world px (spec 48 C): a board that lays itself out where its layout
- *  puts them, any other where its file says. Frames gone from the manifest are left out, as the page leaves them. */
-export function boardBoxes(ctx: GeoCtx, board: string): NodeBox[] {
-  const g = readGeoBoard(ctx, board)
-  const laid = g.composed ? layoutBoard(g.input).positions : new Map<string, { x: number; y: number }>()
+/** The frames of a board where the page draws them, world px (spec 48 C), as store.ts materializes them at load: each
+ *  where its file puts it, a node the file gives no place where the layout puts it, and on the auto board the frames it
+ *  does not list yet placed as the page places newcomers (its frames gone left out). */
+export function boardBoxes(ctx: GeoCtx, g: GeoBoard): NodeBox[] {
   const byId = new Map(ctx.frames.map((f) => [f.id, f]))
-  return g.input.nodes.filter((n) => byId.has(n.frame)).map((n) => {
-    const p = laid.get(n.key), { w, h } = nodeSize(n, byId.get(n.frame), ctx.viewports, ctx.heights)
-    return { id: n.frame, x: p?.x ?? n.x ?? 0, y: p?.y ?? n.y ?? 0, w, h }
+  const auto = g.json.auto === true
+  const nodes = auto ? g.input.nodes.filter((n) => byId.has(n.frame)) : g.input.nodes
+  const placed = (n: GeoNode) => typeof n.x === 'number' && typeof n.y === 'number'
+  const laid = nodes.every(placed) ? null : layoutBoard(g.input).positions
+  const out = nodes.map((n) => {
+    const p = placed(n) ? { x: n.x!, y: n.y! } : laid?.get(n.key) ?? { x: 0, y: 0 }
+    return { frame: n.frame, ...p, ...nodeSize(n, byId.get(n.frame), ctx.viewports, ctx.heights) }
   })
+  if (auto) placeNewcomers(out, ctx.frames, (f) => frameSize(f, ctx.viewports, ctx.heights), (f, x, y, w, h) => ({ frame: f.id, x, y, w, h }))
+  return out.filter((n) => byId.has(n.frame)).map((n) => ({ id: n.frame, x: n.x, y: n.y, w: n.w, h: n.h }))
 }
 
-/** What a point on a board is near, in where.ts's words (`between A and B`), from the board as it is now - never from a
- *  reader's copy of it. design/manifest.json as the dev server keeps it; null on an empty board, or one that cannot be read. */
-export function boardRelation(root: string, board: string, at: XY, viewports: Viewports = {}): string | null {
+/** The config's viewports, per repo, as the dev server read them (dev.ts): a frame's size on the board needs them. */
+const viewportsOf = new Map<string, Viewports>()
+export const rememberViewports = (root: string, v: Viewports): void => { viewportsOf.set(root, v) }
+
+/** Where a point on a board is (spec 48 C), from the board as it is now - never from a reader's copy of it: the frames
+ *  around it in where.ts's words, the nearest frame, and how a run puts new frames there - `after` that frame on a board
+ *  the canvas lays out, `at` the point on one laid out by hand, `pin` on an empty board. Null when the board's geometry
+ *  cannot be read (no manifest yet, no such board): then nothing is said about it. */
+export interface BoardPoint { near: string | null; nearest: string | null; place: 'after' | 'at' | 'pin' }
+export function boardPoint(root: string, board: string, at: XY): BoardPoint | null {
   try {
     const manifest = readManifestFile(root)
-    return manifest ? relationTo(at, boardBoxes(geoContext(root, manifest, viewports), board)) : null
+    if (!manifest) return null
+    const ctx = geoContext(root, manifest, viewportsOf.get(root) ?? {})
+    const g = readGeoBoard(ctx, board)
+    const boxes = boardBoxes(ctx, g)
+    if (!boxes.length) return { near: null, nearest: null, place: 'pin' }
+    const away = (b: NodeBox) => Math.hypot(Math.max(b.x - at.x, 0, at.x - (b.x + b.w)), Math.max(b.y - at.y, 0, at.y - (b.y + b.h)))
+    const nearest = boxes.reduce((a, b) => (away(b) < away(a) ? b : a)).id
+    return { near: relationTo(at, boxes), nearest, place: g.composed && !g.arranged ? 'after' : 'at' }
   } catch { return null }
 }
 

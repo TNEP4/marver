@@ -357,8 +357,9 @@ async function boardNote(root: string, value: string | undefined, opts: any) {
   const board = opts.board === undefined ? p.board : String(opts.board)
   if (p.board && board !== p.board) throw new Error(`--point is on board ${p.board}, not ${board} - name one board`)
   if (!board) throw new Error(`name the board: --board <board> (or paste the Target's copied "[board] canvas (x, y)")\n${usage}`)
-  const { loadGeoContext, boardBoxes } = await import('../server/board-geometry.ts')
-  const anchor = boardAnchor(p.at, relationTo(p.at, boardBoxes(await loadGeoContext(root), board)))
+  const { loadGeoContext, boardBoxes, readGeoBoard } = await import('../server/board-geometry.ts')
+  const ctx = await loadGeoContext(root)
+  const anchor = boardAnchor(p.at, relationTo(p.at, boardBoxes(ctx, readGeoBoard(ctx, board))))
   const threadId = randomUUID()
   appendEvents(join(root, 'design', 'comments'), board, [{
     id: randomUUID(), ts: Date.now(), type: 'create', commentId: threadId, board, anchor,
