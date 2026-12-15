@@ -326,6 +326,31 @@ describe('spec 48 Part E: a canvas its page hides sleeps', () => {
     expect(await world()).toBe(there)
   }, 90_000)
 
+  it('a frame opened while hidden is framed once shown, as it would have been shown - no fit on a box of no size', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await visit()
+    const camera = () => t.inside(`(() => { const c = __mvJamCanvas.transform(); return [c.x, c.y, c.s].map((v) => v.toFixed(1)).join() })()`)
+    // shown: where opening deck/03-c puts the camera
+    expect(await t.asks({ do: 'open', frame: 'deck/03-c' })).toMatchObject({ ok: true })
+    const there = await camera()
+    expect(await t.asks({ do: 'open', frame: 'deck/01-a' })).toMatchObject({ ok: true })
+    // hidden: the same open answers, and the camera waits for a box
+    await t.ev(`(document.getElementById('canvas').style.display = 'none', 1)`)
+    await t.until(`__heard.some((m) => m.marver === 'visibility' && !m.visible)`)
+    expect(await t.asks({ do: 'open', frame: 'deck/03-c' })).toMatchObject({ ok: true, visible: false })
+    await t.ev(`(document.getElementById('canvas').style.display = '', 1)`)
+    await t.until(`__heard.some((m) => m.marver === 'visibility' && m.visible)`)
+    await wait(200)
+    expect(await camera()).toBe(there)
+    // a camera move while hidden replaces what was kept
+    await t.ev(`(document.getElementById('canvas').style.display = 'none', 1)`); await wait(300)
+    expect(await t.asks({ do: 'open', frame: 'deck/01-a' })).toMatchObject({ ok: true })
+    expect(await t.asks({ do: 'zoom', to: 1 })).toMatchObject({ ok: true })
+    const zoomed = await camera()
+    await t.ev(`(document.getElementById('canvas').style.display = '', 1)`); await wait(400)
+    expect(await camera()).toBe(zoomed)
+  }, 90_000)
+
   it('a canvas that is the page itself is the tab: a root of no size changes nothing', async (ctx) => {
     if (!browser) return ctx.skip()
     const s = await browser.tab({ width: 1400, height: 900 })
