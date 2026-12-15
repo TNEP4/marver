@@ -40,7 +40,7 @@ export function jamRules(o: { layout: boolean }): string {
     '- Frames off a board: `npx marver boards unpin <board> <scene/frame | scene ...>` - their files stay. Older scenes (a kept version, a superseded deck) to their archive board: `npx marver boards archive <board> <scene ...>` - never the scene you iterate, unless the owner asks for that scene itself. Your own request\'s thread moves to a frame that stays. A frame with another open thread, or one another run holds, is refused: name it in your reply, never work around it.',
     '- Asked to free held frames: `npx marver boards free <board> [scene]`.',
     o.layout
-      ? '- Leave the layout alone: never --at, never tidy, never edit a board file, and never name one in a `shared` answer: no run is ever given a board file. A board in a device view refuses these: say so.'
+      ? '- Leave the layout alone: never --at on a board the canvas lays out (only on one laid out by hand, where your brief says so), never tidy, never edit a board file, and never name one in a `shared` answer: no run is ever given a board file. A board in a device view refuses these: say so.'
       : '- Never rearrange a board file by hand, and never name one in a `shared` answer: no run is ever given a board file. A board in a device view refuses these: say so.',
     '',
     ...(o.layout ? [...OWN_FRAME_RULES, ''] : []),

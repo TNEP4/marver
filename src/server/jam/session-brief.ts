@@ -129,7 +129,7 @@ export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: 
   ]
   // the guardrails a run carries inline (spec 46 Part 2): its frames, the board through Marver, the hand-back
   const edit = none ? 'Edit no frame that exists, only the new frames you make.' : 'Edit only those frames, and the new frames you make.'
-  const boards = `Change a board only with npx marver boards place|pin|unpin|archive <board> ...${run} (a new frame: npx marver boards place ${none ? board : '<board>'} <scene/frame> --after <scene/frame>${run}; a new scene${none ? ' or an empty board' : ''}: npx marver boards pin ${none ? board : '<board>'} <scene/frame>${run}), or, asked to free held frames, npx marver boards free <board> [scene]${o.layout ? ' - never --at, never tidy' : ''}. Never a board file.`
+  const boards = `Change a board only with npx marver boards place|pin|unpin|archive <board> ...${run} (a new frame: npx marver boards place ${none ? board : '<board>'} <scene/frame> --after <scene/frame>${run}; a new scene${none ? ' or an empty board' : ''}: npx marver boards pin ${none ? board : '<board>'} <scene/frame>${run}), or, asked to free held frames, npx marver boards free <board> [scene]${o.layout ? ' - never --at on a board the canvas lays out (only where your brief says to), never tidy' : ''}. Never a board file.`
   // F4: a run of this same session holds a frame of this one - the lead decides how the two meet
   const ov = o.overlaps ?? []
   const overlapping = ov.length ? `It overlaps your run${ov.length === 1 ? '' : 's'} ${ov.map((x) => `${x.handle} ("${x.title}") on ${x.frames.join(', ')}`).join('; ')}.` : ''

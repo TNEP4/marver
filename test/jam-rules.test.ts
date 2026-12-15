@@ -50,7 +50,7 @@ describe('the capability and role matrix', () => {
       // a spawned run has no channel to the daemon: neither the brief nor the rules send it to boards check or work start
       expect(g).not.toMatch(/boards check|work start/)
       // layout: never --at and its own frames' rules only when on
-      if (layout) { expect(g).toContain('Leave the layout alone: never --at, never tidy'); expect(g).toContain("give both files `meta.of: '<frame name>'`") }
+      if (layout) { expect(g).toContain('Leave the layout alone: never --at on a board the canvas lays out (only on one laid out by hand, where your brief says so), never tidy'); expect(g).toContain("give both files `meta.of: '<frame name>'`") }
       else { expect(g).not.toContain('never --at'); expect(g).not.toContain('meta.of') }
     })
   }
