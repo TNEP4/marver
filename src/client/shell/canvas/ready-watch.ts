@@ -31,22 +31,35 @@ export function canAutoReload(node: ReadyNode): boolean {
  *  before it acts. */
 export const silenceAction = (node: ReadyNode, hasFrame: boolean): 'retry' | 'gave-up' => (shouldArmReadyWatch(node, hasFrame) ? 'retry' : 'gave-up')
 
-/** Spec 48 G: the errors a dependency rebuild leaves in a frame that was open across it. An edit brought in a new
- *  library, Vite bundled its pre-bundles again under new names, and the frame's document still asks for the old ones:
- *  a fetch of one fails (Vite answers 504 Outdated Optimize Dep), or half old and half new modules make two Reacts and
- *  a hook reads a null dispatcher. The code is fine: a fresh document of the frame renders it. */
-const DEPS_REBUILT = /Outdated Optimize Dep|dynamically imported module:? \S*\/(?:\.vite-marver|node_modules\/\.vite)\/deps\/|of null \(reading 'use[A-Z]\w*'\)|dispatcher is null|Invalid hook call/
-export const depsRebuilt = (message: string): boolean => DEPS_REBUILT.test(message)
+/** Spec 48 G: the errors a dependency rebuild leaves in a frame that was open across it. An edit brought in a new library,
+ *  Vite bundled its pre-bundles again under new names, and the frame's document still asks for the old ones: a fetch of
+ *  one fails (Vite answers 504 Outdated Optimize Dep) - that alone says so. Or half old and half new modules make two
+ *  Reacts and a hook reads a null dispatcher - which a bug can do too: that one counts only when the dev server says
+ *  it renamed its pre-bundles lately. The code is fine either way: a fresh document of the frame renders it. */
+const STALE_DEPS = /Outdated Optimize Dep|dynamically imported module:? \S*\/(?:\.vite-marver|node_modules\/\.vite)\/deps\//
+const TWO_REACTS = /of null \(reading 'use[A-Z]\w*'\)|dispatcher is null|Invalid hook call/
+export const depsRebuilt = (message: string): boolean => STALE_DEPS.test(message)
+export const twoReacts = (message: string): boolean => TWO_REACTS.test(message)
 /** A frame heals quietly at most once in this long: a second failure shows the card, so a real bug stays visible. */
 export const HEAL_MS = 30_000
+/** How lately the pre-bundles must have been renamed for two Reacts to be theirs. */
+export const DEPS_RECENT_MS = 120_000
 
 /** What a frame's error comes to: `reload` - one of that family, the first in HEAL_MS: a fresh document, no card;
- *  `drop` - the document already being replaced said more; `card` - anything else, the failure shown. `healed` keeps,
- *  per node, when its last quiet reload was and the document it replaced. */
-export function healAction(healed: Map<string, { at: number; boot: string }>, key: string, boot: string, message: string, now = Date.now()): 'reload' | 'drop' | 'card' {
-  const last = healed.get(key)
+ *  `ask` - two Reacts, and how long ago the dev server renamed its pre-bundles is not known yet (`depsAgoMs`): ask it,
+ *  then decide again; `drop` - the document already being replaced said more; `card` - anything else, the failure
+ *  shown. `retried`: this load already had its one automatic reload (the ready watchdog's) - the allowance is shared.
+ *  `healed` keeps, per node, when its last quiet reload was and the document it replaced. */
+export function healAction(healed: Map<string, { at: number; boot: string }>, key: string, boot: string, message: string,
+  o: { now?: number; retried?: boolean; depsAgoMs?: number | null } = {}): 'reload' | 'ask' | 'drop' | 'card' {
+  const now = o.now ?? Date.now(), last = healed.get(key)
   if (last && last.boot === boot) return 'drop'
-  if (!depsRebuilt(message) || (last && now - last.at < HEAL_MS)) return 'card'
+  if (o.retried || (last && now - last.at < HEAL_MS)) return 'card'
+  if (!depsRebuilt(message)) {
+    if (!twoReacts(message)) return 'card'
+    if (o.depsAgoMs === undefined) return 'ask'
+    if (o.depsAgoMs === null || o.depsAgoMs > DEPS_RECENT_MS) return 'card'
+  }
   healed.set(key, { at: now, boot })
   return 'reload'
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canAutoReload, depsRebuilt, HEAL_MS, healAction, shouldArmReadyWatch, type ReadyNode } from '../src/client/shell/canvas/ready-watch.ts'
+import { canAutoReload, DEPS_RECENT_MS, depsRebuilt, HEAL_MS, healAction, shouldArmReadyWatch, twoReacts, type ReadyNode } from '../src/client/shell/canvas/ready-watch.ts'
 
 // The readiness watchdog turns a SILENT frame (slow dev server) into one automatic retry, never a
 // failure. These cover the two invariants the store + FrameNode lean on: arm only for a present,
@@ -41,14 +41,16 @@ describe('canAutoReload - whether a watchdog-driven reload still applies', () =>
 
 // spec 48 G: a frame open across a dependency rebuild asks for pre-bundles that are gone - it reloads once, quietly
 describe('healAction - a frame left behind by a dependency rebuild', () => {
-  const FAMILY = [
+  const STALE = [
     'Failed to fetch dynamically imported module: http://localhost:4805/node_modules/.vite-marver/deps/chunk-ABC123.js?v=1a2b3c4d',
     'unhandled rejection: TypeError: Failed to fetch dynamically imported module: http://localhost:4805/node_modules/.vite/deps/file-saver.js?v=9f',
     'error loading dynamically imported module: http://localhost:4805/node_modules/.vite-marver/deps/mermaid.js?v=1',
+    '504 (Outdated Optimize Dep)',
+  ]
+  const REACTS = [
     "Cannot read properties of null (reading 'useContext')",
     "Cannot read properties of null (reading 'useState')",
     'Invalid hook call. Hooks can only be called inside of the body of a function component.',
-    '504 (Outdated Optimize Dep)',
   ]
   const GENUINE = [
     'pricing is not defined',
@@ -57,28 +59,47 @@ describe('healAction - a frame left behind by a dependency rebuild', () => {
     "Cannot read properties of undefined (reading 'map')",
     "Cannot read properties of undefined (reading 'useContext')",
   ]
+  const fresh = () => new Map<string, { at: number; boot: string }>()
   it('knows the family, and nothing else', () => {
-    for (const m of FAMILY) expect(depsRebuilt(m), m).toBe(true)
-    for (const m of GENUINE) expect(depsRebuilt(m), m).toBe(false)
+    for (const m of STALE) { expect(depsRebuilt(m), m).toBe(true); expect(twoReacts(m), m).toBe(false) }
+    for (const m of REACTS) { expect(depsRebuilt(m), m).toBe(false); expect(twoReacts(m), m).toBe(true) }
+    for (const m of GENUINE) { expect(depsRebuilt(m), m).toBe(false); expect(twoReacts(m), m).toBe(false) }
   })
-  it('each signature reloads once; the document it replaced says nothing more', () => {
-    for (const m of FAMILY) {
-      const healed = new Map<string, { at: number; boot: string }>()
-      expect(healAction(healed, 'k', 'b1', m, 1000)).toBe('reload')
-      expect(healAction(healed, 'k', 'b1', m, 1001)).toBe('drop')   // the same document's second word (boundary, then window)
+  it('a pre-bundle that is gone reloads at once; the document it replaced says nothing more', () => {
+    for (const m of STALE) {
+      const healed = fresh()
+      expect(healAction(healed, 'k', 'b1', m, { now: 1000 })).toBe('reload')
+      expect(healAction(healed, 'k', 'b1', m, { now: 1001 })).toBe('drop')   // the same document's second word (boundary, then window)
+    }
+  })
+  it('two Reacts ask the dev server first: they heal only after a recent rebuild of the pre-bundles', () => {
+    for (const m of REACTS) {
+      const healed = fresh()
+      expect(healAction(healed, 'k', 'b1', m, { now: 1000 })).toBe('ask')
+      expect(healed.size).toBe(0)
+      expect(healAction(healed, 'k', 'b1', m, { now: 1000, depsAgoMs: 5000 })).toBe('reload')
+      expect(healAction(fresh(), 'k', 'b1', m, { now: 1000, depsAgoMs: DEPS_RECENT_MS + 1 })).toBe('card')   // a bug, not a rebuild
+      expect(healAction(fresh(), 'k', 'b1', m, { now: 1000, depsAgoMs: null })).toBe('card')                 // the server does not say
     }
   })
   it('a second failure within 30 s shows the card; after 30 s it heals again; each frame on its own', () => {
-    const healed = new Map<string, { at: number; boot: string }>()
-    const m = FAMILY[0]
-    expect(healAction(healed, 'k', 'b1', m, 1000)).toBe('reload')
-    expect(healAction(healed, 'k', 'b2', m, 1000 + HEAL_MS - 1)).toBe('card')
-    expect(healAction(healed, 'other', 'b9', m, 1000)).toBe('reload')
-    expect(healAction(healed, 'k', 'b3', m, 1000 + HEAL_MS)).toBe('reload')
+    const healed = fresh()
+    const m = STALE[0]
+    expect(healAction(healed, 'k', 'b1', m, { now: 1000 })).toBe('reload')
+    expect(healAction(healed, 'k', 'b2', m, { now: 1000 + HEAL_MS - 1 })).toBe('card')
+    expect(healAction(healed, 'other', 'b9', m, { now: 1000 })).toBe('reload')
+    expect(healAction(healed, 'k', 'b3', m, { now: 1000 + HEAL_MS })).toBe('reload')
+  })
+  it('one automatic reload a load, shared with the ready watchdog: a load it already retried shows the card', () => {
+    expect(healAction(fresh(), 'k', 'b1', STALE[0], { now: 1000, retried: true })).toBe('card')
+    // and a heal spends it: the healed load is the watchdog's retried one - it never retries it again
+    const healedLoad: ReadyNode = { status: 'loading', readyRetried: true }
+    expect(shouldArmReadyWatch(healedLoad, true)).toBe(false)
+    expect(canAutoReload(healedLoad)).toBe(false)
   })
   it('a genuine error shows the card at once', () => {
-    const healed = new Map<string, { at: number; boot: string }>()
-    for (const m of GENUINE) expect(healAction(healed, 'k', 'b1', m, 1000)).toBe('card')
+    const healed = fresh()
+    for (const m of GENUINE) expect(healAction(healed, 'k', 'b1', m, { now: 1000 })).toBe('card')
     expect(healed.size).toBe(0)
   })
 })

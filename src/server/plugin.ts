@@ -232,6 +232,8 @@ export function marverPlugin(ctx: PluginCtx): Plugin[] {
   }
   const observeMarks = () => observed(observe(root, manifest.frames))
   const observeLater = () => whenSettled(() => { if (observeMarks()) { devServer?.ws.send('sh:marks', {}); liveChanged() } })
+  /** when a page-wide reload last passed - the dependency optimiser's, its pre-bundles renamed (spec 48 G) */
+  let depsAt = 0
   const hooks: UpdateHooks = {
     // a tick later: Vite finishes this update after the hooks (it invalidates the modules it walks), so
     // a revision is published - and a document stamped with it - only once its code is there to serve.
@@ -240,7 +242,7 @@ export function marverPlugin(ctx: PluginCtx): Plugin[] {
       const release = changes.hold(at)
       setTimeout(() => whenSettled(() => { try { record(t, cause, at) } finally { release() } }), 0)
     },
-    onReload(p, passed, at) { changes.fullReload(p, passed, at) },
+    onReload(p, passed, at) { if (passed) depsAt = Date.now(); changes.fullReload(p, passed, at) },
   }
   function record(t: Touched, cause: UpdateCause, at: Attribution) {
     const seen = observe(root, manifest.frames, t.file ? { file: t.file } : {})   // this edit's frames only
@@ -358,7 +360,7 @@ export function marverPlugin(ctx: PluginCtx): Plugin[] {
       // spec 28 A1.11: the first middleware - a request naming another workspace, or a service worker's
       // script, is answered before anything of this project is read, written or served (guard.ts).
       // Must stay first: ahead of /api/update, the API, the frame-host route and Vite's own.
-      server.middlewares.use(guardMiddleware(ws))
+      server.middlewares.use(guardMiddleware(ws, () => (depsAt ? Date.now() - depsAt : undefined)))
       // spec 28 A3.8 #17: right after it, a headless run's writes - any it may not make - refused and counted per run
       server.middlewares.use(perfRunBarrier())
       // spec 28 A4.6 #5: the live stream right after them, ahead of everything that serves content - proved both ways

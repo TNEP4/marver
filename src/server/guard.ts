@@ -30,10 +30,11 @@ export function anotherCanvasPage(theme: string | null): string {
  * - a `ws` query not ours (frame and stage URLs, a Jam picture's <img>): the same 409 under
  *   /__mv/api/, else the "another canvas" page - a retained frame reloading its own URL never boots
  *   this project's frame;
- * - `GET /__mv/api/hello`: `{ ok, ws }` - the stopped page asking "is my canvas back here?".
+ * - `GET /__mv/api/hello`: `{ ok, ws }` - the stopped page asking "is my canvas back here?" - and `depsAgoMs`, how long
+ *   ago the dependency optimiser last renamed the pre-bundles (spec 48 G: is a frame's two Reacts that, or a bug?).
  * A request naming no workspace (the CLI, a test, an older page) is served as before.
  */
-export function guardMiddleware(workspace: string): Connect.NextHandleFunction {
+export function guardMiddleware(workspace: string, depsAgo: () => number | undefined = () => undefined): Connect.NextHandleFunction {
   return (req, res, next) => {
     if (String(req.headers['service-worker'] ?? '').toLowerCase() === 'script') {
       res.statusCode = 403
@@ -57,7 +58,8 @@ export function guardMiddleware(workspace: string): Connect.NextHandleFunction {
     if (url.pathname === `${ROUTE}/api/hello` && req.method === 'GET') {
       res.setHeader('content-type', 'application/json')
       res.setHeader('cache-control', 'no-store')
-      return res.end(JSON.stringify({ ok: true, ws: workspace }))
+      const ago = depsAgo()
+      return res.end(JSON.stringify({ ok: true, ws: workspace, ...(ago !== undefined ? { depsAgoMs: ago } : {}) }))
     }
     next()
   }

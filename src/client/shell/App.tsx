@@ -64,6 +64,10 @@ const commentsStore = () => useComments.getState()
 let booted = false                             // survives Fast Refresh; see the boot effect
 /** spec 48 G: per node, its last quiet reload after a dependency rebuild and the document it replaced */
 const healed = new Map<string, { at: number; boot: string }>()
+/** how long ago the dev server last renamed its pre-bundles (its hello answer); null when it does not say */
+const depsAgo = (): Promise<number | null> => (import.meta.env.DEV
+  ? api('hello', { cache: 'no-store', signal: AbortSignal.timeout(2000) }).then((r) => r.json()).then((j) => (typeof j?.depsAgoMs === 'number' ? j.depsAgoMs : null), () => null)
+  : Promise.resolve(null))
 
 /** One collapsible scene group in the sidebar. `held` marks a scene that contains a
  *  selected frame - a quiet secondary wash so ancestry survives collapsing the group.
@@ -831,11 +835,18 @@ export function App() {
         // the same guard as sh:ready: an error from a document since replaced fails nothing and is not recorded
         if (!fromLiveDocument(el, data)) return
         const message = String(data.message ?? 'unknown error')
-        // spec 48 G: a frame left behind by a dependency rebuild reloads once, quietly - a fresh document has its code
-        const act = healAction(healed, nodeKey, String(data.boot), message)
-        if (act !== 'card') { if (act === 'reload') { recorder.frameError(nodeKey, data); s.reloadFrame(nodeKey, false, 'heal') } return }
-        s.setStatus(nodeKey, 'error', message)
-        recorder.frameError(nodeKey, data)
+        // spec 48 G: a frame left behind by a dependency rebuild reloads once, quietly - a fresh document has its code.
+        // Two Reacts count only when the dev server renamed its pre-bundles lately: asked, then decided again
+        const decide = (depsAgoMs?: number | null) => {
+          const st = useStore.getState()
+          const act = healAction(healed, nodeKey, String(data.boot), message, { retried: st.nodes.find((n) => n.key === nodeKey)?.readyRetried, depsAgoMs })
+          if (act === 'ask') return void depsAgo().then((ago) => { if (fromLiveDocument(el, data)) decide(ago) })
+          if (act === 'drop') return
+          if (act === 'reload') st.reloadFrame(nodeKey, false, 'heal')
+          else st.setStatus(nodeKey, 'error', message)
+          recorder.frameError(nodeKey, data)
+        }
+        decide()
       } else if (data.type === 'sh:boot') {
         recorder.booted(nodeKey, data)   // a new document: its node's outcome starts over (spec 28 A1.7)
       } else if (data.type === 'sh:exit-interact') {

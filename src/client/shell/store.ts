@@ -2067,7 +2067,7 @@ export const useStore = create<State>((rawSet, rawGet, storeApi) => {
       reloadCause.set(key, cause ?? (automatic ? 'retry' : 'manual'))
       bumpManifestRev()
       set((s) => ({ nodes: s.nodes.map((x) => (x.key === key
-        ? { ...x, status: 'loading' as const, error: undefined, nav: (x.nav ?? 0) + 1, readyRetried: automatic }
+        ? { ...x, status: 'loading' as const, error: undefined, nav: (x.nav ?? 0) + 1, readyRetried: automatic || cause === 'heal' }   // a heal spends the load's one automatic reload
         : x)) }))
     },
     // plain select replaces; additive toggles membership. Interact survives only while its
