@@ -577,6 +577,8 @@ export function App() {
       let h = parseHash(raw)
       if (PUBLISHED && h.board === UNPLACED) h = {}   // the Not on a board view is dev's: published, the default board
       const legacy = isLegacyLink(h)
+      // another board's thread opens there once that board has loaded, under this navigation (Comments.tsx)
+      if (h.c && h.board && !legacy && h.board !== at) parkThread(h.c, h.board, nav)
       if (legacy) {
         // an old All Scenes link pasted, or walked back to: where it lands now, written over it -
         // once, though back/forward fires two events
@@ -636,7 +638,7 @@ export function App() {
       // the same board: where it leads ends it; another board's load already does
       const here = nav_ && h.board === at ? nav_ : null
       // the thread an old link names (Comments.tsx opens every other link's): now, or once the new board's comments load
-      if (legacy && h.c) { if (s.board !== at) parkThread(h.c); else revealThread(h.c) }
+      if (legacy && h.c) { if (s.board !== at) parkThread(h.c, at, nav); else revealThread(h.c) }
       if (here) { if (h.focus || want) endOnStage(here, want?.at ?? h.focus?.at); else endOnCamera(here) }
       if (h.focus) {
         enterFocus(h.focus.at, { ...h.focus, deep: true })
@@ -653,7 +655,8 @@ export function App() {
         s.look(keys)   // a link opened is a look
         if (!keys.length && h.f?.length) void revealFrame(h.f[0])   // not on this board - where it lives
         // (a link naming only a thread its open fits here: that open moves the camera - Comments.tsx - never a fit over it)
-        else if (keys.length || !h.c || !threadFitsHere(h.c)) setTimeout(() => { if (isLatest(nav)) (keys.length ? canvasCtl.fitNodes(keys) : canvasCtl.fitAll()) }, 60)   // unless a newer navigation has the camera
+        // (asked when the fit is due: the thread's comments may have loaded meanwhile)
+        else setTimeout(() => { if (isLatest(nav) && (keys.length || !h.c || !threadFitsHere(h.c))) (keys.length ? canvasCtl.fitNodes(keys) : canvasCtl.fitAll()) }, 60)   // unless a newer navigation has the camera
       }
     }
     // hashchange too: pasting a link into the same tab or editing the URL bar changes

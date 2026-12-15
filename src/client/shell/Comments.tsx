@@ -20,7 +20,7 @@ import { threadHostKey } from './keys.ts'
 import { isNoteAnchor, resolveNoteAnchor, useNotes } from './notes.ts'
 import { bootCancelled, canvasCtl } from './canvas/ctl.ts'
 import { validBoardAnchor } from '../../shared/anchor.ts'
-import { navigatedByHand } from './goto.ts'
+import { isLatest, navigatedByHand } from './goto.ts'
 import { MARKER, placeMarkers, type Placed } from './pin-layout.ts'
 import { bootHash, buildHash, parseHash, writeHash } from './hash.ts'
 import { isLegacyLink } from './legacy-links.ts'
@@ -1236,9 +1236,11 @@ export function threadFitsHere(c: string): boolean {
 
 /** Board-level comment wiring: load + liveness + mode broadcast, one instance in App. */
 let bootThreadConsumed = false
-let pendingThread: string | null = null   // cross-board deep link awaiting its board's comments
+/** A link's thread awaiting its board's comments: the board it is for, and - from the router - the navigation it belongs
+ *  to; a newer navigation drops it, and no other board's load takes it. */
+let pendingThread: { id: string; board?: string; nav?: number } | null = null
 /** Open this thread once the board just switched to has loaded its comments (an old link, App.tsx). */
-export const parkThread = (id: string) => { pendingThread = id }
+export const parkThread = (id: string, board?: string, nav?: number) => { pendingThread = { id, board, nav } }
 export function CommentsController() {
   const ctlShowAnchor = useComments((s) => s.showAnchor)
   const board = useStore((s) => s.board)
@@ -1273,7 +1275,9 @@ export function CommentsController() {
         useComments.setState({ inviteToken: bootHash.invite, needsIdentity: true })
       // a cross-board deep link parks its thread id here until the target board's
       // comments have actually loaded - a timer can't know how long that takes
-      if (pendingThread && revealThread(pendingThread)) { pendingThread = null; return }
+      const p = pendingThread
+      if (p && p.nav !== undefined && !isLatest(p.nav)) pendingThread = null
+      else if (p && (!p.board || p.board === board) && revealThread(p.id)) { pendingThread = null; return }
       // deep link ?c=<thread>: open the thread, select its node, fit it.
       // Consumed only on a successful find: the controller's first effect fires with
       // the pre-boot board (child effects run before the parent's boot effect), and
@@ -1302,9 +1306,9 @@ export function CommentsController() {
         return
       }
       if (!h.c || isLegacyLink(h)) return   // an old All Scenes link: App.tsx finds its board first
-      // another board's link opens there, once that board has loaded - never here on the way (the same frame can be on both)
-      if (h.board && h.board !== useStore.getState().board) { pendingThread = h.c; return }
-      if (!revealThread(h.c)) pendingThread = h.c
+      // another board's link is the router's (App.tsx): it parks the thread for that board under its own navigation
+      if (h.board && h.board !== useStore.getState().board) return
+      if (!revealThread(h.c)) pendingThread = { id: h.c, board: useStore.getState().board }
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)

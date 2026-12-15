@@ -6,7 +6,7 @@
  * another board. The Target and comment mode never both take a click.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { readFileSync, rmSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Browser } from './browser.ts'
 import { fixtureRoot, startDev, type Dev } from './dev-server.ts'
@@ -266,6 +266,18 @@ describe('comments anywhere on the board (spec 48 C), in a real browser', () => 
     await ev(`window.__mvComments.getState().setActive(null)`)
     await ev(`(location.hash = '#/b/other?c=th-other-1', 1)`)
     await until(`window.__mvStore.getState().board === 'other' && window.__mvComments.getState().active === 'th-other-1' && !!document.querySelector('[data-node="o_cart"] .cm-card[data-thread="th-other-1"]')`, 30_000)
+    // that link, then another board before it loads: the thread is the first link's, never the second board's (mix
+    // shows the same frame)
+    await ev(`(window.__mvComments.getState().setActive(null), location.hash = '#/b/checkout', 1)`)
+    await until(`window.__mvStore.getState().board === 'checkout'`)
+    await ev(`(location.hash = '#/b/other?c=th-other-1', location.hash = '#/b/mix', 1)`)
+    await until(`window.__mvStore.getState().board === 'mix' && window.__mvStore.getState().nodes.length === 4`, 30_000)
+    await sleep(1500)
+    expect(await ev(`window.__mvComments.getState().active`)).toBeNull()
+    // a board comment the page has not read yet when its link routes: it opens once read - no fit of the board over it
+    writeFileSync(join(root, 'design/comments/checkout.jsonl'), JSON.stringify({ id: 'ev-late-1', ts: Date.now(), type: 'create', commentId: 'th-late-1', board: 'checkout', anchor: { at: { x: 2800, y: 1400 } }, author: { name: 'You' }, body: 'Late' }) + '\n', { flag: 'a' })
+    await ev(`(location.hash = '#/b/checkout?c=th-late-1', 1)`)
+    await until(`(() => { const c = document.querySelector('.cm-board .cm-card[data-thread="th-late-1"]'); if (!c) return false; const r = c.getBoundingClientRect(); return r.left > 0 && r.right < innerWidth && r.top > 0 && r.top < innerHeight })()`, 30_000)
     // an empty board's cold link: its boot settles at once - no 2 s wait for a first camera it never has
     await b.go(s, 'about:blank')
     const t0 = Date.now()
