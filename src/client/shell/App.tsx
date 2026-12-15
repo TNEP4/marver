@@ -876,7 +876,7 @@ export function App() {
         // the CommentLayer opens the composer at the pin
         const c = commentsStore()
         if (c.active) c.setActive(null)
-        if (c.commentMode) { cmd('comment-pick', { via: 'click', in: 'frame', frame: String(data.id ?? '') }); c.setDraft({ nodeKey, frame: String(data.id ?? ''), anchor: data.anchor }) }
+        if (c.commentMode) { cmd('comment-pick', { via: 'click', in: 'frame', frame: String(data.id ?? '') }); c.setDraft({ kind: 'frame', nodeKey, frame: String(data.id ?? ''), anchor: data.anchor }) }
       } else if (data.type === 'sh:go') {
         // a goto from inside an interacting frame CARRIES interact mode to the target - walking
         // a flow must not eject you to design mode at every hop (and must survive a board switch)

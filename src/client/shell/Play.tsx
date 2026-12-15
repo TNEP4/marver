@@ -472,7 +472,7 @@ function PlayChrome({ play, live, at, bump, setAway }: { play: Play; live: Stage
       if (!at || at !== s.play?.at) return
       const n = s.nodes.find((x) => x.frame === at && !x.missing)
       cmd('comment-pick', { via: 'click', in: 'stage', frame: at })
-      c.setDraft({ nodeKey: n?.key ?? '', frame: at, anchor: data.anchor })
+      c.setDraft({ kind: 'frame', nodeKey: n?.key ?? '', frame: at, anchor: data.anchor })
     } else if (data.type === 'sh:frame-down') {
       const c = commentsStore()
       if (c.active) { cmd('thread-close', { via: 'click', in: 'stage' }); c.setActive(null) }

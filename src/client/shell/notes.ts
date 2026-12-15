@@ -152,9 +152,22 @@ export function noteAnchor(el: Element, root: Element, kind: NoteKind, at: { cli
   }
 }
 
-/** inspect.js's resolve, for a note: the path when it still matches, else tag + quote. */
+/** The block of a note's body nearest a click's height (the click on its padding, between blocks); the body itself when
+ *  it has none. */
+export function nearestBlock(root: Element, clientY: number): Element {
+  let best: Element = root, d = Infinity
+  for (const el of root.children) {
+    const r = el.getBoundingClientRect()
+    const away = Math.max(r.top - clientY, 0, clientY - r.bottom)
+    if (away < d) { d = away; best = el }
+  }
+  return best
+}
+
+/** inspect.js's resolve, for a note: the path when it still matches, else tag + quote. An empty path is the note itself. */
 export function resolveNoteAnchor(anchor: unknown, root: Element): Element | null {
   const a = anchor as Partial<NoteAnchor> | null
+  if (a?.el?.cssPath === '') return root
   const want = a?.el?.semantics ?? { tag: '' }
   const match = (el: Element) => {
     if (want.tag && el.tagName.toLowerCase() !== want.tag) return false

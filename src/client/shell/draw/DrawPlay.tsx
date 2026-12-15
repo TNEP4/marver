@@ -116,7 +116,7 @@ export function DrawPlay() {
         if (!c.commentMode || String(d.id ?? '') !== at) return
         if (c.active) c.setActive(null)
         cmd('comment-pick', { via: 'click', in: 'stage', frame: at })
-        c.setDraft({ nodeKey: useDrawPlay.getState().node ?? `play:${at}`, frame: at, anchor: d.anchor })
+        c.setDraft({ kind: 'frame', nodeKey: useDrawPlay.getState().node ?? `play:${at}`, frame: at, anchor: d.anchor })
         return
       }
       // spec 40 10.7: a Target click in the played drawing - its element's address, confirmed in the drawing's own card

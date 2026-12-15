@@ -8,7 +8,7 @@
  * (scale + fade toward it); the corner stays as the tab that unfolds it. Per viewer, in
  * localStorage - never in the board file.
  *
- * Comments: in comment mode a click on a note element stages a draft on the node, anchored like
+ * Comments: in comment mode a click anywhere on a note's paper stages a draft on the node, anchored like
  * a frame element (notes.ts builds the bundle; the CommentLayer resolves it here in the shell).
  * Links: `goto:` navigates through the one goto path; in comment mode a click picks, never
  * navigates (the bridge rule).
@@ -18,7 +18,7 @@ import { renderMarkdown, sanitizeMarkdownHtml } from '../../content/md.ts'
 import { cleanSource, guardDiagramSource, sanitizeSvg } from '../../content/diagram.tsx'
 import { useComments } from '../comments-store.ts'
 import { goTo } from '../goto.ts'
-import { NOTE_W, SCENE_NOTE_W, noteAnchor, noteVisible, useNotes, type NoteKind } from '../notes.ts'
+import { NOTE_W, SCENE_NOTE_W, nearestBlock, noteAnchor, noteVisible, useNotes, type NoteKind } from '../notes.ts'
 import { useStore } from '../store.ts'
 import { cmd } from '../commands.ts'
 
@@ -236,33 +236,32 @@ function StickyBody({ text, kind, nodeKey, frameId }: { text: string; kind: Note
     return () => { live = false }
   }, [html])
 
+  // comment mode's clicks are the paper's (pickOnNote, on the whole sticky); here only a `goto:` link
   const onClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const root = ref.current
-    const target = e.target instanceof Element ? e.target : null
-    if (!root || !target) return
-    const c = useComments.getState()
-    if (c.commentMode) {
-      // comment mode owns every click: pick the element, exactly like a frame pick
-      e.preventDefault(); e.stopPropagation()
-      // the picked element is the innermost element under the pointer; a click in the body's
-      // own padding picks the first block instead of the whole note
-      const pick = target === root ? root.firstElementChild : target
-      if (!pick) return
-      const nodeEl = root.closest('.sh-node') as HTMLElement | null
-      const bodyEl = nodeEl?.querySelector('.cm-layer') as HTMLElement | null
-      if (!nodeEl || !bodyEl) return
-      const origin = bodyEl.getBoundingClientRect()
-      const s = origin.width ? origin.width / nodeEl.offsetWidth : 1     // on-screen px per world px
-      const toBody = (r: DOMRect) => ({ x: (r.left - origin.left) / s, y: (r.top - origin.top) / s, w: r.width / s, h: r.height / s })
-      cmd('comment-pick', { via: 'click', in: 'shell', frame: frameId })
-      if (c.active) c.setActive(null)
-      c.setDraft({ nodeKey, frame: frameId, anchor: noteAnchor(pick, root, kind, e, toBody) })
-      return
-    }
-    const link = target.closest('a[data-goto]')
+    const link = e.target instanceof Element && !useComments.getState().commentMode ? e.target.closest('a[data-goto]') : null
     if (link) { e.preventDefault(); e.stopPropagation(); goTo(link.getAttribute('data-goto') ?? '', false, cmd('goto', { via: 'click', in: 'shell' })) }
   }
   return <div ref={ref} className="sh-sticky-body" onClick={onClick} />
+}
+
+/** Comment mode owns every click on a note's paper (spec 48 C): the element under the pointer, else - its padding, a
+ *  gap between blocks - the block nearest the click's height, else the note itself. Staged like a frame pick. */
+function pickOnNote(e: React.MouseEvent<HTMLDivElement>, kind: NoteKind, nodeKey: string, frameId: string) {
+  const c = useComments.getState()
+  const target = e.target instanceof Element ? e.target : null
+  const root = e.currentTarget.querySelector('.sh-sticky-body')
+  if (!c.commentMode || !root || !target || target.closest('.sh-notes-fold')) return
+  e.preventDefault(); e.stopPropagation()
+  const pick = target !== root && root.contains(target) ? target : nearestBlock(root, e.clientY)
+  const nodeEl = root.closest('.sh-node') as HTMLElement | null
+  const bodyEl = nodeEl?.querySelector('.cm-layer') as HTMLElement | null
+  if (!nodeEl || !bodyEl) return
+  const origin = bodyEl.getBoundingClientRect()
+  const s = origin.width ? origin.width / nodeEl.offsetWidth : 1     // on-screen px per world px
+  const toBody = (r: DOMRect) => ({ x: (r.left - origin.left) / s, y: (r.top - origin.top) / s, w: r.width / s, h: r.height / s })
+  cmd('comment-pick', { via: 'click', in: 'shell', frame: frameId })
+  if (c.active) c.setActive(null)
+  c.setDraft({ kind: 'frame', nodeKey, frame: frameId, anchor: noteAnchor(pick, root, kind, e, toBody) })
 }
 
 /** The column for one node. `underBadge`: a variant badge owns the top of the gutter. */
@@ -292,7 +291,7 @@ export const Stickies = memo(function Stickies({ nodeKey, frameId, notes, underB
         onClick={(e) => { e.stopPropagation(); cmd('notes', { via: 'click', in: 'shell', frame: frameId }); useNotes.getState().toggle(ids) }} />
       {notes.map((n) => (
         <div key={n.id} className="sh-sticky sh-no-pan" data-sticky={n.kind} data-note={n.id} style={{ width: n.kind === 'scene' ? SCENE_NOTE_W : NOTE_W }}
-          onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+          onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => pickOnNote(e, n.kind, nodeKey, frameId)}>
           <StickyBody text={n.text} kind={n.kind} nodeKey={nodeKey} frameId={frameId} />
         </div>
       ))}

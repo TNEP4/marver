@@ -140,7 +140,7 @@ function itemsFor(m: Open): Item[] {
         cmd('comment-pick', how)
         if (c.active) c.setActive(null)
         const node = m.key.startsWith('play:') ? (useDrawPlay.getState().node ?? m.key) : m.key
-        c.setDraft({ nodeKey: node, frame: m.frame, anchor: m.anchor })
+        c.setDraft({ kind: 'frame', nodeKey: node, frame: m.frame, anchor: m.anchor })
       },
     })
     out.push('|')

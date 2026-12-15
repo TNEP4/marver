@@ -7,6 +7,7 @@
 import { FILES_CAP_QUERY, hasContent, parseFilesCap, type FileRef, type FilesCap } from '../../shared/files.ts'
 import { create } from 'zustand'
 import { asks, asSentBy, replay, type CommentEvent, type Thread } from '../../shared/events.ts'
+import type { BoardAnchor } from '../../shared/anchor.ts'
 import { COMMENT_FRESH_MS, commentNotice } from '../../shared/comment-notices.ts'
 import { mentionPeople, mentionsIn } from './mentions.ts'
 import { playPing } from './sound.ts'
@@ -25,6 +26,11 @@ export type { Pending } from './outbox.ts'
 
 /** What the Not on a board view says when asked for a comment: a note needs a board to live on. */
 export const NO_COMMENTS_HERE = 'pin it on a board to comment'
+
+/** A first comment being written: on an element of a frame, or on the board itself at a point (spec 48 C). */
+export type Draft =
+  | { kind: 'frame'; nodeKey: string; frame: string; anchor: unknown; board?: string }
+  | { kind: 'board'; board: string; anchor: BoardAnchor; nodeKey?: undefined; frame?: undefined }
 
 export interface Me {
   email: string
@@ -60,7 +66,7 @@ interface CommentsState {
   mentionSeen: Record<string, number>
   // picked, composing. `board` is captured at pick time - the write must land in the
   // log of the board the user was LOOKING at, however long the composer stays open
-  draft: { nodeKey: string; frame: string; anchor: unknown; board?: string } | null
+  draft: Draft | null
   needsIdentity: boolean              // published viewer tried to comment while signed out
   inviteToken: string | null          // arrived via an invite link - claim flow, token known
   /** dev (spec 31 C.2): the messages this machine's human wrote, per board - the server's record (own.json), never
@@ -173,9 +179,12 @@ export const FILE_GONE = 'a file is not on this canvas any more - upload it agai
  *  is still that person's: their words wait for them (spec 36). */
 const accountOf = (s: { local: boolean; me: Me | null }): string | null => (s.local || WS ? LOCAL : s.me?.id ?? null)
 
-/** The drafts' keys (spec 36): a reply per thread; a first comment per board, frame, node and the element picked. */
+/** The drafts' keys (spec 36): a reply per thread; a first comment per board, frame, node and the element picked - or,
+ *  on the board itself, per board and point in whole board units (spec 48 C). */
 export const replyDraftKey = (threadId: string) => `r:${threadId}`
-export const newDraftKey = (d: { board?: string; frame: string; nodeKey: string; anchor: unknown }) => {
+export const boardDraftPrefix = (board: string) => `board:${board}:`
+export const newDraftKey = (d: Draft) => {
+  if (d.kind === 'board') return `${boardDraftPrefix(d.board)}${Math.round(d.anchor.at.x)},${Math.round(d.anchor.at.y)}`
   // the element, not the click: where in it, and its measured box, change with every pick of the same element
   // (a note's scope too: a scene note and a frame note on one node can hold the same paragraph)
   const a = (d.anchor ?? null) as { el?: { cssPath?: string; source?: string; note?: string; draw?: { id?: string; at?: unknown } }; pos?: unknown; rect?: unknown } | null
@@ -703,9 +712,10 @@ export const useComments = create<CommentsState>((set, get) => {
       if (!draft || !hasContent({ body, files })) { h?.fail('send-failed'); return }
       const id = uuid()
       const mentions = mentionsIn(body.trim(), mentionPeople(get().events, me ?? undefined))
+      // a comment on the board names no frame and no node (the server refuses one that does)
       const ok = await get().send([{
         id: uuid(), ts: now(), type: 'create', commentId: id,
-        nodeKey: draft.nodeKey, frame: draft.frame, anchor: draft.anchor,
+        ...(draft.kind === 'frame' ? { nodeKey: draft.nodeKey, frame: draft.frame } : {}), anchor: draft.anchor,
         author: postAuthor(me), body: body.trim(), ...(mentions ? { mentions } : {}), ...(files?.length ? { files } : {}),
       }], draft.board, h, newDraftKey(draft), opts)
       // only the composer that sent it closes: another opened since (on the same element) keeps its words
@@ -786,8 +796,8 @@ export const useComments = create<CommentsState>((set, get) => {
     },
     setDraft(draft) {
       const board = draft ? draft.board ?? get().board ?? undefined : undefined
-      if (board === UNPLACED) return
-      set({ draft: draft ? { ...draft, board } : null })
+      if (board === UNPLACED || (draft?.kind === 'board' && !board)) return
+      set({ draft: draft ? { ...draft, board } as Draft : null })
     },
     dismissIdentity() { set({ needsIdentity: false }) },   // inviteToken survives dismissal - commenting later reopens the claim
 
