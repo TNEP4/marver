@@ -247,7 +247,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     // a wait reads nothing: what ends a command without an event (words typed, a navigation) is looked at here
     const watch = setInterval(f.ctx.alive, 100)
     const late = setTimeout(f.ctx.alive, f.until - Date.now() + 1)
-    let n = 0, edge = false
+    let n = 0, edge = false, settled: boolean | undefined
     try {
       await Promise.race([shell.booted, f.ended])
       if (moves && f.ctx.alive()) shell.takeCamera()
@@ -264,6 +264,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
         if (r.edge) edge = true
       }
       if (n === c.steps.length && shell.visible() && !PAINTED.has(c.steps[n - 1]!.do)) await Promise.race([shell.painted(), f.ended])
+      if (c.settle && n === c.steps.length && PAINTED.has(c.steps[n - 1]!.do)) settled = await still(f)
     } catch (e) {
       console.error('[marver] drive', e)   // said here alone: its words may be the prototype's
       f.end(error(shell.stopped() ?? fail('failed', 'the canvas could not do that')))
@@ -274,10 +275,21 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     // ended while its last step was being painted: done, and no longer what the person looks at
     const why = f.why
     f.end({ code: 'superseded', message: '' })   // closes `ctx`, for what still holds it
-    const answer: Answer = !why ? done(c, from, edge ? { edge: true } : {})
+    const answer: Answer = !why ? done(c, from, { ...(edge ? { edge: true } : {}), ...(settled !== undefined ? { settled } : {}) })
       : { ...refusal(c.id, { ...why, step: f.step }, Math.round(performance.now() - from)), done: n, state: state() }
     for (const fn of [...answering]) fn(o.door)   // in the same turn: what it says is what is true now
     return answer
+  }
+
+  /** `settle` (spec 48): the frame its last step left playing, still - in what is left of the command's time and never
+   *  past it (an answer that waits for this never turns into a timeout). Nothing playing, or a page nobody sees: no word */
+  async function still(f: Flight): Promise<boolean | undefined> {
+    const s = playing()
+    if (!s || !shell.visible() || !f.ctx.alive()) return undefined
+    // the same showing throughout: another one is no longer what this command left
+    const same = () => { const p = playing(); return !!p && p.boot === s.boot && p.seq === s.seq && shell.visible() }
+    const r = await Promise.race([els.untilStill(s.doc, f.ctx, { by: Math.min(Date.now() + LAND_MS, f.until - 250), same }), f.ended.then(() => false)])
+    return shell.visible() ? r : undefined
   }
 
   function takeOff(c: Command, from: Caller, nav: number, until: number): Flight {

@@ -31,6 +31,8 @@ const TEXT_MAX = 80
 const ENTRANCE_MS = 5000
 /** ...and an element a script keeps moving is taken as it is after this long in view */
 const RESTLESS_MS = 1500
+/** a frame is still once nothing finite has run in it for this long: the next of a staggered entrance starts within it */
+const QUIET_MS = 100
 
 const realm = (el: Element): Realm => el.ownerDocument.defaultView as Realm
 const fail = (code: Code, message: string, options?: Option[]): Fail => ({ ok: false, code, message, ...(options?.length ? { options } : {}) })
@@ -204,13 +206,30 @@ function seen(el: Element): boolean {
   return b.right - b.left >= Math.min(r.width, win.innerWidth) / 2 && b.bottom - b.top >= Math.min(r.height, win.innerHeight) / 2
 }
 
+/** The finite animations running in a document - its entrances, a view transition; an endless or a longer one is the
+ *  design's own. (An animation still in its delay runs: a staggered entrance is waited for whole.) */
+const finite = (doc: Document): Animation[] => doc.getAnimations().filter((a) => a.playState === 'running' && Number((a.effect as KeyframeEffect | null)?.getComputedTiming().endTime) <= ENTRANCE_MS)
+
 /** The entrances and transitions still moving it, or a view transition over the whole page. */
 function entrances(el: Element): Animation[] {
-  return el.ownerDocument.getAnimations().filter((a) => {
-    const e = a.effect as KeyframeEffect | null
-    const on = e?.target
-    return a.playState === 'running' && !!on && (on.contains(el) || el.contains(on)) && Number(e!.getComputedTiming().endTime) <= ENTRANCE_MS
+  return finite(el.ownerDocument).filter((a) => {
+    const on = (a.effect as KeyframeEffect | null)?.target
+    return !!on && (on.contains(el) || el.contains(on))
   })
+}
+
+async function untilStill(doc: Document, ctx: Ctx, o: { by: number; same: () => boolean }): Promise<boolean> {
+  const root = doc.documentElement
+  let since = 0
+  while (ctx.alive() && !ctx.signal.aborted && o.same() && Date.now() < o.by) {
+    // a deck's entrances start once its slide has arrived (stage/main.tsx): until then nothing of them runs yet
+    const armed = !root.hasAttribute('data-sl-play') || root.hasAttribute('data-sl-entered')
+    const moving = finite(doc)
+    if (armed && ctx.still) { for (const a of moving) a.finish(); return true }
+    if (armed && !moving.length) { since ||= performance.now(); if (performance.now() - since >= QUIET_MS) return true } else since = 0
+    await nextFrame()
+  }
+  return false
 }
 
 async function untilSeen(el: Element, ctx: Ctx): Promise<boolean> {
@@ -517,5 +536,5 @@ export const elements: ElementOps = {
     }
     return rows(book, find).slice(0, ELEMENTS_MAX).map(({ el, name, by }) => ({ name: nameOf(el, name, by), ...nth(el, name), by, role: roleOf(el), text: textOf(el), onScreen: seen(el) }))
   },
-  seen, untilSeen, scroll, pointOf, click, type,
+  seen, untilSeen, untilStill, scroll, pointOf, click, type,
 }

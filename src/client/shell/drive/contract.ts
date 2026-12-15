@@ -64,6 +64,10 @@ export interface ElementOps {
   seen(el: Element): boolean
   /** resolves when it is seen (entrances done) or the signal aborts */
   untilSeen(el: Element, ctx: Ctx): Promise<boolean>
+  /** spec 48 `settle`: true once a playing frame's document is still - its view transition over, its entrances armed (a
+   *  deck's `data-sl-entered`), no finite animation running in it for a moment; `ctx.still` finishes them at once. False
+   *  at `by` (Date.now), when `same()` no longer holds (another showing, a page nobody sees), or the command ended */
+  untilStill(doc: Document, ctx: Ctx, o: { by: number; same: () => boolean }): Promise<boolean>
   scroll(doc: Document, o: { to: Element | 'top' | 'bottom' } | { by: number; in?: Element }, ctx: Ctx): Promise<Done>
   /** Where a press on it lands (frame px) - the one point the shell's own hit-test and the press itself use; null: covered */
   pointOf(el: Element, act: 'click' | 'type'): { x: number; y: number } | null

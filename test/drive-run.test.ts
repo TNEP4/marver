@@ -20,6 +20,8 @@ function world() {
     nodes: [{ node: 'n1', frame: 'demo/one' }, { node: 'n2', frame: 'demo/two' }, { node: 'n2b', frame: 'demo/two' }],
     held: null as DriveState['held'], visible: true, locked: false, stopped: false, nav: 0, input: 0,
     log: [] as string[], ctxs: [] as Ctx[], lit: null as string | null,
+    /** settle: what the frame's stillness waits on (null: still at once), and each wait's bound */
+    still: null as Promise<unknown> | null, stills: [] as { by: number; same: () => boolean; still: boolean }[],
     /** element names each frame has, and the ones that show */
     has: { 'deck/06-price': ['price'], 'demo/one': ['buy'], 'demo/two': ['buy'] } as Record<string, string[]>, shows: true,
     /** awaited by every move in play, before it lands */
@@ -75,6 +77,15 @@ function world() {
       return w.has[at]?.includes(name) ? { ok: true, el: el1, name } : { ok: false, code: 'missing', message: `no "${name}"` }
     },
     list: () => [{ name: 'price', by: 'part', role: 'text', text: '$9', onScreen: true }],
+    // as the real one: its bound, its showing and the command's end each stop it - finished at once when still
+    async untilStill(doc, ctx, o) {
+      w.stills.push({ ...o, still: ctx.still }); w.log.push(`still? ${(doc as unknown as { at: string }).at}`)
+      if (ctx.still || !w.still) return true
+      let t: ReturnType<typeof setTimeout> | undefined
+      const r = await Promise.race([w.still.then(() => true), new Promise<false>((done) => { t = setTimeout(() => done(false), Math.max(0, o.by - Date.now())) }), new Promise<false>((done) => ctx.signal.addEventListener('abort', () => done(false)))])
+      clearTimeout(t)
+      return r && o.same() && ctx.alive()
+    },
     seen: () => w.shows, untilSeen: async (_, ctx) => w.shows || new Promise((r) => ctx.signal.addEventListener('abort', () => r(false))),
     scroll: async (_, o) => { w.log.push(`scroll ${JSON.stringify(o)}`); await w.cameraGate; return ok },
     pointOf: () => w.point, click: async (_el, _ctx, at, dispatch) => { (dispatch ?? ((f) => f()))(() => w.log.push(`click${at ? ` at ${at.x},${at.y}` : ''}`)); return ok }, type: async (_, t) => { w.log.push(`type ${t}`); return ok },
@@ -812,6 +823,71 @@ describe('round three', () => {
     })()
     expect(a).toMatchObject({ ok: false, done: 1, error: { code: 'stopped', step: 1 } })
     expect(t.w.log).not.toContain('click at 7,9')
+  })
+})
+
+describe('spec 48: settle', () => {
+  it('a move that leaves a slide playing waits for it to be still, and says so; without settle nothing waits, no word', async () => {
+    const { w, run } = world(), g = gate()
+    expect(await run([{ do: 'play' }])).not.toHaveProperty('settled')
+    expect(w.stills).toEqual([])
+    w.still = g.p
+    let answered = false
+    const a = run([{ do: 'next' }], { settle: true }).then((x) => { answered = true; return x })
+    await wait(30)
+    expect(answered).toBe(false)
+    g.open()
+    expect(await a).toMatchObject({ ok: true, settled: true, state: { frame: DECK[1] } })
+    expect(w.log.slice(-2)).toEqual([`on ${DECK[1]}`, `still? ${DECK[1]}`])
+    // play, go and back too; the same showing throughout
+    for (const steps of [[{ do: 'go', n: 3 }], [{ do: 'back' }], [{ do: 'play', frame: 'deck/close' }]]) expect(await run(steps, { settle: true })).toMatchObject({ ok: true, settled: true })
+    const { same } = w.stills.at(-1)!
+    expect(same()).toBe(true)
+    w.frame = null   // nothing plays any more: no longer what the command left
+    expect(same()).toBe(false)
+  })
+  it('capped by what is left of its time, less 250 ms, and by 4 s: settled false - never a timeout', async () => {
+    const { w, run } = world()
+    await run([{ do: 'play' }])
+    w.still = new Promise(() => {})
+    const t0 = Date.now()
+    const a = await run([{ do: 'next' }], { settle: true, timeout: 600 })
+    expect(a).toMatchObject({ ok: true, settled: false })
+    expect(Date.now() - t0).toBeLessThan(600)
+    expect(w.stills.at(-1)!.by).toBeLessThanOrEqual(t0 + 600 - 250 + 5)
+    // with all the time there is: 4 s at most
+    const t1 = Date.now()
+    w.still = Promise.resolve()
+    await run([{ do: 'next' }], { settle: true })
+    expect(w.stills.at(-1)!.by - t1).toBeLessThanOrEqual(4000 + 5)
+    expect(w.stills.at(-1)!.by - t1).toBeGreaterThan(3900)
+  })
+  it('the person, or a newer command, still ends it at once', async () => {
+    const { w, run } = world()
+    await run([{ do: 'play' }])
+    w.still = new Promise(() => {})
+    const a = run([{ do: 'next' }], { settle: true })
+    await wait(20)
+    w.did('press')
+    expect(await a).toMatchObject({ ok: false, done: 1, error: { code: 'interrupted', input: 'press' } })
+    const b = run([{ do: 'next' }], { settle: true })
+    await wait(20)
+    const c = run([{ do: 'back' }])
+    expect(await b).toMatchObject({ ok: false, error: { code: 'superseded' } })
+    expect(await c).toMatchObject({ ok: true })
+  })
+  it('only a command that leaves something playing, in a page the person sees, carries it; motion none is still at once', async () => {
+    const { w, run } = world()
+    w.still = new Promise(() => {})
+    for (const steps of [[{ do: 'zoom', to: 'all' }], [{ do: 'state' }], [{ do: 'play' }, { do: 'ui', all: false }]]) expect(await run(steps, { settle: true })).not.toHaveProperty('settled')
+    // the last step leaves the canvas
+    expect(await run([{ do: 'exit' }], { settle: true })).not.toHaveProperty('settled')
+    w.visible = false
+    expect(await run([{ do: 'play' }], { settle: true })).not.toHaveProperty('settled')
+    w.visible = true
+    const n = w.stills.length
+    expect(await run([{ do: 'go', n: 2 }], { settle: true, motion: 'none' })).toMatchObject({ ok: true, settled: true })
+    expect(w.stills.slice(n).map((x) => x.still)).toEqual([true])
   })
 })
 

@@ -90,6 +90,9 @@ describe('the page that embeds this one', () => {
     expect(t.got).toEqual([{ to: ROOM, m: expect.objectContaining({ marver: 'ready', v: 1, version: '0.47.0', hands: true, state: STATE }) }])
     expect(t.got[0]!.m.steps).toContain('spotlight')
     expect(t.got[0]!.m.events).toEqual(['ready', 'refused', 'answer', 'hand', 'reloading', 'visibility', 'ui', 'held'])
+    // spec 48: it reads `settle` - a capability of its own, never a step
+    expect(t.got[0]!.m.settle).toBe(true)
+    expect(t.got[0]!.m.steps).not.toContain('settle')
   })
   it('refused when the owner did not allow it - and nothing else is ever said to it', async () => {
     const t = embedded({ allowed: false })
