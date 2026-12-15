@@ -11,6 +11,7 @@ import { useComments } from './comments-store.ts'
 import { frameMark, isNew, questions, type Ask, type FrameMark } from '../../shared/marks.ts'
 import { cmd, endOnAnswer, type CmdOpts } from './commands.ts'
 import { api } from './api.ts'
+import { pageShown } from './page-shown.ts'
 
 /** Mark all as seen (spec 30): `mark-seen` ends on the marks write's answer - the sidebar's, or the relay from the
  *  tab's menu (#51). Nothing new to clear is a noop: no write goes. */
@@ -152,13 +153,13 @@ export function useSeenOnScreen() {
       const s = useStore.getState(), m = s.marks
       const now = Date.now()
       const shown = new Map<string, string>()   // clock key -> node key (or 'stage'); a newer change or document restarts the clock
-      if (m && !document.hidden && s.play) {
+      if (m && pageShown() && s.play) {
         const st = s.stageShown, f = st?.at
         if (st && f && !s.playUpdateRevision && isNew(m, f)) {
           const [e, r] = st.shown.split(':')
           if (e === m.epoch && Number(r) >= (m.doc[f] ?? 0)) shown.set(`play:${f}@${m.changed[f] ?? 0}:${st.shown}`, 'stage')
         }
-      } else if (m && !document.hidden && s.scale >= 0.5) {
+      } else if (m && pageShown() && s.scale >= 0.5) {
         // in view: some of it inside the window and not all of that under the open sidebar
         const P = document.querySelector('.sh-panel:not(.closed)')?.getBoundingClientRect()
         // and not all of it under the open search lens (spec 35): a frame behind the glass is not looked at

@@ -20,7 +20,7 @@ const OPTIONS = {
   board: { type: 'string' }, frame: { type: 'string' }, node: { type: 'string' }, nth: { type: 'string' }, in: { type: 'string' },
   as: { type: 'string' }, device: { type: 'string' }, theme: { type: 'string' },
   down: { type: 'string' }, up: { type: 'string' }, left: { type: 'string' }, right: { type: 'string' },
-  enter: { type: 'boolean' }, off: { type: 'boolean' },
+  enter: { type: 'boolean' }, off: { type: 'boolean' }, settle: { type: 'boolean' },
   hide: { type: 'string', multiple: true }, show: { type: 'string', multiple: true },
   hands: { type: 'boolean' }, again: { type: 'boolean' }, for: { type: 'string' },
 } as const
@@ -101,14 +101,14 @@ const VERBS: Record<string, Verb> = {
   },
   pan: { use: 'pan --down 0.8', does: 'the camera, in views (--up, --left, --right)', flags: ['down', 'up', 'left', 'right'], step: (_, f) => ({ x: along(f, 'right', 'left'), y: along(f, 'down', 'up') }) },
   play: {
-    use: 'play [frame|board] [--as slides|prototype|focus]', does: 'play at a frame; send it again for any other slide (--device, --theme)', flags: ['board', 'as', 'device', 'theme'],
+    use: 'play [frame|board] [--as slides|prototype|focus]', does: 'play at a frame; send it again for any other slide (--device, --theme)', flags: ['board', 'as', 'device', 'theme', 'settle'],
     // a frame is always <scene>/<name>: a word without a slash is a board
     step(a, f) { const w = frameId(a.join(' ')); return { ...(w.includes('/') ? { frame: w, board: f.board } : { board: f.board ?? (w || undefined) }), as: f.as, device: f.device, theme: f.theme } },
   },
-  next: { use: 'next', does: 'the next slide or screen', step: () => ({}) },
-  back: { use: 'back', does: 'the one before', step: () => ({}) },
+  next: { use: 'next', does: 'the next slide or screen', flags: ['settle'], step: () => ({}) },
+  back: { use: 'back', does: 'the one before', flags: ['settle'], step: () => ({}) },
   go: {
-    use: 'go 6 | 6b | <frame>', does: 'that slide: its place in the deck, its file\'s number, or its frame',
+    use: 'go 6 | 6b | <frame>', does: 'that slide: its place in the deck, its file\'s number, or its frame', flags: ['settle'],
     step(a) { const w = need(a, 'the slide: 6, 6b or its frame'); return /^\d+$/.test(w) ? { n: Number(w) } : w.includes('/') ? { frame: frameId(w) } : { label: w } },
   },
   exit: { use: 'exit', does: 'back to the canvas', step: () => ({}) },
@@ -126,7 +126,7 @@ const VERBS: Record<string, Verb> = {
   reset: { use: 'reset', does: 'the person is stuck: leave every mode, show the UI, fit the board', step: () => ({}) },
 }
 
-/** `run`: a list of steps, one step, or a command's own fields (`steps`, and `if`, `motion`, `timeout`). */
+/** `run`: a list of steps, one step, or a command's own fields (`steps`, and `if`, `motion`, `timeout`, `settle`). */
 function runFields(a: string[]): Fields {
   const text = a[0] === '-' ? readFileSync(0, 'utf8') : need(a, 'the steps, as JSON - or - to read them from stdin')
   let v: unknown
@@ -147,6 +147,7 @@ export function driveHelp(): string {
     `${RUN} <command> - run the canvas the person has open; the answer comes once they can see it`, '',
     ...rows.map(([use, does]) => use.length > 46 ? `  ${use}\n  ${' '.repeat(46)}  ${does}` : `  ${use.padEnd(46)}  ${does}`), '',
     'An element goes by its data-part, its data-testid, its label or its words; --nth 2 picks one of several. --json prints the whole answer.',
+    '--settle (play, next, back, go, run): the answer waits until the slide\'s entrances are over too.',
   ].join('\n')
 }
 
@@ -156,12 +157,12 @@ export async function commandOf(root: string, argv: string[]): Promise<{ action?
   try { parsed = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true }) } catch (e) { throw new Refused((e as Error).message.split('. ')[0]!) }
   const { values: flags, positionals: [action, ...args] } = parsed
   const verb = action !== undefined && Object.hasOwn(VERBS, action) ? VERBS[action] : undefined
-  const takes: Flag[] = [...ALWAYS, ...(verb?.flags ?? []), ...(action === 'allow' ? ['hands', 'again', 'for'] as const : [])]
+  const takes: Flag[] = [...ALWAYS, ...(verb?.flags ?? []), ...(action === 'allow' ? ['hands', 'again', 'for'] as const : []), ...(action === 'run' ? ['settle'] as const : [])]
   const extra = (Object.keys(flags) as Flag[]).find((k) => !takes.includes(k))
   if (action && extra) throw new Refused(`${action} takes no --${extra}`)
   if (!verb && action !== 'run') return { action, args, flags }
   const fields = verb ? { steps: [{ do: action, ...await verb.step(args, flags, root) }] } : runFields(args)
-  return { action, args, flags, body: { ...fields, marver: 'drive', v: 1, id: randomUUID(), ...(flags.page !== undefined ? { page: flags.page } : {}) } }
+  return { action, args, flags, body: { ...fields, marver: 'drive', v: 1, id: randomUUID(), ...(flags.page !== undefined ? { page: flags.page } : {}), ...(flags.settle ? { settle: true } : {}) } }
 }
 
 // ---- the answer, as a line ---------------------------------------------------------------------
@@ -198,6 +199,7 @@ export function doneLine(a: Extract<Answer, { ok: true }>, action?: string): str
   return [
     where(a.state),
     ...(a.edge ? ['nothing further that way'] : []),
+    ...(a.settled === undefined ? [] : [a.settled ? 'still' : 'still moving when it answered']),
     ...(a.state.spotlight ? [`pointing at "${a.state.spotlight}"`] : []),
     ...(action === 'state' ? [...unusual(a.state), `page #${a.state.page}`] : [`${Math.round(a.ms)} ms`]),
     ...(a.visible ? [] : [a.state.over && !TOOLS[a.state.over] ? `${a.state.over} covers it: the person does not see it yet` : 'this page is in the background: the person does not see it yet']),

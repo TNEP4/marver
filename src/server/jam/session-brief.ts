@@ -6,7 +6,7 @@
  */
 import { drawingSubject } from './drawing.ts'
 import { captureWords, madeOf, wordsSince, wordsUntil } from './capture.ts'
-import { openFirst, packetFilesLines, packetPath, reviewedPictures, sanitize, versionLines } from './packet.ts'
+import { openFirst, packetFilesLines, packetPath, reviewedPictures, sanitize, versionLines, WORKER_EFFORT_HOW } from './packet.ts'
 import type { JobPacket, PacketMember } from './types.ts'
 import { RULES_PATH } from './rules.ts'
 
@@ -140,7 +140,7 @@ export function sessionBrief(packet: JobPacket, handle: string, as?: string, o: 
       `Live Jam run ${handle} from the owner's canvas. You lead it: plan it, start its workers in the background, and hand it back yourself - so you stay free for the next request.`,
       ...(one ? [`1. ${sayNow}`] : []),
       `${n(2)} Plan it by the split rules (${o.rules ? 'the rules below' : RULES_PATH}, 7; the reply by 8): a new scene of three or more frames (a deck, a flow) is always split - write its \`_\` files and name the frames first.`,
-      `${n(3)} Start each worker as a background subagent (Agent tool, run_in_background: true). Its prompt: everything below the line - with its own frames and its part of the ask, when you split - plus what this conversation knows that matters for it. Every run, however small: the next request may be on its way, and it waits while you work. Only if you cannot start a background subagent, do the work here by the rules below the line, then hand back as step ${one ? 5 : 4}.`,
+      `${n(3)} Start each worker as a background subagent (Agent tool, run_in_background: true). Its prompt: everything below the line - with its own frames and its part of the ask, when you split - plus what this conversation knows that matters for it. Every run, however small: the next request may be on its way, and it waits while you work. ${WORKER_EFFORT_HOW['agent-effort']} Only if you cannot start a background subagent, do the work here by the rules below the line, then hand back as step ${one ? 5 : 4}.`,
       `${n(4)} Run \`npx marver jam next\` again until nothing waits - with 8 workers out, take no new run until one reports - and end your turn.`,
       `${n(5)} When the last worker of this run reports: ${reply[0][0].toLowerCase()}${reply[0].slice(1)}`, ...reply.slice(1),
       `   Then ${jam('done', ' --file <that file>')} - the canvas posts it and frees the frames. Hand back before anything else you are doing.`,

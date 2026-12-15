@@ -174,6 +174,31 @@ describe('a deck', () => {
   }, 90_000)
 })
 
+describe('spec 48: settle', () => {
+  it('a slide answers once it is still: its view transition, then its entrances, staggered; motion none at once', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await open('#/b/pitch')
+    const STAGE = `[...document.querySelectorAll('.sh-play-stage .dev')].find((x) => getComputedStyle(x).visibility === 'visible').querySelector('iframe').contentDocument`
+    const moving = `${STAGE}.getAnimations().filter((a) => a.playState === 'running' && a.effect.getComputedTiming().endTime <= 5000).length`
+    expect(await drive([{ do: 'play', frame: 'deck/01-open' }])).toMatchObject({ ok: true })
+    const plain = await drive([{ do: 'next' }])
+    expect(plain).toMatchObject({ ok: true, state: { frame: 'deck/02-why' } })
+    expect(plain).not.toHaveProperty('settled')
+    await wait(800)
+    const settled = await drive([{ do: 'next' }], { settle: true })
+    expect(settled).toMatchObject({ ok: true, settled: true, state: { frame: 'deck/03-how' } })
+    expect(await t.ev(moving)).toBe(0)
+    expect(await t.ev(`${STAGE}.documentElement.hasAttribute('data-sl-entered') && getComputedStyle(${STAGE}.querySelector('h1')).opacity`)).toBe('1')
+    // the transition (350 ms) and the title's entrance (240 ms late, 350 ms long) came after the plain answer's paint
+    expect(settled.ms).toBeGreaterThan(plain.ms + 300)
+    const still = await drive([{ do: 'next' }], { settle: true, motion: 'none' })
+    expect(still).toMatchObject({ ok: true, settled: true, state: { frame: 'deck/04-who' } })
+    expect(still.ms).toBeLessThan(settled.ms)
+    // a move on the canvas carries no word of it
+    expect(await drive([{ do: 'exit' }], { settle: true })).not.toHaveProperty('settled')
+  }, 90_000)
+})
+
 describe('a plain board with slides on it', () => {
   it('a slide plays as a slide, with its number, and another frame as a prototype - no `as` needed', async (ctx) => {
     if (!browser) return ctx.skip()

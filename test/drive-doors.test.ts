@@ -20,7 +20,7 @@ const STATE = { board: 'main' } as DriveState
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 function fakeDrive() {
-  const ran: { raw: unknown; o: unknown }[] = [], closed: string[] = [], people = new Set<() => void>(), answering = new Set<(door: string) => void>()
+  const ran: { raw: unknown; o: unknown }[] = [], closed: string[] = [], people = new Set<() => void>(), answering = new Set<(door: string, answer: Answer) => void>()
   const now = { page: true, covered: false, held: null as DriveState['held'], reloads: 0, busy: null as string | null }
   const d: Drive = {
     run: async (raw, o) => { ran.push({ raw, o }); return { marver: 'answer', v: 1, id: (raw as { id: string }).id, ok: true } as Answer },
@@ -30,7 +30,7 @@ function fakeDrive() {
     busy: () => now.busy, onAnswer: (fn) => { answering.add(fn); return () => { answering.delete(fn) } },
   }
   /** a command that holds `busy` until it answers, whichever door it came from */
-  const answered = () => { const door = now.busy ?? 'server'; now.busy = null; for (const fn of answering) fn(door) }
+  const answered = (answer: Answer = { marver: 'answer', v: 1, id: 'x', ok: true, visible: now.page && !now.covered } as Answer) => { const door = now.busy ?? 'server'; now.busy = null; for (const fn of answering) fn(door, answer) }
   return { ...d, ran, closed, now, answered, tookBack: () => { for (const fn of people) fn() } }
 }
 
@@ -90,6 +90,10 @@ describe('the page that embeds this one', () => {
     expect(t.got).toEqual([{ to: ROOM, m: expect.objectContaining({ marver: 'ready', v: 1, version: '0.47.0', hands: true, state: STATE }) }])
     expect(t.got[0]!.m.steps).toContain('spotlight')
     expect(t.got[0]!.m.events).toEqual(['ready', 'refused', 'answer', 'hand', 'reloading', 'visibility', 'ui', 'held'])
+    // spec 48: it reads `settle` - a capability of its own, never a step
+    expect(t.got[0]!.m.settle).toBe(true)
+    expect(t.got[0]!.m.sleeps).toBe(true)   // Part E: hidden by its page, it sleeps
+    expect(t.got[0]!.m.steps).not.toContain('settle')
   })
   it('refused when the owner did not allow it - and nothing else is ever said to it', async () => {
     const t = embedded({ allowed: false })
@@ -339,6 +343,21 @@ describe('the page that embeds this one', () => {
     // and after it, the person's again
     t.drive.now.page = true; await wait(40)
     expect(t.got.at(-1)!.m).toMatchObject({ marver: 'visibility', visible: true })
+  })
+
+  it('spec 48: a refusal says nothing of what the person sees - the page hidden meanwhile is still told', async () => {
+    const t = embedded({ lookMs: 10 })
+    t.says(HELLO); await wait(30)
+    let finish = () => {}
+    t.drive.run = (raw) => new Promise((r) => { t.drive.now.busy = ROOM; finish = () => { const a = { marver: 'answer', v: 1, id: (raw as { id: string }).id, ok: false, done: 0, ms: 9, error: { code: 'timeout', message: 'late' } } as Answer; t.drive.answered(a); r(a) } })
+    t.says(command('stalled')); await wait(5)
+    t.drive.now.page = false; await wait(40)      // hidden while it stalls
+    finish(); await wait(60)
+    expect(t.kinds().slice(1)).toEqual(['answer', 'visibility'])
+    expect(t.got.at(-1)!.m).toMatchObject({ marver: 'visibility', visible: false })
+    // shown again: told, once
+    t.drive.now.page = true; await wait(40)
+    expect(t.got.slice(-1).map((x) => [x.m.marver, x.m.visible])).toEqual([['visibility', true]])
   })
 
   it('a grant for a while renewed before this page saw it end: what was set under the ended one goes with it', async () => {

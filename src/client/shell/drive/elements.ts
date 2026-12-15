@@ -12,6 +12,7 @@
 import { EDITABLE, FIELD, MASK, SKIP, byWords, matching, norm, ofSecret, rendered, safeText, sensitive, shown, tiny } from '../../frame-host/inspect.js'
 import { ELEMENTS_MAX, type Code, type DriveElement, type Option } from '../../../shared/drive.ts'
 import type { Ctx, Done, ElementOps, Fail } from './contract.ts'
+import { pageShown } from '../page-shown.ts'
 
 type Realm = Window & typeof globalThis
 type By = DriveElement['by']
@@ -31,6 +32,8 @@ const TEXT_MAX = 80
 const ENTRANCE_MS = 5000
 /** ...and an element a script keeps moving is taken as it is after this long in view */
 const RESTLESS_MS = 1500
+/** a frame is still once nothing finite has run in it for this long: the next of a staggered entrance starts within it */
+const QUIET_MS = 100
 
 const realm = (el: Element): Realm => el.ownerDocument.defaultView as Realm
 const fail = (code: Code, message: string, options?: Option[]): Fail => ({ ok: false, code, message, ...(options?.length ? { options } : {}) })
@@ -204,20 +207,48 @@ function seen(el: Element): boolean {
   return b.right - b.left >= Math.min(r.width, win.innerWidth) / 2 && b.bottom - b.top >= Math.min(r.height, win.innerHeight) / 2
 }
 
+/** The finite animations running in a document - its entrances, a view transition; an endless or a longer one is the
+ *  design's own. (An animation still in its delay runs: a staggered entrance is waited for whole.) */
+const finite = (doc: Document): Animation[] => doc.getAnimations().filter((a) => a.playState === 'running' && Number((a.effect as KeyframeEffect | null)?.getComputedTiming().endTime) <= ENTRANCE_MS)
+
 /** The entrances and transitions still moving it, or a view transition over the whole page. */
 function entrances(el: Element): Animation[] {
-  return el.ownerDocument.getAnimations().filter((a) => {
-    const e = a.effect as KeyframeEffect | null
-    const on = e?.target
-    return a.playState === 'running' && !!on && (on.contains(el) || el.contains(on)) && Number(e!.getComputedTiming().endTime) <= ENTRANCE_MS
+  return finite(el.ownerDocument).filter((a) => {
+    const on = (a.effect as KeyframeEffect | null)?.target
+    return !!on && (on.contains(el) || el.contains(on))
   })
+}
+
+async function untilStill(doc: Document, ctx: Ctx, o: { by: number; same: () => boolean }): Promise<boolean> {
+  const root = doc.documentElement
+  let since = 0
+  for (let first = true; ctx.alive() && !ctx.signal.aborted && o.same(); first = false) {
+    // the first look may answer whatever time is left; a later one (a frame may come late) only before `by`
+    if (!first && Date.now() >= o.by) return false
+    // a deck's entrances start once its slide has arrived (stage/main.tsx): until then nothing of them runs yet
+    const armed = !root.hasAttribute('data-sl-play') || root.hasAttribute('data-sl-entered')
+    const moving = finite(doc)
+    // finished at once - never past a deadline: on the first look the command's, then `by` (one that cannot be - a
+    // playback rate of 0 - is left as it is)
+    if (armed && ctx.still) {
+      const by = first ? ctx.by ?? Infinity : o.by
+      for (const a of moving) {
+        if (Date.now() >= by) return false   // each one may take a while: none past the deadline
+        try { a.finish() } catch { /* InvalidStateError */ }
+      }
+      return Date.now() < by
+    }
+    if (armed && !moving.length) { since ||= performance.now(); if (performance.now() - since >= QUIET_MS) return true } else since = 0
+    await nextFrame()
+  }
+  return false
 }
 
 async function untilSeen(el: Element, ctx: Ctx): Promise<boolean> {
   let was = '', since = 0
   while (ctx.alive() && !ctx.signal.aborted && el.isConnected) {
     // nobody looks at a page in the background, and its animations stand still: laid out is all there is to wait for
-    if (document.visibilityState === 'hidden' && rendered(el)) return true
+    if (!pageShown() && rendered(el)) return true
     const moving = entrances(el)
     if (ctx.still) for (const a of moving) a.finish()
     if (seen(el)) {
@@ -281,7 +312,7 @@ function movesTo(el: Element): Move[] {
 async function go(moves: Move[], ctx: Ctx): Promise<boolean> {
   if (!moves.length) return true
   const win = realm(moves[0]!.of)
-  const still = ctx.still || document.visibilityState === 'hidden' || win.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const still = ctx.still || !pageShown() || win.matchMedia('(prefers-reduced-motion: reduce)').matches
   for (const m of moves) m.of.scrollTo({ top: m.top, left: m.left, behavior: still ? 'instant' : 'smooth' })
   const at = () => moves.map((m) => `${m.of.scrollTop},${m.of.scrollLeft}`).join()
   const there = () => moves.every((m) => Math.abs(m.of.scrollTop - m.top) <= 1 && Math.abs(m.of.scrollLeft - m.left) <= 1)
@@ -517,5 +548,5 @@ export const elements: ElementOps = {
     }
     return rows(book, find).slice(0, ELEMENTS_MAX).map(({ el, name, by }) => ({ name: nameOf(el, name, by), ...nth(el, name), by, role: roleOf(el), text: textOf(el), onScreen: seen(el) }))
   },
-  seen, untilSeen, scroll, pointOf, click, type,
+  seen, untilSeen, untilStill, scroll, pointOf, click, type,
 }

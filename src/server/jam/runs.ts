@@ -124,6 +124,8 @@ export interface RunsDeps {
   doneCheck?(b: Batch, handle: string): string | null
   /** spec 45: the line `jam next` adds when nothing waits - the boards this session's runs finished on ('' for none) */
   finished?(conn: Conn): string
+  /** spec 48: a spawned run not at work yet (it waits for a process slot) */
+  waiting?(batchId: string): boolean
 }
 
 export interface Runs {
@@ -168,6 +170,14 @@ export interface Runs {
 export const parsedRun = (text: string): AgentRun => { const p = parseAgentText(text); return { reply: p.reply, asks: p.asks, reanchors: p.reanchors, said: text, ok: !!p.reply } }
 
 type Out = Record<string, unknown>
+
+/** spec 48, `jam status`: a run Marver spawned, as the session that asks sees it - waiting for its slot or running, who
+ *  runs it (a copy of this session, or of another one) and the effort its lead runs at. */
+export const backgroundLine = (b: Batch, conn: Pick<Conn, 'session'>, waiting: boolean): string => {
+  const r = b.runner!
+  const who = r.kind === 'fresh' ? 'a fresh agent' : r.session === conn.session ? 'a copy of your session' : 'a copy of another session'
+  return `${waiting ? 'waiting' : 'running'} in the background: run ${b.batchId.slice(0, 8)} (${b.frames.join(', ')}) - ${who}, ${r.agent}${r.effort ? ` at ${r.effort} effort` : ''}`
+}
 
 export function createRuns(d: RunsDeps): Runs {
   const { root, q } = d
@@ -509,7 +519,9 @@ export function createRuns(d: RunsDeps): Runs {
     if (req.op === 'status') {
       const mine = open().filter((b) => b.offer?.conn === conn.id || b.claim?.conn === conn.id)
       const line = (b: Batch) => b.offer ? `offered: run ${b.batchId.slice(0, 8)} (${b.frames.join(', ')}) - take it with ${cmdFor(conn, 'next')}` : `${b.claim!.stopping ? `stopping - release it: ${cmdFor(conn, 'release', handleOf(b, b.claim!.gen))}` : b.claim!.result !== undefined ? 'handed back' : b.claim!.stalled ? 'stalled' : 'yours'}: ${handleOf(b, b.claim!.gen)} (${b.frames.join(', ')})`
-      return { ok: true, text: [`Connected: ${conn.agent} session ${conn.id}${selected(now)?.id === conn.id ? ' - it takes the work' : ''}${d.jamOn() ? '' : ' (no Jam session runs on the canvas now)'}.`, ...(mine.length ? mine.map(line) : ['No runs for it now.'])].join('\n') }
+      // spec 48: the runs Marver spawned, and the effort each is led at
+      const spawned = open().filter((b) => b.runner && b.runner.kind !== 'session' && !b.offer && !b.claim).map((b) => backgroundLine(b, conn, !!d.waiting?.(b.batchId)))
+      return { ok: true, text: [`Connected: ${conn.agent} session ${conn.id}${selected(now)?.id === conn.id ? ' - it takes the work' : ''}${d.jamOn() ? '' : ' (no Jam session runs on the canvas now)'}.`, ...(mine.length ? mine.map(line) : ['No runs for it now.']), ...spawned].join('\n') }
     }
     if (req.op === 'own') {
       // a run's new frame (a variant beside the frame it works on), given to it before it is placed: no other runner gets it

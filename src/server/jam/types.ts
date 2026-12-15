@@ -7,7 +7,7 @@
  * the lane. One queue, one lock, one scheduler for both.
  */
 import type { CommentEvent, KeptVersion } from '../../shared/events.ts'
-import type { JamAgent } from './agent.ts'
+import type { JamAgent, JamEffort } from './agent.ts'
 import type { AnchorLook, AnchorTarget } from '../../shared/anchor.ts'
 import { LASER_STYLE } from '../../shared/laser-path.ts'
 
@@ -27,6 +27,8 @@ export interface SpawnOpts {
   marver?: { cmd: string; args: string[] }
   /** can the tool's sandbox run here (default: detected - macOS, Linux with its prerequisites) */
   sandbox?: boolean
+  /** the lead's effort, as the tool names it (`JamAdapter.effort`, spec 48) - absent: the tool's own */
+  effort?: string
 }
 
 /** One agent CLI the daemon can spawn. The full set lives in adapter/index.ts. */
@@ -41,6 +43,9 @@ export interface JamAdapter {
   spawnArgs(goal: string, opts?: SpawnOpts): { cmd: string; args: string[]; env?: Record<string, string> }
   /** Can it copy one of its own sessions (`opts.fork`)? */
   forks?: boolean
+  /** `jam.effort` as this tool names it, when a run can be led at it (spec 48) - none: the run takes the tool's own.
+   *  `cwd`, `env`: the runs' own, for a tool that is asked first */
+  effort?(level: JamEffort, o: { cwd: string; env: NodeJS.ProcessEnv }): string | undefined | Promise<string | undefined>
   /** Parse the agent's stdout + exit code into the reply, whether it asks, best-effort model id,
    *  and any reanchors - through the one shared parser (packet.ts `parseAgentText`). `said` is
    *  the agent's whole final message, which the daemon splits by member. */
@@ -271,7 +276,9 @@ export interface Batch {
   shots?: { frame: string; before?: string; beforeAt?: number; after?: string; same?: boolean; new?: boolean }[]   // `same`: the run left it as it was; `new`: the run made it; `beforeAt`: when its before was taken
   model?: string
   /** who runs it (spec 29b): the owner's session, a copy of it, or a fresh agent - and why, when it is not the obvious one */
-  runner?: { kind: 'session' | 'fork' | 'fresh'; agent: string; conn?: string; session?: string; why?: string }
+  runner?: { kind: 'session' | 'fork' | 'fresh'; agent: string; conn?: string; session?: string; why?: string
+    /** the effort a spawned run is led at, as its tool names it (spec 48) - absent: the tool's own */
+    effort?: string }
   /** offered to a session (that incarnation of its connection), not taken yet */
   offer?: { conn: string; inc: string; at: number }
   /** taken by a session (`marver jam next`): which incarnation and process took it, its handle's generation, and its

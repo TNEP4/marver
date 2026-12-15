@@ -41,6 +41,10 @@ brings the tab forward.
   moves until they are done. Ask, never work around it.
 - After any refusal read `state` before you send another move.
 
+- To speak over a still slide, add `--settle` to `play`, `next`, `back` or
+  `go`: the answer waits until the slide's entrances are over too, and says
+  `still` - or `still moving when it answered` when something kept moving.
+
 Send what belongs together as one command, and a slide and its spotlight
 appear together:
 

@@ -30,6 +30,7 @@ import { useStore } from './store.ts'
 import { useComments } from './comments-store.ts'
 import { cmd, endAfterFrames, type CmdHandle, type CmdOpts } from './commands.ts'
 import { finishStroke, onStroke, onStrokeStart, type LaserStroke, type StrokeStart } from './laser-strokes.ts'
+import { shownPage } from './page-shown.ts'
 
 export const useLaser = create<{ on: boolean }>(() => ({ on: false }))
 export const laserOn = (): boolean => useLaser.getState().on
@@ -157,7 +158,7 @@ if (typeof window !== 'undefined') {
     else laserKeyUp({ via: 'key', in: e.source && useStore.getState().play ? 'stage' : 'frame', keys: 'l' })
   })
   addEventListener('blur', laserCancelHold)
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') laserCancelHold() })
+  shownPage.addEventListener('visibilitychange', () => { if (shownPage.visibilityState === 'hidden') laserCancelHold() })
   // dev only, for tests: the state, the hold, and the strokes handed out (laser-strokes.ts)
   if (import.meta.env?.DEV) {
     const strokes: LaserStroke[] = [], started: StrokeStart[] = []

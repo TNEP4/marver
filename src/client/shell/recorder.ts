@@ -26,6 +26,7 @@ import { startReloads } from './recorder-reloads.ts'
 import { errorCounted, modesOn, signalSink, startSignals, type SignalError } from './recorder-signals.ts'
 import { currentCmd, startCommands } from './commands.ts'
 import { selfCounts, startSelf } from './recorder-self.ts'
+import { shownPage } from './page-shown.ts'
 
 /** This document, in every record (and, in the app, in its hello: the app's records about this tab carry it). Minted in
  *  recorder-seams.ts, which the spec 30 streams read without importing this module. */
@@ -145,8 +146,8 @@ export function startRecorder(opts: { capturesPending: () => boolean; sealCaptur
   // the error's own message (not the event's "Uncaught …"), so a render error the boundary also reports is one error
   addEventListener('error', (e) => { if (e instanceof ErrorEvent) recorder.error({ source: 'shell', message: (e.error instanceof Error && e.error.message) || e.message || String(e.error), stack: (e.error as Error | undefined)?.stack }) })
   addEventListener('unhandledrejection', (e) => recorder.error({ source: 'shell', message: `unhandled rejection: ${(e.reason as Error | undefined)?.message ?? String(e.reason)}`, stack: (e.reason as Error | undefined)?.stack }))
-  document.addEventListener('visibilitychange', guard(() => {
-    if (document.visibilityState !== 'hidden') return
+  shownPage.addEventListener('visibilitychange', guard(() => {
+    if (shownPage.visibilityState !== 'hidden') return
     if (owner && !owner.done) cut(owner, 'hidden')
     cutPending('hidden')
     if (!capturesPending()) void send()   // a capture still to send has the way out first
@@ -241,7 +242,7 @@ function commit(id: string, nodes: readonly Node[], manifest: Manifest, kept?: R
   if (late) return
   L.quietTimer = setTimeout(guard(() => quiet(L)), QUIET_MS)
   // a page hidden already: cut once the set that mounts this load has run - its nodes, not the board it replaces
-  if (document.visibilityState === 'hidden') queueMicrotask(guard(() => { if (L === owner) cut(L, 'hidden') }))
+  if (shownPage.visibilityState === 'hidden') queueMicrotask(guard(() => { if (L === owner) cut(L, 'hidden') }))
 }
 
 /** What a load mounts: its frames by kind (Marver has no image frame kind), how many measure, and how many of those

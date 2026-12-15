@@ -37,7 +37,9 @@ ever asks for `next`, `progress` or `release`; the request itself is what `next`
    (below), and start each worker as a background subagent (the Agent tool,
    `run_in_background: true`) whose prompt is everything below the line - its own frames and
    its part of the ask when you split - plus what this conversation knows that matters: a
-   decision, a file you just changed, the owner's taste. Then `jam next` again until it says
+   decision, a file you just changed, the owner's taste. Give each worker the effort its part
+   needs as its Agent call's `effort` (rules block 7: low for a small, clear change, medium for
+   usual work, high for a hard, open-ended part). Then `jam next` again until it says
    nothing waits, and end your turn: you are free for the next request, and several runs go at
    once (up to 8 - `jam.sessionMax` caps it). Every run, however small (a word, a colour): the
    next request may already be on its way, and it waits while you work here. Only if you cannot

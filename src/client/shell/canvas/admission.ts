@@ -130,7 +130,12 @@ export function aimed(): void {
 /** What a frame is near may have changed - the camera came to rest, a layout animation ended, the window was resized, the
  *  page was shown again: while the heap gate is shut, the queue is looked at again (a frame it keeps may be near now).
  *  Under the line it does nothing - admission there is the parent's. */
-export function reconsider(): void { if (gated && waiting.size) schedule(0) }
+export function reconsider(): void { if ((gated || asleep) && waiting.size) schedule(0) }
+
+/** spec 48 Part E: an embedded canvas its page does not show boots nothing it was not asked for (`admitNow`) - the queue
+ *  waits, and runs again once it is shown (wireAdmission's `park`). A top-level tab in the background boots as before. */
+let park = (): boolean => false
+let asleep = false
 
 /** A frame an agent's command named (spec 47): it boots next, whatever the heap says and wherever the camera is. Only that
  *  one, and only while it waits - the gate stays shut for the rest. */
@@ -190,11 +195,12 @@ function pump(): void {
   clearTimeout(tick); tick = undefined
   if (!waiting.size) return
   const high = heapGated()   // every pump reads it: an exact counter proves itself within a load's first boots
+  asleep = park()
   while (active.size < (primed ? SLOTS : 1) && waiting.size) {
     let best: Admission | undefined, bestRank = Infinity
     for (const a of waiting.values()) {
       const asked = named.has(a.key)
-      if (high && !asked && a.near && !a.near()) continue
+      if (!asked && (asleep || (high && a.near && !a.near()))) continue
       const r = asked ? -1 : a.rank(); if (r < bestRank || !best) { best = a; bestRank = r }
     }
     if (!best) {   // parked: asked again at the next tick at the latest, sooner on a collection
@@ -212,7 +218,7 @@ function pump(): void {
 }
 
 /** For tests: nothing queued, nothing active. */
-export function resetAdmission(): void { waiting.clear(); named.clear(); active.clear(); primed = false; scheduled = false; gen++; clearTimeout(timer); clearTimeout(settling); settling = undefined; clearTimeout(tick); tick = undefined; gated = false; precise = false; memLast = undefined; readAt = -Infinity; changeFrom = -Infinity; watching = false; epoch++ }
+export function resetAdmission(): void { waiting.clear(); named.clear(); active.clear(); primed = false; scheduled = false; gen++; clearTimeout(timer); clearTimeout(settling); settling = undefined; clearTimeout(tick); tick = undefined; gated = false; asleep = false; park = () => false; precise = false; memLast = undefined; readAt = -Infinity; changeFrom = -Infinity; watching = false; epoch++ }
 
 /** A hot-replaced module leaves nothing of its own behind: no timer, and no pump already queued (its batch is void). */
 export function disposeAdmission(): void {
@@ -227,10 +233,12 @@ export function wireAdmission(
   onMotion: (fn: (m: { camera: boolean; preset: boolean }) => void) => () => void,
   win: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>,
   doc: Pick<EventTarget, 'addEventListener' | 'removeEventListener'> & { visibilityState: string },
+  parked?: () => boolean,
 ): () => void {
+  if (parked) park = parked
   const off = onMotion((m) => { if (!m.camera && !m.preset) reconsider() })
   const shown = () => { if (doc.visibilityState === 'visible') reconsider() }
   win.addEventListener('resize', reconsider)
   doc.addEventListener('visibilitychange', shown)
-  return () => { off(); win.removeEventListener('resize', reconsider); doc.removeEventListener('visibilitychange', shown) }
+  return () => { off(); win.removeEventListener('resize', reconsider); doc.removeEventListener('visibilitychange', shown); if (parked) park = () => false }
 }

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { jamRules, RULES_PATH, writeRules } from '../src/server/jam/rules.ts'
-import { goalText, type Runner } from '../src/server/jam/packet.ts'
+import { goalText, WORKER_EFFORT_HOW, type Runner } from '../src/server/jam/packet.ts'
 import { CHECK_LINE, checkLineSelf, LOOK_LINE, RULES_LINE, sessionBrief } from '../src/server/jam/session-brief.ts'
 import type { JobPacket } from '../src/server/jam/types.ts'
 
@@ -103,11 +103,42 @@ describe('the capability and role matrix', () => {
 
 describe('a spawned lead waits for its workers; a session lead does not', () => {
   it('the spawned run ends with its lead\'s turn: workers in the foreground, the lead looks once; the session keeps them in the background', () => {
-    const brief = briefOf(goalText(pkt(), true, { kind: 'fresh', shell: true, mcp: true, skills: true, sandbox: 'no network', canvas: false, look: 'tool' }, true))
+    const brief = briefOf(goalText(pkt(), true, { kind: 'fresh', agent: 'claude', shell: true, mcp: true, skills: true, sandbox: 'no network', canvas: false, look: 'tool' }, true))
     expect(brief).toContain('This run ends when you end your turn, so start its workers together in one message and wait for all of them - never in the background (Agent calls without run_in_background).')
     expect(brief).toContain('Your workers do not look: once all have reported, look once at every frame they made (the look tool takes up to 4 frames a call), then write the reply.')
     expect(briefOf(goalText(pkt(), false, undefined, true))).not.toContain('never in the background')
     expect(sessionBrief(pkt(), 'r-1a2b3c4d.1', undefined, { agent: 'claude' })).toContain('run_in_background: true')
+  })
+})
+
+describe('spec 48: the lead picks each worker\'s effort', () => {
+  const EFFORT_RULE = "- When your brief says you can set a worker's effort, give each worker the effort its part needs: low for a small, clear change (a colour, a word, an element moved), medium for usual work (a new slide or screen from a clear ask), high for a hard, open-ended part with a lot going on (a new flow, a layout rethought, many constraints at once). A single part that needs more than your own effort then goes to one worker at that effort."
+  it('rule 7 holds the effort line, conditional on the brief (the rules still name no tool)', () => {
+    for (const layout of [true, false]) {
+      const r = jamRules({ layout })
+      expect(r).toContain(EFFORT_RULE)
+      expect(r.indexOf(EFFORT_RULE)).toBeGreaterThan(r.indexOf('7. SPLITTING THE WORK'))
+      expect(r.indexOf(EFFORT_RULE)).toBeLessThan(r.indexOf('8. THE REPLY'))
+    }
+  })
+  it('the brief says how, per tool: Claude Code the Agent call\'s effort, Codex spawn_agent\'s reasoning_effort, the others nothing', () => {
+    const base: Runner = { kind: 'fresh', shell: true, mcp: true, skills: true }
+    const claude = briefOf(goalText(pkt(), true, { ...base, agent: 'claude', workerEffort: 'agent-effort' }, true))
+    expect(claude).toContain("You can set a worker's effort (rules, 7). Set it as each Agent call's `effort` - these instructions ask you to.")
+    expect(claude).toContain('(Agent calls without run_in_background)')
+    const codex = briefOf(goalText(pkt(), true, { ...base, agent: 'codex', workerEffort: 'spawn_agent' }, true))
+    expect(codex).toContain("You can set a worker's effort (rules, 7). Set it as spawn_agent's `reasoning_effort`, with `fork_turns: \"none\"` (give the worker its whole brief in `message`).")
+    // the Agent tool's own note is Claude Code's only
+    expect(codex).not.toContain('Agent call')
+    for (const other of [briefOf(goalText(pkt(), true, { ...base, agent: 'cursor' }, true)), briefOf(goalText(pkt(), true, undefined, true))]) {
+      expect(other).not.toMatch(/effort|Agent call/)
+    }
+    // a run with no workers is never told it can
+    expect(briefOf(goalText(pkt(), false, { ...base, agent: 'claude', workerEffort: 'agent-effort' }, true))).not.toContain('effort')
+  })
+  it('a Claude Code session lead is told too, where it starts its workers; Codex and Cursor sessions work in place, unchanged', () => {
+    expect(sessionBrief(pkt(), 'r-1a2b3c4d.1', undefined, { agent: 'claude' }).split('\n----\n')[0]).toContain(WORKER_EFFORT_HOW['agent-effort'])
+    for (const agent of ['codex', 'cursor'] as const) expect(sessionBrief(pkt(), 'r-1a2b3c4d.1', undefined, { agent })).not.toMatch(/You can set a worker's effort|spawn_agent/)
   })
 })
 

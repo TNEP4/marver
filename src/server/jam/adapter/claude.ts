@@ -4,6 +4,7 @@
  * message the moment it exists (the real quick ack / clarifying question - not a canned fake),
  * and the final `result` event as the completion reply.
  */
+import { execFile } from 'node:child_process'
 import { onPath } from '../agent.ts'
 import { PROTECTED_GLOBS } from '../permit.ts'
 import { secretGlobs } from '../../secret-homes.ts'
@@ -27,10 +28,25 @@ export const RUN_UNREADABLE = ['design/.local/dev.json', 'design/.local/jam/conn
 const cleanModel = (raw: unknown): string | undefined =>
   typeof raw === 'string' ? raw.replace(/\[[^\]]*\]$/, '') || undefined : undefined   // drop the [1m] variant tag
 
+/** Does the installed Claude Code take `--effort` (spec 48)? An older one refuses a flag it does not know, so its
+ *  `--help` is read once per process - off the event loop, in the runs' own folder and env, one call however many runs
+ *  ask at once. Anything but the flag listed (an error, a timeout) is no: the run takes the tool's own effort. */
+let takesEffort: Promise<boolean> | undefined
+export const claudeTakesEffort = (cwd: string, env: NodeJS.ProcessEnv): Promise<boolean> => takesEffort ??= new Promise((done) => {
+  let child: ReturnType<typeof execFile> | undefined
+  // its own clock: a `claude` that never ends is killed and is no - a late answer changes nothing
+  const late = setTimeout(() => { try { child?.kill('SIGKILL') } catch { /* gone */ } done(false) }, 15_000)
+  late.unref?.()
+  try {
+    child = execFile('claude', ['--help'], { cwd, env, encoding: 'utf8', maxBuffer: 1 << 20 }, (err, out) => { clearTimeout(late); done(!err && /(?:^|[\s,])--effort(?![\w-])/m.test(String(out))) })
+  } catch { clearTimeout(late); done(false) }
+})
+
 export const claudeAdapter: JamAdapter = {
   name: 'claude',
   supportsSubagents: true,
   forks: true,
+  effort: async (level, o) => ((await claudeTakesEffort(o.cwd, o.env)) ? level : undefined),
   spawnArgs(goal, o) {
     // Full power (spec 29b, Part 1): Bash runs inside Claude Code's own sandbox (writes in the repo only, no
     // network, keys unreadable, no way out of it), edits in the repo are accepted, and every other question
@@ -58,7 +74,7 @@ export const claudeAdapter: JamAdapter = {
       cmd: 'claude',
       args: ['-p', goal, '--permission-mode', 'acceptEdits', '--settings', JSON.stringify(settings),
         '--mcp-config', JSON.stringify(permit), ...(o.mcp ? [] : ['--strict-mcp-config']), ...(o.skills ? [] : ['--disable-slash-commands']), '--permission-prompt-tool', 'mcp__marver-jam__decide',
-        ...(o.fork ? ['--resume', o.fork, '--fork-session'] : []),
+        ...(o.fork ? ['--resume', o.fork, '--fork-session'] : []), ...(o.effort ? ['--effort', o.effort] : []),
         '--output-format', 'stream-json', '--verbose'],
     }
   },

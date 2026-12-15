@@ -71,7 +71,8 @@ const FORM = tsx('Form', `
   )`)
 const ENTER = `export const meta = { title: 'Enter', viewport: 'laptop' }
 export default () => <main><style>{'@keyframes in { from { opacity: 0; transform: translateY(40px) } }'}</style>
-  <p data-part="late" style={{ animation: 'in .4s .3s both' }}>Late</p><p data-part="pulse" style={{ animation: 'in 1s infinite alternate' }}>Pulse</p></main>
+  <p data-part="late" style={{ animation: 'in .4s .3s both' }}>Late</p><p data-part="pulse" style={{ animation: 'in 1s infinite alternate' }}>Pulse</p>
+  <p data-part="later" style={{ animation: 'in .3s .8s both' }}>Later</p></main>
 `
 // a button named by a note the person writes, and a field under a panel
 const NOTE = tsx('Note', `
@@ -249,6 +250,68 @@ describe('seen, and scrolled to', () => {
     expect(r).toMatchObject({ ok: true, o: '1', still: true, o2: '1', pulse: true, ended: false })
     expect(r.ms).toBeGreaterThan(600)
     expect(r.ms2).toBeLessThan(400)
+  })
+  test('spec 48: a frame is still once its finite entrances are over - a staggered one whole, an endless pulse never waited for; capped, another showing, a deck not armed yet', async () => {
+    const r = await run('a/enter', `
+      doc.getElementById('mv-sleep')?.remove()
+      for (const a of doc.getAnimations()) if (a.playState !== 'running') a.play()
+      const again = () => { for (const [n, a] of [['late', 'in .4s .3s both'], ['later', 'in .3s .8s both']]) { const p = el(n); p.style.animation = 'none'; void p.offsetWidth; p.style.animation = a } }
+      const o = (ms = 4000, same = () => true) => ({ by: Date.now() + ms, same })
+      again(); let t = performance.now(); const still = await e.untilStill(doc, ctx(false), o()); const ms = performance.now() - t, op = win.getComputedStyle(el('later')).opacity
+      again(); t = performance.now(); const now = await e.untilStill(doc, ctx(true), o()); const ms2 = performance.now() - t, op2 = win.getComputedStyle(el('later')).opacity
+      again(); t = performance.now(); const capped = await e.untilStill(doc, ctx(false), o(300)); const ms3 = performance.now() - t
+      const other = await e.untilStill(doc, ctx(false), o(4000, () => false))
+      again(); const c = ctx(false); setTimeout(c.end, 50); const ended = await e.untilStill(doc, c, o())
+      // a deck: its entrances start once its slide has arrived (data-sl-entered) - nothing to wait for is not still yet
+      const root = doc.documentElement
+      root.setAttribute('data-sl-play', '')
+      const waiting = await e.untilStill(doc, ctx(true), o(300))
+      setTimeout(() => root.setAttribute('data-sl-entered', ''), 100)
+      const armed = await e.untilStill(doc, ctx(false), o())
+      root.removeAttribute('data-sl-play'); root.removeAttribute('data-sl-entered')
+      // motion none with no time left: still finished at once, never settled false
+      again(); const late = await e.untilStill(doc, ctx(true), { by: Date.now() - 1, same: () => true }); const op3 = win.getComputedStyle(el('later')).opacity
+      const pulsing = doc.getAnimations().some((a) => a.playState === 'running' && a.effect.getComputedTiming().endTime === Infinity)
+      return { still, ms, op, now, ms2, op2, capped, ms3, other, ended, waiting, armed, late, op3, pulsing }`)
+    expect(r).toMatchObject({ still: true, op: '1', now: true, op2: '1', capped: false, other: false, ended: false, waiting: false, armed: true, late: true, op3: '1', pulsing: true })
+    expect(r.ms).toBeGreaterThan(1050)
+    expect(r.ms).toBeLessThan(2500)
+    expect(r.ms2).toBeLessThan(200)
+    expect(r.ms3).toBeLessThan(600)
+  })
+  test('spec 48: a frame that comes late is past the deadline - not still, nothing finished; one that cannot be finished is left', async () => {
+    const r = await run('a/enter', `
+      doc.getElementById('mv-sleep')?.remove()
+      const again = () => { for (const [n, a] of [['late', 'in .4s .3s both'], ['later', 'in .3s .8s both']]) { const p = el(n); p.style.animation = 'none'; void p.offsetWidth; p.style.animation = a } }
+      const block = (ms, then = () => {}) => { then(); const t = performance.now(); while (performance.now() - t < ms); }
+      const moving = () => doc.getAnimations().filter((a) => a.playState === 'running' && a.effect.getComputedTiming().endTime <= 5000).length
+      for (const a of doc.getAnimations()) if (a.effect.getComputedTiming().endTime <= 5000) a.finish()
+      // quiet, but the next frame comes after its 50 ms: false, never true
+      let p = e.untilStill(doc, ctx(false), { by: Date.now() + 50, same: () => true }); block(150); const quiet = await p
+      // a deck not armed yet, motion none: armed only after its deadline - false, and nothing finished
+      const root = doc.documentElement
+      again(); root.setAttribute('data-sl-play', '')
+      p = e.untilStill(doc, ctx(true), { by: Date.now() + 50, same: () => true }); block(150, () => root.setAttribute('data-sl-entered', '')); const unarmed = await p, left = moving()
+      root.removeAttribute('data-sl-play'); root.removeAttribute('data-sl-entered')
+      // motion none, but the command's own deadline already passed on the first look: false, nothing finished
+      again(); const pastCmd = await e.untilStill(doc, { ...ctx(true), by: Date.now() - 1 }, { by: Date.now() - 1, same: () => true }), leftCmd = moving()
+      // ...and on the first look with the command's time left, though the settle budget is spent: finished
+      const inCmd = await e.untilStill(doc, { ...ctx(true), by: Date.now() + 1000 }, { by: Date.now() - 1, same: () => true }), leftIn = moving()
+      // each finish may take a while: none past the deadline - checked before every one
+      again(); doc.body.animate([{ opacity: 0.99 }, { opacity: 1 }], 1000)
+      const proto = win.Animation.prototype, real = proto.finish; let finished = 0
+      proto.finish = function () { finished++; const t = performance.now(); while (performance.now() - t < 30); return real.call(this) }
+      let slow
+      try { slow = await e.untilStill(doc, { ...ctx(true), by: Date.now() + 50 }, { by: Date.now() - 1, same: () => true }) } finally { proto.finish = real }
+      for (const a of doc.getAnimations()) if (a.effect.getComputedTiming().endTime <= 5000) a.finish()
+      // a playback rate of 0 cannot be finished: the rest are
+      again(); for (const a of el('late').getAnimations()) a.playbackRate = 0
+      const zero = await e.untilStill(doc, ctx(true), { by: Date.now() + 1000, same: () => true }), op = win.getComputedStyle(el('later')).opacity
+      for (const a of el('late').getAnimations()) a.cancel()
+      return { quiet, unarmed, left, pastCmd, leftCmd, inCmd, leftIn, slow, finished, zero, op }`)
+    expect(r).toMatchObject({ quiet: false, unarmed: false, pastCmd: false, inCmd: true, leftIn: 0, slow: false, finished: 2, zero: true, op: '1' })
+    expect(r.leftCmd).toBeGreaterThan(0)
+    expect(r.left).toBeGreaterThan(0)
   })
 })
 

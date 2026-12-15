@@ -110,9 +110,12 @@ Add `?view=<name>` before the `#` to give the page a name of its own for
 { marver: 'hello', v: 1 }
 { marver: 'drive', v: 1, id: string, steps: Step[],      // 1 to 12 steps, run in order
   if?: { page: string, place?: number, input?: number }, // refused when the canvas moved since you read its state
-  motion?: 'none', timeout?: number }                    // ms, 12000 at most
+  motion?: 'none', timeout?: number,                     // ms, 12000 at most
+  settle?: true }                                        // 0.48: answer once the slide is still (see below)
 // from the canvas
-{ marver: 'ready', v: 1, version: string, steps: string[], events: string[], hands: boolean, state: State }
+{ marver: 'ready', v: 1, version: string, steps: string[], events: string[], hands: boolean, state: State,
+  settle: true,                                          // 0.48: it reads `settle`
+  sleeps: true }                                         // 0.48: hidden by your page, it sleeps (below)
 { marver: 'refused', v: 1, why: 'origin' }
 { marver: 'hand', v: 1, kind: 'press' | 'key' | 'wheel' | 'go' | 'esc', state: State }   // the person, 4 times a second at most
 { marver: 'reloading', v: 1 }                                  // about to load again: best effort
@@ -120,7 +123,8 @@ Add `?view=<name>` before the `#` to give the page a name of its own for
 { marver: 'held', v: 1, held: 'words' | 'capture' | null, state: State }
 { marver: 'ui', v: 1, by: 'person', state: State }             // the person brought back what you hid
 { marver: 'answer', v: 1, id, ok: true, done: number, ms: number, visible: boolean, state: State, edge?: true, elements?: Element[],
-  warm?: boolean }                                             // a command of `prepare` alone
+  warm?: boolean,                                              // a command of `prepare` alone
+  settled?: boolean }                                          // `settle` asked: the slide is still (true), or still moved at the cap
 { marver: 'answer', v: 1, id, ok: false, done: number, ms: number, state?: State,
   error: { code: string, message: string, step?: number, options?: { name, nth?, node?, text? }[], input?: string } }
 ```
@@ -135,6 +139,18 @@ Add `?view=<name>` before the `#` to give the page a name of its own for
   error with a way to try again when there was none. Its own words stay on the
   canvas: they may hold what the person typed.
 - A click that leads to another screen answers once that screen is shown.
+- `settle: true` (0.48): a command whose last step leaves a slide or screen
+  playing - `play`, `next`, `back`, `go` - answers once that frame is still
+  too: its view transition over, then its entrances (`data-animate`, a CSS or
+  Web Animation that ends within 5 s), staggered ones whole. Then `settled:
+  true` - speak over a still slide. `settled: false`: something still ran at the
+  cap - 4 s, and never past the command's `timeout` (it answers 250 ms before
+  it, never `timeout` because of this). A script's own motion (a spring, a
+  canvas) and an endless animation are not seen. With `motion: 'none'` or
+  reduced motion, entrances are finished at once: `settled: true`. Reads, moves
+  on the canvas and a page nobody sees carry no `settled`; nor does an older
+  canvas, which drops the field - `ready.settle` says this one reads it. The
+  person's input and a newer command still end the wait at once.
 - Your page's rights are read again as a command runs: after a `disallow`, or
   `--hands` taken away, what it would still do is refused.
 - Use a new `id` for each command. The same one sent again gets the same
@@ -150,6 +166,14 @@ Add `?view=<name>` before the `#` to give the page a name of its own for
   never when your own command, `reset`, `marver show` or a lost grant does. For
   the rest of the presentation, do not hide it again, nor change their device,
   unless they ask. `state.device` says the device in use.
+- **Hide it, keep it.** To take the canvas off your page for a while, set the
+  iframe's `display: none` and keep it - never remove it or unload it. Hidden,
+  the canvas sleeps as a tab in the background does: it draws nothing, says
+  `visibility` `false`, and its answers say `visible: false`. Displayed again,
+  it wakes as it was - no reload, the same place and camera - and says
+  `visibility` `true`. `ready.sleeps` says the canvas does this (0.48); an older
+  one keeps counting itself visible while hidden. An iframe merely scrolled out
+  of view is still shown.
 - `visibility` and `held` come when what an answer would say changes by itself:
   the tab in front again, a search closed, the person's words sent. Wait for
   `visible: true` and `held: null` instead of reading `state` again and again.
@@ -174,7 +198,7 @@ nothing. Either way:
 | `{do:"zoom", to:"all" \| "selection" \| 0.1-4}`, `{do:"zoom", on, frame? \| node?}` | The camera, on a place or on one element |
 | `{do:"pan", x?, y?}` | The camera, in views |
 | `{do:"play", frame?, board?, as?, device?, theme?}` | Plays at a frame, from anywhere; `as` is `slides`, `prototype` or `focus`. A slide (`slide: true`) plays as slides without it. `device: "fill"` is the full window ("show it full window"), else a viewport's name. Without `device`, play already open keeps the device in use; from the canvas, the frame's own |
-| `{do:"next"}`, `{do:"back"}`, `{do:"go", n \| label \| frame}`, `{do:"exit"}` | Moves in what plays, or leaves it |
+| `{do:"next"}`, `{do:"back"}`, `{do:"go", n \| label \| frame}`, `{do:"exit"}` | Moves in what plays, or leaves it. With `settle: true` on the command, `play`, `next`, `back` and `go` answer once the slide is still (`settled`) |
 | `{do:"prepare", frame}` | Loads a frame ahead; nothing moves. Alone in its command, it answers once the frame is loaded, with `warm: true` - or at once with `warm: false` when it cannot be (an unknown frame, a canvas not up yet, another frame loading) |
 | `{do:"scroll", to}`, `{do:"scroll", by, in?}` | To an element, `"top"` or `"bottom"`, or by screens |
 | `{do:"click", on}`, `{do:"type", on, text, enter?}` | Needs `--hands` |

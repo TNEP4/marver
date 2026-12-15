@@ -36,6 +36,11 @@ describe('checkCommand', () => {
       .toEqual({ ok: true, command: command([{ do: 'next' }], { if: { page: 'p', place: 3 }, motion: 'none', timeout: 500 }) })
   })
 
+  it('spec 48: keeps settle: true; anything else for it is refused', () => {
+    expect(checkCommand(command([{ do: 'next' }], { settle: true }))).toEqual({ ok: true, command: command([{ do: 'next' }], { settle: true }) })
+    for (const settle of [false, 'yes', 1]) expect(error(command([{ do: 'next' }], { settle })), String(settle)).toMatchObject({ code: 'bad', message: '"settle" takes true, or nothing' })
+  })
+
   it('an unknown step lists the steps, and says which one it was', () => {
     for (const name of ['jump', 'constructor', '__proto__'])
       expect(error(command([{ do: 'next' }, { do: name }]))).toEqual({ code: 'unknown-step', step: 1, message: expect.stringContaining('the steps: open, zoom') })
@@ -393,6 +398,15 @@ describe('marver drive, as steps and lines', () => {
     expect(await stepsOf('run', '[{"do":"go","n":6},{"do":"spotlight","on":"price"}]')).toHaveLength(2)
     expect(await stepsOf('run', '{"do":"next"}')).toEqual([{ do: 'next' }])
     expect((await commandOf('/nowhere', ['run', '{"steps":[{"do":"next"}],"motion":"none","id":"mine","v":7}', '--page', 'room'])).body).toEqual({ marver: 'drive', v: 1, id: expect.any(String), steps: [{ do: 'next' }], motion: 'none', page: 'room' })
+  })
+
+  it('--settle, on a move in play and on run', async () => {
+    for (const argv of [['next'], ['back'], ['go', '6'], ['play', 'deck/06'], ['run', '{"do":"next"}']]) expect((await commandOf('/nowhere', [...argv, '--settle'])).body, argv.join(' ')).toMatchObject({ settle: true })
+    expect((await commandOf('/nowhere', ['next'])).body).not.toHaveProperty('settle')
+    await expect(commandOf('/nowhere', ['zoom', 'all', '--settle'])).rejects.toThrow(/zoom takes no --settle/)
+    expect(doneLine(done('c1', { settled: true }), 'next')).toBe('slide 6 of 11 - deck/06-price, still, 140 ms')
+    expect(doneLine(done('c1', { settled: false }), 'next')).toBe('slide 6 of 11 - deck/06-price, still moving when it answered, 140 ms')
+    expect(driveHelp()).toContain('--settle (play, next, back, go, run)')
   })
 
   it('says what is wrong with the words, before anything is sent', async () => {

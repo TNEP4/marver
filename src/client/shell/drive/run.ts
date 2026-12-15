@@ -50,8 +50,8 @@ export interface Drive {
   /** the door of the command that changes anything running now, or null: what changes meanwhile is its own, its answer
    *  says it */
   busy(): string | null
-  /** told as such a command's answer is made, in the same turn, with its door */
-  onAnswer(fn: (door: string) => void): () => void
+  /** told as such a command's answer is made, in the same turn, with its door and the answer */
+  onAnswer(fn: (door: string, answer: Answer) => void): () => void
   /** the page is about to load again: what runs ends */
   reloading(): void
 }
@@ -96,7 +96,10 @@ interface Flight { from: Caller; why: DriveError | null; step: number; ctx: Ctx;
   /** its rights are being asked: their answer, not the guess before it, says what happens */
   asking?: boolean
   /** what the spotlight was put on before the new slide showed (`beforeReveal`) */
-  lit: Element | null }
+  lit: Element | null
+  /** its steps are done and it waits for the frame to be still (`settle`): that wait has a deadline of its own, and the
+   *  command's never turns the move into a timeout */
+  settling?: boolean }
 
 export function createDrive({ play, els, spot, ui, shell, person, page }: Parts): Drive {
   let flight: Flight | null = null
@@ -247,7 +250,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     // a wait reads nothing: what ends a command without an event (words typed, a navigation) is looked at here
     const watch = setInterval(f.ctx.alive, 100)
     const late = setTimeout(f.ctx.alive, f.until - Date.now() + 1)
-    let n = 0, edge = false
+    let n = 0, edge = false, settled: boolean | undefined
     try {
       await Promise.race([shell.booted, f.ended])
       if (moves && f.ctx.alive()) shell.takeCamera()
@@ -264,6 +267,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
         if (r.edge) edge = true
       }
       if (n === c.steps.length && shell.visible() && !PAINTED.has(c.steps[n - 1]!.do)) await Promise.race([shell.painted(), f.ended])
+      if (c.settle && n === c.steps.length && PAINTED.has(c.steps[n - 1]!.do)) settled = await still(f)
     } catch (e) {
       console.error('[marver] drive', e)   // said here alone: its words may be the prototype's
       f.end(error(shell.stopped() ?? fail('failed', 'the canvas could not do that')))
@@ -274,10 +278,38 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     // ended while its last step was being painted: done, and no longer what the person looks at
     const why = f.why
     f.end({ code: 'superseded', message: '' })   // closes `ctx`, for what still holds it
-    const answer: Answer = !why ? done(c, from, edge ? { edge: true } : {})
+    const answer: Answer = !why ? done(c, from, { ...(edge ? { edge: true } : {}), ...(settled !== undefined ? { settled } : {}) })
       : { ...refusal(c.id, { ...why, step: f.step }, Math.round(performance.now() - from)), done: n, state: state() }
-    for (const fn of [...answering]) fn(o.door)   // in the same turn: what it says is what is true now
+    for (const fn of [...answering]) fn(o.door, answer)   // in the same turn: what it says is what is true now
     return answer
+  }
+
+  /** `settle` (spec 48), a phase of its own once the last step has succeeded: the move is done, and this only says whether
+   *  the frame it left playing is still. One absolute deadline from here - min(4 s, the command's less 250 ms) - and the
+   *  command's own no longer applies: it ends with true, false, no word (nothing playing, out of sight), or superseded -
+   *  never a timeout. The person still ends it at once. */
+  async function still(f: Flight): Promise<boolean | undefined> {
+    f.settling = true
+    const by = Math.min(Date.now() + LAND_MS, f.until - 250)
+    const s = playing()
+    if (!s || !inSight() || f.why) return undefined
+    // the same showing throughout: another one is no longer what this command left
+    const shows = (p: Surface | null) => !!p && p.boot === s.boot && p.seq === s.seq
+    const over = new AbortController(), stop = () => over.abort()
+    const timer = setTimeout(stop, Math.max(0, by - Date.now()))
+    f.ctx.signal.addEventListener('abort', stop, { once: true })
+    const ctx: Ctx = { ...f.ctx, signal: over.signal, alive: () => !over.signal.aborted && f.ctx.alive() }
+    let r: boolean
+    try {
+      r = await Promise.race([els.untilStill(s.doc, ctx, { by, same: () => shows(playing()) && inSight() }),
+        new Promise<false>((done) => over.signal.addEventListener('abort', () => done(false), { once: true }))])
+    } finally { clearTimeout(timer); f.ctx.signal.removeEventListener('abort', stop) }
+    // what it ended on, whatever ended the wait: a navigation or the person meanwhile is theirs (the command's own checks,
+    // its deadline aside); another showing is superseded - covered or not; then nothing playing, or out of sight: no word
+    if (!f.ctx.alive()) return undefined
+    const now = playing()
+    if (now && !shows(now)) { f.end({ code: 'superseded', message: 'the canvas went somewhere else meanwhile' }); return undefined }
+    return now && inSight() ? r : undefined
   }
 
   function takeOff(c: Command, from: Caller, nav: number, until: number): Flight {
@@ -291,7 +323,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
         alive() {
           if (f.why) return false
           // the clock itself, not only the timer: a page that slept wakes with its timers late
-          const why = Date.now() >= f.until ? LATE : touches >= f.step && !f.asking && !from.hands() ? NO_HANDS : !shell.isLatest(nav) ? { code: 'superseded' as const, message: 'the canvas went somewhere else meanwhile' }
+          const why = Date.now() >= f.until && !f.settling ? LATE : touches >= f.step && !f.asking && !from.hands() ? NO_HANDS : !shell.isLatest(nav) ? { code: 'superseded' as const, message: 'the canvas went somewhere else meanwhile' }
             : shell.shut() ?? (c.steps.every(harmless) ? null : held())
           if (why) f.end(error(why))
           return !f.why
@@ -520,7 +552,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     const led = went ? await play.followed(went, ctx) : null
     return led && !led.ok ? quietly(led, f) : OK
   }
-  const answering = new Set<(door: string) => void>()
+  const answering = new Set<(door: string, answer: Answer) => void>()
   /** Who set each part of the UI layer, so a page's grant ending takes back its own parts alone. */
   const owners = new Map<keyof UiState, string>()
 

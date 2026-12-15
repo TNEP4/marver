@@ -44,6 +44,8 @@ export interface Command {
   if?: { page: string; place?: number; input?: number }
   motion?: 'none'
   timeout?: number
+  /** spec 48: a command that leaves a slide or screen playing answers once its entrances are over too (`settled`) */
+  settle?: true
 }
 
 /** `esc`: their Escape, while an agent's `ui` hides something or in play - they want out */
@@ -77,12 +79,21 @@ export interface DriveElement { name: string; nth?: number; by: 'part' | 'testid
 export type Answer =
   | { marver: 'answer'; v: 1; id: string; ok: true; done: number; ms: number; visible: boolean; state: DriveState; edge?: true; elements?: DriveElement[]
       /** a command of `prepare` alone: the frame is loaded, or could not be (nothing moved) */
-      warm?: boolean }
+      warm?: boolean
+      /** `settle` asked, and its last step left a frame playing in a page the person sees: true once the frame's finite
+       *  entrances (its view transition, its CSS and Web Animations) are over; false when they still ran at the cap. A
+       *  script's own motion and an endless animation are not seen */
+      settled?: boolean }
   | { marver: 'answer'; v: 1; id: string; ok: false; done: number; ms: number; state?: DriveState; error: DriveError }
 
 /** The embedding page's side (postMessage). */
 export type ToParent =
-  | { marver: 'ready'; v: 1; version: string; steps: StepName[]; events: string[]; hands: boolean; state: DriveState }
+  | { marver: 'ready'; v: 1; version: string; steps: StepName[]; events: string[]; hands: boolean; state: DriveState
+      /** spec 48: this canvas reads `settle` (an older one drops it: no `settled` in its answers) */
+      settle: true
+      /** spec 48 Part E: hidden by its page (`display: none` on the iframe), it sleeps as a tab in the background does -
+       *  `visibility` says it - and wakes as it was once displayed again */
+      sleeps: true }
   | { marver: 'refused'; v: 1; why: 'origin' }
   | { marver: 'hand'; v: 1; kind: Input; state: DriveState }
   /** the page is about to load again (Vite's full reload): best effort, a reload by hand says nothing */
@@ -230,12 +241,13 @@ export function checkCommand(raw: unknown): Checked {
     if (raw.marver !== 'drive' || raw.v !== DRIVE_V) return bad(`a command starts with marver: "drive", v: ${DRIVE_V}`)
     name(raw, 'id') ?? bad('needs "id": a new one for each command')
     if (raw.motion !== undefined && raw.motion !== 'none') return bad('"motion" takes "none", or nothing')
+    if (raw.settle !== undefined && raw.settle !== true) return bad('"settle" takes true, or nothing')
     const cond = readIf(raw.if), timeout = number(raw, 'timeout', 100, TIMEOUT_MAX)
     if (!Array.isArray(raw.steps) || !raw.steps.length || raw.steps.length > STEPS_MAX) return bad(`"steps" takes a list of 1 to ${STEPS_MAX} steps`)
     const steps = raw.steps.map((s, i) => { step = i; return readStep(s) })
     step = steps.findIndex((s) => STEPS[s.do] === 'read')
     if (step >= 0 && steps.length > 1) return bad(`${steps[step]!.do}: a read goes alone in its command`)
-    return { ok: true, command: given({ marver: 'drive', v: DRIVE_V, id: id!, steps, if: cond, motion: raw.motion as 'none' | undefined, timeout }) }
+    return { ok: true, command: given({ marver: 'drive', v: DRIVE_V, id: id!, steps, if: cond, motion: raw.motion as 'none' | undefined, timeout, settle: raw.settle as true | undefined }) }
   } catch (e) {
     if (!(e instanceof Bad)) throw e
     return { ok: false, error: given({ code: e.code, message: e.message, step: step === -1 ? undefined : step }), ...(id !== undefined ? { id } : {}) }
