@@ -20,7 +20,7 @@ export type Step =
   | { do: 'next' } | { do: 'back' } | { do: 'exit' }
   | { do: 'go'; n: number } | { do: 'go'; label: string } | { do: 'go'; frame: string }
   | { do: 'prepare'; frame: string }
-  | { do: 'scroll'; to: El | 'top' | 'bottom' }
+  | { do: 'scroll'; to: El | 'top' | 'bottom'; align?: Align }
   | { do: 'scroll'; by: number; in?: El }
   | { do: 'click'; on: El }
   | { do: 'type'; on: El; text: string; enter?: boolean }
@@ -31,6 +31,9 @@ export type Step =
   | { do: 'elements'; frame?: string; node?: string; find?: string }
 
 export type PlayAs = 'slides' | 'prototype' | 'focus'
+/** spec 48 Part F: where `scroll {to}` puts it - the smallest move that shows it whole, its middle in the middle, or its
+ *  top at the top */
+export type Align = 'nearest' | 'center' | 'top'
 export type StepName = Step['do']
 /** read: alone in its command, changes and supersedes nothing (`prepare` too, beside others). hands: acts inside a frame. */
 export const STEPS: Record<StepName, 'move' | 'ui' | 'read' | 'hands' | 'prepare'> = {
@@ -68,13 +71,19 @@ export interface DriveState {
   zoom: number; spotlight: string | null
   /** the play device in use - a viewport's name, `fill` (the full window) or `slide` (a deck's fitted stage); null on the canvas */
   device: string | null
+  /** spec 48 Part F: what the viewer sees of what plays - its main scroller's visible size, where it is scrolled to and its
+   *  whole height (px); null on the canvas */
+  view: { w: number; h: number; top: number; height: number } | null
   ui: UiState
   over: string | null
   held: 'words' | 'capture' | null
   hand: number | null
 }
-/** `nth`: which of several with this name, as `{name, nth}` takes it. */
-export interface DriveElement { name: string; nth?: number; by: 'part' | 'testid' | 'label' | 'words'; role: string; text: string; onScreen: boolean }
+/** `nth`: which of several with this name, as `{name, nth}` takes it. `seen` (spec 48 Part F): all of it in view, some,
+ *  or none; `box` where it is, in px from the view's top left (`onScreen` is `seen !== 'out'`). A picture with no words
+ *  of its own is `figure <n>`, by `figure`. */
+export interface DriveElement { name: string; nth?: number; by: 'part' | 'testid' | 'label' | 'figure' | 'words'; role: string; text: string; onScreen: boolean
+  seen: 'full' | 'part' | 'out'; box: { x: number; y: number; w: number; h: number } }
 
 export type Answer =
   | { marver: 'answer'; v: 1; id: string; ok: true; done: number; ms: number; visible: boolean; state: DriveState; edge?: true; elements?: DriveElement[]
@@ -178,6 +187,10 @@ const someOf = <T extends object>(o: T): T => {
 }
 
 const AS: readonly PlayAs[] = ['slides', 'prototype', 'focus']
+const ALIGN: readonly Align[] = ['nearest', 'center', 'top']
+/** spec 48 Part F: a scroll `by` is in screens - a number like 25 is a percent misread, refused in plain words */
+const SCREENS = 3
+export const BY_SCREENS = '"by" is in screens: 0.25 is a quarter screen down, -1 a screen up'
 /** the text `type` puts in a field, at most; and a distance, in views or screens */
 export const TEXT_MAX = 10_000
 const FAR = 100
@@ -201,7 +214,14 @@ const READ: { [K in StepName]: (r: Raw) => Omit<Extract<Step, { do: K }>, 'do'> 
     return by === 'n' ? { n: whole(r, 'n', 1)! } : by === 'label' ? { label: name(r, 'label')! } : { frame: name(r, 'frame')! }
   },
   prepare: (r) => ({ frame: name(r, 'frame') ?? bad('needs "frame"') }),
-  scroll: (r) => oneOf(r, 'to', 'by') === 'to' ? { to: element(r, 'to')! } : given({ by: number(r, 'by', -FAR, FAR)!, in: element(r, 'in') }),
+  scroll: (r) => {
+    if (oneOf(r, 'to', 'by') === 'to') {
+      if (r.align !== undefined && !ALIGN.includes(r.align as Align)) bad(`"align" takes ${ALIGN.join(', ')}`)
+      return given({ to: element(r, 'to')!, align: r.align as Align | undefined })
+    }
+    if (typeof r.by !== 'number' || !(Math.abs(r.by) <= SCREENS)) bad(BY_SCREENS)
+    return given({ by: r.by as number, in: element(r, 'in') })
+  },
   click: (r) => ({ on: element(r, 'on') ?? bad('needs "on": the element') }),
   type: (r) => {
     const on = element(r, 'on') ?? bad('needs "on": the field')

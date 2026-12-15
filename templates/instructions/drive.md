@@ -79,8 +79,14 @@ board: the refusal lists their nodes - send one back.
 `play <scene/frame>` (`--device fill` shows it full window; once play is open,
 the device in use stays from frame to frame), then `click "Buy"`, `type "Email" "a@b.co" --enter` and
 `scroll "Pricing"`. `elements` lists what the frame shows, by the names these
-take. The prototype's own code runs, as when a person clicks. `state` then
-says which frame you are on.
+take, and how much of each the person sees (`seen`: full, part or out). The
+prototype's own code runs, as when a person clicks. `state` then says which
+frame you are on, and how far down its page they are.
+
+To show a whole picture or part, `scroll "figure 2" --align nearest`: the least
+move that shows all of it. `--down` is in screens: 0.25 is a quarter screen
+down, 1 a whole screen - never a percent. Pictures without words are named
+`figure 1`, `figure 2` ... in page order.
 
 ## Draw while you talk
 

@@ -20,7 +20,7 @@ const OPTIONS = {
   board: { type: 'string' }, frame: { type: 'string' }, node: { type: 'string' }, nth: { type: 'string' }, in: { type: 'string' },
   as: { type: 'string' }, device: { type: 'string' }, theme: { type: 'string' },
   down: { type: 'string' }, up: { type: 'string' }, left: { type: 'string' }, right: { type: 'string' },
-  enter: { type: 'boolean' }, off: { type: 'boolean' }, settle: { type: 'boolean' },
+  enter: { type: 'boolean' }, off: { type: 'boolean' }, settle: { type: 'boolean' }, align: { type: 'string' },
   hide: { type: 'string', multiple: true }, show: { type: 'string', multiple: true },
   hands: { type: 'boolean' }, again: { type: 'boolean' }, for: { type: 'string' },
 } as const
@@ -113,8 +113,8 @@ const VERBS: Record<string, Verb> = {
   },
   exit: { use: 'exit', does: 'back to the canvas', step: () => ({}) },
   scroll: {
-    use: 'scroll "Pricing" | top | bottom | --down 0.8', does: 'the playing page, or the part that holds --in "List"', flags: ['down', 'up', 'in', 'nth'],
-    step(a, f) { const by = along(f, 'down', 'up'); return { to: a.length || by === undefined ? el(a, f, 'where to scroll: an element, top, bottom, or --down 0.8') : undefined, by, in: f.in } },
+    use: 'scroll "Pricing" [--align nearest|center|top] | top | bottom | --down 0.8', does: 'to a part (centred; nearest: the least move that shows it whole), or by screens: 0.25 a quarter down, -1 one up', flags: ['down', 'up', 'in', 'nth', 'align'],
+    step(a, f) { const by = along(f, 'down', 'up'); return { to: a.length || by === undefined ? el(a, f, 'where to scroll: an element, top, bottom, or --down 0.8') : undefined, by, in: f.in, align: f.align } },
   },
   click: { use: 'click "Buy"', does: 'click it, in the playing frame', flags: ['nth'], step: (a, f) => ({ on: el(a, f) }) },
   type: {
@@ -189,19 +189,22 @@ function unusual(s: DriveState): string[] {
   ]
 }
 
+/** spec 48 Part F: what the viewer sees of a page taller than the view */
+const seenOf = (s: DriveState): string[] => (s.view && s.view.height > s.view.h + 1 ? [`showing ${s.view.top}-${s.view.top + s.view.h} of ${s.view.height} px`] : [])
+
 /** The line for a command that was done. */
 export function doneLine(a: Extract<Answer, { ok: true }>, action?: string): string {
   if (a.elements) {
     const on = a.state.frame ? ` on ${a.state.frame}` : ''
     return [a.elements.length ? `${a.elements.length} to name${on}:` : `nothing to name${on}`,
-      ...a.elements.map((e) => `  ${quote(e.name)}${e.nth ? ` --nth ${e.nth}` : ''}  ${e.role}${e.by === 'part' || e.by === 'testid' ? `, ${e.by}` : ''}${e.text && e.text !== e.name ? `: ${e.text}` : ''}${e.onScreen ? '' : ' (off screen)'}`)].join('\n')
+      ...a.elements.map((e) => `  ${quote(e.name)}${e.nth ? ` --nth ${e.nth}` : ''}  ${e.role}${e.by === 'part' || e.by === 'testid' ? `, ${e.by}` : ''}${e.text && e.text !== e.name ? `: ${e.text}` : ''}${e.seen === 'part' ? ' (partly on screen)' : e.onScreen ? '' : ' (off screen)'}`)].join('\n')
   }
   return [
     where(a.state),
     ...(a.edge ? ['nothing further that way'] : []),
     ...(a.settled === undefined ? [] : [a.settled ? 'still' : 'still moving when it answered']),
     ...(a.state.spotlight ? [`pointing at "${a.state.spotlight}"`] : []),
-    ...(action === 'state' ? [...unusual(a.state), `page #${a.state.page}`] : [`${Math.round(a.ms)} ms`]),
+    ...(action === 'state' ? [...unusual(a.state), ...seenOf(a.state), `page #${a.state.page}`] : [`${Math.round(a.ms)} ms`]),
     ...(a.visible ? [] : [a.state.over && !TOOLS[a.state.over] ? `${a.state.over} covers it: the person does not see it yet` : 'this page is in the background: the person does not see it yet']),
   ].join(', ')
 }

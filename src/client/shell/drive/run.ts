@@ -146,6 +146,8 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
       page: page(), ...shell.view(), ...at, place, input: person.count(), title: frame && shell.titleOf(frame),
       slide: deck && deck.i >= 0 ? { n: deck.i + 1, of: deck.frames.length, label: slideLabel(deck.frames[deck.i]!, deck.i + 1) } : null,
       spotlight: spot.name(), ui: ui.read(), hand: person.since(),
+      // what the viewer sees of what plays (spec 48 Part F)
+      view: ((p) => (p ? els.view(p.doc) : null))(playing()),
     }
   }
 
@@ -516,7 +518,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     const named = 'to' in s ? (s.to === 'top' || s.to === 'bottom' ? null : s.to) : s.in ?? null
     const r = named && els.find(at.doc, named)
     if (r && !r.ok) return r
-    return els.scroll(at.doc, 'by' in s ? { by: s.by, ...(r ? { in: r.el } : {}) } : { to: r ? r.el : s.to as 'top' | 'bottom' }, ctx)
+    return els.scroll(at.doc, 'by' in s ? { by: s.by, ...(r ? { in: r.el } : {}) } : { to: r ? r.el : s.to as 'top' | 'bottom', ...(s.align ? { align: s.align } : {}) }, ctx)
   }
 
   async function touch(s: Extract<Step, { do: 'click' | 'type' }>, f: Flight): Promise<Act> {
