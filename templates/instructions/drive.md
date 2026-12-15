@@ -84,8 +84,9 @@ prototype's own code runs, as when a person clicks. `state` then says which
 frame you are on, and how far down its page they are.
 
 To show a whole picture or part, `scroll "figure 2" --align nearest`: the least
-move that shows all of it. `--down` is in screens: 0.25 is a quarter screen
-down, 1 a whole screen - never a percent. Pictures without words are named
+move that shows all of it. `--down` and `--up` are in screens, 3 at most:
+`--down 0.25` is a quarter screen down, `--up 1` a whole screen up - never a
+percent. Pictures without words are named
 `figure 1`, `figure 2` ... in page order.
 
 ## Draw while you talk

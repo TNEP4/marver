@@ -82,6 +82,13 @@ export default () => <main style={{ margin: 0, height: 5000 }}>
   <figure style={{ margin: 0 }}><img src={svg(160, 120)} width={160} height={120} style={{ display: 'block' }} /><figcaption>The venue</figcaption></figure>
   <svg width="100" height="100"><circle cx="50" cy="50" r="40" /></svg>
   <svg width="20" height="20"><circle cx="10" cy="10" r="8" /></svg>
+  <h2>Cake</h2><img src={svg(120, 90)} alt="Cake" width={120} height={90} style={{ display: 'block' }} />
+  <figure style={{ margin: 0 }}><img src={svg(80, 80)} width={80} height={80} style={{ display: 'block' }} /><figcaption contentEditable suppressContentEditableWarning>typed plan for the board</figcaption></figure>
+  <div data-part="edge" style={{ position: 'absolute', left: 800, top: 'calc(100vh - 99px)', width: 50, height: 100 }} />
+  <div style={{ position: 'absolute', left: 900, top: 100, width: 300, height: 200, overflow: 'hidden', border: '10px solid #ccc' }}>
+    <div data-part="inner" style={{ height: 400, overflow: 'auto' }}><div style={{ height: 1200, position: 'relative' }}><div data-part="deep" style={{ position: 'absolute', top: 800, width: 50, height: 50 }} /></div></div>
+  </div>
+  <div data-part="strip" style={{ position: 'absolute', left: 900, top: 400, width: 300, height: 120, overflowX: 'auto', overflowY: 'hidden' }}><div style={{ width: 1000, height: 100, position: 'relative' }}><div data-part="over" style={{ position: 'absolute', left: 210, width: 100, height: 50 }} /></div></div>
   <div data-part="whole" style={{ position: 'absolute', left: 300, top: 'calc(100vh - 100px)', width: 50, height: 100 }} />
   <div data-part="cut" style={{ position: 'absolute', left: 400, top: 'calc(100vh - 50px)', width: 50, height: 100 }} />
   <div data-part="below" style={{ position: 'absolute', left: 500, top: '100vh', width: 50, height: 100 }} />
@@ -345,7 +352,35 @@ describe('spec 48 Part F: what the viewer sees', () => {
   })
   test('pictures are named: by alt, by caption, else figure n in document order; an icon is not one', async () => {
     const r = await run('a/pics', `return { list: e.list(doc).filter((x) => x.by === 'figure').map((x) => [x.name, x.role]), third: (() => { const f = e.find(doc, 'figure 3'); return f.ok && f.el.tagName.toLowerCase() })(), venue: e.find(doc, 'the venue').ok }`)
-    expect(r).toEqual({ list: [['Wedding arch', 'img'], ['The venue', 'figure'], ['figure 3', 'svg']], third: 'svg', venue: true })
+    expect(r).toEqual({ list: [['Wedding arch', 'img'], ['The venue', 'figure'], ['figure 3', 'svg'], ['figure 4', 'img'], ['figure 5', 'figure']], third: 'svg', venue: true })
+  })
+  test('a caption the person types in is never a name: not listed, not suggested', async () => {
+    const said = await run<string>('a/pics', `return JSON.stringify([e.list(doc), e.list(doc, 'typed'), e.list(doc, 'plan'), e.find(doc, 'no such picture'), ((f) => (f.ok ? f.name : f))(e.find(doc, 'figure 5'))])`)
+    expect(said).not.toContain('typed plan')
+  })
+  test('a picture whose words an earlier rule has goes by its number: every name listed finds its own element', async () => {
+    const r = await run('a/pics', `doc.scrollingElement.scrollTo({ top: 0, behavior: 'instant' })
+      return e.list(doc).map((x) => { const f = e.find(doc, x.nth ? { name: x.name, nth: x.nth } : x.name); const b = f.ok && f.el.getBoundingClientRect()
+        return [x.name, !!b && Math.round(b.left) === x.box.x && Math.round(b.top) === x.box.y && Math.round(b.width) === x.box.w] })`)
+    expect(r.filter(([, own]: [string, boolean]) => !own)).toEqual([])
+    expect(r.map(([n]: [string]) => n)).toEqual(expect.arrayContaining(['Cake', 'figure 4']))
+  })
+  test('pictures are looked for only when asked: an exact name never walks them; a thousand list at once', async () => {
+    const r = await run('a/pics', `
+      const real = doc.querySelectorAll.bind(doc), asked = []
+      doc.querySelectorAll = (q) => { asked.push(q); return real(q) }
+      try {
+        e.find(doc, 'whole'); const exact = asked.some((q) => q.includes('figure'))
+        e.list(doc); const listed = asked.filter((q) => q.includes('figure')).length
+        const box = doc.createElement('div'); box.id = 'many'
+        for (let i = 0; i < 1000; i++) { const f = doc.createElement('figure'); f.style.cssText = 'margin:0;width:50px;height:50px'; f.innerHTML = '<svg width="50" height="50"></svg>'; box.append(f) }
+        doc.body.append(box)
+        const t = performance.now(); const n = e.list(doc).length; const ms = performance.now() - t
+        box.remove()
+        return { exact, listed, n, ms }
+      } finally { doc.querySelectorAll = real }`)
+    expect(r).toMatchObject({ exact: false, listed: 1 })
+    expect(r.ms).toBeLessThan(1500)
   })
   test('scroll to with align: nearest moves least (none when all of it shows), center, top; a part taller than the view, its top', async () => {
     const r = await run('a/pics', `
@@ -358,8 +393,21 @@ describe('spec 48 Part F: what the viewer sees', () => {
       await to('target', undefined, 0); out.center = Math.round(at('target').top + 50)
       await to('target', 'top', 0); out.top = Math.round(at('target').top)
       await to('tall', 'nearest', 0); out.tall = Math.round(at('tall').top)
+      // a part one pixel out is not whole, and nearest moves that pixel
+      page.scrollTo({ top: 0, behavior: 'instant' }); out.edge = e.list(doc).find((x) => x.name === 'edge').seen
+      out.edgeMove = await to('edge', 'nearest', 0)
+      // a scroller cut by a box that clips it shows only that part: nearest and center put the part there
+      const seenOf = (n) => e.list(doc).find((x) => x.name === n).seen
+      page.scrollTo({ top: 0, behavior: 'instant' }); el('inner').scrollTop = 0
+      await e.scroll(doc, { to: el('deep'), align: 'nearest' }, ctx()); out.deepNearest = seenOf('deep')
+      el('inner').scrollTop = 0; page.scrollTo({ top: 0, behavior: 'instant' })
+      await e.scroll(doc, { to: el('deep') }, ctx()); out.deepCenter = seenOf('deep')
+      // nearest across: the 10 px it is over, not to its middle
+      page.scrollTo({ top: 0, behavior: 'instant' }); el('strip').scrollLeft = 0
+      await e.scroll(doc, { to: el('over'), align: 'nearest' }, ctx()); out.across = Math.round(el('strip').scrollLeft)
       return out`)
-    expect(r).toMatchObject({ below: r.h, still: true, above: 0, center: Math.round(r.h / 2), top: Math.round(Math.min(64, r.h / 10)), tall: Math.round(Math.min(64, r.h / 10)) })
+    expect(r).toMatchObject({ below: r.h, still: true, above: 0, center: Math.round(r.h / 2), top: Math.round(Math.min(64, r.h / 10)), tall: Math.round(Math.min(64, r.h / 10)),
+      edge: 'part', edgeMove: 1, deepNearest: 'full', deepCenter: 'full', across: 10 })
   })
 })
 
