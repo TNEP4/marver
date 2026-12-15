@@ -172,6 +172,15 @@ describe('the CLI and Live Jam on a board comment', () => {
     expect(existsSync(join(dir(), '1.jsonl'))).toBe(false)
   })
 
+  it('reads the board as the canvas shows it with the configured layout rules: off, a node with no place lays the board out', async () => {
+    writeFileSync(join(root, 'design', 'config.ts'), 'export default { jam: false }\n')
+    try {
+      writeFileSync(join(root, 'design', 'boards', 'gap.json'), JSON.stringify({ version: 1, name: 'gap', auto: false, nodes: [{ key: 'g-cart', frame: 'shop/cart', x: 0, y: 0, w: 390, h: 844 }, { key: 'g-pay', frame: 'shop/pay' }] }))
+      await commentsCommand(root, 'new', undefined, { board: 'gap', point: '500,100', body: 'In the gap' })
+      expect(readLog(dir(), 'gap')[0].anchor).toEqual({ at: { x: 500, y: 100 }, near: 'between shop/cart and shop/pay' })
+    } finally { rmSync(join(root, 'design', 'config.ts')) }
+  })
+
   it('list says where it is; --json keeps the anchor; move refuses it', async () => {
     const out = await say(() => commentsCommand(root, 'list', undefined, { board: 'flow' }))
     expect(out).toMatch(/○ \S+ on the canvas \(495, 100\) · between shop\/cart and shop\/pay - Marver: Room for a promo - here\?/)

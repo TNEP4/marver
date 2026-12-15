@@ -10,7 +10,7 @@ import { boardRev, composedBoard, frameSize, hostsSceneNote, layoutBoard, nodeSi
 import { placeNewcomers } from '../shared/auto-place.ts'
 import { relationTo, type NodeBox, type XY } from '../shared/where.ts'
 import type { LintContext } from '../shared/board-lint.ts'
-import { readArranged, readTidied, type Tidied } from '../shared/layout-fields.ts'
+import { jamLayoutOn, readArranged, readTidied, type Tidied } from '../shared/layout-fields.ts'
 import { ALL_SCENES, isBoardName } from '../shared/board-tree.ts'
 import { resolveType } from '../shared/board-types.ts'
 import { boardFields, boardsInOrder, checkBoardsDir, geoInputOf, isRegularFile, parseBoard, readRegistry } from './boards.ts'
@@ -32,6 +32,8 @@ export interface GeoCtx {
   heights: Record<string, number>
   /** design/.local/note-heights.json, by noteColumnKey */
   noteHeights: Record<string, number>
+  /** Live Jam's layout rules (layout-state.ts layoutOn), when the config was read: how a load places a node with no place */
+  layoutOn?: boolean
 }
 
 /** The manifest as design/manifest.json has it; null when it is absent or broken (the caller scans then). */
@@ -56,14 +58,15 @@ export function geoContext(root: string, manifest: GeoManifest, viewports: Viewp
 /** The shared context read from disk: design/manifest.json (scanned afresh when it is absent) and design/config.ts. */
 export async function loadGeoContext(root: string): Promise<GeoCtx> {
   const { loadConfig } = await import('./config.ts')
-  const viewports = await loadConfig(root).then((c) => c.viewports, () => ({}))
+  const config = await loadConfig(root).catch(() => null)
+  const viewports = config?.viewports ?? {}
   let manifest = readManifestFile(root)
   if (!manifest) {
     const { scanFrames } = await import('./manifest.ts')
     const m = scanFrames(root)
     manifest = { frames: m.frames, scenes: m.scenes }
   }
-  return geoContext(root, manifest, viewports)
+  return { ...geoContext(root, manifest, viewports), ...(config ? { layoutOn: jamLayoutOn(config.jam) } : {}) }
 }
 
 /** One board, read for its geometry. */
@@ -132,36 +135,43 @@ export function readGeoBoard(ctx: GeoCtx, board: string, opts: { recipe?: unknow
   }
 }
 
-/** The frames of a board where the page draws them, world px (spec 48 C), as store.ts materializes them at load: each
- *  where its file puts it; nodes the file gives no place parked alone or the whole board laid out, as the page decides
- *  (parksPlaceless); on the auto board the frames it does not list yet placed as the page places newcomers (its frames
- *  gone left out). `listed`: the frame is on the file's nodes once - what `boards place --after` takes. */
-export function boardBoxes(ctx: GeoCtx, g: GeoBoard, layoutOn = true): (NodeBox & { listed: boolean })[] {
+/** The frames of a board where the page draws them, world px (spec 48 C), as store.ts materializes them at load, in its
+ *  order: each where its file puts it; on the auto board the frames it does not list yet placed as the page places
+ *  newcomers (parked, with the layout rules on), its frames gone left out; then the nodes the file gives no place parked
+ *  alone or the whole board laid out, as the page decides (parksPlaceless). `listed`: the frame is on the file's nodes
+ *  once - what `boards place --after` takes (a newcomer never is). */
+export function boardBoxes(ctx: GeoCtx, g: GeoBoard, layoutOn = ctx.layoutOn ?? true): (NodeBox & { listed: boolean })[] {
   const byId = new Map(ctx.frames.map((f) => [f.id, f]))
   const auto = g.json.auto === true
   const fileNodes = auto ? g.input.nodes.filter((n) => byId.has(n.frame)) : g.input.nodes
   const has = (n: GeoNode) => typeof n.x === 'number' && typeof n.y === 'number'
-  const nodes = fileNodes.map((n) => ({ key: n.key, frame: n.frame, x: has(n) ? n.x! : 0, y: has(n) ? n.y! : 0, ...nodeSize(n, byId.get(n.frame), ctx.viewports, ctx.heights) }))
-  const placeless = new Set(nodes.filter((_, i) => !has(fileNodes[i])))
-  if (placeless.size) {
-    const park = parksPlaceless({ layoutOn, placed: nodes.length - placeless.size, arranged: g.arranged, composed: g.composed,
-      heldOverlap: () => fileNodes.some((n) => n.placed) && layoutBoard(g.input).heldOverlaps.length > 0 })
-    if (park) {
-      // store.ts parkNodes, fresh: each among the placed ones and those parked before it
-      const done = new Set<typeof nodes[number]>()
-      for (const n of nodes) {
-        if (!placeless.has(n)) continue
-        const others = nodes.filter((o) => o !== n && (!placeless.has(o) || done.has(o)))
-        const f = byId.get(n.frame) ?? { id: n.frame, scene: '' }
-        Object.assign(n, parkNode(others, f, n, (id) => byId.get(id)?.variantGroup, undefined, hostsSceneNote(others, f, ctx.scenes, (id) => byId.get(id)?.scene)))
-        done.add(n)
-      }
-    } else for (const [k, p] of layoutBoard(g.input).positions) Object.assign(nodes.find((n) => n.key === k) ?? {}, p)
-  }
   const once = (frame: string) => g.input.nodes.filter((n) => n.frame === frame).length === 1
-  const out = nodes.map((n) => ({ frame: n.frame, x: n.x, y: n.y, w: n.w, h: n.h, listed: once(n.frame) }))
-  if (auto) placeNewcomers(out, ctx.frames, (f) => frameSize(f, ctx.viewports, ctx.heights), (f, x, y, w, h) => ({ frame: f.id, x, y, w, h, listed: false }))
-  return out.filter((n) => byId.has(n.frame)).map(({ frame, x, y, w, h, listed }) => ({ id: frame, x, y, w, h, listed }))
+  type N = GeoNode & { x: number; y: number; w: number; h: number; listed: boolean }
+  const nodes: N[] = fileNodes.map((n) => ({ ...n, x: has(n) ? n.x! : 0, y: has(n) ? n.y! : 0, ...nodeSize(n, byId.get(n.frame), ctx.viewports, ctx.heights), listed: once(n.frame) }))
+  const placeless = new Set(nodes.filter((_, i) => !has(fileNodes[i])))
+  // store.ts parkNodes: each among the others placed and those parked before it - `fresh`, from nowhere, else from its spot
+  const park = (added: ReadonlySet<N>, fresh: boolean) => {
+    const done = new Set<N>()
+    for (const n of nodes) {
+      if (!added.has(n)) continue
+      const others = nodes.filter((o) => o !== n && (!added.has(o) || done.has(o)))
+      const f = byId.get(n.frame) ?? { id: n.frame, scene: '' }
+      Object.assign(n, parkNode(others, f, n, (id) => byId.get(id)?.variantGroup, fresh ? undefined : { x: n.x, y: n.y }, hostsSceneNote(others, f, ctx.scenes, (id) => byId.get(id)?.scene)))
+      done.add(n)
+    }
+  }
+  if (auto) {
+    const before = nodes.length
+    placeNewcomers(nodes, ctx.frames, (f) => frameSize(f, ctx.viewports, ctx.heights), (f, x, y, w, h) => ({ key: `new:${f.id}`, frame: f.id, x, y, w, h, listed: false }))
+    if (layoutOn && nodes.length > before) park(new Set(nodes.slice(before)), false)
+  }
+  if (placeless.size) {
+    const input = { ...g.input, nodes }
+    if (parksPlaceless({ layoutOn, placed: nodes.length - placeless.size, arranged: g.arranged, composed: g.composed,
+      heldOverlap: () => nodes.some((n) => n.placed) && layoutBoard(input).heldOverlaps.length > 0 })) park(placeless, true)
+    else for (const [k, p] of layoutBoard(input).positions) Object.assign(nodes.find((n) => n.key === k) ?? {}, p)
+  }
+  return nodes.filter((n) => byId.has(n.frame)).map(({ frame, x, y, w, h, listed }) => ({ id: frame, x, y, w, h, listed }))
 }
 
 /** What the dev server read of the config, per repo (dev.ts): the viewports a frame's size needs, and whether Live Jam's
@@ -180,9 +190,9 @@ export function boardPoint(root: string, board: string, at: XY): BoardPoint | nu
     const manifest = readManifestFile(root)
     if (!manifest) return null
     const c = canvasOf.get(root)
-    const ctx = geoContext(root, manifest, c?.viewports ?? {})
+    const ctx = { ...geoContext(root, manifest, c?.viewports ?? {}), layoutOn: c?.layoutOn ?? true }
     const g = readGeoBoard(ctx, board)
-    const boxes = boardBoxes(ctx, g, c?.layoutOn ?? true)
+    const boxes = boardBoxes(ctx, g)
     if (!boxes.length) return { near: null, nearest: null, place: 'pin' }
     const away = (b: NodeBox) => Math.hypot(Math.max(b.x - at.x, 0, at.x - (b.x + b.w)), Math.max(b.y - at.y, 0, at.y - (b.y + b.h)))
     const listed = boxes.filter((b) => b.listed)
