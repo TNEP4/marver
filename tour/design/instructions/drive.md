@@ -1,4 +1,4 @@
-<!-- marver:managed 6cadad0ffd2b12b7df9d4b7d3bbe85b24904666ca73d4a93619a102c3921c437 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
+<!-- marver:managed 4ecd6b3139995d745125c72f40a400545c87aa25695c5eef4d2c35390a3be558 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
 # Drive - move the canvas the person is looking at
 
 Read this when you are asked to show, present, walk through or demo
@@ -34,6 +34,10 @@ brings the tab forward.
 - **The person wins.** Their press, key or scroll stops a command
   (`interrupted`). Let them look. Move again after 20 quiet seconds, or when
   they ask - `state` says how long ago they moved (`hand`).
+- **The UI they bring back stays.** Once the person shows what you hid - Esc,
+  H, the toolbar, leaving play - do not hide it again for the rest of the
+  presentation, after 20 quiet seconds too, unless they ask you to. The same for
+  a device they pick themselves: keep it.
 - `held`: they have words not sent yet, or a capture is recording. Nothing
   moves until they are done. Ask, never work around it.
 - After any refusal read `state` before you send another move.
@@ -55,7 +59,8 @@ npx marver drive run '[{"do":"go","n":6},{"do":"spotlight","on":"price"}]'
 4. A question the deck does not answer: make the slide (`06b-<name>.tsx`, on
    the board after slide 6), then `play` it. The other numbers do not move.
 5. `exit`, and `ui --show all`. What you hid stays hidden until then, through
-   `exit` and `open` - unless the person leaves play themselves, or presses Esc.
+   `exit` and `open` - unless the person leaves play themselves, or presses Esc:
+   then it stays shown until the end of the presentation.
 
 A frame with `slide: true` plays as slides, with its number, on any board.
 
@@ -68,7 +73,8 @@ board: the refusal lists their nodes - send one back.
 
 ## Demo a prototype
 
-`play <scene/frame>`, then `click "Buy"`, `type "Email" "a@b.co" --enter` and
+`play <scene/frame>` (`--device fill` shows it full window; once play is open,
+the device in use stays from frame to frame), then `click "Buy"`, `type "Email" "a@b.co" --enter` and
 `scroll "Pricing"`. `elements` lists what the frame shows, by the names these
 take. The prototype's own code runs, as when a person clicks. `state` then
 says which frame you are on.
