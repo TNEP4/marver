@@ -818,12 +818,12 @@ export function marverPlugin(ctx: PluginCtx): Plugin[] {
               }
               // a batch: {frames:[...]} | {scene:"name"} | {all:true} - one browser, several at a time
               // `check: true` (spec 48 H, `marver check` in a sandbox): does each frame render - no picture
+              if (spec.check === true && scale !== undefined) { write({ ok: false, error: 'a check takes no scale' }); return }
               const sel = resolveFrames(root, ways[0] === 'frame' ? { frames: [spec.frame] } : spec)
               if (!sel.ok) { write({ ok: false, error: sel.error }); return }
               try {
-                const results = spec.check === true
-                  ? await checkBatch({ root, viewports: config.viewports, frames: sel.frames, theme, origin: o })
-                  : await shootBatch({ root, viewports: config.viewports, frames: sel.frames, theme, origin: o, scale: scale as number | undefined })
+                if (spec.check === true) { write({ ok: true, check: 1, results: await checkBatch({ root, viewports: config.viewports, frames: sel.frames, theme, origin: o }) }); return }
+                const results = await shootBatch({ root, viewports: config.viewports, frames: sel.frames, theme, origin: o, scale: scale as number | undefined })
                 write({ ok: true, results })
               } catch (err) { write({ ok: false, error: (err as Error).message }) }
             } finally {

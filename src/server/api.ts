@@ -1151,6 +1151,7 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
         if (scale !== undefined && !(Number.isInteger(scale) && (scale as number) >= 1 && (scale as number) <= 4)) return json(res, 400, { error: 'invalid scale' })
         if (body.isolated !== undefined && typeof body.isolated !== 'boolean') return json(res, 400, { error: 'invalid isolated' })
         if (body.check !== undefined && typeof body.check !== 'boolean') return json(res, 400, { error: 'invalid check' })
+        if (body.check && ['isolated', 'deadline', 'scale'].some((k) => body[k] !== undefined)) return json(res, 400, { error: 'a check takes no isolated, deadline or scale' })
         // deadline (ms from now, the look's): an isolated batch answers then with the frames it has, and one not yet begun by then,
         // or once the caller has gone, is skipped
         if (body.deadline !== undefined && !(typeof body.deadline === 'number' && body.deadline >= 0 && body.deadline <= 600_000)) return json(res, 400, { error: 'invalid deadline' })
@@ -1165,7 +1166,7 @@ export function apiMiddleware(root: string, opts: { viewports?: Record<string, {
         const origin = opts.origin?.() ?? `http://${req.headers.host ?? 'localhost'}`
         try {
           // `check` (spec 48 H, `marver check`): does each frame render - the same render, no picture
-          if (body.check) return json(res, 200, { results: await checkBatch({ root, viewports: opts.viewports ?? {}, frames: sel.frames, theme, origin }) })
+          if (body.check) return json(res, 200, { check: 1, results: await checkBatch({ root, viewports: opts.viewports ?? {}, frames: sel.frames, theme, origin }) })
           const results = await shootBatch({ root, viewports: opts.viewports ?? {}, frames: sel.frames, theme, origin, scale: scale as number | undefined, ...(isolated ? { isolated, given: () => gone || Date.now() >= by, ...(by < Infinity ? { by } : {}) } : {}) })
           return json(res, 200, { results, ...(isolated ? { refused: isolated.refused } : {}) })
         } catch (err) {

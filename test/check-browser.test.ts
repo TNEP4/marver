@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
+import { createServer as httpServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Browser } from './browser.ts'
@@ -48,6 +49,10 @@ beforeAll(async () => {
   put('design/scenes/kit/titled.tsx', frame('return <main><Title /></main>', "import { Title } from '../../../src/Title.tsx'\n"))
   put('design/scenes/kit/throws.tsx', frame("const plans: any = undefined\n  return <main>{plans.map((p: string) => p)}</main>"))
   put('design/scenes/kit/missing.tsx', frame('return <main><Nope /></main>', "import { Nope } from './nope.tsx'\n"))
+  put('design/scenes/more/logs.tsx', frame("useEffect(() => { console.error('Payment API answered 500') }, [])\n  return <main>logs</main>", "import { useEffect } from 'react'\n"))
+  put('design/scenes/more/keys.tsx', frame("return <main>{['a', 'b'].map((x) => <p>{x}</p>)}</main>"))
+  put('design/scenes/more/vite.tsx', frame("console.error('[vite] server connection lost. Polling for restart...')\n  return <main>vite</main>"))
+  put('design/scenes/more/probe.tsx', frame('return <main>probe</main>', "Object.defineProperty(window, '__mvFrameError', { get() { throw new Error('unreadable') } })\n"))
   // a committed canvas: only what changes after this is --changed's first answer
   execFileSync('git', ['init', '-q'], { cwd: root })
   execFileSync('git', ['add', '-A'], { cwd: root })
@@ -111,16 +116,17 @@ describe('npx marver check (spec 48 H)', () => {
 
   it('--changed (the default): the working tree first, then what changed since the last check and what failed then', () => {
     if (!chrome) return
-    // before any check: git says nothing changed
+    // before any check: git says nothing changed - but an import that resolves nowhere is checked
     let r = check()
-    expect(r.code, r.err).toBe(0)
-    expect(r.out.trim()).toBe('nothing changed since the last check')
+    expect(r.code, r.err).toBe(1)
+    expect(lines(r.out)).toEqual([expect.stringMatching(/^failed {2}kit\/missing: .*Failed to resolve import/)])
     // an edit to a component reaches the frame that imports it; the failing frames are fixed in the working tree
     put('src/Title.tsx', 'export function Title() { return <h1>title 2</h1> }\n')
+    put('design/scenes/kit/missing.tsx', frame('return <main>found</main>'))
     put('design/scenes/kit/throws.tsx', frame("throw new Error('still broken')"))
     r = check()
     expect(r.code).toBe(1)
-    expect(lines(r.out).slice(0, 2)).toEqual(['failed  kit/throws: the frame rendered an error - still broken', 'ok      kit/titled'])
+    expect(lines(r.out).slice(0, 3)).toEqual(['ok      kit/missing', 'failed  kit/throws: the frame rendered an error - still broken', 'ok      kit/titled'])
     // nothing edited since: the frame that failed is checked again, nothing else
     r = check('--changed')
     expect(lines(r.out)).toEqual(['failed  kit/throws: the frame rendered an error - still broken'])
@@ -131,6 +137,78 @@ describe('npx marver check (spec 48 H)', () => {
     expect(lines(r.out)).toEqual(['ok      kit/throws'])
     expect(check().out.trim()).toBe('nothing changed since the last check')
   }, 180_000)
+
+  it('a console.error the frame writes fails it; React\'s development diagnostics and Vite\'s echoes do not; an unreadable frame is no pass', () => {
+    if (!chrome) return
+    const r = check('more/logs', 'more/keys', 'more/vite', 'more/probe')
+    expect(lines(r.out).slice(0, 4)).toEqual([
+      'failed  more/logs: the page logged an error: Payment API answered 500',
+      'ok      more/keys',
+      'ok      more/vite',
+      'failed  more/probe: could not read the frame once it rendered - check it again',
+    ])
+    expect(r.code).toBe(1)
+  }, 120_000)
+
+  it('a frame made a moment ago is checked, not missed: the files say what exists, the dev server is waited for', () => {
+    if (!chrome) return
+    put('design/scenes/more/fresh.tsx', frame('return <main>fresh</main>'))
+    const r = check('more/fresh')
+    expect(r.code, r.err).toBe(0)
+    expect(lines(r.out)).toEqual(['ok      more/fresh'])
+  }, 60_000)
+
+  it('--changed before any check: a frame whose import was deleted under it is checked', () => {
+    if (!chrome) return
+    put('src/Old.tsx', 'export function Old() { return <p>old</p> }\n')
+    put('design/scenes/more/olds.tsx', frame('return <main><Old /></main>', "import { Old } from '../../../src/Old.tsx'\n"))
+    execFileSync('git', ['add', '-A'], { cwd: root })
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'olds'], { cwd: root })
+    rmSync(join(root, 'design', '.local', 'check.json'), { force: true })
+    rmSync(join(root, 'src', 'Old.tsx'))
+    const r = check('--json')
+    const data = JSON.parse(r.out)
+    expect(data.results.find((x: { frame: string }) => x.frame === 'more/olds')).toMatchObject({ ok: false, error: expect.stringContaining('Failed to resolve import') })
+  }, 120_000)
+
+  it('only a check\'s whole answer counts: an older dev server\'s shots, or an answer that is no check, exit 2', async () => {
+    if (!chrome) return
+    const dev = join(root, 'design', '.local', 'dev.json')
+    const real = readFileSync(dev, 'utf8')
+    let answer = ''
+    // an older dev server: it takes `check` for a shot and answers with a picture
+    const old = httpServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(answer) })
+    const port = await new Promise<number>((r) => old.listen(0, '127.0.0.1', () => r((old.address() as { port: number }).port)))
+    writeFileSync(dev, JSON.stringify({ ...JSON.parse(real), port }))
+    const run = () => new Promise<{ code: number | null; err: string }>((done) => {
+      const p = spawn(process.execPath, [CLI, 'check', '--root', root, 'kit/good'])
+      let err = ''
+      p.stderr.on('data', (d) => { err += d })
+      p.on('close', (code) => done({ code, err }))
+    })
+    try {
+      answer = JSON.stringify({ results: [{ frame: 'kit/good', ok: true, path: 'design/.local/shots/kit--good--light.png' }] })
+      let r = await run()
+      expect(r.code).toBe(2)
+      expect(r.err).toContain('this dev server is older than check')
+      answer = JSON.stringify({ check: 1, results: [] })
+      r = await run()
+      expect(r.code).toBe(2)
+      expect(r.err).toContain('not a whole check')
+      answer = 'not json'
+      expect((await run()).code).toBe(2)
+    } finally { writeFileSync(dev, real); old.close() }
+  }, 60_000)
+
+  it('the API refuses what a check does not take', async () => {
+    if (!chrome) return
+    const { port, token } = JSON.parse(readFileSync(join(root, 'design', '.local', 'dev.json'), 'utf8'))
+    for (const extra of [{ isolated: true }, { deadline: 1000 }, { scale: 2 }]) {
+      const r = await fetch(`http://localhost:${port}/__mv/api/shots`, { method: 'POST', headers: { 'x-mv-work': token, 'content-type': 'application/json' }, body: JSON.stringify({ frames: ['kit/good'], check: true, ...extra }) })
+      expect(r.status).toBe(400)
+      expect((await r.json()).error).toBe('a check takes no isolated, deadline or scale')
+    }
+  }, 30_000)
 
   it('exit 2 when it cannot check: no dev server, or a scene that does not exist', () => {
     if (!chrome) return

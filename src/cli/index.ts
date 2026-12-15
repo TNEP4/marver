@@ -573,10 +573,11 @@ cli
   .option('--json', 'Print the results as JSON ({ ok, results: [{ frame, ok, error }] })')
   .action(async (frames: string[], opts) => {
     const { checkCommand } = await import('./check.ts')
-    try { process.exit(await checkCommand(resolve(opts.root), frames, opts)) }
+    // exitCode, not exit(): a long --json answer piped elsewhere is written whole first
+    try { process.exitCode = await checkCommand(resolve(opts.root), frames, opts) }
     catch (err) {
       console.error(`[${NAME}] could not check - ${(err as Error).message}`)
-      process.exit(2)
+      process.exitCode = 2
     }
   })
 

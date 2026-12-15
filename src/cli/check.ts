@@ -5,20 +5,24 @@
  * that it never rendered). Exit 0 all ok, 1 one failed, 2 nothing could be checked (dev not running or not reachable).
  *
  * `--changed`, the default when nothing is named: the frames whose files - or anything they import - changed since the
- * last `--changed` check, with the ones that failed then; before any, the frames the git working tree changes.
+ * last `--changed` check, with the ones that failed then; before any, the frames the git working tree changes, and those
+ * reading an import that resolves nowhere (a file deleted or renamed under it).
+ *
+ * The frames are read from the files as they are now, never from a manifest the dev server rewrites a moment later, and
+ * an answer counts only when it is a check's, whole: an older dev server's shots are no pass (exit 2).
  */
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { compare, frameDeps, observed, type Observed } from '../server/deps.ts'
-import type { FrameEntry } from '../server/manifest.ts'
+import { imports } from '../server/imports.ts'
+import { scanFrames, type FrameEntry } from '../server/manifest.ts'
 import { readDevInfo } from '../server/work.ts'
 import { BATCH_MAX } from '../server/shot.ts'
 import { cannotConnect, viaInbox } from './shot.ts'
 import { NAME } from './name.ts'
 
 type Result = { frame: string; ok: boolean; error?: string }
-type Frame = Pick<FrameEntry, 'id' | 'file' | 'kind'>
 /** What the last `--changed` check saw: every frame's reads by size and mtime (deps.ts), and the frames that failed. */
 type Record_ = { version: 1; observed: Observed; failed: string[] }
 
@@ -53,33 +57,55 @@ function gitChanged(root: string): Set<string> | null {
 }
 
 /** The frames to check under `--changed`, and what to remember after: what changed since the record, or in git. */
-function changedFrames(root: string, frames: Frame[]): { ids: string[]; now: Observed } {
+function changedFrames(root: string, frames: FrameEntry[]): { ids: string[]; now: Observed } {
   const deps = frameDeps(root, frames)
   const now = observed(root, frames, deps)
   const ids = frames.map((f) => f.id)
   const last = readRecord(root)
+  // a deleted or renamed import changes what a frame reads, so the record sees it
   if (last) return { ids: [...new Set([...compare(last.observed, now, deps, ids, true).doc, ...last.failed.filter((id) => ids.includes(id))])], now }
   const git = gitChanged(root)
   // no record and no git: nothing says what changed - every frame, once
-  return { ids: git ? ids.filter((id) => (deps.get(id) ?? []).some((p) => git.has(p))) : ids, now }
+  if (!git) return { ids, now }
+  // git names a deleted or renamed file, never the frame still importing it: that import resolves nowhere now
+  const im = imports(root)
+  return { ids: ids.filter((id) => (deps.get(id) ?? []).some((p) => git.has(p) || im.of(p).unresolved.length > 0)), now }
 }
 
-/** One batch through /api/shots `check` - or, where the network is blocked, the same request through the file inbox. */
-async function ask(root: string, info: { port: number; token: string }, body: Record<string, unknown>): Promise<Result[]> {
-  let data: { results?: Result[]; error?: string; ok?: boolean }
+/** The dev server takes in a frame made a moment ago a little later (its manifest is rewritten after a pause): wait for
+ *  every frame of the files to be in it, or say it cannot be checked. */
+async function registered(root: string, ids: string[]): Promise<void> {
+  let missing = ids
+  for (const by = Date.now() + 5000; ;) {
+    try { const known = new Set((JSON.parse(readFileSync(join(root, 'design', 'manifest.json'), 'utf8')).frames ?? []).map((f: { id: string }) => f.id)); missing = ids.filter((id) => !known.has(id)) } catch { /* being rewritten: look again */ }
+    if (!missing.length) return
+    if (Date.now() > by) throw new Error(`\`${NAME} dev\` has not taken in ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ` and ${missing.length - 3} more` : ''} yet - is it running for this folder?`)
+    await new Promise((r) => setTimeout(r, 200))
+  }
+}
+
+const OLDER = `this dev server is older than check: restart \`${NAME} dev\` on 0.48 or later`
+/** One batch through /api/shots `check` - or, where the network is blocked, the same request through the file inbox. Only
+ *  a check's answer (its `check` mark) naming every frame asked, in order, counts. */
+async function ask(root: string, info: { port: number; token: string }, frames: string[]): Promise<Result[]> {
+  let data: { results?: unknown; error?: string; ok?: boolean; check?: unknown }
   try {
     const res = await fetch(`http://localhost:${info.port}/__mv/api/shots`, {
-      method: 'POST', headers: { 'x-mv-work': info.token, 'content-type': 'application/json' }, body: JSON.stringify({ ...body, check: true }),
+      method: 'POST', headers: { 'x-mv-work': info.token, 'content-type': 'application/json' }, body: JSON.stringify({ frames, check: true }),
     })
     data = await res.json().catch(() => ({}))
     if (!res.ok) throw Object.assign(new Error(data.error ?? `check failed (${res.status})`), { answered: true })
   } catch (err) {
     if ((err as { answered?: boolean }).answered) throw err
     if (!cannotConnect(err)) throw new Error(`could not reach \`${NAME} dev\` on port ${info.port} - is it still running?`)
-    data = await viaInbox(root, { ...body, check: true }, Number(process.env.MARVER_SHOT_INBOX_WAIT_MS) > 0 ? Number(process.env.MARVER_SHOT_INBOX_WAIT_MS) : 600_000)
+    data = await viaInbox(root, { frames, check: true }, Number(process.env.MARVER_SHOT_INBOX_WAIT_MS) > 0 ? Number(process.env.MARVER_SHOT_INBOX_WAIT_MS) : 600_000)
     if (data.ok === false) throw new Error(String(data.error ?? 'check failed'))
   }
-  return (data.results ?? []).map((r) => (r.ok ? { frame: r.frame, ok: true } : { frame: r.frame, ok: false, error: r.error ?? 'failed' }))
+  if (data?.check !== 1) throw new Error(OLDER)
+  const results = data.results
+  const whole = Array.isArray(results) && results.length === frames.length && results.every((r, i) => r && typeof r === 'object' && r.frame === frames[i] && (r.ok === true || (r.ok === false && typeof r.error === 'string')))
+  if (!whole) throw new Error('the dev server\'s answer is not a whole check - check again')
+  return (results as Result[]).map((r) => (r.ok ? { frame: r.frame, ok: true } : { frame: r.frame, ok: false, error: r.error }))
 }
 
 /** Runs the check and prints it; returns the exit code. Throws when nothing could be checked (the caller exits 2). */
@@ -88,24 +114,28 @@ export async function checkCommand(root: string, named: string[], opts: { scene?
   const info = readDevInfo(root)
   if (!info) throw new Error(`\`${NAME} dev\` is not running in this repo (design/.local/dev.json not found) - start it first.`)
   const say = (line: string) => { if (!opts.json) console.log(line) }
-  let results: Result[]
-  if (opts.scene !== undefined) results = await ask(root, info, { scene: String(opts.scene) })
-  else {
-    const changed = opts.changed || !named.length
-    let frames: Frame[] = []
-    try { frames = JSON.parse(readFileSync(join(root, 'design', 'manifest.json'), 'utf8')).frames ?? [] } catch { /* no manifest yet: nothing changed */ }
-    const found = changed ? changedFrames(root, frames) : null
-    const ids = [...new Set([...named, ...(found?.ids ?? [])])]
-    if (!ids.length) {
-      if (opts.json) console.log(JSON.stringify({ ok: true, results: [] }, null, 2))
-      else say('nothing changed since the last check')
-      return 0
-    }
-    results = []
-    for (let i = 0; i < ids.length; i += BATCH_MAX) results.push(...await ask(root, info, { frames: ids.slice(i, i + BATCH_MAX) }))
-    // what this check saw, before it ran: an edit made meanwhile is the next check's
-    if (found) writeRecord(root, { version: 1, observed: found.now, failed: results.filter((r) => !r.ok).map((r) => r.frame) })
+  // the frames as the files are now
+  const frames = scanFrames(root).frames
+  const known = new Set(frames.map((f) => f.id))
+  let ids: string[], found: { ids: string[]; now: Observed } | null = null
+  if (opts.scene !== undefined) {
+    ids = frames.filter((f) => f.scene === opts.scene).map((f) => f.id).sort()
+    if (!ids.length) throw new Error(`no frames in scene "${opts.scene}"`)
+  } else {
+    found = opts.changed || !named.length ? changedFrames(root, frames) : null
+    ids = [...new Set([...named, ...(found?.ids ?? [])])]
   }
+  if (!ids.length) {
+    if (opts.json) console.log(JSON.stringify({ ok: true, results: [] }, null, 2))
+    else say('nothing changed since the last check')
+    return 0
+  }
+  // a name no file has fails on its own (unknown frame); every frame the files have must be the dev server's first
+  await registered(root, ids.filter((id) => known.has(id)))
+  const results: Result[] = []
+  for (let i = 0; i < ids.length; i += BATCH_MAX) results.push(...await ask(root, info, ids.slice(i, i + BATCH_MAX)))
+  // what this check saw, before it ran: an edit made meanwhile is the next check's
+  if (found) writeRecord(root, { version: 1, observed: found.now, failed: results.filter((r) => !r.ok).map((r) => r.frame) })
   const failed = results.filter((r) => !r.ok).length
   if (opts.json) console.log(JSON.stringify({ ok: failed === 0, results }, null, 2))
   else {

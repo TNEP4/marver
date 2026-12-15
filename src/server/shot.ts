@@ -288,7 +288,7 @@ export async function shootBatch(opts: {
  *  card and the page's exceptions - in one browser, several frames at a time, with no picture. Every entry answers for
  *  itself; only a browser that could not start fails the whole check (the thrown error). */
 export function checkBatch(o: { root: string; viewports: Record<string, { width: number; height: number }>; frames: string[]; theme: string; origin: string }): Promise<BatchCheck[]> {
-  return withBrowser('check', (b) => pool(shotConcurrency(), o.frames, async (frame): Promise<BatchCheck> => {
+  return withBrowser('verify', (b) => pool(shotConcurrency(), o.frames, async (frame): Promise<BatchCheck> => {
     const f = manifestFrame(o.root, frame)
     if (!f) return { frame, ok: false, error: `unknown frame "${frame}" - ids are in design/manifest.json` }
     const plan = planShot(f, o.viewports)
@@ -297,6 +297,17 @@ export function checkBatch(o: { root: string; viewports: Record<string, { width:
   }))
 }
 export type BatchCheck = { frame: string; ok: true } | { frame: string; ok: false; error: string }
+
+/** A console.error's words (its first line), or '' for one that is not the frame's own: Vite's echo of what the dev
+ *  server already says, and React's development diagnostics (a missing key, invalid nesting, the error a boundary
+ *  caught - its card is read on its own). */
+export function consoleError(args: { type?: string; value?: unknown; description?: string }[] | undefined): string {
+  const first = args?.[0]
+  const text = String(typeof first?.value === 'string' ? first.value : first?.description ?? '').split('\n')[0].trim()
+  if (!text || /^\[vite\]|^\[hmr\]/i.test(text)) return ''
+  if (/^Warning: |react\.dev\/link\/|reactjs\.org\/link\/|unique "key" prop|cannot (be|contain) a (child|descendant|nested)|In HTML, |React does not recognize|Invalid DOM property|non-boolean attribute|The above error occurred|An error occurred in the </.test(text)) return ''
+  return text.slice(0, 500)
+}
 
 /** A module the page could not import says only its URL; the dev server says why (Vite's error page for it: a missing
  *  file, a syntax error). That reason, when there is one, follows the browser's words. */
@@ -402,10 +413,11 @@ function sweepTemps(dir: string) {
  *  own and must not wait out a batch of shots, and a capture's pictures: a capture waits at most 20 s for each,
  *  and a bake pass on the shot lane (a frame can take 20 s to settle) would outlast that. And a run's looks (the
  *  isolated shots): a run edits, the canvas bakes again for half a minute a pass, and the look it asks next waited
- *  that out - 1 s of rendering behind 60 s of queue (2026-12-10). */
+ *  that out - 1 s of rendering behind 60 s of queue (2026-12-10). And `marver check`'s batches (spec 48 H, 'verify'):
+ *  an agent checks after every change, and neither waits for nor holds up bakes and anchor checks. */
 const chains = new Map<string, Promise<unknown>>()
 
-export function withBrowser<T>(lane: 'shot' | 'poster' | 'check' | 'picture' | 'look', fn: (b: Browser) => Promise<T>, o: { skip?: () => boolean; skipped?: T; isolate?: Isolation } = {}): Promise<T> {
+export function withBrowser<T>(lane: 'shot' | 'poster' | 'check' | 'picture' | 'look' | 'verify', fn: (b: Browser) => Promise<T>, o: { skip?: () => boolean; skipped?: T; isolate?: Isolation } = {}): Promise<T> {
   const run = async () => {
     // asked once the lane is free: an operation nobody waits for any more (a perf run that ended) starts no browser
     if (o.skip?.()) return o.skipped as T
@@ -519,7 +531,7 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
   let registered: 'window' | 'unknown' | null = null
   let off = () => {}
   try {
-    let lastException = '', firstException = ''
+    let lastException = '', firstException = '', firstConsole = ''
     const send = (method: string, params: Record<string, unknown> = {}, sid?: string) => b.send(method, params, sid, me)
     // Per-call deadline: the outer watchdog only fires at timeoutMs+15s, so a single hung CDP
     // call (a wedged measure, a stuck setDeviceMetricsOverride/captureScreenshot) would hold the
@@ -596,6 +608,8 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
         lastException = String(d?.exception?.description ?? d?.text ?? '').split('\n')[0]
         if (!/ResizeObserver loop/.test(lastException)) firstException ||= lastException   // Chrome's benign layout notice
       }
+      // a check's: a console.error the frame wrote itself, its first actionable one (consoleError)
+      if (check && m.sessionId === sessionId && m.method === 'Runtime.consoleAPICalled' && m.params?.type === 'error') firstConsole ||= consoleError(m.params.args)
     })
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false }, sessionId)
     await send('Page.enable', {}, sessionId)
@@ -673,7 +687,13 @@ async function captureOnce({ url, width, height, out, fullHeight = false, timeou
     const errEval = await send('Runtime.evaluate', { expression: 'window.__mvFrameError || ""', returnByValue: true }, sessionId).catch(() => null)
     const frameError = typeof errEval?.result?.value === 'string' ? errEval.result.value : ''
     if (frameError) return { ok: false, error: `the frame rendered an error - ${frameError}` }
-    if (check) return firstException ? { ok: false, error: `the page threw: ${firstException}` } : { ok: true, width, height, scale, recaptures }
+    if (check) {
+      // a check answers ok only on what it read: a probe that did not answer is no pass
+      if (typeof errEval?.result?.value !== 'string') return { ok: false, error: 'could not read the frame once it rendered - check it again' }
+      if (firstException) return { ok: false, error: `the page threw: ${firstException}` }
+      if (firstConsole) return { ok: false, error: `the page logged an error: ${firstConsole}` }
+      return { ok: true, width, height, scale, recaptures }
+    }
 
     // Capture geometry. Non-content frames keep the fixed viewport set above (at `scale`). Content
     // frames auto-fit height: grow the viewport so all content lays out (lazy images load, LOD
