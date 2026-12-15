@@ -226,8 +226,9 @@ invisible, still drags the window. Everything comes back with:
 - switching tabs (⌘1 to ⌘9, say): coming back, everything shows.
 
 The View menu's **Laser (L)** turns the laser on or off at once (in the window, a tap of `l` does the same, and a held
-`l` draws while you drag). On a board locked to play, Escape shows everything again. On the canvas, Hide UI hides Marver's controls and keeps the
-strip, which is how you move between canvases; a shared canvas's tab keeps the strip too. This needs app 1.2 and a
+`l` draws while you drag). On a board locked to play, Escape shows everything again. On the canvas, Hide UI hides Marver's controls and, with the strip set
+to **Always** (the default), keeps the strip, which is how you move between canvases - **With Hide UI** hides it too (see
+[Hiding the strip](#hiding-the-strip)); a shared canvas's tab keeps the strip too. This needs app 1.2 and a
 canvas on Marver 0.32 or later. In a browser, or with an older app or canvas, Hide UI works as before: the strip stays.
 
 **Focus review** (a canvas on Marver 0.41) folds the strip the same way while it is open: the run's pictures take the

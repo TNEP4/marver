@@ -17,8 +17,9 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 ### Added
 
 - Comments on the board itself: `npx marver comments new --board <board> --point x,y` (or the Target's copied
-  `canvas (x, y)`), and `comments list` says where each one is ("on the canvas (x, y) · between A and B"). They publish,
-  sync, search, count on their board and resolve with **Resolve all comments** like any other. A comment you have not
+  `canvas (x, y)`), and `comments list` says where each one is ("on the canvas (x, y) · between A and B"). The ones people
+  leave publish, sync, search, count on their board and resolve with **Resolve all comments** like any other; a note an
+  agent leaves with the CLI stays on your machine, as before. A comment you have not
   sent yet waits as a dashed pin where you clicked. `@marver` on one tells the run the point and the frame nearest to
   it. See the [README](README.md#collaboration).
 - `jam.effort` in `design/config.ts` (`low`, `medium`, `high`, `xhigh`, `max` or `inherit`; default `medium`) sets how
