@@ -154,13 +154,6 @@
     "reason": "opens the file picker; its onChange records avatar-pick"
   },
   {
-    "file": "src/client/shell/Comments.tsx",
-    "fn": "CommentsController",
-    "prop": "addEventListener:hashchange",
-    "label": "",
-    "reason": "opens the thread a link names; App.tsx's history-nav owns the same navigation"
-  },
-  {
     "file": "src/client/shell/ContextMenu.tsx",
     "fn": "ContextMenu",
     "prop": "addEventListener:pointerdown",
@@ -442,10 +435,10 @@
   },
   {
     "file": "src/client/shell/canvas/target-card.ts",
-    "fn": "startTargetCard",
+    "fn": "onEmptyClick",
     "prop": "addEventListener:pointerdown",
     "label": "",
-    "reason": "the Target on the empty canvas notes where a press began, so a press that panned is no click; the click records laser-copy"
+    "reason": "the empty canvas's click rule (the Target's and comment mode's, spec 48 C) notes where a press began, so a press that panned is no click; the click records laser-copy (the Target) or comment-pick (comment mode)"
   },
   {
     "file": "src/client/shell/laser-layer.ts",
