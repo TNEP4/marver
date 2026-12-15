@@ -9,8 +9,11 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 - **Comment anywhere on the board.** In comment mode (`c`), click the empty board and the comment stays at that point -
   where a new frame should go, a question about the flow - its pin fixed there whatever moves around it. Sticky notes
   now show the comment cursor and take a comment anywhere on their paper.
-- **Live Jam picks the effort.** A run's lead now works at medium effort and gives each worker the effort its part
-  needs: low for a small change, high for a hard, open-ended one. Small asks come back in about a minute.
+- **Live Jam picks the model and the effort.** A run's lead works at medium effort and gives each worker the lightest
+  model and effort that will do its part well - Haiku for a word or a colour, Sonnet for a clear new screen, Opus for a
+  hard, open-ended one - minding cost and the prompt cache. Small asks come back in about a minute.
+- **Frames that break when an agent adds a library heal themselves**, and agents check their work before they say done:
+  `npx marver check` loads each changed frame fresh and fails like a compiler when one does not work.
 - **The Mac app's tab strip, your way** (app 1.5.0): always there, hidden with Hide UI, woken by the pointer at the top
   edge, or never shown - your shortcuts still move between tabs, Home and Settings.
 
@@ -22,9 +25,14 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
   agent leaves with the CLI stays on your machine, as before. A comment you have not
   sent yet waits as a dashed pin where you clicked. `@marver` on one tells the run the point and the frame nearest to
   it. See the [README](README.md#collaboration).
+- `npx marver check [frames]` (`--scene`, `--changed`, `--json`): loads each frame fresh in a hidden browser and says
+  `ok`, or `failed` with the first error - an uncaught exception, a module or script that did not load, a frame that never
+  rendered. Console errors show as warnings. Exit 0, 1 when one failed, 2 when it could not check. The agent guide and
+  Live Jam's rules have agents run it after changing frames and never say done while one fails.
 - `jam.effort` in `design/config.ts` (`low`, `medium`, `high`, `xhigh`, `max` or `inherit`; default `medium`) sets how
-  hard a spawned run's lead thinks; the lead picks each worker's effort itself. `npx marver jam status` shows it. See
-  [How fast a run is](docs/live-jam.md#how-fast-a-run-is-048).
+  hard a spawned run's lead thinks, and `jam.model` which model it is (default: yours); the lead picks each worker's
+  model and effort itself. `npx marver jam status` shows it. See
+  [How fast and how costly a run is](docs/live-jam.md#how-fast-and-how-costly-a-run-is-048).
 - Agent drive: `settle: true` on a command (`--settle` in the CLI) answers once the slide's entrance has finished, with
   `settled: true` - or `false` when it was still moving at the cap. `ready.settle` says a canvas can. See
   [the steps](docs/agent-drive.md#the-steps).
@@ -44,6 +52,9 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
 
 ### Fixed
 
+- A frame left behind when the dev server rebuilt its libraries (an agent added one) showed "Failed to fetch
+  dynamically imported module" or "Cannot read properties of null (reading 'useContext')" until reloaded by hand. It
+  now reloads itself once, quietly; a second failure shows as before.
 - In comment mode the cursor over a sticky note was a plain arrow and most of its paper took no click.
 
 ## 0.47.1 - 2026-12-12
