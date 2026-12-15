@@ -30,8 +30,17 @@ Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](ht
   [the steps](docs/agent-drive.md#the-steps).
 - A canvas embedded in a page that hides it (`display: none`) now knows: it tells the page (`visibility`), stops its own
   timers and boots no more frames until it is shown again, with the view as it was. `ready.sleeps` says a canvas does.
+- Agent drive sees what the viewer sees: `state.view` gives the size, scroll position and height of what plays;
+  `elements` says of each part whether it is fully seen, cut off or out of view (`seen`) and where (`box`); pictures
+  are listed by their alt text or caption, else as `figure 1`, `figure 2`; and `scroll {to, align: 'nearest'}` makes the
+  smallest move that shows a part whole. See [the steps](docs/agent-drive.md#the-steps).
 - `npx marver app strip [always|hideUi|hover|never]` sets the Mac app's tab strip from an agent (app 1.5.0). See
   [The tab strip](docs/app.md#the-tab-strip).
+
+### Changed
+
+- Agent drive's `scroll by` is in screens and now takes -3 to 3 (0.25 is a quarter screen); a larger number is refused
+  with that said, instead of scrolling dozens of screens. An element's `onScreen` is now true when any of it shows.
 
 ### Fixed
 
