@@ -41,7 +41,56 @@ export function validDrawAnchor(a: unknown): boolean {
   if (el.semantics !== undefined && (!object(el.semantics) || (el.semantics.quote !== undefined && !short(el.semantics.quote, 200)))) return false
   if (el.hue !== undefined && (typeof el.hue !== 'number' || !Number.isFinite(el.hue))) return false
   if (a.pos !== undefined && (!object(a.pos) || ![a.pos.fx, a.pos.fy].every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1))) return false
-  try { return new TextEncoder().encode(JSON.stringify(a)).length <= 2048 } catch { return false }
+  return fits(a)
+}
+
+/** A comment on the board itself (spec 48 C): a point in board (world) coordinates - no element, no frame. `near` is the
+ *  relation to the frames around it (where.ts `relationTo`), frozen at the click for a reader; `hue` the pin's tint. */
+export interface BoardAnchor { at: { x: number; y: number }; near?: string; hue?: number }
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/
+const fits = (a: unknown) => { try { return new TextEncoder().encode(JSON.stringify(a)).length <= 2048 } catch { return false } }
+
+/** Discriminator only: callers accepting untrusted input must also validate it. */
+export const isBoardAnchor = (a: unknown): a is BoardAnchor => object(a) && 'at' in a && !('el' in a)
+
+/** Only `at` ({x, y}, finite, within +/-1e7), `near` (at most 200 characters, no control characters) and `hue`. */
+export function validBoardAnchor(a: unknown): a is BoardAnchor {
+  if (!isBoardAnchor(a) || Object.keys(a).some((k) => k !== 'at' && k !== 'near' && k !== 'hue')) return false
+  const at = a.at as unknown
+  if (!object(at) || Object.keys(at).some((k) => k !== 'x' && k !== 'y') || ![at.x, at.y].every((v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1e7)) return false
+  if (a.near !== undefined && !(typeof a.near === 'string' && a.near.length <= 200 && !CONTROL.test(a.near))) return false
+  if (a.hue !== undefined && !(typeof a.hue === 'number' && Number.isFinite(a.hue))) return false
+  return fits(a)
+}
+
+/** The anchor a point on the board is written with: whole board units, its relation words made to pass the check. */
+export function boardAnchor(at: { x: number; y: number }, near?: string | null): BoardAnchor {
+  const words = (near ?? '').replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim().slice(0, 200)
+  return { at: { x: Math.round(at.x), y: Math.round(at.y) }, ...(words ? { near: words } : {}) }
+}
+
+type AnchoredEvent = { type?: unknown; commentId?: unknown; anchor?: unknown; frame?: unknown; nodeKey?: unknown }
+/** Every anchor rule a comment write is checked against (spec 39 B3, spec 48 C) - the one function the dev server's POST,
+ *  serve's validator and sync's hold all call: for each incoming event, what is wrong with its anchor, or null. A thread
+ *  stays on the board or in its frame for life: a re-pin from one to the other is refused both ways, also within one
+ *  batch. `log`: what the board already holds. */
+export function anchorProblems(incoming: readonly unknown[], log: readonly AnchoredEvent[]): (string | null)[] {
+  const onBoard = new Map<string, boolean>()
+  const created = (e: AnchoredEvent) => { if (e.type === 'create' && typeof e.commentId === 'string' && !onBoard.has(e.commentId)) onBoard.set(e.commentId, isBoardAnchor(e.anchor)) }
+  for (const e of log) created(e)
+  return incoming.map((raw) => {
+    if (!object(raw) || (raw.type !== 'create' && raw.type !== 'reanchor')) return null
+    const e = raw as AnchoredEvent
+    const board = isBoardAnchor(e.anchor)
+    const was = typeof e.commentId === 'string' ? onBoard.get(e.commentId) : undefined
+    const why = isDrawAnchor(e.anchor) && !validDrawAnchor(e.anchor) ? 'invalid drawing anchor'
+      : board && !validBoardAnchor(e.anchor) ? 'invalid board anchor'
+      : e.type === 'create' && board && (e.frame !== undefined || e.nodeKey !== undefined) ? 'a comment on the board names no frame'
+      : e.type === 'reanchor' && was !== undefined && was !== (board && e.frame === undefined) ? 'a comment stays on the board or in its frame - it cannot move between them'
+      : null
+    if (!why) created(e)
+    return why
+  })
 }
 
 export interface Anchor {
