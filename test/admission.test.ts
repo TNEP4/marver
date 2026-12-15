@@ -331,6 +331,22 @@ describe('admission', () => {
   })
 
 
+  it('spec 48: an embedded canvas its page hides boots nothing it was not asked for; shown again, the queue runs', async () => {
+    let hidden = true
+    const win = new EventTarget(), doc = Object.assign(new EventTarget(), { visibilityState: 'hidden' })
+    const unwire = wireAdmission(() => () => {}, win, doc, () => hidden)
+    ask('a', 1); ask('b', 2)
+    await settle(); await vi.advanceTimersByTimeAsync(HEAD_MS + TICK_MS)
+    expect(started).toEqual([])
+    admitNow('b'); await vi.advanceTimersByTimeAsync(0)
+    expect(started).toEqual(['b'])                      // asked for by name: it boots, hidden or not
+    release('b')
+    hidden = false; doc.visibilityState = 'visible'; doc.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(started).toEqual(['b', 'a'])
+    unwire()
+  })
+
   it('the Canvas wiring, while the gate is shut: the camera\'s rest, a layout animation\'s end, a resize and the page shown again look again', async () => {
     const motion = new Set<(m: { camera: boolean; preset: boolean }) => void>()
     const win = new EventTarget(), doc = Object.assign(new EventTarget(), { visibilityState: 'hidden' })

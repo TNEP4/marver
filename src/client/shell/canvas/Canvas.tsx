@@ -201,7 +201,7 @@ import { bootCancelled, canvasCtl, markBootLanded, type CanvasWheelInput } from 
 import { cmd, type CmdHandle } from '../commands.ts'
 export { canvasCtl, type CanvasWheelInput }
 import { anchorNode, anchoredCamera, type Held } from './anchor.ts'
-import { shownPage } from '../page-shown.ts'
+import { embeddedHidden, shownPage } from '../page-shown.ts'
 /** The node a content-driven reflow must not move on screen (holdView -> the layout effect). */
 let heldView: Held | null = null
 
@@ -271,7 +271,7 @@ export function Canvas() {
   useEffect(() => { startPerf(); startCameraBroadcast(); return attachCanvas({ onMotion, sleeping: sleepingCount }) }, [])
   // what a frame is near may change - the camera at rest, a layout animation's end, a resize, the page shown again, a
   // selection (asked for, it boots): a queue the heap gate parked looks again (admission.ts)
-  useEffect(() => wireAdmission(onMotion, window, shownPage), [])
+  useEffect(() => wireAdmission(onMotion, window, shownPage, embeddedHidden), [])
   useEffect(() => useStore.subscribe((s, p) => { if (s.selection !== p.selection) reconsider() }), [])
   // the pending camera written as the page hides or leaves (A3.8 #43), after the recorder's own listeners
   useEffect(() => { watchLeave() }, [])

@@ -260,6 +260,36 @@ describe('spec 48 Part E: a canvas its page hides sleeps', () => {
     expect(await t.asks({ do: 'state' })).toMatchObject({ ok: true, visible: true, state: { zoom } })
   }, 90_000)
 
+  it('hidden is a size, never an intersection: scrolled off then hidden, hidden then scrolled off, an iframe of no height', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await visit()
+    await t.told()
+    const frame = `document.getElementById('canvas')`
+    await t.ev(`(document.body.append(Object.assign(document.createElement('div'), { style: 'height: 6000px' })), 1)`)
+    /** the room's visibility messages from now, waited for until there are `n` */
+    const heard = async (n: number) => { await t.until(`__heard.filter((m) => m.marver === 'visibility').length >= ${n}`); return kinds(await t.told()) }
+    // scrolled fully off screen: still shown - then hidden there: told
+    await t.ev(`(scrollTo(0, 5000), 1)`); await wait(400)
+    await t.ev(`(${frame}.style.display = 'none', 1)`)
+    expect(await heard(1)).toEqual(['visibility false'])
+    // displayed again while still scrolled off: awake
+    await t.ev(`(${frame}.style.display = '', 1)`)
+    expect(await heard(1)).toEqual(['visibility true'])
+    // the reverse: hidden in view, scrolled off while hidden, displayed off screen: awake, told once each
+    await t.ev(`(scrollTo(0, 0), 1)`); await wait(300)
+    await t.ev(`(${frame}.style.display = 'none', 1)`)
+    expect(await heard(1)).toEqual(['visibility false'])
+    await t.ev(`(scrollTo(0, 5000), 1)`); await wait(300)
+    await t.ev(`(${frame}.style.display = '', 1)`)
+    expect(await heard(1)).toEqual(['visibility true'])
+    expect(await t.asks({ do: 'state' })).toMatchObject({ ok: true, visible: true })
+    // an iframe of no height: hidden; its height back: shown
+    await t.ev(`(scrollTo(0, 0), ${frame}.style.height = '0px', 1)`)
+    expect(await heard(1)).toEqual(['visibility false'])
+    await t.ev(`(${frame}.style.height = '', 1)`)
+    expect(await heard(1)).toEqual(['visibility true'])
+  }, 90_000)
+
   it('a canvas that is the page itself is the tab: a root of no size changes nothing', async (ctx) => {
     if (!browser) return ctx.skip()
     const s = await browser.tab({ width: 1400, height: 900 })
