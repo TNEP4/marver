@@ -190,6 +190,11 @@ export interface Bridge {
   /** `mv:corners { doc, tl, tr, br, bl }` to the tab's document `doc`, only while it is the admitted, trusted one and the
    *  corners pass `checkCorners`; false otherwise (views.ts sends again at the next compose) */
   corners(tabId: string, doc: string, c: Corners): boolean
+
+  // ---- spec 48 part D (app 1.5.0) ----
+  /** `mv:strip { doc, shown }` to the tab's document `doc`, only while it is the admitted, trusted one; false otherwise
+   *  (views.ts sends again at the next compose) */
+  strip(tabId: string, doc: string, shown: boolean): boolean
 }
 
 /** What the bridge asks of the rest of main (main.ts passes them at install). */
@@ -994,6 +999,15 @@ export function installBridge(o: BridgeOptions = {}): Bridge {
       if (!v) { trace('corners', { wc: id, tab: tabId, sent: false, why: 'payload' }); return false }
       const sent = sendCanvas(id, CANVAS_CHANNELS.corners, { doc, ...v })
       trace('corners', { wc: id, tab: tabId, ...v, sent })
+      return sent
+    },
+    // spec 48 D: whether the tab strip shows over the document named, on the same gate
+    strip(tabId, doc, shown) {
+      const id = tabWc.get(tabId)
+      const rec = id === undefined ? undefined : docs.get(id)
+      if (id === undefined || !rec?.doc || rec.doc !== doc || !isTrusted(id) || typeof shown !== 'boolean') { trace('strip', { tab: tabId, sent: false }); return false }
+      const sent = sendCanvas(id, CANVAS_CHANNELS.strip, { doc, shown })
+      trace('strip', { wc: id, tab: tabId, shown, sent })
       return sent
     },
   }

@@ -58,7 +58,7 @@ import { WINDOW_EVENTS, type AppBody, type AppKind, type TabIdent } from '../../
 import type { CmdIn, CmdVia } from '../../../src/shared/perf-records.ts'
 import { docProof } from '../../../src/server/proof.ts'
 import { readAtMost } from './proof.ts'
-import { values, type Files, type Home } from './config.ts'
+import { onChange as onFilesChange, settingsSet, values, type Files, type Home } from './config.ts'
 import { bridgeNow, type CanvasReports } from './bridge.ts'
 import { attachNav, type NavAdapter, type NavEvent } from './nav.ts'
 import type { RegistryEntry, RegistryEvent } from './registry.ts'
@@ -84,7 +84,7 @@ import { exportReport, type ExportResult } from './report.ts'
 import { flushQueued } from './perflog.ts'
 import {
   appPrefs, APP_ORIGIN, attachContent, captureWindow, compose, contentView, detachContent, hideWindow, mainWindow, onAppReady, openWindow,
-  focusWindow, onStripTrouble, pageOf, pageView, sendHeld, sendPill, sendToStrip, setComposePorts, showWindow, stripContents, stripReady, viewsNow, windowVisible,
+  focusWindow, onStripTrouble, pageOf, pageView, sendHeld, sendPill, sendToStrip, setComposePorts, showWindow, stripContents, stripReady, viewsNow, wakeStrip, windowVisible,
 } from './window.ts'
 import { note, provide, testMode } from './testing/index.ts'
 import { T } from './timings.ts'
@@ -152,6 +152,9 @@ export interface TrustPort {
   /** spec 41 section 2: `mv:corners` to the tab's document `doc` while admitted and trusted (bridge.ts `corners`, the
    *  one sender); without it views.ts calls the installed bridge's */
   corners?(tabId: string, doc: string, c: Corners): boolean
+  /** spec 48 D: `mv:strip` to the tab's document `doc` while admitted and trusted (bridge.ts `strip`, the one sender);
+   *  without it views.ts calls the installed bridge's */
+  strip?(tabId: string, doc: string, shown: boolean): boolean
 }
 
 /**
@@ -980,7 +983,7 @@ export function runCommand(c: AppCommand, via: 'key' | 'menu', key?: KeyFrom): v
       // focus goes, whoever the recorded owner is (one left on the strip by a menu that closed as the grant came)
       const at = activeTab()
       if (at?.kind === 'local' && at.reports.immersiveGrant === 'on') { mainEnds.add(at.id); compose(); focusStrip() }
-      else f6()
+      else { wakeStrip(); f6() }   // spec 48 D4: a strip the setting has away comes first, then takes focus
       h.done(); return
     }
     case 'mark-flash':
@@ -1676,6 +1679,18 @@ function cornersTo(t: Tab, w: { fullScreen: boolean; placed: Layout }): void {
   j('corners', { tab: t.id, ...c, sent })
 }
 
+/**
+ * Spec 48 D: whether the strip shows over the tab's document by the Tab strip setting (`mv:strip`), on the corners'
+ * terms - after its hello, on change, reset at every commit. A document starts shown: nothing goes out until it is away.
+ */
+function stripTo(t: Tab, shown: boolean): void {
+  if (t.kind !== 'local' || !t.doc?.trusted || !t.doc.doc || !t.reports.hello) return
+  if (t.reports.stripSent === shown || (t.reports.stripSent === undefined && shown)) return
+  const sent = trust.strip ? trust.strip(t.id, t.doc.doc, shown) : bridgeNow()?.strip(t.id, t.doc.doc, shown) ?? false
+  if (sent) t.reports.stripSent = shown
+  j('strip', { tab: t.id, shown, sent })
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Spec 32 D6.4: the workspaces whose Recently here card Home hides - the running ones, and those an open gone tab
 // shows (a workspace never has a recent card beside a tab's card). `runningWorkspaces` stays as it is: it also feeds
@@ -1850,6 +1865,7 @@ function menuModel(): MenuModel {
     tabs: tabsList,
     header: Number(process.getSystemVersion().split('.')[0]) >= 14,
     update: updateMenu(),                                            // A5.1 #22: the updater's item, none before it starts
+    strip: values().config.tabStrip,                                 // spec 48 D: View > Tab Strip's mark
   }
 }
 
@@ -2056,7 +2072,9 @@ export function startViews(i: StartInput): void {
   })
   watchWindowEvents()
   // spec 32 B1.4, C8: what each compose reads of views.ts - the menu's state and the immersive gate's answer per tab
-  setComposePorts({ immersive: immersiveFor, corners: cornersTo, menuOpen })
+  setComposePorts({ immersive: immersiveFor, corners: cornersTo, menuOpen, stripMode: () => values().config.tabStrip ?? 'always', strip: stripTo })
+  // spec 48 D: the Tab strip setting applies at once, from Settings, the menu, an agent's `marver app strip` or the file
+  onFilesChange((f) => { if (f === 'config') compose() })
   // B12.4: any app command closes the menu before it runs - but its own open requests, which replace it (B3.2)
   setBeforeCmd((name) => { if (name !== 'tab-menu' && name !== 'tabs-more') closeMenu() })
   // B3.6, B12.6: the strip's renderer crashed or hangs - the menu's grown view taken back at once
@@ -2124,6 +2142,10 @@ export function startViews(i: StartInput): void {
         void exportNow('menu').then((r) => endExport(h, r))
       },
       rebuild: () => buildNow(true),
+      strip: (mode) => {                                               // spec 48 D: View > Tab Strip, written as Settings writes it
+        const h = appCmd('setting', { ...APP_MENU, arg: 'tabStrip' })
+        void settingsSet({ file: 'config', key: 'tabStrip', value: mode }).then((r) => { if (r.ok) h.done(); else h.fail(r.why) })
+      },
     },
   })
 

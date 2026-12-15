@@ -138,6 +138,7 @@ vi.mock('../../src/main/window.ts', () => ({
   },
   setComposePorts: (p: typeof m.composePorts) => { m.composePorts = p },
   stripReady: () => m.stripReady,
+  wakeStrip: () => {},   // spec 48 D: F6's wake of a strip the setting has away (none here: the strip always shows)
   onStripTrouble: (fn: (why: 'gone' | 'unresponsive') => void) => { m.trouble = fn; return () => {} },
   sendToStrip: (ch: string, p: unknown) => { m.toStrip.push([ch, p]) },
   contentView: (id: string) => content.get(id),

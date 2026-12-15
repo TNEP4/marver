@@ -94,3 +94,24 @@ describe('corners, the sender (spec 41 section 2)', () => {
     expect(lines).toEqual([[true, null], [false, 'not admitted'], [false, 'payload']])
   })
 })
+
+describe('strip, the sender (spec 48 part D, app 1.5.0) - the same gate', () => {
+  const sentStrip = () => m.sent.filter((s) => s.ch === CANVAS_CHANNELS.strip).map((s) => s.p)
+  it('is mv:strip, main to canvas: { doc, shown } to the admitted, trusted document named, nothing else', () => {
+    expect(CANVAS_CHANNELS.strip).toBe('mv:strip')
+    expect(m.on.has(CANVAS_CHANNELS.strip)).toBe(false)
+    expect(bridge.strip('t1', docOf(), false)).toBe(true)
+    expect(bridge.strip('t1', docOf(), true)).toBe(true)
+    expect(bridge.strip('t1', docOf(), 'no' as never)).toBe(false)
+    const was = docOf()
+    expect(bridge.strip('t1', 'B'.repeat(22), false)).toBe(false)
+    expect(bridge.strip('t2', was, false)).toBe(false)
+    m.trusted = false
+    expect(bridge.strip('t1', was, false)).toBe(false)
+    m.trusted = true
+    m.commits = 2
+    m.navFns.get(7)!({ kind: 'commit', attributed: true })
+    expect(bridge.strip('t1', was, false)).toBe(false)
+    expect(sentStrip()).toEqual([{ doc: was, shown: false }, { doc: was, shown: true }])
+  })
+})

@@ -41,6 +41,8 @@
  * accepts); another document's message is dropped, and a bad value for this one clears the held value (listeners hear
  * `null` once, the ring fades back). The last value is held and handed at once to a
  * listener that comes after it (`onCorners`), so a shell that subscribes late still draws the window's corners.
+ * Spec 48 part D (app 1.5.0): `mv:strip { doc, shown }` - the tab strip over this document by the Tab strip setting -
+ * the same way: this document's alone, a boolean, held and replayed to a late listener (`onStrip`).
  * `onPresent` and the presentation are untouched.
  */
 import { contextBridge, ipcRenderer } from 'electron'
@@ -77,6 +79,9 @@ const immersiveFns = new Set<(s: { on: boolean; end?: boolean }) => void>()
 const cornersFns = new Set<(c: Corners | null) => void>()
 /** spec 41: the window's corners main last sent this document (null: none yet) */
 let corners: Corners | null = null
+const stripFns = new Set<(s: { shown: boolean }) => void>()
+/** spec 48 D: whether the tab strip shows over this document, as main last said (null: nothing said - it shows) */
+let stripShown: boolean | null = null
 /** spec 32 C2: the last wish's `n` (0: none sent yet) */
 let wishN = 0
 /** the display's rate main last said (`display` ask) */
@@ -211,6 +216,13 @@ ipcRenderer.on(CANVAS_CHANNELS.corners, (_e, m: Record<string, unknown> | null) 
   for (const fn of [...cornersFns]) { try { fn({ ...c }) } catch { /* the page's own */ } }
 })
 
+// spec 48 D: the tab strip shown or away over this document, by the Tab strip setting; held for a late listener
+ipcRenderer.on(CANVAS_CHANNELS.strip, (_e, m: Record<string, unknown> | null) => {
+  if (!m || !doc || m.doc !== doc || typeof m.shown !== 'boolean') return
+  stripShown = m.shown
+  for (const fn of [...stripFns]) { try { fn({ shown: m.shown }) } catch { /* the page's own */ } }
+})
+
 // A4: a live picture of this document's view (A4.6 #35)
 const WHYS = new Set<string>(CAPTURE_WHY)
 const side = (v: unknown): v is number => whole(v, BOUNDS.captureLong) && v >= 1
@@ -290,6 +302,13 @@ const api: MarverAppV1 = {
     cornersFns.add(fn)
     if (corners) { const c = { ...corners }; try { fn(c) } catch { /* the page's own */ } }
     return () => { cornersFns.delete(fn) }
+  },
+  // spec 48 D: the tab strip shown or away; a listener that comes after a value hears it at once
+  onStrip: (fn: (s: { shown: boolean }) => void) => {
+    if (typeof fn !== 'function') return () => {}
+    stripFns.add(fn)
+    if (stripShown !== null) { try { fn({ shown: stripShown }) } catch { /* the page's own */ } }
+    return () => { stripFns.delete(fn) }
   },
 }
 contextBridge.exposeInMainWorld('marverApp', api)

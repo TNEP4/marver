@@ -101,6 +101,8 @@ export interface TabReports {
   /** spec 41 section 2: the corners last sent to this document (corners.ts `cornersKey`, views.ts), reset with the
    *  reports at every commit, so a new document gets them at its first compose after its hello */
   cornersSent?: string
+  /** spec 48 D: the strip's shown last sent to this document (`mv:strip`, views.ts), reset with the reports */
+  stripSent?: boolean
 }
 
 /**

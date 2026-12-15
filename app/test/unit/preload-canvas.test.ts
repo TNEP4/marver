@@ -308,3 +308,32 @@ describe('the canvas preload: the window\'s corners (spec 41 section 2, app 1.3.
     expect(heard).toEqual([C26])
   })
 })
+
+describe('the canvas preload: the tab strip shown or away (spec 48 part D, app 1.5.0)', () => {
+  interface StApi { onStrip(fn: (s: unknown) => void): () => void }
+  it('onStrip hears mv:strip for this admitted document alone, a boolean only; the last value replayed to a late listener; unsubscribe stops it; a throwing listener stops no other', async () => {
+    const api = await load({ reopen: false, inset: 44 }) as unknown as StApi
+    const heard: unknown[] = []
+    api.onStrip(() => { throw new Error('the page') })
+    api.onStrip((s) => heard.push(s))
+    expect(typeof api.onStrip('nope' as never)).toBe('function')
+    main(CANVAS_CHANNELS.strip, { doc: DOC, shown: false })                     // before the admit: not this document's
+    main(CANVAS_CHANNELS.admit, { doc: DOC })
+    const none: unknown[] = []
+    api.onStrip((s) => none.push(s))
+    expect(none).toEqual([])                                                      // nothing came yet: nothing replayed
+    main(CANVAS_CHANNELS.strip, { doc: 'B'.repeat(22), shown: false })           // another document's
+    for (const bad of [{ shown: 'false' }, { shown: 0 }, {}]) main(CANVAS_CHANNELS.strip, { doc: DOC, ...bad })
+    main(CANVAS_CHANNELS.strip, null)
+    main(CANVAS_CHANNELS.strip, { doc: DOC, shown: false, x: 1 })
+    expect(heard).toEqual([{ shown: false }])
+    const late: unknown[] = []
+    const off = api.onStrip((s) => late.push(s))
+    expect(late).toEqual([{ shown: false }])
+    off()
+    main(CANVAS_CHANNELS.strip, { doc: DOC, shown: true })
+    expect(late).toHaveLength(1)
+    expect(heard).toEqual([{ shown: false }, { shown: true }])
+    expect(wire.sent.filter((s) => s.ch === CANVAS_CHANNELS.strip)).toEqual([])   // main to canvas only
+  })
+})

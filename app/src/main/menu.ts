@@ -25,7 +25,7 @@
  * Marver Help on the install page.
  */
 import type { MenuItemConstructorOptions } from 'electron'
-import type { MenuItem } from '../../../src/shared/app-api.ts'
+import { TAB_STRIP, type MenuItem, type TabStrip } from '../../../src/shared/app-api.ts'
 import type { TabKind } from '../shared/channels.ts'
 import { ACCELERATORS, type AppCommand } from './keys.ts'
 import type { UpdateMenuItem, UpdateToken } from './update-model.ts'
@@ -52,6 +52,8 @@ export interface MenuModel {
   header: boolean
   /** A5.1 #22: the updater's item after About Marver (update-model.ts's `menuItem`); null, none (`blocked feed`) */
   update: UpdateMenuItem | null
+  /** spec 48 D: the Tab strip setting in force - View > Tab Strip's radio mark (absent: no Tab Strip item) */
+  strip?: TabStrip
 }
 
 export interface MenuActs {
@@ -65,6 +67,8 @@ export interface MenuActs {
   update(token: UpdateToken): void
   /** A5.1 #28: Help > Export Performance Report…, a save panel, then the file shown in Finder */
   exportReport(): void
+  /** spec 48 D: View > Tab Strip - the setting written as Settings writes it */
+  strip?(mode: TabStrip): void
   /** build the menu again now (after any canvas item's click: the mark shows the page's state) */
   rebuild(): void
   /**
@@ -78,6 +82,8 @@ export interface MenuActs {
 export const HELP_URL = 'https://github.com/TNEP4/marver/blob/main/docs/app.md'
 
 const sep: MenuItemConstructorOptions = { type: 'separator' }
+/** spec 48 D: View > Tab Strip's items, in the setting's order */
+export const STRIP_LABELS: Record<TabStrip, string> = { always: 'Always', hideUi: 'With Hide UI', hover: 'Wake on Hover', never: 'Never' }
 
 export function menuTemplate(m: MenuModel, acts: MenuActs): MenuItemConstructorOptions[] {
   const cmd = (c: AppCommand, label: string, extra: Partial<MenuItemConstructorOptions> = {}): MenuItemConstructorOptions =>
@@ -137,6 +143,11 @@ export function menuTemplate(m: MenuModel, acts: MenuActs): MenuItemConstructorO
       // trust still hold - never whichever tab is active by then. The keys are the app's (keys.ts: the active tab)
       cmd('reload', 'Reload Canvas', { id: 'reload', enabled: a.canReload, click: tabItem(a.token, 'reload') }),
       cmd('force-reload', 'Force Reload', { id: 'force-reload', enabled: a.canReload, click: tabItem(a.token, 'force-reload') }), sep,
+      // spec 48 D: the Tab strip setting, as Settings' View group has it; a pick of the mark in force writes nothing
+      ...(m.strip ? [{ label: 'Tab Strip', id: 'tab-strip', submenu: TAB_STRIP.map((mode): MenuItemConstructorOptions => ({
+        id: `strip:${mode}`, type: 'radio', label: STRIP_LABELS[mode], checked: m.strip === mode,
+        click: () => { if (m.strip !== mode) acts.strip?.(mode); acts.rebuild() },
+      })) }, sep] : []),
       // no full-screen item of ours (app 1.3.1): AppKit adds its own here (fn-F), and ⌃⌘F is keys.ts's - see below
       cmd('devtools', 'Developer Tools'),
     ] },

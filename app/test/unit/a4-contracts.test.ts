@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 // dom.ts (ICON_NAMES below) reads the colour scheme at load: a page's module, here in node
 vi.hoisted(() => { (globalThis as { matchMedia?: unknown }).matchMedia ??= () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
 import {
-  BOUNDS, CANVAS_CHANNELS, CAPTURE_WHY, FEATURE, LIVE_BOUNDS, LIVE_KINDS, LIVE_TITLES_MAX, LIVE_WIRE, OPEN_RESULTS,
+  BOUNDS, CANVAS_CHANNELS, CAPTURE_WHY, FEATURE, LIVE_BOUNDS, LIVE_KINDS, LIVE_TITLES_MAX, LIVE_WIRE, OPEN_RESULTS, TAB_STRIP,
   type CaptureAnswer, type Corners, type ImmersiveAnswer, type LiveEvent, type LiveItem, type LiveKind, type MarverAppV1, type OpenItem, type OpenResult,
 } from '../../../src/shared/app-api.ts'
 import { MOTION } from '../../../src/shared/immersive.ts'
@@ -198,6 +198,17 @@ describe('spec 32\'s amendments (F1-F3b), frozen at the contract commit (G3)', (
     const three: Corners = { tl: 16, tr: 16, br: 16 }
     const ports: (keyof ComposePorts)[] = ['immersive', 'corners', 'menuOpen']
     expect([keys, c, three, ports]).toHaveLength(4)
+  })
+  it('spec 48 D (app 1.5.0): mv:strip, main to canvas, with the optional onStrip; the Tab strip setting\'s four modes; WindowView.overlay', () => {
+    expect(CANVAS_CHANNELS.strip).toBe('mv:strip')
+    expect(new Set(Object.values(CANVAS_CHANNELS)).size).toBe(Object.keys(CANVAS_CHANNELS).length)
+    const old: MarverAppV1 = { v: 1, topInset: 0, reopen: false, hello() {}, theme() {}, busy() {}, menu() {}, onAppState: () => () => {}, onMenuClick: () => () => {} }
+    expect(old.onStrip).toBeUndefined()
+    expect(TAB_STRIP).toEqual(['always', 'hideUi', 'hover', 'never'])
+    const keys: (keyof Bridge)[] = ['strip']
+    const ports: (keyof ComposePorts)[] = ['stripMode', 'strip']
+    const wv: WindowView = { rev: 1, focused: true, fullScreen: false, overlay: true }
+    expect([keys, ports, wv.overlay]).toHaveLength(3)
   })
   it('Home\'s inputs: cancel and keys on tab:activate, the card actions, why missing; a hung tab', () => {
     const cancel: TabActivate = { id: 't1', via: 'key', cancel: true }
