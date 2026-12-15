@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { CLI } from './dev-server.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { appendEvents, readLog, replay } from '../src/server/comments.ts'
@@ -159,6 +161,14 @@ describe('the CLI and Live Jam on a board comment', () => {
     await expect(commentsCommand(root, 'new', undefined, { point: '1,2', body: 'x' })).rejects.toThrow(/name the board/)
     await expect(commentsCommand(root, 'new', undefined, { board: 'nope', point: '1,2', body: 'x' })).rejects.toThrow(/no board "nope"/)
     expect(readLog(dir(), 'flow')).toHaveLength(n)
+  })
+
+  it('through the real command line: --board 001 is the board named 001, never 1', () => {
+    writeFileSync(join(root, 'design', 'boards', '001.json'), JSON.stringify({ version: 1, name: '001', auto: false, nodes: [{ key: 'z-cart', frame: 'shop/cart', x: 0, y: 0, w: 390, h: 844 }] }))
+    const out = execFileSync(process.execPath, [CLI, 'comments', 'new', '--board', '001', '--point', '-10,20', '--body', 'Left of it', '--root', root], { encoding: 'utf8' })
+    expect(out).toContain('(board 001)')
+    expect(readLog(dir(), '001')[0]).toMatchObject({ board: '001', anchor: { at: { x: -10, y: 20 }, near: '10 left of shop/cart' } })
+    expect(existsSync(join(dir(), '1.jsonl'))).toBe(false)
   })
 
   it('list says where it is; --json keeps the anchor; move refuses it', async () => {

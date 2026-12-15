@@ -167,6 +167,11 @@ cli
         const at = process.argv.indexOf('--element')
         opts.element = at >= 0 ? process.argv[at + 1] : process.argv.find((s) => s.startsWith('--element='))?.slice(10) ?? opts.element
       }
+      // a board is a slug: the parser makes `--board 001` the number 1 - read it back as typed
+      if (opts.board !== undefined) {
+        const at = process.argv.indexOf('--board')
+        opts.board = at >= 0 ? process.argv[at + 1] : process.argv.find((s) => s.startsWith('--board='))?.slice(8) ?? opts.board
+      }
       // file paths as typed: the parser makes `--file 001` the number 1, a bare `--file` true, and an absent one
       // [undefined] - read them back from the arguments, and no --file is no files
       {
