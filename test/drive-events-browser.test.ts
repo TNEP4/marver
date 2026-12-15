@@ -290,6 +290,19 @@ describe('spec 48 Part E: a canvas its page hides sleeps', () => {
     expect(await heard(1)).toEqual(['visibility true'])
   }, 90_000)
 
+  it('a room that opens before it displays: open a frame, then a node, on a board not loaded yet - each boots, asked for by name', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await visit()
+    await t.ev(`(document.getElementById('canvas').style.display = 'none', 1)`)
+    await t.until(`__heard.some((m) => m.marver === 'visibility' && !m.visible)`)
+    expect(await t.asks({ do: 'open', frame: 'proto/one' })).toMatchObject({ ok: true, visible: false, state: { board: 'proto' } })
+    expect(await t.inside(`__mvStore.getState().nodes.find((n) => n.key === 'q2').status`)).toBe('loading')   // not asked: it waits
+    expect(await t.asks({ do: 'open', node: 'q2' })).toMatchObject({ ok: true, visible: false })
+    expect(await t.inside(`__mvStore.getState().nodes.map((n) => n.status).join()`)).toBe('ready,ready')
+    await t.ev(`(document.getElementById('canvas').style.display = '', 1)`)
+    await t.until(`__heard.some((m) => m.marver === 'visibility' && m.visible)`)
+  }, 90_000)
+
   it('a canvas that is the page itself is the tab: a root of no size changes nothing', async (ctx) => {
     if (!browser) return ctx.skip()
     const s = await browser.tab({ width: 1400, height: 900 })
