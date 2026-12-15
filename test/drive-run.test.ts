@@ -21,7 +21,7 @@ function world() {
     held: null as DriveState['held'], visible: true, locked: false, stopped: false, nav: 0, input: 0,
     log: [] as string[], ctxs: [] as Ctx[], lit: null as string | null,
     /** settle: what the frame's stillness waits on (null: still at once), and each wait's bound */
-    still: null as Promise<unknown> | null, stills: [] as { by: number; same: () => boolean; still: boolean }[],
+    still: null as Promise<unknown> | null, seq: 1, stills: [] as { by: number; same: () => boolean; still: boolean }[],
     /** element names each frame has, and the ones that show */
     has: { 'deck/06-price': ['price'], 'demo/one': ['buy'], 'demo/two': ['buy'] } as Record<string, string[]>, shows: true,
     /** awaited by every move in play, before it lands */
@@ -33,7 +33,7 @@ function world() {
     did(kind: Input) { w.input++; for (const fn of [...w.person]) fn(kind) },
     changes() { for (const fn of w.changed) fn() },
   }
-  const surface = (at: string): Surface => ({ iframe: { at } as unknown as HTMLIFrameElement, win: {} as Window, doc: { at, getAnimations: () => [] } as unknown as Document, at, boot: 'b', seq: 1 })
+  const surface = (at: string): Surface => ({ iframe: { at } as unknown as HTMLIFrameElement, win: {} as Window, doc: { at, getAnimations: () => [] } as unknown as Document, at, boot: 'b', seq: w.seq })
   const land = async (at: string, ctx: Ctx) => {
     w.ctxs.push(ctx)
     await w.gate
@@ -875,6 +875,39 @@ describe('spec 48: settle', () => {
     const c = run([{ do: 'back' }])
     expect(await b).toMatchObject({ ok: false, error: { code: 'superseded' } })
     expect(await c).toMatchObject({ ok: true })
+  })
+  it('its own deadline: the command\'s passing meanwhile (a page that slept, a late frame) is settled false - never a timeout', async () => {
+    const { w, run } = world()
+    await run([{ do: 'play' }])
+    w.still = new Promise(() => {})
+    const now = vi.spyOn(Date, 'now'), t0 = Date.now()
+    try {
+      const a = run([{ do: 'next' }], { settle: true, timeout: 1000 })
+      await wait(30)
+      now.mockImplementation(() => t0 + 60_000)   // the clock jumps past the command's deadline while it settles
+      await wait(150)                              // ...and the command's own watch looks meanwhile
+      now.mockRestore()
+      expect(await a).toMatchObject({ ok: true, settled: false, state: { frame: DECK[1] } })
+    } finally { now.mockRestore() }
+  })
+  it('what it ends on is checked: another showing is superseded; nothing playing, or covered, says nothing', async () => {
+    const { w, run } = world()
+    await run([{ do: 'play' }])
+    let g = gate(); w.still = g.p
+    let a = run([{ do: 'next' }], { settle: true })
+    await wait(20); w.seq = 2; g.open()
+    expect(await a).toMatchObject({ ok: false, done: 1, error: { code: 'superseded' } })
+    g = gate(); w.still = g.p
+    a = run([{ do: 'next' }], { settle: true })
+    await wait(20); w.covered = true; g.open()
+    const covered = await a
+    expect(covered).toMatchObject({ ok: true, visible: false })
+    expect(covered).not.toHaveProperty('settled')
+    w.covered = false
+    g = gate(); w.still = g.p
+    a = run([{ do: 'next' }], { settle: true })
+    await wait(20); w.frame = null; g.open()
+    expect(await a).not.toHaveProperty('settled')
   })
   it('only a command that leaves something playing, in a page the person sees, carries it; motion none is still at once', async () => {
     const { w, run } = world()

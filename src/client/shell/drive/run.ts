@@ -96,7 +96,10 @@ interface Flight { from: Caller; why: DriveError | null; step: number; ctx: Ctx;
   /** its rights are being asked: their answer, not the guess before it, says what happens */
   asking?: boolean
   /** what the spotlight was put on before the new slide showed (`beforeReveal`) */
-  lit: Element | null }
+  lit: Element | null
+  /** its steps are done and it waits for the frame to be still (`settle`): that wait has a deadline of its own, and the
+   *  command's never turns the move into a timeout */
+  settling?: boolean }
 
 export function createDrive({ play, els, spot, ui, shell, person, page }: Parts): Drive {
   let flight: Flight | null = null
@@ -285,11 +288,25 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
    *  past it (an answer that waits for this never turns into a timeout). Nothing playing, or a page nobody sees: no word */
   async function still(f: Flight): Promise<boolean | undefined> {
     const s = playing()
-    if (!s || !shell.visible() || !f.ctx.alive()) return undefined
+    if (!s || !inSight() || !f.ctx.alive()) return undefined
     // the same showing throughout: another one is no longer what this command left
-    const same = () => { const p = playing(); return !!p && p.boot === s.boot && p.seq === s.seq && shell.visible() }
-    const r = await Promise.race([els.untilStill(s.doc, f.ctx, { by: Math.min(Date.now() + LAND_MS, f.until - 250), same }), f.ended.then(() => false)])
-    return shell.visible() ? r : undefined
+    const shows = (p: Surface | null) => !!p && p.boot === s.boot && p.seq === s.seq
+    // its own deadline: past it the answer is `settled: false`, never a timeout; the person and a newer command still end it
+    f.settling = true
+    const by = Math.min(Date.now() + LAND_MS, f.until - 250), over = new AbortController(), stop = () => over.abort()
+    const timer = setTimeout(stop, by - Date.now())
+    f.ctx.signal.addEventListener('abort', stop, { once: true })
+    const ctx: Ctx = { ...f.ctx, signal: over.signal, alive: () => !over.signal.aborted && f.ctx.alive() }
+    let r: boolean
+    try {
+      r = await Promise.race([els.untilStill(s.doc, ctx, { by, same: () => shows(playing()) && inSight() }),
+        new Promise<false>((done) => over.signal.addEventListener('abort', () => done(false), { once: true }))])
+    } finally { clearTimeout(timer); f.ctx.signal.removeEventListener('abort', stop) }
+    // what it ended on: nothing playing, or out of sight - no word; another showing - no longer this command's
+    const now = playing()
+    if (!now || !inSight()) return undefined
+    if (!shows(now)) { f.end({ code: 'superseded', message: 'the canvas went somewhere else meanwhile' }); return undefined }
+    return r
   }
 
   function takeOff(c: Command, from: Caller, nav: number, until: number): Flight {
@@ -303,7 +320,7 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
         alive() {
           if (f.why) return false
           // the clock itself, not only the timer: a page that slept wakes with its timers late
-          const why = Date.now() >= f.until ? LATE : touches >= f.step && !f.asking && !from.hands() ? NO_HANDS : !shell.isLatest(nav) ? { code: 'superseded' as const, message: 'the canvas went somewhere else meanwhile' }
+          const why = Date.now() >= f.until && !f.settling ? LATE : touches >= f.step && !f.asking && !from.hands() ? NO_HANDS : !shell.isLatest(nav) ? { code: 'superseded' as const, message: 'the canvas went somewhere else meanwhile' }
             : shell.shut() ?? (c.steps.every(harmless) ? null : held())
           if (why) f.end(error(why))
           return !f.why

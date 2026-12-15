@@ -269,9 +269,11 @@ describe('seen, and scrolled to', () => {
       setTimeout(() => root.setAttribute('data-sl-entered', ''), 100)
       const armed = await e.untilStill(doc, ctx(false), o())
       root.removeAttribute('data-sl-play'); root.removeAttribute('data-sl-entered')
+      // motion none with no time left: still finished at once, never settled false
+      again(); const late = await e.untilStill(doc, ctx(true), { by: Date.now() - 1, same: () => true }); const op3 = win.getComputedStyle(el('later')).opacity
       const pulsing = doc.getAnimations().some((a) => a.playState === 'running' && a.effect.getComputedTiming().endTime === Infinity)
-      return { still, ms, op, now, ms2, op2, capped, ms3, other, ended, waiting, armed, pulsing }`)
-    expect(r).toMatchObject({ still: true, op: '1', now: true, op2: '1', capped: false, other: false, ended: false, waiting: false, armed: true, pulsing: true })
+      return { still, ms, op, now, ms2, op2, capped, ms3, other, ended, waiting, armed, late, op3, pulsing }`)
+    expect(r).toMatchObject({ still: true, op: '1', now: true, op2: '1', capped: false, other: false, ended: false, waiting: false, armed: true, late: true, op3: '1', pulsing: true })
     expect(r.ms).toBeGreaterThan(1050)
     expect(r.ms).toBeLessThan(2500)
     expect(r.ms2).toBeLessThan(200)
