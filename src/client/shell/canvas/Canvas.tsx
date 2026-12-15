@@ -263,6 +263,22 @@ export function Canvas() {
     // ...but its frame queued before that still lands its own end when it runs (the library cannot cancel it; in a tab
     // in the background, when frames resume): this landing goes again right after it, unless a newer flight came since
     if (landed) requestAnimationFrame(() => { if (gen === flyGen) ref.current?.setTransform(x, y, scale, 0) })
+    // hidden while it flies (an embedding page's display: none, the tab sent back): no frame comes to carry it on - it lands
+    // where it was going, now, as this same flight (what waits for it sees it land; its own last frame, when frames come
+    // again, lands it there too)
+    if (ms) {
+      const hide = () => {
+        if (shownPage.visibilityState !== 'hidden') return
+        off()
+        if (gen !== flyGen || !flight || !ref.current) return
+        flight = null
+        ref.current.instance.animation = null
+        ref.current.setTransform(x, y, scale, 0)
+      }
+      const off = () => { shownPage.removeEventListener('visibilitychange', hide); clearTimeout(over) }
+      const over = setTimeout(off, ms + 250)
+      shownPage.addEventListener('visibilitychange', hide)
+    }
     aimed()
   }
   const scaleTimer = useRef(0)
@@ -366,7 +382,8 @@ export function Canvas() {
       const gen = flyGen
       while (gen === flyGen && !signal?.aborted) {
         if (!canvasCtl.cameraBusy()) return true
-        await new Promise((r) => requestAnimationFrame(r))
+        // a frame, or 100 ms where none come (a page hidden meanwhile: its flight has landed)
+        await new Promise((r) => { const late = setTimeout(r, 100); requestAnimationFrame(() => { clearTimeout(late); r(null) }) })
       }
       const t = ref.current?.instance.transformState
       if (signal?.aborted && gen === flyGen && t && canvasCtl.cameraBusy()) fly(t.positionX, t.positionY, t.scale, 0)   // called off: here, not there
