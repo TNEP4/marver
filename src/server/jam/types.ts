@@ -372,6 +372,9 @@ export interface PacketMember {
    *  Recomputed from the brief whenever the member is rebuilt - never kept beside it */
   files?: import('./packet.ts').PacketFile[]
   draw?: PacketDraw
+  /** a comment on the board itself (spec 48 C): its point, world px, and the frames around it now - derived from the
+   *  board when the packet is written, never the comment's own `near` words. Outside the hashed brief */
+  canvas?: { at: { x: number; y: number }; near?: string }
 }
 export interface PacketDrawElement { id: string; type: string; words: string; box: { x: number; y: number; w: number; h: number } }
 export interface PacketDraw {

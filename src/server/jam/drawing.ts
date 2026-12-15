@@ -1,5 +1,6 @@
 /** The drawing part of a packet is rebuilt from the file, outside the frozen brief. */
-import { isDrawAnchor } from '../../shared/anchor.ts'
+import { isBoardAnchor, isDrawAnchor, validBoardAnchor } from '../../shared/anchor.ts'
+import { boardRelation } from '../board-geometry.ts'
 import type { Thread } from '../comments.ts'
 import { ownsMessage } from '../own.ts'
 import { drawingThreads, elementWords, readDrawing } from '../draw/comments.ts'
@@ -7,9 +8,16 @@ import type { DrawElement } from '../../shared/draw-protocol.ts'
 import { sanitize } from './packet.ts'
 import type { PacketDraw, PacketMember } from './types.ts'
 
-export function drawingContext(root: string, board: string, thread?: Thread): Pick<PacketMember, 'anchor' | 'draw'> {
+export function drawingContext(root: string, board: string, thread?: Thread): Pick<PacketMember, 'anchor' | 'draw' | 'canvas'> {
   if (!thread) return {}
   const a = thread.anchor
+  // a comment on the board itself (spec 48 C): its point, checked, and the frames around it as the board is now - never
+  // the comment's own `near` words, which anyone who can comment writes
+  if (isBoardAnchor(a)) {
+    if (!validBoardAnchor(a)) return {}
+    const near = boardRelation(root, board, a.at)
+    return { canvas: { at: { x: a.at.x, y: a.at.y }, ...(near ? { near: sanitize(near, 600) } : {}) } }
+  }
   // The copied anchor of someone else's thread carries identifiers only, including for screens.
   const mine = ownsMessage(root, board, thread.id)
   const anchor = a === undefined ? {} : { anchor: mine ? a : isDrawAnchor(a) ? { el: { draw: 'id' in a.el.draw ? { id: a.el.draw.id } : {} } } : {} }
@@ -36,6 +44,9 @@ export function drawingContext(root: string, board: string, thread?: Thread): Pi
   }
   return { ...anchor, draw }
 }
+/** A member on the board itself, as a brief says it (spec 48 C): where it points, from the packet's checked data. */
+export const canvasSubject = (m: PacketMember): string =>
+  `${m.id}: a comment on the board itself - the owner points at the canvas at (${m.canvas!.at.x}, ${m.canvas!.at.y})${m.canvas!.near ? `, ${m.canvas!.near}` : ', on an empty board'}. New frames go there (rules, block 5).`
 export function drawingSubject(d: PacketDraw): string {
   const e = d.element
   return `${e ? `element ${e.id} (${e.type}${e.words ? ` ${JSON.stringify(e.words)}` : ''})` : d.gone ? `element gone (${d.gone})` : d.paper ? `paper ${d.paper.join(',')}` : 'the elements'} of drawing ${d.frame}`
