@@ -187,6 +187,31 @@ and move behind » a little sooner instead.
 The strip and Home follow Reduce Transparency and Increase Contrast, and show a clear focus ring when you use the
 keyboard.
 
+### Hiding the strip
+
+From app 1.5.0 the strip can step aside. Choose how in Settings (its View group: **Tab strip**) or in View > Tab Strip:
+
+- **Always** (the default): the strip shows, as before.
+- **With Hide UI**: the strip goes while the canvas hides its UI - `h`, the Hide UI button, or an agent's
+  `drive ui` - and comes back with it. Home, Settings and the shared canvases keep it.
+- **Wake on hover**: the strip is hidden; rest the pointer at the very top of the window and it slides in over the
+  canvas, which does not move. It goes half a second after the pointer leaves it.
+- **Never**: the strip stays hidden, even at the top edge. The window's buttons come alone when the pointer reaches the
+  top-left corner.
+
+While the strip is hidden, a band 16 px tall along the top still drags the window (over a canvas that sits below the
+strip, the whole 44 px), and every key still works: ⌘T Home, ⌘, Settings, ⌘1 to ⌘8, ⌘9 the last canvas, ⌃Tab and ⌃⇧Tab
+(or ⇧⌘[ and ⇧⌘]), and the Window menu's list of tabs. F6 brings the strip and puts the keyboard on it, in every mode; it
+stays while it has the keyboard or its menu is open. Play with Hide UI still takes the whole window, as before.
+
+A canvas on Marver 0.48 or later also drops the band of ground under the strip while the strip is away, so the board
+runs up to the window's top edge.
+
+**For an agent:** `npx marver app strip` prints the mode; `npx marver app strip hover` (or `always`, `hideUi`, `never`)
+sets it in `~/.marver/config.json` as Settings does and waits up to 2 s for the app to confirm, then prints one line:
+applied, not applied (with why), or app not running. It needs the app running, 1.5.0 or later. Editing `config.json`
+(`"tabStrip"`) works too.
+
 ## Hide UI in play
 
 In play, prototype, slides or focus mode, `h` (Hide UI) takes the whole window: the tab strip and the window's buttons
@@ -320,8 +345,8 @@ and roughly when, and attach the file.
 Marver keeps its settings and its state in `~/.marver/`, beside the files `marver dev` keeps there. At every launch
 the app writes a `README.md` in it, for you and your coding agent: every file, every setting, and the rules for
 changing them (edits to the README itself are lost). Settings (Marver > Settings…) writes `config.json` and
-`theme.json`: Updates, Appearance (System, Light or Dark; D switches light and dark there and on Home), Tabs, Notices
-and Performance, each row with its key's name. A file that does not apply shows at the top of Settings, with what is
+`theme.json`: Updates, Appearance (System, Light or Dark; D switches light and dark there and on Home), View (the tab
+strip, from app 1.5.0), Tabs, Notices and Performance, each row with its key's name. A file that does not apply shows at the top of Settings, with what is
 wrong and the file's text; the app keeps the last good one meanwhile. Show the files, in Home's How Marver runs (the ? button), opens the folder; Help > Show Performance Files opens the app's performance records.
 
 ## Uninstalling

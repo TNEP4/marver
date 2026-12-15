@@ -1,5 +1,24 @@
 # Changelog - the Marver Mac app
 
+## 1.5.0 - 2026-12-15
+
+### Highlights
+- Hide the tab strip: always shown, with Hide UI, on hover at the top edge, or never
+- The keys still reach every tab, and F6 brings the strip back whenever you want it
+- Agents set it too: npx marver app strip hover
+
+Use it with canvases on marver 0.48.0, which also drop the band under a hidden strip; older canvases work as before.
+
+- **The tab strip, your way.** Settings has a View group with one row, Tab strip, and the View menu a Tab Strip
+  submenu: Always (as before), With Hide UI (the strip goes while the canvas hides its UI), Wake on Hover (it slides in
+  over the canvas when the pointer rests at the very top of the window, and goes half a second after it leaves) and
+  Never (hidden even there; the window's buttons come alone at the top-left corner). A 16 px band along the top still
+  drags the window.
+- **Nothing is out of reach.** ⌘T, ⌘,, ⌘1-9, ⌃Tab, ⇧⌘[ ] and the Window menu work in every mode; F6 brings the strip
+  and the keyboard to it, and it stays while it has the keyboard or its menu is open.
+- **For agents.** `npx marver app strip [always|hideUi|hover|never]` reads or writes `tabStrip` in
+  `~/.marver/config.json` and waits for the app to confirm; editing the file works too.
+
 ## 1.4.0 - 2026-12-06
 
 ### Highlights
