@@ -10,6 +10,7 @@ import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { Browser } from './browser.ts'
 import { fixtureRoot, startDev, type Dev } from './dev-server.ts'
+import { boardBoxes, loadGeoContext, readGeoBoard } from '../src/server/board-geometry.ts'
 
 const frame = (words: string) => `export default function F() { return <main style={{ padding: 40 }}><h1>${words}</h1></main> }\n`
 const BOARD = {
@@ -32,6 +33,14 @@ describe('comments anywhere on the board (spec 48 C), in a real browser', () => 
       'design/boards/checkout.json': JSON.stringify(BOARD),
       'design/boards/other.json': JSON.stringify(OTHER),
       'design/boards/blank.json': JSON.stringify({ version: 1, name: 'blank', auto: false, nodes: [] }),
+      'design/scenes/checkout/01-a.tsx': frame('A'),
+      'design/scenes/checkout/04-d.tsx': frame('D'),
+      // the auto board: B and C placed, D with no place, A not listed yet (a newcomer)
+      'design/boards/mix.json': JSON.stringify({ version: 1, name: 'mix', auto: true, nodes: [
+        { key: 'm_b', frame: 'checkout/02-cart', x: 0, y: 0, w: 390, h: 844 }, { key: 'm_c', frame: 'checkout/03-pay', x: 500, y: 0, w: 390, h: 844 }, { key: 'm_d', frame: 'checkout/04-d' },
+      ] }),
+      // a thread on the cart frame as the other board shows it (another node key than checkout's)
+      'design/comments/other.jsonl': JSON.stringify({ id: 'ev-other-1', ts: Date.now() - 60_000, type: 'create', commentId: 'th-other-1', board: 'other', nodeKey: 'o_cart', frame: 'checkout/02-cart', anchor: { el: { semantics: { tag: 'h1', quote: 'Cart' }, cssPath: 'main > h1' } }, author: { name: 'You' }, body: 'Bigger title' }) + '\n',
       'design/comments/blank.jsonl': JSON.stringify({ id: 'ev-blank-1', ts: Date.now() - 60_000, type: 'create', commentId: 'th-blank-1', board: 'blank', anchor: { at: { x: 300, y: 200 } }, author: { name: 'You' }, body: 'Start here' }) + '\n',
     })
     dev = await startDev(root)
@@ -253,6 +262,10 @@ describe('comments anywhere on the board (spec 48 C), in a real browser', () => 
     await away()
     await ev(`(location.hash = '#/b/checkout?c=${thread}', 1)`)
     await until(onScreen)
+    // a frame comment's link to another board that shows the same frame: it opens there, on that board's node
+    await ev(`window.__mvComments.getState().setActive(null)`)
+    await ev(`(location.hash = '#/b/other?c=th-other-1', 1)`)
+    await until(`window.__mvStore.getState().board === 'other' && window.__mvComments.getState().active === 'th-other-1' && !!document.querySelector('[data-node="o_cart"] .cm-card[data-thread="th-other-1"]')`, 30_000)
     // an empty board's cold link: its boot settles at once - no 2 s wait for a first camera it never has
     await b.go(s, 'about:blank')
     const t0 = Date.now()
@@ -265,6 +278,17 @@ describe('comments anywhere on the board (spec 48 C), in a real browser', () => 
     await until(`!!document.querySelector('.cm-board .cm-pin[data-thread="th-blank-1"]')`, 30_000)
     expect(took - (Date.now() - t1)).toBeLessThan(1500)
   }, 120_000)
+
+  it('the server reads a board as the page lays it out: the auto board\'s newcomer placed first, then the node with no place', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    const ctxGeo = await loadGeoContext(root)
+    const server = boardBoxes(ctxGeo, readGeoBoard(ctxGeo, 'mix')).map((n) => `${n.id}@${Math.round(n.x)},${Math.round(n.y)}${n.listed ? '' : ' new'}`).sort()
+    await open('#/b/mix')
+    await until(`window.__mvStore.getState().nodes.length === 4`, 30_000)
+    const page = (await ev(`window.__mvStore.getState().nodes.map((n) => n.frame + '@' + Math.round(n.x) + ',' + Math.round(n.y))`) as string[]).sort()
+    expect(server.map((x) => x.replace(' new', ''))).toEqual(page)
+    expect(server).toContain(server.find((x) => x.startsWith('checkout/01-a@'))!.replace(/ new$/, '') + ' new')
+  }, 60_000)
 
   it('a notice opens it with the pins hidden and from Play: pins on, Play left, then the card - and only then does the notice go', async (ctx) => {
     if (!b) return ctx.skip('no Chrome')

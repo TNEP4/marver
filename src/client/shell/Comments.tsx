@@ -1225,6 +1225,15 @@ export function revealThread(c: string, alive: () => boolean = () => true): bool
   return true
 }
 
+/** Does opening this thread move the camera on the board shown now (revealThread's fit, or the board-thread path)? A
+ *  link's router leaves the camera to it then. */
+export function threadFitsHere(c: string): boolean {
+  const t = useComments.getState().threads.find((x) => x.id === c)
+  if (!t) return false
+  const s = useStore.getState()
+  return validBoardAnchor(t.anchor) ? t.board === s.board : !!threadHostKey(t, s.nodes)
+}
+
 /** Board-level comment wiring: load + liveness + mode broadcast, one instance in App. */
 let bootThreadConsumed = false
 let pendingThread: string | null = null   // cross-board deep link awaiting its board's comments
@@ -1293,6 +1302,8 @@ export function CommentsController() {
         return
       }
       if (!h.c || isLegacyLink(h)) return   // an old All Scenes link: App.tsx finds its board first
+      // another board's link opens there, once that board has loaded - never here on the way (the same frame can be on both)
+      if (h.board && h.board !== useStore.getState().board) { pendingThread = h.c; return }
       if (!revealThread(h.c)) pendingThread = h.c
     }
     window.addEventListener('hashchange', onHash)

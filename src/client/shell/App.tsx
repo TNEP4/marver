@@ -33,7 +33,7 @@ import { CaretIcon, CheckIcon, CheckSquareOffsetIcon, ColumnsIcon, FrameRectIcon
 import { saysDone } from './toast-tick.ts'
 import { deviceIcon, deviceLabel } from './devices.tsx'
 import { ALL_SCENES, humanize as slugLabel, readTitle } from '../../shared/board-tree.ts'
-import { cardSelectAll, CommentsController, parkThread, revealThread, SignIn } from './Comments.tsx'
+import { cardSelectAll, CommentsController, parkThread, revealThread, SignIn, threadFitsHere } from './Comments.tsx'
 import { OutboxBanner, usePlacedBanner } from './banner.tsx'
 import { poweredByUrl } from '../../shared/utm.ts'
 import { avatarFallback, NO_COMMENTS_HERE, useComments } from './comments-store.ts'
@@ -652,8 +652,8 @@ export function App() {
         useStore.setState({ selection: keys })
         s.look(keys)   // a link opened is a look
         if (!keys.length && h.f?.length) void revealFrame(h.f[0])   // not on this board - where it lives
-        // (a link naming only a thread: its own open moves the camera - Comments.tsx - never a fit of the board over it)
-        else if (keys.length || !h.c) setTimeout(() => { if (isLatest(nav)) (keys.length ? canvasCtl.fitNodes(keys) : canvasCtl.fitAll()) }, 60)   // unless a newer navigation has the camera
+        // (a link naming only a thread its open fits here: that open moves the camera - Comments.tsx - never a fit over it)
+        else if (keys.length || !h.c || !threadFitsHere(h.c)) setTimeout(() => { if (isLatest(nav)) (keys.length ? canvasCtl.fitNodes(keys) : canvasCtl.fitAll()) }, 60)   // unless a newer navigation has the camera
       }
     }
     // hashchange too: pasting a link into the same tab or editing the URL bar changes
