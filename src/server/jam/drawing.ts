@@ -45,14 +45,16 @@ export function drawingContext(root: string, board: string, thread?: Thread): Pi
   return { ...anchor, draw }
 }
 /** A member on the board itself, as a brief says it (spec 48 C): where it points and how new frames go there - from the
- *  packet's checked data. Its board's geometry unread: the point alone. */
-export function canvasSubject(m: PacketMember): string {
+ *  packet's checked data. `run`: a session's ` --run <handle> [--as <conn>]`, which its board commands carry. At a point,
+ *  every new frame goes in ONE command from there (never one per worker: they would land on one spot); `--at=` keeps a
+ *  negative point one argument. Its board's geometry unread: the point alone. */
+export function canvasSubject(m: PacketMember, run = ''): string {
   const c = m.canvas!, at = `(${c.at.x}, ${c.at.y})`
   const head = `${m.id}: a comment on the board itself - the owner points at the canvas at ${at}`
-  if (c.place === 'pin') return `${head}${c.near ? `, ${c.near}` : ', on an empty board'}. New frames go on it: \`npx marver boards pin ${m.board} <scene/frame>\`.`
+  if (c.place === 'pin') return `${head}${c.near ? `, ${c.near}` : ', on an empty board'}. New frames go on it: \`npx marver boards pin ${m.board} <scene/frame ...>${run}\`.`
   if (!c.place) return `${head}. New frames go near that point.`
-  const where = c.place === 'after' && c.nearest ? `--after ${c.nearest}` : `--at ${c.at.x},${c.at.y}`
-  return `${head}${c.near ? `, ${c.near}` : ''}. New frames go there: \`npx marver boards place ${m.board} <scene/frame> ${where}\`.`
+  if (c.place === 'after' && c.nearest) return `${head}${c.near ? `, ${c.near}` : ''}. New frames go there: \`npx marver boards place ${m.board} <scene/frame> --after ${c.nearest}${run}\`.`
+  return `${head}${c.near ? `, ${c.near}` : ''}. New frames go there, all in one command from that point (the lead's, never one per worker): \`npx marver boards pin ${m.board} <scene/frame ...> --at=${c.at.x},${c.at.y}${run}\`.`
 }
 export function drawingSubject(d: PacketDraw): string {
   const e = d.element

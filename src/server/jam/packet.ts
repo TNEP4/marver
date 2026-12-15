@@ -195,7 +195,7 @@ export function goalText(packet: JobPacket, subagents = true, runner?: Runner, l
       'done, what is left, decisions heard, ideas worth keeping - markdown is fine IN THAT FILE. Do no design work and',
       'edit nothing else. Your reply is ONE or TWO plain sentences on what the record says.',
     ] : []),
-    ...packet.members.filter((m) => m.canvas).map(canvasSubject),
+    ...packet.members.filter((m) => m.canvas).map((m) => canvasSubject(m)),
     ...(packet.members.some((m) => m.draw) ? [
       ...packet.members.filter((m) => m.draw).map((m) => `${m.id}: ${drawingSubject(m.draw!)}. Read its draw block for the current document, neighbours, open threads and revisions.`),
       cannotReach || noShell
