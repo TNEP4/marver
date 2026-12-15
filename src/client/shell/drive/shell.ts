@@ -26,6 +26,7 @@ import { setHideUI } from '../Toolbar.tsx'
 import type { Ctx, Done, Fail } from './contract.ts'
 import { visibleBox } from './elements.ts'
 import { toScreen } from './spotlight.ts'
+import { pageShown } from '../page-shown.ts'
 
 /** A frame's document on the canvas. */
 export interface Live { iframe: HTMLIFrameElement; doc: Document }
@@ -224,7 +225,7 @@ export const shell: Shell = {
   asAgent: agentMove,
   entering: playEntering,
   // an app tab out of sight keeps running, and says so over the bridge; a frame of no size shows nothing (an embedder hid it)
-  visible: () => document.visibilityState === 'visible' && innerWidth > 0 && innerHeight > 0 && appState() !== 'hidden',
+  visible: () => pageShown() && innerWidth > 0 && innerHeight > 0 && appState() !== 'hidden',
   covered: () => covers() !== null,
   held: heldBy,
   shut: () => (appState() === 'untrusted' ? fail('not-here', 'the Marver app no longer trusts this tab - open the canvas again')

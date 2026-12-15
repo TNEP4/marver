@@ -19,6 +19,7 @@ import { bootCancelled, bootLanded, canvasCtl } from './canvas/ctl.ts'
 import { perfSeams } from './recorder-seams.ts'
 import { recorder } from './recorder.ts'
 import { playHooks, sameStage, switchCount, useStore, type PlayBoard, type PlayStage, type Stage, type StoreState } from './store.ts'
+import { shownPage } from './page-shown.ts'
 
 type Msg = Record<string, unknown>
 
@@ -393,7 +394,7 @@ useStore.subscribe((s, p) => { if (s.playStage.live?.id !== p.playStage.live?.id
 let decoding: { showing: string; done: Promise<void> } | null = null
 async function imagesIn(f: HTMLIFrameElement | null | undefined): Promise<void> {
   const win = f?.contentWindow, doc = f?.contentDocument, r = recordOf(f)
-  if (!win || !doc || document.visibilityState === 'hidden') return
+  if (!win || !doc || shownPage.visibilityState === 'hidden') return
   const showing = r ? `${r.boot}:${r.seq}` : ''
   // a second landing of the same showing waits for the same decode, never answers before it
   if (showing && decoding?.showing === showing) return decoding.done
@@ -407,9 +408,9 @@ async function imagesIn(f: HTMLIFrameElement | null | undefined): Promise<void> 
 }
 /** Two animation frames of the shell's, or at once where none are drawn. */
 const painted = (): Promise<void> => new Promise((done) => {
-  if (document.visibilityState === 'hidden') return done()
-  const end = () => { document.removeEventListener('visibilitychange', end); done() }
-  document.addEventListener('visibilitychange', end)   // hidden meanwhile: no frame comes
+  if (shownPage.visibilityState === 'hidden') return done()
+  const end = () => { shownPage.removeEventListener('visibilitychange', end); done() }
+  shownPage.addEventListener('visibilitychange', end)   // hidden meanwhile: no frame comes
   requestAnimationFrame(() => requestAnimationFrame(end))
 })
 /** The frame the person has: the stage's own record names it, its images are in, two frames are drawn - and it is still

@@ -28,6 +28,7 @@ import { leaveDrawing, useDrawPlay } from './draw/play-state.ts'
 import { playCtl } from './Play.tsx'
 import { PAGE_ID } from './recorder.ts'
 import { boardLabel, landingBoard, sceneLabel, useStore } from './store.ts'
+import { shownPage } from './page-shown.ts'
 
 export type ShowFrom = 'server' | 'app'
 export type ShowResult = 'shown' | 'notice' | 'stale' | 'missing' | 'locked' | 'unsaved' | 'bad' | 'deferred'
@@ -203,7 +204,7 @@ async function move(t: ShowTarget | 'landing', { nav, alive, leave, landed = () 
   }
   // the refit, even when the place is already on screen - unless a newer navigation has the camera by then (a frame's
   // worth for the selection to draw; none in a background tab, whose timers run once a second)
-  if (document.visibilityState !== 'hidden') await new Promise((r) => setTimeout(r, 60))
+  if (shownPage.visibilityState !== 'hidden') await new Promise((r) => setTimeout(r, 60))
   if (!alive()) return 'ended'
   if (keys.length) canvasCtl.fitNodes(keys); else canvasCtl.fitAll()
   return (await landed()) ? 'shown' : 'ended'
@@ -227,7 +228,7 @@ export async function cameraLanded(alive: () => boolean): Promise<boolean> {
   const since = performance.now()
   let saw = false
   // a background tab's fit landed synchronously (Canvas.tsx fly): verified now, no polling its throttled timers
-  if (document.visibilityState === 'hidden') return alive() && !canvasCtl.cameraBusy()
+  if (shownPage.visibilityState === 'hidden') return alive() && !canvasCtl.cameraBusy()
   for (let n = 1; performance.now() - since < 2000; n++) {
     // a frame, or 50 ms where none come (a tab in the background)
     await new Promise((r) => { const late = setTimeout(r, 50); requestAnimationFrame(() => { clearTimeout(late); r(null) }) })

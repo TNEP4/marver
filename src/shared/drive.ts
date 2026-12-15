@@ -90,7 +90,10 @@ export type Answer =
 export type ToParent =
   | { marver: 'ready'; v: 1; version: string; steps: StepName[]; events: string[]; hands: boolean; state: DriveState
       /** spec 48: this canvas reads `settle` (an older one drops it: no `settled` in its answers) */
-      settle: true }
+      settle: true
+      /** spec 48 Part E: hidden by its page (`display: none` on the iframe), it sleeps as a tab in the background does -
+       *  `visibility` says it - and wakes as it was once displayed again */
+      sleeps: true }
   | { marver: 'refused'; v: 1; why: 'origin' }
   | { marver: 'hand'; v: 1; kind: Input; state: DriveState }
   /** the page is about to load again (Vite's full reload): best effort, a reload by hand says nothing */

@@ -12,6 +12,7 @@
 import { EDITABLE, FIELD, MASK, SKIP, byWords, matching, norm, ofSecret, rendered, safeText, sensitive, shown, tiny } from '../../frame-host/inspect.js'
 import { ELEMENTS_MAX, type Code, type DriveElement, type Option } from '../../../shared/drive.ts'
 import type { Ctx, Done, ElementOps, Fail } from './contract.ts'
+import { pageShown } from '../page-shown.ts'
 
 type Realm = Window & typeof globalThis
 type By = DriveElement['by']
@@ -244,7 +245,7 @@ async function untilSeen(el: Element, ctx: Ctx): Promise<boolean> {
   let was = '', since = 0
   while (ctx.alive() && !ctx.signal.aborted && el.isConnected) {
     // nobody looks at a page in the background, and its animations stand still: laid out is all there is to wait for
-    if (document.visibilityState === 'hidden' && rendered(el)) return true
+    if (!pageShown() && rendered(el)) return true
     const moving = entrances(el)
     if (ctx.still) for (const a of moving) a.finish()
     if (seen(el)) {
@@ -308,7 +309,7 @@ function movesTo(el: Element): Move[] {
 async function go(moves: Move[], ctx: Ctx): Promise<boolean> {
   if (!moves.length) return true
   const win = realm(moves[0]!.of)
-  const still = ctx.still || document.visibilityState === 'hidden' || win.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const still = ctx.still || !pageShown() || win.matchMedia('(prefers-reduced-motion: reduce)').matches
   for (const m of moves) m.of.scrollTo({ top: m.top, left: m.left, behavior: still ? 'instant' : 'smooth' })
   const at = () => moves.map((m) => `${m.of.scrollTop},${m.of.scrollLeft}`).join()
   const there = () => moves.every((m) => Math.abs(m.of.scrollTop - m.top) <= 1 && Math.abs(m.of.scrollLeft - m.left) <= 1)

@@ -114,7 +114,8 @@ Add `?view=<name>` before the `#` to give the page a name of its own for
   settle?: true }                                        // 0.48: answer once the slide is still (see below)
 // from the canvas
 { marver: 'ready', v: 1, version: string, steps: string[], events: string[], hands: boolean, state: State,
-  settle: true }                                         // 0.48: it reads `settle`
+  settle: true,                                          // 0.48: it reads `settle`
+  sleeps: true }                                         // 0.48: hidden by your page, it sleeps (below)
 { marver: 'refused', v: 1, why: 'origin' }
 { marver: 'hand', v: 1, kind: 'press' | 'key' | 'wheel' | 'go' | 'esc', state: State }   // the person, 4 times a second at most
 { marver: 'reloading', v: 1 }                                  // about to load again: best effort
@@ -165,6 +166,14 @@ Add `?view=<name>` before the `#` to give the page a name of its own for
   never when your own command, `reset`, `marver show` or a lost grant does. For
   the rest of the presentation, do not hide it again, nor change their device,
   unless they ask. `state.device` says the device in use.
+- **Hide it, keep it.** To take the canvas off your page for a while, set the
+  iframe's `display: none` and keep it - never remove it or unload it. Hidden,
+  the canvas sleeps as a tab in the background does: it draws nothing, says
+  `visibility` `false`, and its answers say `visible: false`. Displayed again,
+  it wakes as it was - no reload, the same place and camera - and says
+  `visibility` `true`. `ready.sleeps` says the canvas does this (0.48); an older
+  one keeps counting itself visible while hidden. An iframe merely scrolled out
+  of view is still shown.
 - `visibility` and `held` come when what an answer would say changes by itself:
   the tab in front again, a search closed, the person's words sent. Wait for
   `visible: true` and `held: null` instead of reading `state` again and again.

@@ -92,6 +92,7 @@ describe('the page that embeds this one', () => {
     expect(t.got[0]!.m.events).toEqual(['ready', 'refused', 'answer', 'hand', 'reloading', 'visibility', 'ui', 'held'])
     // spec 48: it reads `settle` - a capability of its own, never a step
     expect(t.got[0]!.m.settle).toBe(true)
+    expect(t.got[0]!.m.sleeps).toBe(true)   // Part E: hidden by its page, it sleeps
     expect(t.got[0]!.m.steps).not.toContain('settle')
   })
   it('refused when the owner did not allow it - and nothing else is ever said to it', async () => {

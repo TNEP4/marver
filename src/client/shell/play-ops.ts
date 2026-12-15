@@ -18,6 +18,7 @@ import { addressWaits, asking, bring, canvasUp, dropNext, ended, fail, followSta
 import { perfSeams } from './recorder-seams.ts'
 import { boardLabel, boardLocked, bumpManifestRev, CONFIG, fetchBoardNames, frameById, landingMode, modeAllowed, NO_STAGE, playHooks, playsAsSlides, PUBLISHED, sameStage, stageFor, useStore, type Play, type PlayBoard } from './store.ts'
 import { isHideUI, toggleHideUI } from './Toolbar.tsx'
+import { shownPage } from './page-shown.ts'
 
 const get = useStore.getState
 
@@ -387,7 +388,7 @@ let uncovering = false
 async function behind(keys: string[], key: string | undefined, ctx: Ctx): Promise<void> {
   const n = get().nodes.find((x) => x.key === key)
   // asked again meanwhile - Esc twice: now
-  if (!n || n.missing || n.status !== 'loading' || uncovering || !get().play || document.visibilityState === 'hidden') return
+  if (!n || n.missing || n.status !== 'loading' || uncovering || !get().play || shownPage.visibilityState === 'hidden') return
   uncovering = true
   const settle = holdAddress()
   if (keys.length) canvasCtl.fitNodes(keys); else canvasCtl.fitAll()

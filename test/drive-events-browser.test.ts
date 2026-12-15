@@ -227,6 +227,52 @@ describe('what the canvas tells the page that embeds it', () => {
   }, 90_000)
 })
 
+describe('spec 48 Part E: a canvas its page hides sleeps', () => {
+  const FRAME = `document.querySelector('iframe[title="deck/01-a"]').contentWindow`
+  it('display:none: its frames draw nothing and the room hears visibility false; displayed again they wake - no reload, the camera as it was', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const t = await visit()
+    expect((await t.told()).find((m) => m.marver === 'ready')).toMatchObject({ sleeps: true, settle: true })
+    await t.until(`!!document.getElementById('canvas')`)
+    await t.inside(`(() => { window.__mark = 1; const w = ${FRAME}; w.__mark = 1; w.__n = 0; const f = () => { w.__n++; w.requestAnimationFrame(f) }; w.requestAnimationFrame(f); return 1 })()`)
+    const look = async () => JSON.parse(await t.inside(`JSON.stringify({ n: ${FRAME}.__n, marks: [window.__mark, ${FRAME}.__mark], world: document.getElementById('sh-world').style.transform })`))
+    await wait(300)
+    const before = await look()
+    expect(before.n).toBeGreaterThan(3)
+    const zoom = (await t.asks({ do: 'state' })).state.zoom
+
+    await t.ev(`(document.getElementById('canvas').style.display = 'none', 1)`)
+    await t.until(`__heard.some((m) => m.marver === 'visibility')`)
+    expect(kinds(await t.told())).toEqual(['visibility false'])
+    const asleep = await look()
+    await wait(500)
+    expect((await look()).n - asleep.n).toBeLessThanOrEqual(1)   // its frames draw nothing, as in a tab in the background
+    expect(await t.asks({ do: 'state' })).toMatchObject({ ok: true, visible: false })
+
+    await t.ev(`(document.getElementById('canvas').style.display = '', 1)`)
+    await t.until(`__heard.some((m) => m.marver === 'visibility')`)
+    expect(kinds(await t.told())).toEqual(['visibility true'])
+    await wait(300)
+    const after = await look()
+    expect(after.n).toBeGreaterThan(asleep.n + 3)
+    expect(after.marks).toEqual([1, 1])            // the same documents: nothing loaded again
+    expect(after.world).toBe(before.world)         // the camera where it was
+    expect(await t.asks({ do: 'state' })).toMatchObject({ ok: true, visible: true, state: { zoom } })
+  }, 90_000)
+
+  it('a canvas that is the page itself is the tab: a root of no size changes nothing', async (ctx) => {
+    if (!browser) return ctx.skip()
+    const s = await browser.tab({ width: 1400, height: 900 })
+    tabs.push(s)
+    await browser.go(s, `${dev!.origin}/#/b/deck`)
+    await browser.send('Page.bringToFront', {}, s)
+    await browser.until(s, `!!window.__mvDrive && __mvStore.getState().nodes.length > 0`, 60_000)
+    await browser.eval(s, `(document.documentElement.style.display = 'none', 1)`)
+    await wait(300)
+    expect(await browser.eval(s, `__mvDrive.run({ marver: 'drive', v: 1, id: 'top', steps: [{ do: 'state' }] }, { door: 'test', hands: () => false }).then((a) => a.visible)`)).toBe(true)
+  }, 60_000)
+})
+
 describe('prepare, alone', () => {
   it('answers once the frame is warm, and says so; at once, and not warm, when it cannot be', async (ctx) => {
     if (!browser) return ctx.skip()

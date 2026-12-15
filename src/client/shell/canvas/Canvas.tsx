@@ -201,6 +201,7 @@ import { bootCancelled, canvasCtl, markBootLanded, type CanvasWheelInput } from 
 import { cmd, type CmdHandle } from '../commands.ts'
 export { canvasCtl, type CanvasWheelInput }
 import { anchorNode, anchoredCamera, type Held } from './anchor.ts'
+import { shownPage } from '../page-shown.ts'
 /** The node a content-driven reflow must not move on screen (holdView -> the layout effect). */
 let heldView: Held | null = null
 
@@ -251,7 +252,7 @@ export function Canvas() {
   const fly = (x: number, y: number, scale: number, msAsked: number) => {
     // a tab in the background draws no frames: its camera lands at once, where a flight nobody sees would wait for it
     // to come forward (`marver show` to a background tab, spec 31 D3)
-    const hidden = document.visibilityState === 'hidden'
+    const hidden = shownPage.visibilityState === 'hidden'
     const ms = hidden ? 0 : msAsked
     const gen = ++flyGen
     flight = ms ? { x, y, scale } : null
@@ -270,7 +271,7 @@ export function Canvas() {
   useEffect(() => { startPerf(); startCameraBroadcast(); return attachCanvas({ onMotion, sleeping: sleepingCount }) }, [])
   // what a frame is near may change - the camera at rest, a layout animation's end, a resize, the page shown again, a
   // selection (asked for, it boots): a queue the heap gate parked looks again (admission.ts)
-  useEffect(() => wireAdmission(onMotion, window, document), [])
+  useEffect(() => wireAdmission(onMotion, window, shownPage), [])
   useEffect(() => useStore.subscribe((s, p) => { if (s.selection !== p.selection) reconsider() }), [])
   // the pending camera written as the page hides or leaves (A3.8 #43), after the recorder's own listeners
   useEffect(() => { watchLeave() }, [])
@@ -466,7 +467,7 @@ export function Canvas() {
       }
     }
     // a frame, or at once in a tab in the background (it draws none until it comes forward)
-    const soon = (fn: () => void) => { if (document.visibilityState === 'hidden') setTimeout(fn, 0); else requestAnimationFrame(fn) }
+    const soon = (fn: () => void) => { if (shownPage.visibilityState === 'hidden') setTimeout(fn, 0); else requestAnimationFrame(fn) }
     soon(() => {
       fit()
       // published builds boot fast enough that rzpp's own init can land AFTER this fit

@@ -24,6 +24,7 @@ import { CONFIG } from '../store.ts'
 import { parts } from './parts.ts'
 import { createDrive, type Drive, type Person } from './run.ts'
 import { shell } from './shell.ts'
+import { shownPage } from '../page-shown.ts'
 
 // ---- the person --------------------------------------------------------------------------------------------------
 
@@ -212,7 +213,7 @@ export function parentDoor(o: { win: Window; drive: Drive; person: Person; ask: 
       if (!r.allowed) return refused(origin)
       const g = gen
       await o.booted   // the boot may take a while: the grant is asked for again as `ready` goes, and a page on its way out never says it
-      await send(() => (departing ? null : { marver: 'ready', v: 1, version: o.version, steps: STEP_NAMES, events: EVENTS, hands: grant!.hands, state: drive.state(), settle: true }), g)
+      await send(() => (departing ? null : { marver: 'ready', v: 1, version: o.version, steps: STEP_NAMES, events: EVENTS, hands: grant!.hands, state: drive.state(), settle: true, sleeps: true }), g)
     } finally { greeting = null }
   }
   async function command(origin: string, raw: { id?: unknown }): Promise<void> {
@@ -370,7 +371,7 @@ export function startDrive(): void {
   let page = ''
   const drive: Drive = createDrive({ ...parts, shell, person, page: () => page })
   const { hello, ask } = socketDoor({ ws, drive, label: label(), visible: shell.visible, named: (id) => { page = id } })
-  document.addEventListener('visibilitychange', hello)
+  shownPage.addEventListener('visibilitychange', hello)
   onAppSays(hello)
   parentDoor({ win: window, drive, person, ask, booted: shell.booted, version: CONFIG.version ?? '0.0.0', reloads: (fn) => ws.on('vite:beforeFullReload', fn) })
   // dev-only inspection hook for tests, as show.ts's (this module is in no build)
