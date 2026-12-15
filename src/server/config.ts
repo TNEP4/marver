@@ -234,7 +234,7 @@ function resolveJam(v: unknown): JamConfig | ShConfig['jamOff'] {
     ...(pick('layout', j.layout, bool, true, 'true or false') ? {} : { layout: false }),
     // medium unless set: only another value is said
     // inherit unless named: a name the CLI takes (one word), passed as it is
-    ...((m) => (m === 'inherit' ? {} : { model: m }))(pick<string>('model', j.model, (v) => typeof v === 'string' && /^[^\s]{1,100}$/.test(v), 'inherit', `a model name (one word, as the CLI takes it) or 'inherit'`)),
+    ...((m) => (m === 'inherit' ? {} : { model: m }))(pick<string>('model', j.model, (v) => typeof v === 'string' && /^[^\s\x00-\x1f\x7f-][^\s\x00-\x1f\x7f]{0,99}$/.test(v), 'inherit', `a model name (one word, as the CLI takes it) or 'inherit'`)),
     ...((e) => (e === 'medium' ? {} : { effort: e }))(pick<JamEffort | 'inherit'>('effort', j.effort, (v) => v === 'inherit' || (EFFORTS as readonly unknown[]).includes(v), 'medium', `${EFFORTS.map((x) => `'${x}'`).join(', ')} or 'inherit'`)),
   }
 }

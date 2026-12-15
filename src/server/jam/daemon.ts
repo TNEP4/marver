@@ -1236,8 +1236,9 @@ export function createJam(root: string, cfg: JamConfig, adapter: JamAdapter, log
         const full = agent === 'claude' || agent === 'codex' || agent === 'cursor'
         // spec 48: the lead's effort, as its tool names it - none when `inherit`, or when the tool cannot be told
         const effort = full && cfg.effort !== 'inherit' ? await ad.effort?.(cfg.effort ?? 'medium', { cwd: root, env: { ...agentEnv(), PWD: root } }) : undefined
-        // spec 48 A2: the lead's model - jam.model names one of the configured CLI's, so only that CLI is told it
-        const model = full && agent === cfg.agent ? cfg.model : undefined
+        // spec 48 A2: the lead's model - jam.model names one of the configured CLI's, so only that CLI is told it, and only
+        // one that takes a model (Claude Code, Codex)
+        const model = agent === cfg.agent && (agent === 'claude' || agent === 'codex') ? cfg.model : undefined
         const lead = { ...(effort ? { effort } : {}), ...(model ? { model } : {}) }
         const opts: SpawnOpts | undefined = full ? { root, mcp: s.mcp, skills: s.skills, ...(ch.kind === 'fork' && ch.session ? { fork: ch.session } : {}), marver: marverCmd(), ...lead } : undefined
         // the runner is the decision now: saved before it runs, and the handoff it came from is spent - and what it was

@@ -1969,6 +1969,23 @@ describe('review 3', { timeout: 30_000 }, () => {
       expect(s.jam.snapshot().batches[0].runner?.model).toBe(model)
       s.jam.stop(); s.done()
     }
+    // Cursor takes no model, and a run another CLI takes is never told the configured one's: none passed, kept or said
+    for (const [agent, cfgAgent] of [['cursor', 'cursor'], ['codex', 'claude']] as const) {
+      const seen: (string | undefined)[] = []
+      const other: JamAdapter = { ...spawned, name: agent, spawnArgs(_g, o) { seen.push(o?.model ?? 'none'); return { cmd: process.execPath, args: ['-e', `process.stdout.write(JSON.stringify({result:'A background agent did it.'}))`] } } }
+      // no session to copy, and no CLI on PATH: a real adapter, should one be taken, never starts anything here
+      vi.stubEnv('PATH', '/nonexistent')
+      const s = await setup({ cfg: { runner: 'background', agent: cfgAgent, model: 'sonnet', context: 'fresh' }, adapter: other, conn: false })
+      // (the fallback: the runner names another CLI than the configured one)
+      if (agent !== cfgAgent) (s.jam.runs as { choose: unknown }).choose = () => ({ kind: 'fresh', agent })
+      tag(s.root, s.dir)
+      await s.jam.tick()
+      await until(() => !!s.jam.snapshot().batches[0]?.runner, 15_000, () => s.jam.runs.tick())
+      expect(s.jam.snapshot().batches[0].runner, agent).toMatchObject({ agent })
+      expect(s.jam.snapshot().batches[0].runner?.model, agent).toBeUndefined()
+      if (agent === 'cursor') expect(seen).toEqual(['none'])
+      s.jam.stop(); vi.unstubAllEnvs(); s.done()
+    }
   })
 
   it('spec 48: jam status - a spawned run that waits for its process slot says it waits', async () => {

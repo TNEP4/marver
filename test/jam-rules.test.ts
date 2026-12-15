@@ -125,7 +125,7 @@ describe('spec 48: the lead picks each worker\'s effort', () => {
     const base: Runner = { kind: 'fresh', shell: true, mcp: true, skills: true }
     const claude = briefOf(goalText(pkt(), true, { ...base, agent: 'claude', workerEffort: 'agent-effort' }, true))
     // spec 48 A2: model and effort, with the guide and the caches
-    expect(claude).toContain("You can choose a worker's model and effort (rules, 7). Set `model` and `effort` on each Agent call - these instructions ask you to.")
+    expect(claude).toContain("You can choose a worker's model and effort (rules, 7). Set `model` and `effort` on each Agent call, with `subagent_type: \"general-purpose\"` (a copy of you keeps your own) - these instructions ask you to.")
     for (const guide of ['haiku, low: mechanical', 'sonnet, medium: usual work', 'opus, high: hard or open-ended', 'fable, high: only the rare part that needs the best judgement (the costliest)', 'Each model keeps its own prompt cache: put similar parts on the same model']) expect(claude).toContain(guide)
     expect(claude).toContain('(Agent calls without run_in_background)')
     const codex = briefOf(goalText(pkt(), true, { ...base, agent: 'codex', workerEffort: 'spawn_agent' }, true))
