@@ -54,8 +54,9 @@ export function parseScope(raw: unknown): Scope | string {
 export const scopeLabel = (s: Scope): string =>
   'board' in s ? `board ${s.board}` : 'folder' in s ? `folder ${s.folder}` : 'scene' in s ? (s.scene ? `scene ${s.scene}` : 'the root scene') : 'frame' in s ? `frame ${s.frame}` : 'the canvas'
 
-/** The frames a scope covers (null = the whole canvas), or why it names nothing. */
-export function scopeFrames(root: string, scope: Scope): { frames: Set<string> | null } | { error: string } {
+/** The frames a scope covers (null = the whole canvas), or why it names nothing - and, for a board or a folder, its
+ *  boards: their comments on the board itself (spec 48 C) are in it too. */
+export function scopeFrames(root: string, scope: Scope): { frames: Set<string> | null; boards?: Set<string> } | { error: string } {
   if ('canvas' in scope) return { frames: null }
   const manifest = scanFrames(root).frames
   const live = manifest.map((f) => f.id)
@@ -70,7 +71,7 @@ export function scopeFrames(root: string, scope: Scope): { frames: Set<string> |
   const framesOf = (names: string[]) => new Set(names.flatMap((n) => framesOn(files.find((b) => b.name === n)?.json, live)))
   if ('board' in scope) {
     const b = files.find((x) => x.name === scope.board)
-    return b ? { frames: framesOf([b.name]) } : { error: `no board "${scope.board}"` }
+    return b ? { frames: framesOf([b.name]), boards: new Set([b.name]) } : { error: `no board "${scope.board}"` }
   }
   const reg = readRegistry(dir)
   const tree = buildTree(files.map((b) => ({ name: b.name, ...boardFields(b.json, isBoardName) })), reg.state === 'ok' ? reg.folders : [])
@@ -84,7 +85,7 @@ export function scopeFrames(root: string, scope: Scope): { frames: Set<string> |
     return undefined
   }
   const f = find(tree)
-  return f && f.kind === 'folder' ? { frames: framesOf(flatten(f.items)) } : { error: `no folder "${scope.folder}"` }
+  return f && f.kind === 'folder' ? { frames: framesOf(flatten(f.items)), boards: new Set(flatten(f.items)) } : { error: `no folder "${scope.folder}"` }
 }
 
 /** The threads Jam is at work on (`board\tthread`): the running daemon's journal in memory when it has one, else
@@ -147,14 +148,15 @@ export function threadEvents(events: readonly CommentEvent[], thread: string): C
  *  orders by time: the write must come last to take effect). */
 const after = (events: readonly CommentEvent[], thread: string, now: number) => Math.max(now, (threadEvents(events, thread).at(-1)?.ts ?? 0) + 1)
 
-/** The open threads a scope covers, each with its own log - shown threads only (a deleted one is not). */
-export function threadsIn(root: string, frames: Set<string> | null): { board: string; thread: string; frame?: string; stamp?: string }[] {
+/** The open threads a scope covers, each with its own log - shown threads only (a deleted one is not): on its frames,
+ *  and those on no frame in the logs of its `boards` (a comment on the board itself, a capture's). */
+export function threadsIn(root: string, frames: Set<string> | null, boards?: Set<string>): { board: string; thread: string; frame?: string; stamp?: string }[] {
   const dir = join(root, 'design', 'comments')
   const out: { board: string; thread: string; frame?: string; stamp?: string }[] = []
   for (const board of listBoards(dir)) {
     for (const t of replay(readLog(dir, board))) {
       if (t.resolved) continue
-      if (frames && (!t.frame || !frames.has(t.frame))) continue
+      if (frames && (t.frame ? !frames.has(t.frame) : !boards?.has(board))) continue
       out.push({ board, thread: t.id, ...(t.frame ? { frame: t.frame } : {}), ...(t.board && t.board !== board ? { stamp: t.board } : {}) })
     }
   }
@@ -205,7 +207,7 @@ export function resolveAll(root: string, op: string, scope: Scope, o: ResolveAll
     plan = []
     const logs = new Map<string, CommentEvent[]>()
     const logOf = (b: string) => { let l = logs.get(b); if (!l) logs.set(b, (l = readLog(dir, b))); return l }
-    for (const t of threadsIn(root, where.frames)) {
+    for (const t of threadsIn(root, where.frames, where.boards)) {
       if (busy.has(`${t.board}\t${t.thread}`)) { skipped.push({ board: t.board, thread: t.thread, why: 'working' }); continue }
       plan.push({ board: t.board, thread: t.thread, event: idFor('ra', op, t.board, t.thread), ...(t.stamp ? { stamp: t.stamp } : {}), ts: after(logOf(t.board), t.thread, at), known: threadEvents(logOf(t.board), t.thread).length })
     }

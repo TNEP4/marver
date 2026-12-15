@@ -8,6 +8,7 @@ import { drawingContext } from '../src/server/jam/drawing.ts'
 import { buildPacket, goalText } from '../src/server/jam/packet.ts'
 import { sessionBrief } from '../src/server/jam/session-brief.ts'
 import { jamRules } from '../src/server/jam/rules.ts'
+import { resolveAll, undoResolveAll, type Receipt } from '../src/server/comment-actions.ts'
 import { anchorProblems, boardAnchor, isBoardAnchor, validBoardAnchor } from '../src/shared/anchor.ts'
 import type { CommentEvent, Thread } from '../src/shared/events.ts'
 import { boardQuestions, questions } from '../src/shared/marks.ts'
@@ -205,5 +206,32 @@ describe('the CLI and Live Jam on a board comment', () => {
     // a malformed one gives nothing
     expect(drawingContext(root, 'flow', { ...t, anchor: { at: { x: 1e9, y: 0 } } })).toEqual({})
     for (const layout of [true, false]) expect(jamRules({ layout })).toContain('A member with `canvas` is a comment on the board itself')
+  })
+})
+
+describe('Resolve all on a board takes its comments on the board itself', () => {
+  it('a dry run counts them, the resolve closes them, Undo opens them again; another board\'s stay', () => {
+    const root = mkdtempSync(join(tmpdir(), 'mv-board-ra-'))
+    try {
+      mkdirSync(join(root, 'design', 'scenes', 'shop'), { recursive: true })
+      writeFileSync(join(root, 'design', 'scenes', 'shop', 'cart.tsx'), `export default () => <main>cart</main>\n`)
+      mkdirSync(join(root, 'design', 'boards'), { recursive: true })
+      for (const b of ['flow', 'other']) writeFileSync(join(root, 'design', 'boards', `${b}.json`), JSON.stringify({ version: 1, name: b, nodes: [{ key: `k-${b}`, frame: 'shop/cart', x: 0, y: 0, w: 390, h: 844 }] }))
+      const dir = join(root, 'design', 'comments')
+      const create = (board: string, id: string, extra: Partial<CommentEvent>) => appendEvents(dir, board, [{ id: `e-${id}`, ts: now, type: 'create', commentId: id, board, author: owner, body: 'x', ...extra }])
+      create('flow', 'on-frame', { frame: 'shop/cart', nodeKey: 'k-flow' })
+      create('flow', 'on-board', { anchor: { at: { x: 900, y: 0 } } })
+      create('other', 'elsewhere', { anchor: { at: { x: 900, y: 0 } } })
+      const opened = (b: string) => replay(readLog(dir, b)).filter((t) => !t.resolved).map((t) => t.id).sort()
+      const dry = resolveAll(root, 'op-board-dry', { board: 'flow' }, { dryRun: true }) as Receipt
+      expect(dry.resolved.map((x) => x.thread).sort()).toEqual(['on-board', 'on-frame'])
+      expect(opened('flow')).toEqual(['on-board', 'on-frame'])
+      const r = resolveAll(root, 'op-board-real', { board: 'flow' }) as Receipt
+      expect(r.resolved.map((x) => x.thread).sort()).toEqual(['on-board', 'on-frame'])
+      expect(opened('flow')).toEqual([])
+      expect(opened('other')).toEqual(['elsewhere'])
+      undoResolveAll(root, 'op-board-real')
+      expect(opened('flow')).toEqual(['on-board', 'on-frame'])
+    } finally { rmSync(root, { recursive: true, force: true }) }
   })
 })
