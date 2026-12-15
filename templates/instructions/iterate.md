@@ -164,6 +164,7 @@ npx marver comments new <scene/frame> --body "…" --on "<words on screen>"   # 
 npx marver comments new <scene/frame> --body "…" --at "<testid or selector>"   # ...one without words
 npx marver comments new --thread <thread> --body "…"   # a follow-up on your own note
 npx marver comments new <drawing> --element box-cart --body "…" # or --paper 412,96
+npx marver comments new --board <board> --point 2800,120 --body "…"   # on the board itself, no frame (or the Target's copied "[board] canvas (x, y)")
 npx marver comments move <thread> --element box-cart # drawing re-pin
 npx marver comments move <thread> --on "<words on screen>"   # a note in the wrong place
 ```

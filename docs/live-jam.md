@@ -401,7 +401,15 @@ without words) - and answers your threads with `npx marver comments reply` (`--f
 file, see [Files in comments](files.md)). With `marver dev`
 running the note is checked in the rendered frame first: words the frame does not show are
 refused with what it does show, and several matches need `--nth`. A follow-up joins its thread
-(`comments new --thread <id>`), and a misplaced note moves (`comments move <thread> --on ...`).
+(`comments new --thread <id>`), and a misplaced note moves (`comments move <thread> --on ...`). A note that belongs on
+no frame - where a new frame should go - stays on the board itself: `comments new --board <board> --point x,y` (or the
+Target's copied `[board] canvas (x, y)` as the point).
+
+A comment on the board itself (comment mode, a click on the empty board) is a run like any other when you tag
+@marver in it. Its run reserves no frame; its packet member carries `canvas`: the point, checked, and the frames
+around it as the board is now - read from the board, never from the comment's own words. The rules put its new frames
+there: `boards place --after <the frame nearest it>` on a board Live Jam lays out, `--at x,y` on one it does not, and
+`boards pin` on an empty board.
 Notes and replies post as Marver, with the same provenance, land on your canvas
 at once, and raise the bottom-right pill with a ping - Marver's replies on one board fold into a
 single notice ("2 replies", View walks through them), a message that asks (a note, unless the
