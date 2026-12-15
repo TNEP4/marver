@@ -320,13 +320,24 @@ export async function openThreadAt(board: string, thread: string, o: { card?: Ja
   const away = board !== ALL_SCENES && board !== useStore.getState().board
   const ms = waitMs(o, away)
   if (away && !(await toBoard(board, o.alive))) return false
-  const [{ revealThread }, { useComments }, { threadHostKey }] = await Promise.all([import('./Comments.tsx'), import('./comments-store.ts'), import('./keys.ts')])
+  const [{ revealThread, fitBoardPoint }, { useComments }, { threadHostKey }, { validBoardAnchor }] = await Promise.all([import('./Comments.tsx'), import('./comments-store.ts'), import('./keys.ts'), import('../../shared/anchor.ts')])
   const find = () => useComments.getState().threads.find((t) => t.id === thread && (!t.board || t.board === board))
   // the board's comments may still be loading: known, or the time is up
   await waitFor(() => !!find(), alive, ms)
   if (!alive()) return false
   const t = find()
   const ok = (sel: string) => waitFor(() => drawn(sel)() && (!o.status || drawn(statusOpen(o.status))()), alive, ms)
+  // an open comment on the board itself (spec 48 C), on the board shown now: Play left, pins on, one awaited fit around
+  // its point, then its card
+  if (t && !t.resolved && validBoardAnchor(t.anchor) && t.board === useStore.getState().board) {
+    if (!(await leavePlay(alive)) || !alive()) return false
+    if (!useComments.getState().show) useComments.getState().setShow(true)
+    useStore.getState().select(null)
+    if (!(await fitBoardPoint(t.anchor.at)) || !alive()) return false
+    if (o.status) useJamUi.getState().askStatus(o.status)
+    useComments.getState().setActive(thread)
+    return ok(`.cm-card[data-thread="${CSS.escape(thread)}"]`)
+  }
   // only an open thread has a card (the layer keeps open threads); Play kept, a card would draw under it
   let host = t && !t.resolved ? threadHostKey(t, useStore.getState().nodes) : null
   if (host && !(await leavePlay(alive, t?.frame))) {

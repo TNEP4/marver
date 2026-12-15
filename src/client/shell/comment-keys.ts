@@ -35,7 +35,7 @@ export function toggleCommentMode(how: CmdOpts): CmdHandle {
     s.setLaser(false)
   }
   c.setMode(!c.commentMode)
-  s.toast(c.commentMode ? 'comment mode off' : 'comment mode - click an element in a frame')
+  s.toast(c.commentMode ? 'comment mode off' : 'comment mode - click anywhere to comment')
   return h
 }
 

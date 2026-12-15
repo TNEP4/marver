@@ -20,6 +20,7 @@ import { checkShowTarget, type ShowTarget } from '../../shared/deep-link.ts'
 import { api, typedUnsent } from './api.ts'
 import { bootLanded, cancelBoot, canvasCtl } from './canvas/ctl.ts'
 import { openThreadAt } from './jam-keys.ts'
+import { isBoardAnchor } from '../../shared/anchor.ts'
 import { handNow, isLatest, navigated, navNow, revealFrame, switchFor } from './goto.ts'
 import { linkTargets } from './hash.ts'
 import { useJamCapture } from './jam-capture.ts'
@@ -187,6 +188,9 @@ async function move(t: ShowTarget | 'landing', { nav, alive, leave, landed = () 
     // the thread where it can be seen - pins turned on, a resolved one in its panel - under the same request, and
     // waited for: a thread that never shows is no "shown"
     if (!await openThreadAt(target.board, target.c, { alive })) return alive() ? 'missing' : 'ended'
+    // a comment on the board itself (spec 48 C): its own fit has landed around its point - no frame to fit to
+    const { useComments } = await import('./comments-store.ts')
+    if (isBoardAnchor(useComments.getState().threads.find((t) => t.id === target.c && t.board === target.board)?.anchor)) return (await landed()) ? 'shown' : 'ended'
     return (await fitOwn(alive, landed)) ? 'shown' : 'ended'
   }
   if (!keys.length && target.f?.length) {

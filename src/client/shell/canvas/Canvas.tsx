@@ -6,6 +6,7 @@ import { bootHash, linkTargets } from '../hash.ts'
 import { isLatest, navigated, navigatedByHand, navNow, revealFrame } from '../goto.ts'
 import { noteGestureCmd, startPerf } from '../perf.ts'
 import { FrameNode, HEADER } from './FrameNode.tsx'
+import { BoardCommentLayer } from './BoardComments.tsx'
 import { NOTE_GAP } from '../notes.ts'
 import { onMotion, startCameraBroadcast, setCameraScale } from './camera-broadcast.ts'
 import { attachCanvas, recorder } from '../recorder.ts'
@@ -663,6 +664,7 @@ export function Canvas() {
         <div id="sh-world">
           <GroupCaptions />
           {nodes.map((n) => <FrameNode key={n.key} node={n} />)}
+          <BoardCommentLayer />
         </div>
       </TransformComponent>
     </TransformWrapper>

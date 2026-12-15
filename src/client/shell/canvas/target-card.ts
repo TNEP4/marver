@@ -40,8 +40,23 @@ const onEmpty = (t: EventTarget | null): boolean => {
   return el.matches('.sh-canvas, .sh-content, #sh-world')
 }
 
+/** A click on the empty canvas: pressed and let go there, moved under 4 px - a press that panned the canvas is not a click
+ *  on it. The Target's rule, and comment mode's (spec 48 C); the returned function stops listening. */
+export function onEmptyClick(canvas: HTMLElement, fn: (e: MouseEvent) => void): () => void {
+  let down: XY | null = null
+  const onDown = (e: PointerEvent) => { down = e.button === 0 && onEmpty(e.target) ? { x: e.clientX, y: e.clientY } : null }
+  const onClick = (e: MouseEvent) => {
+    const from = down
+    down = null
+    if (from && onEmpty(e.target) && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 4) fn(e)
+  }
+  canvas.addEventListener('pointerdown', onDown, true)
+  canvas.addEventListener('click', onClick, true)
+  return () => { canvas.removeEventListener('pointerdown', onDown, true); canvas.removeEventListener('click', onClick, true) }
+}
+
 /** The frames on the canvas now, world px (the nodes the store lays out), for the relation words. */
-const boxes = (): NodeBox[] => {
+export const boxes = (): NodeBox[] => {
   const s = useStore.getState()
   return s.nodes.filter((n) => !n.missing).map((n) => ({ id: n.frame, x: n.x, y: n.y, w: n.w, h: n.h }))
 }
@@ -79,7 +94,6 @@ export function startTargetCard(): () => void {
   let last: XY | null = null           // the pointer, client px, while it is over the empty canvas
   let copiedUntil = 0
   let copiedTimer: ReturnType<typeof setTimeout> | undefined
-  let down: XY | null = null
 
   // the frame's card's own placement (inspect.js `place`): under the cursor with a gap, left-aligned, kept in view,
   // flipped above near the bottom edge
@@ -112,12 +126,7 @@ export function startTargetCard(): () => void {
 
   const onMove = (e: PointerEvent) => { if (onEmpty(e.target) && !document.body.classList.contains('sh-space')) show({ x: e.clientX, y: e.clientY }); else hide() }
   const onLeave = () => hide()
-  const onDown = (e: PointerEvent) => { down = e.button === 0 && onEmpty(e.target) ? { x: e.clientX, y: e.clientY } : null }
   const onClick = (e: MouseEvent) => {
-    const from = down
-    down = null
-    // a press that panned the canvas is not a click on it
-    if (!from || !onEmpty(e.target) || Math.hypot(e.clientX - from.x, e.clientY - from.y) >= 4) return
     // while a capture records, the click is the capture's: a `place` step - where, and the frames around it - and
     // nothing is copied, as a Target pick inside a frame (spec 40 section 2)
     const w = worldUnder({ x: e.clientX, y: e.clientY })
@@ -145,15 +154,13 @@ export function startTargetCard(): () => void {
   canvas.addEventListener('pointermove', onMove, { passive: true })
   canvas.addEventListener('pointerover', onMove, { passive: true })
   canvas.addEventListener('pointerleave', onLeave)
-  canvas.addEventListener('pointerdown', onDown, true)
-  canvas.addEventListener('click', onClick, true)
+  const offClick = onEmptyClick(canvas, onClick)
   addEventListener('blur', onLeave)
   return () => {
     canvas.removeEventListener('pointermove', onMove)
     canvas.removeEventListener('pointerover', onMove)
     canvas.removeEventListener('pointerleave', onLeave)
-    canvas.removeEventListener('pointerdown', onDown, true)
-    canvas.removeEventListener('click', onClick, true)
+    offClick()
     removeEventListener('blur', onLeave)
     clearTimeout(copiedTimer)
     card.remove()

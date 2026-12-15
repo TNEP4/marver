@@ -1431,6 +1431,10 @@ body.sh-hide-ui:not(.sh-keep-bar) .sh-slides-strip { transform: translateX(-50%)
 /* the unclipped comment plane over each frame: itself transparent to the pointer,
    its children (pins, cards, stacks) fully interactive */
 .cm-layer { position: absolute; left: 0; width: 100%; pointer-events: none; z-index: 25 }
+/* comments on the board itself (spec 48 C): world px from the world's origin, over the frames; gone with Hide UI */
+.cm-board { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 31 }
+.cm-board > * { pointer-events: auto }
+body.sh-hide-ui .cm-board { display: none }
 .cm-layer > * { pointer-events: auto }
 
 /* v1.1: an unseen mention of YOU pulses the pin - accent lights until the
