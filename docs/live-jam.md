@@ -256,9 +256,10 @@ obvious one:
 
 - **`npx marver check [frame ...] [--scene <name>] [--changed] [--json]`** (0.48) / `POST /api/shots {frames|scene,
   check: true}` / `"check": true` in an inbox request - the same renderer with no picture, as a compiler: each frame
-  loaded fresh and settled, then `ok`, or `failed` with its first error (the exception, its error card, a module it
-  could not import with the dev server's reason, or that it never rendered). Exit 0 all ok, 1 one failed, 2 could not
-  check. No frame named, it checks the frames whose files - or anything they import - changed since the last check,
+  loaded fresh and settled, then `ok`, or `failed` with its first hard error (an uncaught exception or rejection, its
+  error card, a module it could not import with the dev server's reason, or that it never rendered). What a frame
+  writes with console.error is listed under it as a warning (`warnings` in `--json`) and never fails it: fix failures,
+  read warnings. Exit 0 all ok, 1 one failed, 2 could not check. No frame named, it checks the frames whose files - or anything they import - changed since the last check,
   and those that failed then (before any check, the git working tree's).
 
 The rules of every run tell it to CHECK the frames it changed (`npx marver check`, where it can run it) and never hand

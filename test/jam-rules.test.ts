@@ -150,6 +150,7 @@ describe('spec 48 H: check the frames you changed before you hand back', () => {
       expect(line).toBeGreaterThan(r.indexOf('6. LOOK REAL, THEN LOOK'))
       expect(line).toBeLessThan(r.indexOf('- Before you hand back, look at what you built'))
       expect(r).toContain('Never hand back while one fails: fix it and check again.')
+      expect(r).toContain('Read the warnings under a frame (what it wrote to the console) and fix the ones that are yours.')
     }
   })
   it('the agent guide says it in its verify step, and the instruction files where they say to look', () => {
@@ -160,6 +161,7 @@ describe('spec 48 H: check the frames you changed before you hand back', () => {
       const t = flat(read(rel))
       expect(t, rel).toContain('After changing frames, run `npx marver check`')
       expect(t, rel).toContain('Never say done while one fails: fix it and check again.')
+      expect(t, rel).toContain('Read the warnings under a frame (what it wrote with console.error)')
     }
   })
 })

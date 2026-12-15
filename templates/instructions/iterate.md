@@ -153,6 +153,7 @@ only when asked, otherwise ask in the thread.
 
 After changing frames, run `npx marver check` - as a compiler: it loads each frame you changed fresh and
 prints `ok`, or `failed` with the first error. Never say done while one fails: fix it and check again.
+Read the warnings under a frame (what it wrote with console.error) and fix the ones that are yours.
 
 ## Comments are your work queue
 

@@ -165,7 +165,7 @@ planning. The human should see the request land on the canvas within the first m
 5. **Check, then look, before you say done.** After changing frames, run `npx marver check` - as a
    compiler: it loads each frame you changed (or `<scene/frame ...>`, `--scene <scene>`) fresh and prints
    `ok`, or `failed` with the first error; exit 1 while one fails. Never say done while one fails: fix it
-   and check again. Then look: `npx marver shot --scene <scene>` (or `<scene/frame ...>`,
+   and check again. Read the warnings under a frame (what it wrote with console.error) and fix yours. Then look: `npx marver shot --scene <scene>` (or `<scene/frame ...>`,
    `--all`) renders the frames headless in one go - one PNG path per line - and you READ
    the PNGs. No shell? Write `design/.local/shots/<name>.request.json` holding `{"scene":"..."}`
    (or `{"frame":"<scene/frame>"}`); the canvas writes `<name>.result.json` naming the PNGs.

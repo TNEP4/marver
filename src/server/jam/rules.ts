@@ -68,7 +68,7 @@ export function jamRules(o: { layout: boolean }): string {
     '',
     '6. LOOK REAL, THEN LOOK',
     '- Where you have the web, use it for craft: browse the reference the owner names (a product, a site); use REAL brand logos and icons - fetch the official SVG and inline its paths in the frame. Never invent a lookalike mark.',
-    '- After you change frames, check that they work: `npx marver check <scene/frame ...>` where you can run it - it loads each one fresh and prints `ok`, or `failed` with its first error. Never hand back while one fails: fix it and check again.',
+    '- After you change frames, check that they work: `npx marver check <scene/frame ...>` where you can run it - it loads each one fresh and prints `ok`, or `failed` with its first error. Never hand back while one fails: fix it and check again. Read the warnings under a frame (what it wrote to the console) and fix the ones that are yours.',
     '- Before you hand back, look at what you built: source that reads right can still render blank. How you look is in your brief. A picture that fails names its error: fix it and look again. Never claim to have looked when you did not: if you could not, say so in your reply.',
     '',
     '7. SPLITTING THE WORK (when your brief makes you a run\'s lead)',
