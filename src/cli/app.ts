@@ -90,7 +90,10 @@ export async function appStripCommand(mode: string | undefined, o: { home?: stri
   for (let tries = 0; ; tries++) {
     const cur = load(file)
     if (typeof cur === 'string') { out(cur); return 1 }
+    // a writer in between set the mode already: theirs stands
+    if (cur.obj.tabStrip === mode) { out(`config.json already says ${mode}`); return 0 }
     body = JSON.stringify({ $schema: './schemas/config.schema.json', ...cur.obj, tabStrip: mode }, null, 2) + '\n'
+    if (Buffer.byteLength(body) > FILE_MAX) { out(`not applied: ${file} would be over ${FILE_MAX / 1024} KB with the setting: the app would not read it - make it smaller first`); return 1 }
     const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
     try {
       writeFileSync(tmp, body, { mode: 0o600, flag: 'wx' })

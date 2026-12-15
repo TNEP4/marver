@@ -176,4 +176,29 @@ describe('another writer', () => {
     expect(JSON.parse(readFileSync(file(), 'utf8'))).toEqual({ keepPerfDays: n })
     expect(readdirSync(home).filter((x) => x.endsWith('.tmp'))).toEqual([])
   })
+
+  it('Codex r4: a writer who set the mode in between is not rewritten: already, theirs kept', async () => {
+    live('state')
+    writeFileSync(file(), JSON.stringify({ keepPerfDays: 7 }))
+    const theirs = JSON.stringify({ keepPerfDays: 30, tabStrip: 'hover' })
+    const beforeRename = () => { writeFileSync(file(), theirs) }
+    expect(await appStripCommand('hover', { home, out, beforeRename })).toBe(0)
+    expect(lines).toEqual(['config.json already says hover'])
+    expect(readFileSync(file(), 'utf8')).toBe(theirs)
+    expect(readdirSync(home).filter((x) => x.endsWith('.tmp'))).toEqual([])
+  })
+})
+
+describe('Codex r4: the size of what would be written', () => {
+  it('a file under 64 KB that the setting would push over it: refused, exit 1, nothing written, no temp', async () => {
+    live('state')
+    // compact under the limit; written whole with indentation and the key, it would be over
+    const near = JSON.stringify({ $schema: 'x'.repeat(64 * 1024 - 40) })
+    expect(Buffer.byteLength(near)).toBeLessThanOrEqual(64 * 1024)
+    writeFileSync(file(), near)
+    expect(await appStripCommand('hover', { home, out })).toBe(1)
+    expect(lines[0]).toMatch(/would be over 64 KB with the setting/)
+    expect(readFileSync(file(), 'utf8')).toBe(near)
+    expect(readdirSync(home).filter((x) => x.endsWith('.tmp'))).toEqual([])
+  })
 })
