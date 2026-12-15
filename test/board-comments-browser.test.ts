@@ -97,6 +97,25 @@ describe('comments anywhere on the board (spec 48 C), in a real browser', () => 
     await until(`!!document.querySelector('.cm-board .cm-card[data-thread="${thread}"]')`)
   }, 120_000)
 
+  it('words written on the board and not sent stay there: a dashed pin at their point opens them again', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    // a comment sent ends comment mode: on again
+    await ev(`(window.__mvComments.getState().setActive(null), window.__mvComments.getState().setMode(true), 1)`)
+    const a = await pageOf(2800, 500), c = await pageOf(2800, 700)
+    await click(a.x, a.y)
+    await until(`!!document.querySelector('.cm-board .cm-draft textarea')`, 5000)
+    const where = await ev(`window.__mvComments.getState().draft.anchor.at`)
+    await ev(`document.querySelector('.cm-board .cm-draft textarea').focus()`)
+    await b.send('Input.insertText', { text: 'half a thought' }, s)
+    // another point: the first composer goes, its words kept at its point
+    await click(c.x, c.y)
+    await until(`!!document.querySelector('.cm-board .cm-pin.kept[data-kept-draft="${where.x},${where.y}"]')`, 5000)
+    await ev(`document.querySelector('.cm-board .cm-pin.kept').click()`)
+    await until(`document.querySelector('.cm-board .cm-draft textarea')?.value === 'half a thought'`, 5000)
+    expect(await ev(`window.__mvComments.getState().draft.anchor.at`)).toEqual(where)
+    await ev(`(window.__mvComments.getState().setDraft(null), window.__mvComments.getState().setMode(false), 1)`)
+  }, 60_000)
+
   it('the dev server refuses a board comment that names a frame, and a re-pin between the board and a frame', async (ctx) => {
     if (!b) return ctx.skip('no Chrome')
     const post = (events: unknown[]) => ev(`fetch('/__mv/api/comments/checkout', { method: 'POST', headers: { 'content-type': 'application/json', 'x-mv-c': document.cookie.match(/mv_c=([\\w-]+)/)[1] }, body: JSON.stringify({ events: ${JSON.stringify(events)} }) }).then(async (r) => [r.status, (await r.json()).error])`)

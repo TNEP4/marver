@@ -4,7 +4,10 @@
  */
 import { useEffect } from 'react'
 import { DraftComposer, Pins, ThreadCard, placePins, useMentionAlerts } from '../Comments.tsx'
-import { useComments } from '../comments-store.ts'
+import { boardDraftPrefix, newDraftKey, useComments } from '../comments-store.ts'
+import { draftKeys } from '../drafts.ts'
+import { useAccount } from '../account.ts'
+import { PencilSimpleIcon } from '../icons.tsx'
 import { useStore } from '../store.ts'
 import { cmd } from '../commands.ts'
 import { laserOn } from '../laser.ts'
@@ -38,7 +41,13 @@ export function BoardCommentLayer() {
   }, [commentMode])
   const open = allThreads.filter((t) => t.board === board && !t.resolved && validBoardAnchor(t.anchor))
   const drafting = draft?.kind === 'board' && draft.board === board ? draft : null
-  if (!show || (!open.length && !drafting)) return null
+  // words written on the board and not sent (kept by their point, drafts.ts): a dashed pin there opens them again
+  useAccount()
+  const kept = draftKeys(boardDraftPrefix(board)).flatMap((rest) => {
+    const [x, y] = rest.split(',').map(Number)
+    return [x, y].every(Number.isFinite) && (!drafting || newDraftKey(drafting) !== `${boardDraftPrefix(board)}${rest}`) ? [{ x, y }] : []
+  })
+  if (!show || (!open.length && !drafting && !kept.length)) return null
   const inv = 1 / Math.max(0.01, scale)
   const placed = placePins(open, new Map(open.map((t) => [t.id, (t.anchor as BoardAnchor).at])), 0, inv)
   const card = active ? open.find((t) => t.id === active) : undefined
@@ -46,6 +55,13 @@ export function BoardCommentLayer() {
     <div className="cm-board">
       <Pins threads={open} placed={placed} orphans={new Set()} inv={inv} active={active} alertIds={alertIds} />
       {card && <ThreadCard key={card.id} thread={card} at={(card.anchor as BoardAnchor).at} />}
+      {kept.map((at) => (
+        <button key={`${at.x},${at.y}`} type="button" className="cm-pin sh-no-pan kept" data-kept-draft={`${at.x},${at.y}`} style={{ left: at.x, top: at.y }} title="not sent yet - click to finish it"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => { e.stopPropagation(); cmd('comment-pick', { via: 'click', in: 'shell' }); useComments.getState().setDraft({ kind: 'board', board, anchor: boardAnchor(at, relationTo(at, boxes())) }) }}>
+          <PencilSimpleIcon size={16} />
+        </button>
+      ))}
       {drafting && <DraftComposer at={drafting.anchor.at} hue={drafting.anchor.hue} />}
     </div>
   )

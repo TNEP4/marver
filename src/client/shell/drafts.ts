@@ -46,6 +46,26 @@ export function writeDraft(key: string, words: string, a: string | null = curren
     if (words.trim()) { mem.set(m, words); unsaved.add(m) } else { mem.delete(m); unsaved.delete(m) }
   }
 }
+/** The drafts with words kept under `prefix`, for the account signed in - the rest of each key (spec 48 C: a board's
+ *  first comments written and not sent, each kept by its point). In this page and on disk. */
+export function draftKeys(prefix: string, a: string | null = currentAccount()): string[] {
+  if (!a) return []
+  const out = new Set<string>()
+  const mhead = memKey(prefix, a)
+  for (const [k, v] of mem) if (k.startsWith(mhead) && v.trim()) out.add(k.slice(mhead.length))
+  try {
+    // a key on disk is `scoped(PREFIX + acctKey(prefix + rest))`: this canvas's own suffix (if any) after the rest
+    const head = PREFIX + acctKey(prefix, a), tail = scoped('')
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (!k || !k.startsWith(head) || !k.endsWith(tail) || k.length <= head.length + tail.length) continue
+      const rest = k.slice(head.length, k.length - tail.length)
+      if (storageKey(prefix + rest, a) === k && localStorage.getItem(k)?.trim()) out.add(rest)
+    }
+  } catch { /* this page's alone */ }
+  return [...out]
+}
+
 /** These words were sent: every copy of them goes - on disk and in this page - and only of them. Newer words in
  *  the same place (another tab's, or typed here while storage refused them) stay. */
 export function clearSent(key: string, words: string, a: string | null = currentAccount()) {
