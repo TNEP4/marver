@@ -652,7 +652,8 @@ export function App() {
         useStore.setState({ selection: keys })
         s.look(keys)   // a link opened is a look
         if (!keys.length && h.f?.length) void revealFrame(h.f[0])   // not on this board - where it lives
-        else setTimeout(() => { if (isLatest(nav)) (keys.length ? canvasCtl.fitNodes(keys) : canvasCtl.fitAll()) }, 60)   // unless a newer navigation has the camera
+        // (a link naming only a thread: its own open moves the camera - Comments.tsx - never a fit of the board over it)
+        else if (keys.length || !h.c) setTimeout(() => { if (isLatest(nav)) (keys.length ? canvasCtl.fitNodes(keys) : canvasCtl.fitAll()) }, 60)   // unless a newer navigation has the camera
       }
     }
     // hashchange too: pasting a link into the same tab or editing the URL bar changes
@@ -1426,8 +1427,10 @@ async function viewNote(note: import('./store.ts').JamNote, dismiss: () => void,
   // goes only once the card is drawn
   const bt = useComments.getState().threads.find((t) => t.id === note.threadId && validBoardAnchor(t.anchor))
   if (bt?.board) {
-    const nav = navigated()
-    if (await openThreadAt(bt.board, bt.id, { alive: () => isLatest(nav) })) { h.done(); dismiss() } else h.fail('missing')
+    // one navigation throughout: the board switched under it first, so the open never starts another
+    const nav = navigated(), alive = () => isLatest(nav)
+    if (useStore.getState().board !== bt.board && !await switchFor(bt.board, nav, alive)) return h.fail('missing')
+    if (await openThreadAt(bt.board, bt.id, { alive })) { h.done(); dismiss() } else h.fail('missing')
     return
   }
   if (revealThread(note.threadId)) { h.done(); dismiss(); return }

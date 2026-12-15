@@ -31,6 +31,8 @@ describe('comments anywhere on the board (spec 48 C), in a real browser', () => 
       'design/scenes/checkout/03-pay.tsx': frame('Pay'),
       'design/boards/checkout.json': JSON.stringify(BOARD),
       'design/boards/other.json': JSON.stringify(OTHER),
+      'design/boards/blank.json': JSON.stringify({ version: 1, name: 'blank', auto: false, nodes: [] }),
+      'design/comments/blank.jsonl': JSON.stringify({ id: 'ev-blank-1', ts: Date.now() - 60_000, type: 'create', commentId: 'th-blank-1', board: 'blank', anchor: { at: { x: 300, y: 200 } }, author: { name: 'You' }, body: 'Start here' }) + '\n',
     })
     dev = await startDev(root)
     b = await Browser.launch()
@@ -57,9 +59,10 @@ describe('comments anywhere on the board (spec 48 C), in a real browser', () => 
   }
   const log = () => readFileSync(join(root, 'design/comments/checkout.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
   const open = async (hash = '#/b/checkout') => {
+    const board = /#\/b\/([a-z-]+)/.exec(hash)![1]
     await b!.go(s, 'about:blank')
     await b!.go(s, `${dev!.origin}/${hash}`)
-    await until(`window.__mvStore?.getState().board === ${JSON.stringify(/#\/b\/([a-z-]+)/.exec(hash)![1])} && window.__mvStore.getState().nodes.length > 0 && !!window.__mvJamCanvas && !!window.__mvComments`, 60_000)
+    await until(`window.__mvStore?.getState().board === ${JSON.stringify(board)} && (${board === 'blank'} || window.__mvStore.getState().nodes.length > 0) && !!window.__mvJamCanvas && !!window.__mvComments`, 60_000)
   }
   // the pin's world point: its style (world px in #sh-world), whatever the camera
   const pinAt = (id: string) => ev(`(() => { const p = document.querySelector('.cm-board .cm-pin[data-thread="${id}"]'); return p && [parseFloat(p.style.left), parseFloat(p.style.top)] })()`)
@@ -246,6 +249,21 @@ describe('comments anywhere on the board (spec 48 C), in a real browser', () => 
     // a cold deep link
     await open(`#/b/checkout?c=${thread}`)
     await until(onScreen, 30_000)
+    // a link pasted into the open tab: the router fits nothing over the thread's own camera
+    await away()
+    await ev(`(location.hash = '#/b/checkout?c=${thread}', 1)`)
+    await until(onScreen)
+    // an empty board's cold link: its boot settles at once - no 2 s wait for a first camera it never has
+    await b.go(s, 'about:blank')
+    const t0 = Date.now()
+    await b.go(s, `${dev!.origin}/#/b/blank?c=th-blank-1`)
+    await until(`!!document.querySelector('.cm-board .cm-card[data-thread="th-blank-1"]')`, 30_000)
+    const took = Date.now() - t0
+    await b.go(s, 'about:blank')
+    const t1 = Date.now()
+    await b.go(s, `${dev!.origin}/#/b/blank`)
+    await until(`!!document.querySelector('.cm-board .cm-pin[data-thread="th-blank-1"]')`, 30_000)
+    expect(took - (Date.now() - t1)).toBeLessThan(1500)
   }, 120_000)
 
   it('a notice opens it with the pins hidden and from Play: pins on, Play left, then the card - and only then does the notice go', async (ctx) => {
@@ -256,12 +274,24 @@ describe('comments anywhere on the board (spec 48 C), in a real browser', () => 
       const v = await until(`(() => { const v = [...document.querySelectorAll('.sh-jam-view')].find((x) => x.textContent === 'View'); if (!v) return false; const r = v.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`)
       await click(v.x, v.y)
     }
+    // from a cold load of the empty board: the first board with frames gets its first camera, then this one's
+    await open('#/b/blank')
+    await sleep(500)
     await ev(`(window.__mvComments.getState().setActive(null), window.__mvComments.getState().setShow(false), 1)`)
     await until(`!document.querySelector('.cm-board')`)
     await toast()
     await view()
     await until(onScreen)
     expect(await ev(`window.__mvComments.getState().show`)).toBe(true)
+    await until(`![...document.querySelectorAll('.sh-jam-view')].some((x) => x.textContent === 'View')`)
+    // a thread on another board: the board switches under the same View, then the card
+    await open('#/b/other')
+    await until(`window.__mvStore.getState().nodes.every((n) => n.status === 'ready')`, 60_000)
+    await settle()
+    await toast()
+    await view()
+    await until(`window.__mvStore.getState().board === 'checkout'`)
+    await until(onScreen)
     await until(`![...document.querySelectorAll('.sh-jam-view')].some((x) => x.textContent === 'View')`)
     // in Play
     await ev(`window.__mvComments.getState().setActive(null)`)

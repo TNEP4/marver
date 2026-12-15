@@ -333,9 +333,10 @@ export async function openThreadAt(board: string, thread: string, o: { card?: Ja
     if (!(await leavePlay(alive)) || !alive()) return false
     if (!useComments.getState().show) useComments.getState().setShow(true)
     useStore.getState().select(null)
-    // a cold link: the board's first camera lands first (2 s at most, as a show waits), then this one fit
-    const { bootLanded } = await import('./canvas/ctl.ts')
-    await Promise.race([bootLanded, new Promise((r) => setTimeout(r, 2000))])
+    // a cold link: the boot settles first (at once on an empty board - show.ts); a board with frames has its first camera
+    // applied first too - a boot on an empty board applies it on the first board with frames (Canvas.tsx), then this fit
+    await (await import('./show.ts')).booted
+    if (useStore.getState().nodes.length) await Promise.race([(await import('./canvas/ctl.ts')).bootLanded, new Promise((r) => setTimeout(r, 2000))])
     if (!alive() || !(await fitBoardPoint(t.anchor.at)) || !alive()) return false
     if (o.status) useJamUi.getState().askStatus(o.status)
     useComments.getState().setActive(thread)
