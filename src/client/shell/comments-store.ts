@@ -7,12 +7,12 @@
 import { FILES_CAP_QUERY, hasContent, parseFilesCap, type FileRef, type FilesCap } from '../../shared/files.ts'
 import { create } from 'zustand'
 import { asks, asSentBy, replay, type CommentEvent, type Thread } from '../../shared/events.ts'
-import type { BoardAnchor } from '../../shared/anchor.ts'
+import { boardPlace, validBoardAnchor, type BoardAnchor } from '../../shared/anchor.ts'
 import { COMMENT_FRESH_MS, commentNotice } from '../../shared/comment-notices.ts'
 import { mentionPeople, mentionsIn } from './mentions.ts'
 import { playPing } from './sound.ts'
 import { ROUTE } from '../const.ts'
-import { ALL_SCENES } from '../../shared/board-tree.ts'
+import { ALL_SCENES, labelOf } from '../../shared/board-tree.ts'
 import { UNPLACED } from './hash.ts'
 import { api as request, canvasStopped, scoped, stoppedLink, useLink, WS } from './api.ts'
 import type { CmdHandle } from './commands.ts'
@@ -179,6 +179,10 @@ export const FILE_GONE = 'a file is not on this canvas any more - upload it agai
  *  is still that person's: their words wait for them (spec 36). */
 const accountOf = (s: { local: boolean; me: Me | null }): string | null => (s.local || WS ? LOCAL : s.me?.id ?? null)
 
+/** A comment on the board itself named for a notice (spec 48 C): its board, then where on it. */
+const onTheCanvas = (t: Thread | undefined, titles: Record<string, string>): string | undefined =>
+  t?.board && validBoardAnchor(t.anchor) ? `${labelOf(t.board, titles[t.board])} · ${boardPlace(t.anchor)}` : undefined
+
 /** The drafts' keys (spec 36): a reply per thread; a first comment per board, frame, node and the element picked - or,
  *  on the board itself, per board and point in whole board units (spec 48 C). */
 export const replyDraftKey = (threadId: string) => `r:${threadId}`
@@ -288,7 +292,7 @@ export const useComments = create<CommentsState>((set, get) => {
         return {
           threadId, board: t?.board ?? e.board ?? get().board ?? '', ts: e.ts,
           preview: (body ?? '').replace(/\s+/g, ' ').slice(0, 90),
-          frame: t?.frame, frameTitle: entry?.title ?? t?.frame, intent: entry?.intent,
+          frame: t?.frame, frameTitle: entry?.title ?? t?.frame ?? onTheCanvas(t, s.boardTitles), intent: entry?.intent,
         }
       }
       // a batch's other questions ride under its notice - View walks through them
@@ -315,7 +319,7 @@ export const useComments = create<CommentsState>((set, get) => {
         s.jamToast({
           threadId, board: t?.board ?? e.board ?? get().board ?? '', ts: e.ts, kind, author: e.agent ? { name: 'Marver' } : e.author,
           preview: (e.body ?? '').replace(/\s+/g, ' ').slice(0, 90),
-          frame: t?.frame, frameTitle: entry?.title ?? t?.frame, intent: entry?.intent,
+          frame: t?.frame, frameTitle: entry?.title ?? t?.frame ?? onTheCanvas(t, s.boardTitles), intent: entry?.intent,
         })
       }
     })

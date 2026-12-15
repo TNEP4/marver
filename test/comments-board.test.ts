@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { anchorProblems, boardAnchor, isBoardAnchor, validBoardAnchor } from '../src/shared/anchor.ts'
-import type { CommentEvent } from '../src/shared/events.ts'
+import type { CommentEvent, Thread } from '../src/shared/events.ts'
+import { boardQuestions, questions } from '../src/shared/marks.ts'
+import { placeMarkers } from '../src/client/shell/pin-layout.ts'
 import { validateEvents } from '../src/server/collab.ts'
 import { unauthorized } from '../src/server/sync.ts'
 
@@ -69,5 +71,23 @@ describe('one check for every writer', () => {
     expect(unauthorized([{ ...onBoard, frame: 'app/a' }], [], owner, caps)).toMatchObject([{ why: 'anchor-refused' }])
     const across = repin('thread-board', onFrame.anchor)
     expect(unauthorized([across], [onBoard, across], owner, caps)).toMatchObject([{ why: 'anchor-refused' }])
+  })
+})
+
+describe('pins and marks on the board', () => {
+  it('placeMarkers at width 0: each pin at its own point, a touching one moved down with a lead, no column', () => {
+    const placed = placeMarkers([{ id: 'a', point: { x: 2800, y: 120 } }, { id: 'b', point: { x: 2810, y: 125 } }, { id: 'c', point: { x: -5000, y: 9000 } }], 0, 2)
+    expect(placed.get('a')).toEqual({ x: 2800, y: 120, column: false })
+    expect(placed.get('b')).toMatchObject({ x: 2810, column: false, lead: { x: 2810, y: 125 } })
+    expect(placed.get('b')!.y).toBeGreaterThan(125)
+    expect(placed.get('c')).toEqual({ x: -5000, y: 9000, column: false })
+  })
+
+  it('an open Marver question on no frame counts on its board', () => {
+    const t = (id: string, board: string, extra: Partial<Thread> = {}): Thread => ({ id, board, ts: 1, resolved: false, replies: [], reactions: {}, agent: true, body: 'Which one?', ...extra })
+    const q = boardQuestions([t('1', 'main', { anchor: { at: { x: 1, y: 2 } } }), t('2', 'main'), t('3', 'other'), t('4', 'main', { frame: 'app/a' }), t('5', 'main', { resolved: true })])
+    expect(q.get('main')).toMatchObject({ ask: 2 })
+    expect(q.get('other')).toMatchObject({ ask: 1 })
+    expect(questions([t('4', 'main', { frame: 'app/a' })]).get('app/a')).toMatchObject({ ask: 1 })
   })
 })

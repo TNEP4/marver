@@ -8,7 +8,7 @@ import { useEffect, type HTMLAttributes, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { useStore, PUBLISHED, shownRev } from './store.ts'
 import { useComments } from './comments-store.ts'
-import { frameMark, isNew, questions, type Ask, type FrameMark } from '../../shared/marks.ts'
+import { boardQuestions, frameMark, isNew, questions, type Ask, type FrameMark } from '../../shared/marks.ts'
 import { cmd, endOnAnswer, type CmdOpts } from './commands.ts'
 import { api } from './api.ts'
 
@@ -77,19 +77,20 @@ async function undoResolveAll(op: string): Promise<void> {
 
 /** Every frame's mark, derived ONCE per change of marks, threads or manifest. Rows and headers read
  *  one string each, so a change re-renders only what it changes - never the whole shell. */
-interface View { q: Map<string, Ask>; frame: Record<string, string>; fresh: Record<string, true> }
-const useMarkView = create<View>(() => ({ q: new Map(), frame: {}, fresh: {} }))
+interface View { q: Map<string, Ask>; qb: Map<string, Ask>; frame: Record<string, string>; fresh: Record<string, true> }
+const useMarkView = create<View>(() => ({ q: new Map(), qb: new Map(), frame: {}, fresh: {} }))
 const derive = () => {
   const { marks, manifest } = useStore.getState()
   // a published canvas shows no marks at all: no seen state there, and its threads are not yours
   const q = PUBLISHED ? new Map<string, Ask>() : questions(useComments.getState().threads)
+  const qb = PUBLISHED ? new Map<string, Ask>() : boardQuestions(useComments.getState().threads)
   const frame: Record<string, string> = {}, fresh: Record<string, true> = {}
   for (const f of manifest?.frames ?? []) {
     const m = frameMark(marks, q, f.id)
     if (m) frame[f.id] = m.kind === 'new' ? 'new' : `${m.kind}:${m.n}`
     if (isNew(marks, f.id)) fresh[f.id] = true
   }
-  useMarkView.setState({ q, frame, fresh })
+  useMarkView.setState({ q, qb, frame, fresh })
 }
 useStore.subscribe((s, p) => { if (s.marks !== p.marks || s.manifest !== p.manifest) derive() })
 useComments.subscribe((s, p) => { if (s.threads !== p.threads) derive() })
@@ -97,6 +98,8 @@ useComments.subscribe((s, p) => { if (s.threads !== p.threads) derive() })
 export const asksNow = (): Map<string, Ask> => useMarkView.getState().q
 /** Open Marver questions per frame - for the board list, a light component that rolls up per board. */
 export const useAsks = (): Map<string, Ask> => useMarkView((s) => s.q)
+/** Open Marver questions on no frame, per board (spec 48 C) - counted on the board's own row. */
+export const useBoardAsks = (): Map<string, Ask> => useMarkView((s) => s.qb)
 
 const parse = (k: string): FrameMark => {
   if (!k) return null

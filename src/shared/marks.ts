@@ -27,20 +27,26 @@ export const isNew = (m: Marks | null, id: string): boolean =>
  *  waiting on you (`ask`), `asking` when that word asks something. Open with yours last, after
  *  Marver spoke: answered, waiting on the agent. */
 export type Ask = { ask: number; asking: number; answered: number }
-export function questions(threads: readonly Thread[]): Map<string, Ask> {
+/** Per frame, or - `keyOf` - per anything else a thread names: `boardQuestions` keys the frameless ones by board. */
+export function questions(threads: readonly Thread[], keyOf: (t: Thread) => string | undefined = (t) => t.frame): Map<string, Ask> {
   const out = new Map<string, Ask>()
   for (const t of threads) {
-    if (t.resolved || !t.frame) continue
+    const key = keyOf(t)
+    if (t.resolved || !key) continue
     const last = t.replies.length ? t.replies[t.replies.length - 1] : t
     const marver = !!t.agent || t.replies.some((r) => r.agent)
     if (!marver) continue
-    const q = out.get(t.frame) ?? { ask: 0, asking: 0, answered: 0 }
+    const q = out.get(key) ?? { ask: 0, asking: 0, answered: 0 }
     if (last.agent) { q.ask++; if (asks(last, last === t)) q.asking++ }   // the agent says when it asks (spec 26)
     else q.answered++
-    out.set(t.frame, q)
+    out.set(key, q)
   }
   return out
 }
+
+/** Open Marver questions on no frame - a comment on the board itself (spec 48 C), a capture's - by board: no frame row
+ *  holds them, so their board's row counts them. */
+export const boardQuestions = (threads: readonly Thread[]): Map<string, Ask> => questions(threads, (t) => (t.frame ? undefined : t.board))
 
 /** A single frame's mark. */
 export type FrameMark = { kind: 'ask' | 'answered'; n: number } | { kind: 'new' } | null

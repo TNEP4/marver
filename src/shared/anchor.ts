@@ -69,6 +69,9 @@ export function boardAnchor(at: { x: number; y: number }, near?: string | null):
   return { at: { x: Math.round(at.x), y: Math.round(at.y) }, ...(words ? { near: words } : {}) }
 }
 
+/** Where a comment on the board is, as a reader is told: `on the canvas · between A and B`. */
+export const boardPlace = (a: BoardAnchor): string => `on the canvas${a.near ? ` · ${a.near}` : ''}`
+
 type AnchoredEvent = { type?: unknown; commentId?: unknown; anchor?: unknown; frame?: unknown; nodeKey?: unknown }
 /** Every anchor rule a comment write is checked against (spec 39 B3, spec 48 C) - the one function the dev server's POST,
  *  serve's validator and sync's hold all call: for each incoming event, what is wrong with its anchor, or null. A thread
