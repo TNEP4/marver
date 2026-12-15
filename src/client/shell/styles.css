@@ -179,6 +179,8 @@ button svg { pointer-events: none }   /* event targets stay on the button - pan 
   background-size: var(--grid-size, 20px 20px);
   background-position: var(--grid-pos, 0 0);
   opacity: var(--grid-alpha, 1) }
+/* spec 48 D: the app's tab strip away by its setting (onStrip) - the board runs up to the window's top edge */
+:root.mv-strip-off .sh-edge { display: none }
 .sh-content { will-change: auto }
 #sh-world { position: relative; width: 1px; height: 1px }
 #sh-world.sh-gesturing .sh-live { pointer-events: none }          /* law G-4 */

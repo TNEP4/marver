@@ -79,7 +79,7 @@ afterAll(async () => {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 /** The fake bridge, run at document start: the preload's contract, recorded. `cfg.on` false: no bridge at all (Chrome). */
-type Fake = { on: boolean; v?: number; reopen?: boolean; partial?: boolean; mic?: boolean; stallTicket?: boolean; ws?: string; corners?: boolean; cornersAt?: Record<string, number> }
+type Fake = { on: boolean; v?: number; reopen?: boolean; partial?: boolean; mic?: boolean; stallTicket?: boolean; ws?: string; corners?: boolean; cornersAt?: Record<string, number>; strip?: boolean; stripAt?: boolean }
 const FAKE = (cfg: Fake) => `(() => {
   const cfg = ${JSON.stringify(cfg)}
   const realFetch = window.fetch.bind(window)
@@ -122,6 +122,10 @@ const FAKE = (cfg: Fake) => `(() => {
   const cornersFns = new Set()
   let cornersHeld = cfg.cornersAt
   if (cfg.corners) api.onCorners = (fn) => { cornersFns.add(fn); if (cornersHeld !== undefined) fn(cornersHeld) }
+  // spec 48 D: app 1.5.0's tab strip shown or away, held and replayed as the preload does
+  const stripFns = new Set()
+  let stripHeld = cfg.stripAt
+  if (cfg.strip) api.onStrip = (fn) => { stripFns.add(fn); if (stripHeld !== undefined) fn({ shown: stripHeld }); return () => stripFns.delete(fn) }
   window.marverApp = Object.freeze(api)
   window.__fake = {
     log, sent,
@@ -131,6 +135,7 @@ const FAKE = (cfg: Fake) => `(() => {
     click(id) { for (const fn of menuClick) fn({ id }); return menuClick.size },
     listeners: () => appState.size + menuClick.size,
     corners(c) { cornersHeld = c; for (const fn of cornersFns) fn(c); return cornersFns.size },
+    strip(shown) { stripHeld = shown; for (const fn of stripFns) fn({ shown }); return stripFns.size },
     last: (ch) => { for (let i = log.length - 1; i >= 0; i--) if (log[i][0] === ch) return log[i][1]; return null },
     all: (ch) => log.filter((x) => x[0] === ch).map((x) => x[1]),
   }
@@ -591,6 +596,25 @@ describe('without the app: 0.27.0\'s shell, in Chrome', () => {
       await wait(300)
       expect(await ev(s, `[__mvApp.active, __fake.log.length, __fake.listeners()]`), JSON.stringify(cfg)).toEqual([false, 0, 0])
     }
+  }, 60_000)
+})
+
+// spec 48 part D: the app's tab strip away by its setting (onStrip, app 1.5.0) - no scroll edge under it
+describe('the tab strip away (spec 48 D)', () => {
+  /** the root's class, and how a scroll edge would show under it now */
+  const edge = (s: string) => ev(s, `(() => { const d = document.createElement('div'); d.className = 'sh-edge'; document.body.append(d); const v = getComputedStyle(d).display; d.remove(); return { off: document.documentElement.classList.contains('mv-strip-off'), display: v } })()`)
+
+  it('onStrip: away drops the scroll edge, shown brings it back; a value held before the page listened is replayed; an app without onStrip, and Chrome, keep the edge', async (ctx) => {
+    skip(ctx)
+    const s = await open({ on: true, strip: true })
+    expect(await edge(s)).toEqual({ off: false, display: 'block' })
+    expect(await ev(s, `__fake.strip(false)`)).toBe(1)
+    expect(await edge(s)).toEqual({ off: true, display: 'none' })
+    await ev(s, `__fake.strip(true)`)
+    expect(await edge(s)).toEqual({ off: false, display: 'block' })
+    const held = await open({ on: true, strip: true, stripAt: false })
+    expect(await edge(held)).toEqual({ off: true, display: 'none' })
+    for (const cfg of [{ on: true }, { on: false }]) expect(await edge(await open(cfg))).toEqual({ off: false, display: 'block' })
   }, 60_000)
 })
 

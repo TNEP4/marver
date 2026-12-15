@@ -264,6 +264,8 @@ export function startAppBridge(): void {
   call(() => startImmersive())
   // spec 41: the window's exact corners (app 1.3.1); an app without `onCorners` leaves the ring faded at all four
   if (typeof app.onCorners === 'function') call(() => { app.onCorners!((c) => { applyCorners(c) }) })
+  // spec 48 D: the app's tab strip away by its setting (app 1.5.0) - no scroll edge under a strip that is not there
+  if (typeof app.onStrip === 'function') call(() => { app.onStrip!((st) => { document.documentElement.classList.toggle('mv-strip-off', st?.shown === false) }) })
 
   // 1. hello, first (A2.14 #9)
   call(() => app.hello(helloNow()))
