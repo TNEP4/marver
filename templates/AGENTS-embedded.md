@@ -13,7 +13,7 @@ So `npx marver ls` first - one may already run for this folder. None: ask the pe
 outlives you - `mkdir -p design/.local && nohup npx marver dev > design/.local/dev.log 2>&1 &` -
 then read its link from `npx marver ls`. In a sandbox where it cannot start ("cannot watch
 this folder") or cannot be reached ("cannot be reached from here"), ask the person to run it:
-`npx marver shot`, `marks`, `ls` and `perf --loads` still work there.
+`npx marver check`, `shot`, `marks`, `ls` and `perf --loads` still work there.
 
 ## Before the method: a project with no `context/`
 
@@ -162,7 +162,10 @@ planning. The human should see the request land on the canvas within the first m
    status.
 4. Build. Independent frames can go in parallel - one subagent per frame, each marking
    its own; frames that depend on one another go in order.
-5. **Look before you say done**: `npx marver shot --scene <scene>` (or `<scene/frame ...>`,
+5. **Check, then look, before you say done.** After changing frames, run `npx marver check` - as a
+   compiler: it loads each frame you changed (or `<scene/frame ...>`, `--scene <scene>`) fresh and prints
+   `ok`, or `failed` with the first error; exit 1 while one fails. Never say done while one fails: fix it
+   and check again. Then look: `npx marver shot --scene <scene>` (or `<scene/frame ...>`,
    `--all`) renders the frames headless in one go - one PNG path per line - and you READ
    the PNGs. No shell? Write `design/.local/shots/<name>.request.json` holding `{"scene":"..."}`
    (or `{"frame":"<scene/frame>"}`); the canvas writes `<name>.result.json` naming the PNGs.

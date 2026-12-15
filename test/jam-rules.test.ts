@@ -142,6 +142,25 @@ describe('spec 48: the lead picks each worker\'s effort', () => {
   })
 })
 
+describe('spec 48 H: check the frames you changed before you hand back', () => {
+  it('the rulebook says it in rule 6, before the look, for every run', () => {
+    for (const layout of [true, false]) {
+      const r = jamRules({ layout })
+      const line = r.indexOf('- After you change frames, check that they work: `npx marver check <scene/frame ...>` where you can run it')
+      expect(line).toBeGreaterThan(r.indexOf('6. LOOK REAL, THEN LOOK'))
+      expect(line).toBeLessThan(r.indexOf('- Before you hand back, look at what you built'))
+      expect(r).toContain('Never hand back while one fails: fix it and check again.')
+    }
+  })
+  it('the agent guide says it in its verify step', () => {
+    for (const rel of ['templates/AGENTS-studio.md', 'templates/AGENTS-embedded.md']) {
+      const t = flat(read(rel))
+      expect(t, rel).toContain('After changing frames, run `npx marver check`')
+      expect(t, rel).toContain('Never say done while one fails: fix it and check again.')
+    }
+  })
+})
+
 describe('the rules name no mode', () => {
   it('nothing in them says who runs the batch or what it can do', () => {
     for (const layout of [true, false]) expect(jamRules({ layout })).not.toMatch(/session|spawn|claude|codex|cursor|subagent|sandbox|look tool|shell|--run/i)

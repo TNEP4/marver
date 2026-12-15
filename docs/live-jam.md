@@ -254,9 +254,22 @@ obvious one:
 - **Inside a sandbox** (Codex blocks the network, localhost included), `marver shot` cannot reach the dev server: it
   then drops the same request in the file inbox itself and waits for its answer - the same output, the same exit code.
 
-The rules of every run tell it to LOOK before it hands back, and its brief says how.
+- **`npx marver check [frame ...] [--scene <name>] [--changed] [--json]`** (0.48) / `POST /api/shots {frames|scene,
+  check: true}` / `"check": true` in an inbox request - the same renderer with no picture, as a compiler: each frame
+  loaded fresh and settled, then `ok`, or `failed` with its first error (the exception, its error card, a module it
+  could not import with the dev server's reason, or that it never rendered). Exit 0 all ok, 1 one failed, 2 could not
+  check. No frame named, it checks the frames whose files - or anything they import - changed since the last check,
+  and those that failed then (before any check, the git working tree's).
+
+The rules of every run tell it to CHECK the frames it changed (`npx marver check`, where it can run it) and never hand
+back while one fails, then to LOOK before it hands back - its brief says how.
 A frame that never mounts, or a dev server that isn't reachable, comes back as an honest
 `{"ok":false,"error":...}` carrying the real cause - never a blank that reads as success.
+
+A frame that was open while the dev server bundled its dependencies again (an edit brought in a new library) can ask
+for pre-bundles that are gone: "Failed to fetch dynamically imported module .../.vite-marver/deps/..." or, half old and
+half new, two Reacts ("reading 'useContext'"). The canvas reloads such a frame once, quietly (0.48); a second failure
+within 30 s, or any other error, shows the card.
 
 One prerequisite marver cannot arrange: **the CLI has to be logged in** (`droid` and
 `cursor-agent login` and `grok login` each have their own flow; opencode and pi can also
