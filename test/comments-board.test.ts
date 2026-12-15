@@ -62,6 +62,14 @@ describe('one check for every writer', () => {
     const why = 'a comment stays on the board or in its frame - it cannot move between them'
     expect(anchorProblems([toFrame, toFrameMove, toBoard], [onBoard, onFrame])).toEqual([why, why, why])
     expect(anchorProblems([onBoard, toFrame], [])).toEqual([null, why])
+    // a merged batch in any order: the thread is where replay puts it - its root first, whatever comes before it here
+    expect(anchorProblems([toFrame, onBoard], [])).toEqual([why, null])
+    expect(anchorProblems([toBoard, onFrame], [])).toEqual([why, null])
+    expect(anchorProblems([onFrame, toBoard], [])).toEqual([null, why])
+    // two creates of one id: the one replay keeps (the earlier) decides, whichever comes first in the batch
+    const later = { ...onFrame, id: 'event-late', commentId: 'thread-board', ts: onBoard.ts + 1 }
+    expect(anchorProblems([later, repin('thread-board', { at: { x: 1, y: 1 } })], [onBoard])).toEqual([null, null])
+    expect(anchorProblems([later, onBoard, toFrame], [])).toEqual([null, null, why])
     // on the board, moved on the board: fine
     expect(anchorProblems([repin('thread-board', { at: { x: 9, y: 9 } })], [onBoard])).toEqual([null])
   })
@@ -72,6 +80,8 @@ describe('one check for every writer', () => {
     expect(validateEvents([{ ...onBoard, anchor: { at: { x: 1, y: 2 }, near: 'a\u0000b' } }], [], owner, 'main')).toBe('invalid board anchor')
     expect(validateEvents([repin('thread-board', onFrame.anchor)], [onBoard], owner, 'main')).toMatch(/cannot move between them/)
     expect(validateEvents([repin('thread-frame', { at: { x: 5, y: 5 } })], [onFrame], owner, 'main')).toMatch(/cannot move between them/)
+    // one batch, the re-pin before its root
+    expect(validateEvents([repin('thread-board', onFrame.anchor), onBoard], [], owner, 'main')).toMatch(/cannot move between them/)
   })
 
   it('sync keeps on this machine what the canvas would refuse, and sends a board comment', () => {
@@ -80,6 +90,8 @@ describe('one check for every writer', () => {
     expect(unauthorized([{ ...onBoard, frame: 'app/a' }], [], owner, caps)).toMatchObject([{ why: 'anchor-refused' }])
     const across = repin('thread-board', onFrame.anchor)
     expect(unauthorized([across], [onBoard, across], owner, caps)).toMatchObject([{ why: 'anchor-refused' }])
+    // both unsent, the re-pin first: held all the same
+    expect(unauthorized([across, onBoard], [across, onBoard], owner, caps)).toMatchObject([{ id: across.id, why: 'anchor-refused' }])
   })
 })
 

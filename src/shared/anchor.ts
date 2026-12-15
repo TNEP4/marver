@@ -72,28 +72,30 @@ export function boardAnchor(at: { x: number; y: number }, near?: string | null):
 /** Where a comment on the board is, as a reader is told: `on the canvas · between A and B`. */
 export const boardPlace = (a: BoardAnchor): string => `on the canvas${a.near ? ` · ${a.near}` : ''}`
 
-type AnchoredEvent = { type?: unknown; commentId?: unknown; anchor?: unknown; frame?: unknown; nodeKey?: unknown }
+type AnchoredEvent = { id?: unknown; ts?: unknown; type?: unknown; commentId?: unknown; anchor?: unknown; frame?: unknown; nodeKey?: unknown }
 /** Every anchor rule a comment write is checked against (spec 39 B3, spec 48 C) - the one function the dev server's POST,
  *  serve's validator and sync's hold all call: for each incoming event, what is wrong with its anchor, or null. A thread
- *  stays on the board or in its frame for life: a re-pin from one to the other is refused both ways, also within one
- *  batch. `log`: what the board already holds. */
+ *  stays on the board or in its frame for life: a re-pin from one to the other is refused both ways. Where each thread
+ *  lives is settled first, as replay settles it (events.ts: every root before anything else, in (ts, id) order, the
+ *  first create of an id winning) - so the order of a merged batch never moves a thread. `log`: what the board holds. */
 export function anchorProblems(incoming: readonly unknown[], log: readonly AnchoredEvent[]): (string | null)[] {
+  const n = (v: unknown) => (typeof v === 'number' ? v : 0), s = (v: unknown) => String(v ?? '')
+  const roots = [...log, ...incoming.filter(object) as AnchoredEvent[]].filter((e) => e.type === 'create' && typeof e.commentId === 'string')
+    .sort((a, b) => n(a.ts) - n(b.ts) || (s(a.id) < s(b.id) ? -1 : 1))
   const onBoard = new Map<string, boolean>()
-  const created = (e: AnchoredEvent) => { if (e.type === 'create' && typeof e.commentId === 'string' && !onBoard.has(e.commentId)) onBoard.set(e.commentId, isBoardAnchor(e.anchor)) }
-  for (const e of log) created(e)
+  for (const e of roots) if (!onBoard.has(e.commentId as string)) onBoard.set(e.commentId as string, isBoardAnchor(e.anchor))
   return incoming.map((raw) => {
     if (!object(raw) || (raw.type !== 'create' && raw.type !== 'reanchor')) return null
     const e = raw as AnchoredEvent
     const board = isBoardAnchor(e.anchor)
     const was = typeof e.commentId === 'string' ? onBoard.get(e.commentId) : undefined
-    const why = isDrawAnchor(e.anchor) && !validDrawAnchor(e.anchor) ? 'invalid drawing anchor'
+    return isDrawAnchor(e.anchor) && !validDrawAnchor(e.anchor) ? 'invalid drawing anchor'
       : board && !validBoardAnchor(e.anchor) ? 'invalid board anchor'
       : e.type === 'create' && board && (e.frame !== undefined || e.nodeKey !== undefined) ? 'a comment on the board names no frame'
       : e.type === 'reanchor' && was !== undefined && was !== (board && e.frame === undefined) ? 'a comment stays on the board or in its frame - it cannot move between them'
       : null
-    if (!why) created(e)
-    return why
-  })
+  }
+  )
 }
 
 export interface Anchor {
