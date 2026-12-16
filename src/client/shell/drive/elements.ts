@@ -335,34 +335,49 @@ async function untilSeen(el: Element, ctx: Ctx): Promise<boolean> {
 
 const pageOf = (doc: Document): Element => doc.scrollingElement ?? doc.documentElement
 const room = (s: Element): number => s.scrollHeight - s.clientHeight
-function scrolls(el: Element): boolean {
+const can = (o: string) => o === 'auto' || o === 'scroll'
+/** It moves what it holds: as a person scrolls it (`auto`, `scroll`) - or, `held`, down a box that hides what overflows
+ *  it, which a script moves as the browser's own scrollIntoView does. An app whose page stands still (`html, body, #root
+ *  { height: 100%; overflow: hidden }`) holds a tall frame there - a Doc, a transcript that grew - and nothing else brings
+ *  its foot into view. Never across: a box hidden that way is a line cut short, or a carousel's own. */
+function scrolls(el: Element, held = false): boolean {
   const win = realm(el), s = win.getComputedStyle(el), doc = el.ownerDocument
   // the body's own overflow is the viewport's, unless <html> has one of its own
   if (el === doc.body && win.getComputedStyle(doc.documentElement).overflow === 'visible') return false
-  const can = (o: string) => o === 'auto' || o === 'scroll'
-  return (can(s.overflowY) && room(el) > EDGE) || (can(s.overflowX) && el.scrollWidth - el.clientWidth > EDGE)
+  return ((can(s.overflowY) || (held && s.overflowY === 'hidden')) && room(el) > EDGE) || (can(s.overflowX) && el.scrollWidth - el.clientWidth > EDGE)
 }
-/** What scrolls it, from the inside out; the page last. */
+/** What scrolls it, from the inside out - a box that only hides what it holds too; the page last. */
 function scrollersOf(el: Element): Element[] {
   const win = realm(el), page = pageOf(el.ownerDocument), out: Element[] = []
   for (let p: Element | null = el; p && p !== page && p !== el.ownerDocument.documentElement; p = p.parentElement) {
-    if (p !== el && scrolls(p)) out.push(p)
+    if (p !== el && scrolls(p, true)) out.push(p)
     if (win.getComputedStyle(p).position === 'fixed') return out   // the page under it does not move it
   }
   return [...out, page]
 }
-/** The page - or, in an app whose page stands still, the largest scroller in it. */
+/** The page - or, in an app whose page stands still, the largest scroller in it a person scrolls; else, where none is,
+ *  what hides the most of what it holds (`scrolls`, held): the page, or a box in it. */
 function mainScroller(doc: Document): Element {
-  const page = pageOf(doc)
-  if (room(page) > EDGE) return page
+  const page = pageOf(doc), win = realm(doc.documentElement)
+  // the page's own overflow is <html>'s, else the body's: hidden, the page moves for a script alone
+  const html = win.getComputedStyle(doc.documentElement).overflowY
+  const way = html !== 'visible' || !doc.body ? html : win.getComputedStyle(doc.body).overflowY
+  if (room(page) > EDGE && way !== 'hidden' && way !== 'clip') return page
   // one pass, each measured once
-  let best = page, most = 0
+  let best = page, most = 0, held = page, hides = room(page)
   for (const el of doc.querySelectorAll('body, body *')) {
-    if (!scrolls(el) || room(el) <= EDGE) continue
+    const r = room(el)
+    if (r <= EDGE || !scrolls(el, true)) continue
+    if (!scrolls(el)) { if (r > hides) { held = el; hides = r } continue }
     const b = visibleBox(el), size = b ? (b.right - b.left) * (b.bottom - b.top) : 0
     if (size > most) { best = el; most = size }
   }
-  return best
+  return most ? best : held
+}
+/** Some of it is in the view and inside every box that clips it - a box with no size, where it sits. */
+function inView(el: Element): boolean {
+  const r = el.getBoundingClientRect(), b = clipped(el, r, true)!
+  return r.width && r.height ? b.right - b.left > 0 && b.bottom - b.top > 0 : b.right >= b.left && b.bottom >= b.top
 }
 
 interface Move { of: Element; top: number; left: number }
@@ -381,9 +396,11 @@ function movesTo(el: Element, align: Align = 'center'): Move[] {
     const dy = height > h || align === 'top' ? atTop : align === 'center' ? top + height / 2 - (y + h / 2) : least(top, height, y, h)
     const dx = width > w ? left - x : align === 'nearest' ? least(left, width, x, w)
       : left >= x && left + width <= x + w ? 0 : left + width / 2 - (x + w / 2)
-    // across, in the scroller's own range: right to left runs from minus its travel to 0
+    // across, in the scroller's own range: right to left runs from minus its travel to 0 - never a box that only hides
+    // what it holds (`scrolls`)
     const across = s.scrollWidth - s.clientWidth, rtl = realm(s).getComputedStyle(s).direction === 'rtl'
-    const to = { of: s, top: Math.max(0, Math.min(room(s), s.scrollTop + dy)), left: Math.max(rtl ? -across : 0, Math.min(rtl ? 0 : across, s.scrollLeft + dx)) }
+    const side = s === page || scrolls(s) ? Math.max(rtl ? -across : 0, Math.min(rtl ? 0 : across, s.scrollLeft + dx)) : s.scrollLeft
+    const to = { of: s, top: Math.max(0, Math.min(room(s), s.scrollTop + dy)), left: side }
     top -= to.top - s.scrollTop; left -= to.left - s.scrollLeft   // the next one out finds it there
     return to
   })
@@ -412,18 +429,19 @@ async function go(moves: Move[], ctx: Ctx): Promise<boolean> {
   return true
 }
 
-async function scroll(doc: Document, o: Parameters<ElementOps['scroll']>[1], ctx: Ctx): Promise<Done> {
+async function scroll(doc: Document, o: Parameters<ElementOps['scroll']>[1], ctx: Ctx): Promise<Done<{ edge?: true }>> {
   if (!ctx.alive()) return ended()
-  if ('by' in o) {
-    const of = o.in ? (scrolls(o.in) && room(o.in) > EDGE ? o.in : scrollersOf(o.in).find((s) => room(s) > EDGE) ?? pageOf(doc)) : mainScroller(doc)
+  if ('by' in o || o.to === 'top' || o.to === 'bottom') {
+    const inside = 'by' in o ? o.in : undefined
+    const of = inside ? (scrolls(inside, true) && room(inside) > EDGE ? inside : scrollersOf(inside).find((s) => room(s) > EDGE) ?? pageOf(doc)) : mainScroller(doc)
+    // nothing holds more than it shows: a plain ok would say it moved
+    if (room(of) <= EDGE) return fail('failed', inside ? `nothing around ${said(inside)} scrolls` : 'nothing in this frame scrolls: all of it is in view')
     // a screen is what shows of it: a scroller half cut away moves by the half that shows
     const v = viewOf(of), screen = v.bottom - v.top > 0 ? v.bottom - v.top : of.clientHeight
-    const top = Math.max(0, Math.min(room(of), of.scrollTop + o.by * screen))
+    const top = 'by' in o ? Math.max(0, Math.min(room(of), of.scrollTop + o.by * screen)) : o.to === 'top' ? 0 : room(of)
+    // already at that end: nowhere to go, as the arrows say it
+    if (Math.abs(top - of.scrollTop) <= EDGE) return { ok: true, edge: true }
     return (await go([{ of, top, left: of.scrollLeft }], ctx)) ? OK : ended()
-  }
-  if (o.to === 'top' || o.to === 'bottom') {
-    const of = mainScroller(doc)
-    return (await go([{ of, top: o.to === 'top' ? 0 : room(of), left: of.scrollLeft }], ctx)) ? OK : ended()
   }
   // once more when the page grew on the way (pictures loading as they come into view)
   for (let i = 0; i < 3; i++) {
@@ -431,7 +449,8 @@ async function scroll(doc: Document, o: Parameters<ElementOps['scroll']>[1], ctx
     if (!moves.length) break
     if (!(await go(moves, ctx))) return ended()
   }
-  return OK
+  // still out of view: nothing that holds it can move it there (it fits, and something else cuts it off)
+  return inView(o.to) ? OK : fail('failed', `${said(o.to)} cannot be scrolled into view`)
 }
 
 // ---- hands

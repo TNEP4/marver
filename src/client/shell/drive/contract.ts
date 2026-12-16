@@ -68,7 +68,8 @@ export interface ElementOps {
    *  deck's `data-sl-entered`), no finite animation running in it for a moment; `ctx.still` finishes them at once. False
    *  at `by` (Date.now), when `same()` no longer holds (another showing, a page nobody sees), or the command ended */
   untilStill(doc: Document, ctx: Ctx, o: { by: number; same: () => boolean }): Promise<boolean>
-  scroll(doc: Document, o: { to: Element | 'top' | 'bottom'; align?: Align } | { by: number; in?: Element }, ctx: Ctx): Promise<Done>
+  /** Fails when nothing can move toward what was asked; `edge`: already at that end */
+  scroll(doc: Document, o: { to: Element | 'top' | 'bottom'; align?: Align } | { by: number; in?: Element }, ctx: Ctx): Promise<Done<{ edge?: true }>>
   /** spec 48 Part F: what the viewer sees of the frame - its main scroller */
   view(doc: Document): NonNullable<DriveState['view']>
   /** Where a press on it lands (frame px) - the one point the shell's own hit-test and the press itself use; null: covered */
