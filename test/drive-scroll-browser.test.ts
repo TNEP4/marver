@@ -34,8 +34,8 @@ const FITS = `export const meta = { title: 'Fits', viewport: 'laptop' }
 export default () => <main style={{ padding: 24 }}><h1>Fits</h1>
   <div style={{ height: 200, overflow: 'clip' }}><div style={{ height: 600 }} /><p data-part="cut">Cut off</p></div></main>
 `
-// #root holds three screens; in it a collapsed panel (with a border) hiding far more, and lower down a list holding more
-// than #root, with a picture cropped in it that hides more still
+// #root holds three screens; in it a collapsed panel (with a border) hiding far more, lower down a list holding more than
+// #root with a picture cropped in it that hides more still, a cropped picture of its own, and a closed drawer over it all
 const MIXED = `export const meta = { title: 'Mixed', viewport: 'laptop' }
 export default () => <div style={{ fontFamily: 'system-ui' }}>${STILL}<style>{'body { margin: 0 }'}</style>
   <h1>Mixed</h1>
@@ -45,7 +45,9 @@ export default () => <div style={{ fontFamily: 'system-ui' }}>${STILL}<style>{'b
     <div data-part="crop" style={{ height: 60, overflow: 'hidden' }}><div style={{ height: 6000 }} /></div>
     <div style={{ height: 900 }} />
   </div>
-  <div style={{ height: 1200 }} /><p data-part="end">The end</p>
+  <div data-part="pic" style={{ height: 100, overflow: 'hidden' }}><div style={{ height: 9000 }} /></div>
+  <div style={{ height: 1100 }} /><p data-part="end">The end</p>
+  <div data-part="drawer" style={{ position: 'fixed', inset: 0, visibility: 'hidden', overflowY: 'auto' }}><div style={{ height: 9000 }} /></div>
 </div>
 `
 let root = '', dev: Dev | null = null, browser: Browser | null = null
@@ -158,7 +160,7 @@ describe('a frame taller than the view, in a page that stands still', () => {
 })
 
 describe('the view stays what holds the page', () => {
-  test('a list coming into view in it, a collapsed panel hiding more, a picture cropped in the list: none of them is the view', async () => {
+  test('a list or a cropped picture coming into view in it, a collapsed panel, a closed drawer, a picture cropped in the list: none of them is the view', async () => {
     const t = await open()
     const p = await drive([{ do: 'play', frame: 'n/mixed' }])
     const ROOT = `(() => { const d = document.querySelector('.sh-play-stage iframe').contentDocument, r = d.getElementById('root'), l = d.querySelector('[data-part="list"]'); return [r.scrollTop, r.scrollHeight, l.scrollTop] })()`

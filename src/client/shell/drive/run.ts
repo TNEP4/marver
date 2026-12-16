@@ -306,8 +306,9 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     const ctx: Ctx = { ...f.ctx, signal: over.signal, alive: () => !over.signal.aborted && f.ctx.alive() }
     let r: boolean
     try {
-      // a step after the move may still be resizing the stage around the frame (the UI hidden: its 320 ms fit)
-      const stage = s.iframe.closest?.('.sh-play-stage'), resizing = () => !!stage?.getAnimations().some((a) => a.playState === 'running')
+      // a step after the move may still be resizing what plays around the frame (the UI hidden: its 320 ms fit; another
+      // device: the device's own) - the play view's finite animations, its own entrance included
+      const play = s.iframe.closest?.('.sh-play'), resizing = () => !!play?.getAnimations({ subtree: true }).some((a) => a.playState === 'running' && Number((a.effect as KeyframeEffect | null)?.getComputedTiming().endTime) <= LAND_MS)
       while (resizing() && Date.now() < by && ctx.alive()) await wait(16)
       r = resizing() ? false : await Promise.race([els.untilStill(s.doc, ctx, { by, same: () => shows(playing()) && inSight() }),
         new Promise<false>((done) => over.signal.addEventListener('abort', () => done(false), { once: true }))])

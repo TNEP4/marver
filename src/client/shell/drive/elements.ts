@@ -370,9 +370,9 @@ function down(el: Element): 'person' | 'held' | null {
 }
 /** The view: the page a person scrolls - else, in an app whose page stands still, what holds its content. Of the boxes in
  *  view that hold more than they show, in page order: a person's scroller holds whatever is inside it; a box that only
- *  hides gives way to one in it that holds more (the page's 8 px of body margin to the #root holding the whole Doc) - to
- *  a person's scroller only while it has not moved: once it has, it is the view, a list coming into view in it or not.
- *  Of those side by side, the largest. */
+ *  hides gives way to one in it that holds more while it has not moved - once it has, it is the view, a list or a cropped
+ *  picture coming into view in it or not - or when it hides next to nothing (the page's 8 px of body margin, to the #root
+ *  holding the whole Doc). Of those side by side, the largest. */
 function mainScroller(doc: Document): Element {
   const page = pageOf(doc), at = down(page)
   if (at === 'person') return page
@@ -381,7 +381,8 @@ function mainScroller(doc: Document): Element {
   // one pass, each measured once
   for (const el of doc.querySelectorAll('body, body *')) {
     const how = el === page ? null : down(el)
-    if (!how || !el.clientHeight) continue   // a collapsed box, its border aside: none
+    // a collapsed box (its border aside), one hidden or transparent: none
+    if (!how || !el.clientHeight || !shown(el) || opacityOf(el) <= 0.05) continue
     const b = visibleBox(el), size = b ? (b.right - b.left) * (b.bottom - b.top) : 0
     if (size) all.push({ el, r: room(el), size, person: how === 'person' })   // out of view: none
   }
@@ -390,7 +391,7 @@ function mainScroller(doc: Document): Element {
     if (all.some((o) => o.person && o !== c && o.el.contains(c.el))) continue
     const i = kept.findIndex((k) => k.el.contains(c.el))
     if (i === -1) kept.push(c)
-    else if (c.r > kept[i]!.r && (!c.person || kept[i]!.el.scrollTop <= EDGE)) kept[i] = c
+    else if (c.r > kept[i]!.r && (kept[i]!.r < kept[i]!.el.clientHeight / 10 || kept[i]!.el.scrollTop <= EDGE)) kept[i] = c
   }
   return kept.reduce<Box | null>((a, c) => (!a || c.size > a.size ? c : a), null)?.el ?? page
 }
@@ -426,6 +427,9 @@ function movesTo(el: Element, align: Align = 'center'): Move[] {
   })
 }
 
+const KEPT = 'the frame keeps it where it was (a snap point, or its own scrolling): scroll by more, or to a part by its name'
+/** What an animation moves a box by: where it is, not how it looks. */
+const PLACES = /^(transform|translate|scale|rotate|top|left|right|bottom|inset|margin|offset)/i
 /** The last move each scroller was sent on. */
 const sent = new WeakMap<Element, Move>()
 /** Goes there, and is back when everything has come to rest; false when the command ended, stopped where it was. */
@@ -469,20 +473,25 @@ async function scroll(doc: Document, o: Parameters<ElementOps['scroll']>[1], ctx
     const v = viewOf(of), screen = v.bottom - v.top > 0 ? v.bottom - v.top : of.clientHeight
     const top = 'by' in o ? Math.max(0, Math.min(room(of), from + o.by * screen)) : o.to === 'top' ? 0 : room(of)
     if (!(await go([{ of, top, left: of.scrollLeft }], ctx))) return ended()
-    // the page put it back (a snap point): it did not move
-    return way && Math.abs(of.scrollTop - from) <= EDGE ? fail('failed', 'the frame keeps it where it was (a snap point): scroll by more, or to a part by its name') : OK
+    // the page put it back (a snap point), or its own script took it the other way: it did not move as asked
+    return way && (of.scrollTop - from) * way <= EDGE ? fail('failed', KEPT) : OK
   }
   // once more when the page grew on the way (pictures loading as they come into view)
+  let asked: { of: Element; top: number; left: number }[] | null = null
   for (let i = 0; i < 3; i++) {
     const moves = movesTo(o.to, o.align).filter((m) => Math.abs(m.top - m.of.scrollTop) > EDGE || Math.abs(m.left - m.of.scrollLeft) > EDGE)
     if (!moves.length) break
+    asked ??= moves.map((m) => ({ of: m.of, top: m.of.scrollTop, left: m.of.scrollLeft }))
     if (!(await go(moves, ctx))) return ended()
   }
-  if (!o.to.isConnected) return fail('missing', 'that element is gone')
-  // still out of view: nothing that holds it can move it there (it fits, and something else cuts it off) - unless its own
-  // entrance is still bringing it in
   const el = o.to
-  return inView(el) || entrances(el).some((a) => (a.effect as KeyframeEffect | null)?.target?.contains(el)) ? OK : fail('failed', `${said(o.to)} cannot be scrolled into view`)
+  if (!el.isConnected) return fail('missing', 'that element is gone')
+  // sent on, and nothing moved at all: kept where it was (a snap point) - a sliver of it in view is not what was asked
+  if (asked?.every((m) => Math.abs(m.of.scrollTop - m.top) <= EDGE && Math.abs(m.of.scrollLeft - m.left) <= EDGE)) return fail('failed', KEPT)
+  // still out of view: nothing that holds it can move it there (it fits, and something else cuts it off) - unless an
+  // entrance is still moving it in (its own, or one around it: never a fade)
+  const moving = entrances(el).some((a) => (a.effect as KeyframeEffect | null)?.target?.contains(el) && (a.effect as KeyframeEffect).getKeyframes().some((k) => Object.keys(k).some((p) => PLACES.test(p))))
+  return inView(el) || moving ? OK : fail('failed', `${said(el)} cannot be scrolled into view`)
 }
 
 // ---- hands
