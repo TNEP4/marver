@@ -41,9 +41,10 @@ brings the tab forward.
   moves until they are done. Ask, never work around it.
 - After any refusal read `state` before you send another move.
 
-- To speak over a still slide, add `--settle` to `play`, `next`, `back` or
-  `go`: the answer waits until the slide's entrances are over too, and says
-  `still` - or `still moving when it answered` when something kept moving.
+- To speak over a still slide, add `--settle` to a command with `play`,
+  `next`, `back` or `go` in it (a spotlight after the move too): the answer
+  waits until the slide's entrances are over, and says `still` - or `still
+  moving when it answered` when something kept moving.
 
 Send what belongs together as one command, and a slide and its spotlight
 appear together:
@@ -87,7 +88,9 @@ To show a whole picture or part, `scroll "figure 2" --align nearest`: the least
 move that shows all of it. `--down` and `--up` are in screens, 3 at most:
 `--down 0.25` is a quarter screen down, `--up 1` a whole screen up - never a
 percent. Pictures without words are named
-`figure 1`, `figure 2` ... in page order.
+`figure 1`, `figure 2` ... in page order. A scroll that can move nothing fails
+and says why (all of it already shows); at the end it heads to, it answers
+`nothing further that way`.
 
 ## Draw while you talk
 
