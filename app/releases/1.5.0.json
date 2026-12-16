@@ -1,0 +1,117 @@
+{
+  "v": 1,
+  "version": "1.5.0",
+  "status": "published",
+  "kind": "production",
+  "repo": "TNEP4/marver-app",
+  "tag": "v1.5.0",
+  "source": {
+    "sha": "e4a8fa9c8c259fee8e3b6a176d86a46f851c878c",
+    "branch": "main"
+  },
+  "companion": "0.48.0",
+  "tagTarget": "2fb18a895a71439c50c888d594b7e77ac67bfad0",
+  "release": {
+    "id": 485513716,
+    "url": "https://github.com/TNEP4/marver-app/releases/tag/untagged-c59b334312abd34af669"
+  },
+  "assets": [
+    {
+      "name": "Marver-darwin-arm64-1.5.0.zip",
+      "bytes": 121074130,
+      "sha256": "c2bfb64b6e0d752176163b2cf8a4c8f5c2d905b390f473240d72a10824a86b8a"
+    },
+    {
+      "name": "Marver-arm64.dmg",
+      "bytes": 131548592,
+      "sha256": "40cca48c03a5c90a3b29a567c753c2c6017565c1a2fa2c94dd8a61adcec220f1"
+    },
+    {
+      "name": "releases.json",
+      "bytes": 561,
+      "sha256": "6fda98c6832be791b1b05669e5738100d280878d0cea105294b644656b790ff0"
+    }
+  ],
+  "acceptance": {
+    "by": "Nic Touron",
+    "at": "2026-12-16T22:10:47.679Z",
+    "evidence": {
+      "version": "1.5.0",
+      "dmg": "40cca48c03a5c90a3b29a567c753c2c6017565c1a2fa2c94dd8a61adcec220f1",
+      "zip": "c2bfb64b6e0d752176163b2cf8a4c8f5c2d905b390f473240d72a10824a86b8a",
+      "mac": "Mac17,8 (Apple silicon): install items in a clean tart VM on it (app150, cloned from tahoe-base, deleted after), 16 Dec",
+      "macos": "26.6.2",
+      "google": "refused",
+      "checks": {
+        "install-open": "pass",
+        "notarised": "pass",
+        "not-translocated": "pass",
+        "notice-ask": "pass",
+        "notice-banner": "pass",
+        "dock-badge": "pass",
+        "notice-denied": "pass",
+        "settings-link": "pass",
+        "signin": "pass",
+        "shared-card": "pass",
+        "live-picture": "pass",
+        "exact-corners": "pass",
+        "one-full-screen-item": "pass",
+        "tab-strip-modes": "pass"
+      },
+      "notes": "Run by the agent for 1.5.0 on 16 Dec, on these exact bytes: the draft's DMG and zip (release 485513716, untagged draft v1.5.0), downloaded with gh api (Accept: application/octet-stream) into a fresh folder and hash-checked against the draft's digests and the release state's (dmg 40cca48c..., zip c2bfb64b...); the DMG copied into a fresh clone of tahoe-base (app150, cloned 16 Dec, deleted after), its hash checked again in the VM and given Safari's quarantine flag (0083;<time>;Safari;<UUID>), clean macOS 26.6.2 (no Marver in /Applications, no ~/Library/Application Support/Marver; Gatekeeper assessments enabled). install-open: the DMG mounted (Marver 1.5.0, vm/shots/a150-1.png); Marver double-clicked in Finder - the disk-image question ('This item is on the disk image Marver-arm64.dmg. Safari downloaded this disk image today at 9:58 PM. Apple checked it for malicious software and none was detected', vm/shots/a150-2-diskq.png), Open; the silent move (/Applications/Marver.app there and running from it before the second answer; app.jsonl: update move moved 1.5.0); the second question ('downloaded on an unknown date', a150-3.png), Open; Home ('No canvas running yet', a150-4-home.png). not-translocated: running from /Applications/Marver.app/Contents/MacOS/Marver (lsof txt), no AppTranslocation process. notarised: spctl accepted, source=Notarized Developer ID, origin Developer ID Application: Nicolas Touron (PXV6WER853); codesign Identifier design.marver.app, TeamIdentifier PXV6WER853; CFBundleShortVersionString and CFBundleVersion 1.5.0; app.jsonl start: release flavour, version 1.5.0, electron 45.0.0, chrome 156.0.8078.48; app-live.json written (scheme 1, version 1.5.0). THE 1.5.0 CHANGE - the tab strip: Settings has a View group with one row, Tab strip, Always / Hide UI / Hover / Never, 'tabStrip' (a150-8-settings.png); the View menu has a Tab Strip submenu Always (checked) / With Hide UI / Wake on Hover / Never (a150-6-tabstrip-menu.png on Home, a150-23-submenu.png on a canvas). Tested on a real canvas: Node 22.24.0 (nodejs.org tarball, sha256 checked) and @marver-design/marver 0.48.0 from npm in the VM, marver init + dev (a stand-in claude on PATH so Live Jam is on; git and python3 stubbed to stop the developer-tools prompt); the canvas opened in the app as its own tab. Each mode chosen from the View menu (With Hide UI then back to Always also from the Settings row), ~/.marver/config.json read back each time (tabStrip always/hover/never/hideUi); presence of the strip read from the screen and from pixels (the traffic light and the tab's avatar). Always: the strip shows as before (a150-10-always.png, a150-42-always-again.png). Wake on Hover: the strip away, a thin band, no lights (a150-26-hover-away.png); the pointer resting at the very top of the window slid it in over the canvas (a150-27-hover-in.png); still there 0.15 s after the pointer left (a150-28-hover-left-0.15s.png), fading by ~0.7-0.8 s and gone by ~1 s in a run of back-to-back captures, consistent with the 0.5 s linger plus the slide-out (a150-29-hover-gone.png). Never: no strip, resting at the top middle reveals nothing (a150-32-never.png, a150-33-never-topmid.png); resting at the top-left corner brings the traffic lights alone (a150-34-never-corner.png), gone when the pointer leaves (a150-35-never-left.png). With Hide UI: checkable here because a canvas was running - with the canvas UI shown the strip shows (a150-37-hideui-uishown.png); H hides the canvas UI and the strip goes with it, the top edge wakes nothing (a150-38-hideui-uihidden.png); H again brings both back; Settings showed Hide UI selected ('Hidden while a canvas hides its UI (H)', a150-40-settings-hideui.png). F6 brought the strip back in Wake on Hover (a150-31-hover-f6.png), Never (a150-36-never-f6.png) and With Hide UI with the UI hidden (a150-39-hideui-f6.png); F6 again sent it away (focus back to the page); in Always it is already there. The agents' CLI: npx marver app strip read 'always', 'npx marver app strip hover' answered 'applied: tab strip hover' and wrote config.json, then set back to always. ONE ODDITY (not one of the listed behaviours, reported for Nic to judge): after F6 put the keyboard in the strip, a click in the canvas made WITHOUT first moving the pointer left the strip held (still shown 1.5 s and 3.5 s later; reproduced 3 times); the same click after moving the pointer a little released it within 1.5 s every time (4 times). Also by design, a window drag by the strip gives the strip the keyboard and holds it until a click in the canvas. Seen through the VM's VNC pointer; not checked on real hardware. exact-corners (Always mode): a Live Jam session started (J, the sheet's Start), the ring drawn: windowed, the ring's line curves along the window's rounded corner at the bottom left (a150-18-win-bl.png); in full screen all four corners square, the corner pixels the ring's own teal (0,195,208) (a150-20-fs.png, -tl/-tr/-bl/-br crops); out of full screen with no reload the curve again (a150-22-win-bl.png). one-full-screen-item: View shows one full-screen item, AppKit's 'Enter Full Screen' (fn-F), on Home, windowed on a canvas and in full screen (a150-5-view.png, a150-19-view-win.png, a150-21-fsview.png); clicking it entered and left full screen (app.jsonl window enter-full-screen, leave-full-screen); its title stays 'Enter Full Screen' in full screen (cosmetic, as in 1.3.1 and 1.4.0). Ctrl-Cmd-F and the Cmd shortcuts the strip modes keep (Cmd-T, Cmd-comma, Cmd-1-9, Shift-Cmd-[ ]) not pressed: the VM's VNC sends no Cmd chords (as in 1.3.1 and 1.4.0); F6 and H, plain keys, were. Set-up notes: the VM's Dock was set to auto-hide and the window resized so the Jam sheet's Start button showed; a 'xcrun needs the command line developer tools' prompt appeared once - raised by the agent's own xcrun call over ssh, not by Marver - and was cancelled. The no-canvas memory check: 453.9 MB, waived for 1.5.0 by Nic on 16 Dec ('Waive it'). Not re-run by hand: notice-ask, notice-banner, dock-badge, notice-denied, settings-link, signin, shared-card, live-picture - carried over from Nic's hand checks of 0.3.0 on 31 Oct (#53), as for 1.0.0 through 1.4.0 by Nic's decision; 1.5.0 does not touch the notices, the Dock, sign-in, app.marver.design's cards or pictures (its Settings change is the new View group only; Settings itself opened and showed the Updates, Appearance and Tabs groups as before). google 'refused': unchanged (#53 finding 2), not retried."
+    }
+  },
+  "notary": {
+    "app": [
+      "9c162751-65ca-4b67-8433-5a0d2189ba3a"
+    ],
+    "dmg": [
+      "5d2cfc01-c346-416e-bbea-ca708b907c24"
+    ]
+  },
+  "dr": "identifier \"design.marver.app\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = PXV6WER853",
+  "immutable": true,
+  "smokeReport": "smoke-1797457917413.json",
+  "knownFailures": [
+    {
+      "name": "memory-no-canvas",
+      "measured": 450.4,
+      "unit": "MB",
+      "budget": 200,
+      "detail": "450.4 MB footprint, mean of 3 reads 10 s apart: browser 56.4, utility 8.9 (NetworkService), app pages 65.7 (3 renderers), crashpad 2.4, GPU 317.2 counted (36.0 with a canvas open: -281.2); RSS beside it 657.5 MB counted, 657.5 MB all 7 processes; over the 200 MB budget - the limit stays (Nic, 23 Oct): the numbers go to Nic",
+      "decision": "Nic, 24 Oct: app 0.2 ships with it, the 200 MB limit unchanged; 29 Oct: it no longer blocks (A3 closed); investigated later"
+    }
+  ],
+  "steps": {
+    "preflight": "2026-12-16T21:49:46.084Z",
+    "freeze": "2026-12-16T21:49:46.165Z",
+    "build": "2026-12-16T21:51:57.420Z",
+    "app-hashed": "2026-12-16T21:51:57.555Z",
+    "app-zipped": "2026-12-16T21:52:03.791Z",
+    "notarize-app": "2026-12-16T21:53:20.025Z",
+    "staple-app": "2026-12-16T21:53:21.971Z",
+    "zip": "2026-12-16T21:53:28.752Z",
+    "dmg-built": "2026-12-16T21:53:37.392Z",
+    "dmg-signed": "2026-12-16T21:53:37.890Z",
+    "dmg-accepted": "2026-12-16T21:55:11.120Z",
+    "dmg-stapled": "2026-12-16T21:55:12.302Z",
+    "dmg": "2026-12-16T21:55:12.318Z",
+    "verify": "2026-12-16T21:55:19.682Z",
+    "feed": "2026-12-16T21:55:19.708Z",
+    "draft": "2026-12-16T21:55:21.801Z",
+    "upload": "2026-12-16T21:55:59.236Z",
+    "check-draft": "2026-12-16T21:56:37.794Z",
+    "publish": "2026-12-16T22:10:54.214Z"
+  },
+  "check": {
+    "at": 1797459054341,
+    "problems": [],
+    "latest": {
+      "owner": "1.5.0",
+      "agreeing": 18,
+      "reads": 18
+    },
+    "immutable": true,
+    "status": "published"
+  }
+}
