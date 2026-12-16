@@ -50,9 +50,10 @@ function changedFrames(root: string, frames: FrameEntry[], since: number): { ids
   const last = readRecord(root)
   // a deleted or renamed import changes what a frame reads, so the record sees it
   if (last) return { ids: [...new Set([...compare(last.observed, now, deps, ids, true).doc, ...last.failed.filter((id) => ids.includes(id))])], now }
-  // a file gone since is no longer read; the frame still importing it reads an import that resolves nowhere
+  // a file gone since is no longer read; the frame still importing it reads an import that resolves nowhere. The
+  // change time, not the modification time: a file moved or copied keeps the one and never the other
   const im = imports(root)
-  const fresh = (p: string) => { try { return statSync(join(root, p)).mtimeMs >= since } catch { return true } }
+  const fresh = (p: string) => { try { return statSync(join(root, p)).ctimeMs >= since } catch { return true } }
   return { ids: ids.filter((id) => (deps.get(id) ?? []).some((p) => fresh(p) || im.of(p).unresolved.length > 0)), now }
 }
 
@@ -113,6 +114,8 @@ export async function checkCommand(root: string, names: (string | number)[], opt
     ids = [...new Set([...named, ...(found?.ids ?? [])])]
   }
   if (!ids.length) {
+    // nothing to check is a look too: the next check compares with it, never with a dev server started since
+    if (found) writeRecord(root, { version: 1, observed: found.now, failed: [] })
     if (opts.json) console.log(JSON.stringify({ ok: true, results: [] }, null, 2))
     else say('nothing changed since the last check')
     return 0

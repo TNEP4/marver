@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { createServer as httpServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -179,11 +179,11 @@ describe('npx marver check (spec 48 H)', () => {
     if (!chrome) return
     put('src/Old.tsx', 'export function Old() { return <p>old</p> }\n')
     put('design/scenes/more/olds.tsx', frame('return <main><Old /></main>', "import { Old } from '../../../src/Old.tsx'\n"))
-    put('design/scenes/more/settled.tsx', frame('return <main>long ago</main>'))
-    // written before this dev server started: no git and no record says it changed, so it is not this check's
+    // moved since, its modification time kept: a frame of its own now, so this check's
     const long = new Date(Date.now() - 86_400_000)
-    utimesSync(join(root, 'design/scenes/more/settled.tsx'), long, long)
-    utimesSync(join(root, 'design/scenes/more/olds.tsx'), long, long)
+    utimesSync(join(root, 'design/scenes/more/keys.tsx'), long, long)
+    mkdirSync(join(root, 'design/scenes/moved'), { recursive: true })
+    renameSync(join(root, 'design/scenes/more/keys.tsx'), join(root, 'design/scenes/moved/keys.tsx'))
     rmSync(join(root, 'design', '.local', 'check.json'), { force: true })
     rmSync(join(root, 'src', 'Old.tsx'))
     put('design/scenes/more/today.tsx', frame('return <main>today</main>'))
@@ -192,7 +192,9 @@ describe('npx marver check (spec 48 H)', () => {
     const frames = data.results.map((x: { frame: string }) => x.frame)
     expect(data.results.find((x: { frame: string }) => x.frame === 'more/olds')).toMatchObject({ ok: false, error: expect.stringContaining('Failed to resolve import') })
     expect(frames).toContain('more/today')
-    expect(frames).not.toContain('more/settled')
+    expect(frames).toContain('moved/keys')
+    // written before this dev server started, untouched since: no record says it changed, so it is not this check's
+    expect(frames).not.toContain('more/input')
   }, 120_000)
 
   it('only a check\'s whole answer counts: an older dev server\'s shots, or an answer that is no check, exit 2', async () => {
