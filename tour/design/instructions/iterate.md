@@ -1,4 +1,4 @@
-<!-- marver:managed 6e1f037bc350913dbbb2a119f7c12950d5086d6def3cc56da46bdb0d9a34eab1 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
+<!-- marver:managed 283dfda826a4c2ef4b4abbde2dd82eae417472eb6427ddec9dc7d7ea7abbd78c - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
 # Iterate - versions are nearly free, so keep them
 
 Read this when you are about to CHANGE a frame the human has already seen, when
@@ -143,12 +143,18 @@ current design.
 Drawings are polished in place: the scene version rule above does not apply.
 Before a commented change in chat, `npx marver work start <drawing>`; read
 `design/instructions/draw.md`, keep element ids, use set/move on elements with open
-threads, and check with `npx marver shot <drawing>`. Finish with `work done`.
+threads, then `npx marver check <drawing>` and look with `npx marver shot <drawing>`. Finish with `work done`.
 The drawing's revisions and git are the before; name the revision in each reply.
 If commits are authorized, stage only the paths touched under
 `design/scenes/<scene> design/comments`. Never version an entire scene for a drawing round.
 Siblings here are elements of the same kind in the same drawing: change them
 only when asked, otherwise ask in the thread.
+
+## Check before you say done
+
+After changing frames, run `npx marver check` - as a compiler: it loads each frame you changed fresh and
+prints `ok`, or `failed` with the first error. Never say done while one fails: fix it and check again.
+Read the warnings under a frame (what it wrote with console.error) and fix the ones that are yours.
 
 ## Comments are your work queue
 
@@ -165,6 +171,7 @@ npx marver comments new <scene/frame> --body "…" --on "<words on screen>"   # 
 npx marver comments new <scene/frame> --body "…" --at "<testid or selector>"   # ...one without words
 npx marver comments new --thread <thread> --body "…"   # a follow-up on your own note
 npx marver comments new <drawing> --element box-cart --body "…" # or --paper 412,96
+npx marver comments new --board <board> --point 2800,120 --body "…"   # on the board itself, no frame (or the Target's copied "[board] canvas (x, y)")
 npx marver comments move <thread> --element box-cart # drawing re-pin
 npx marver comments move <thread> --on "<words on screen>"   # a note in the wrong place
 ```

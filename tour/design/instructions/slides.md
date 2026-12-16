@@ -1,4 +1,4 @@
-<!-- marver:managed 39bdd562793720e0c33b220b31bbf23527602d794e31f1940f2024945692680f - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
+<!-- marver:managed 26b56f59d062696159f1e445eae9d2731172c55d921e64c3ad3d35a335a0476c - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
 # Slides - decks in code
 
 Run this when the work is a DECK: the human asks for slides, a presentation,
@@ -261,6 +261,7 @@ are stuck.
 
 ## Review - before you present
 
+- **It works.** `npx marver check --scene <deck>`: every slide `ok` - never present while one fails.
 - **The contact sheet.** `npx marver shot --scene <deck>`, then look at every
   slide small, side by side. Does it read as one deck with range, or one
   shape repeated with different words? Squint: where does the eye land on each?

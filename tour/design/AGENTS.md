@@ -1,4 +1,4 @@
-<!-- marver:managed 43919768853de5dcfd9703a6dad0bf85c1464b1c1bba05df6a16e82e7973bc6e - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
+<!-- marver:managed 462a7b07053638b7aef7906bacc718e43af57da19aedef644a41d198c615ceea - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
 # Design canvas - agent contract
 
 You design by writing files. The canvas at the printed localhost URL reflects them live.
@@ -14,7 +14,7 @@ So `npx marver ls` first - one may already run for this folder. None: ask the pe
 outlives you - `mkdir -p design/.local && nohup npx marver dev > design/.local/dev.log 2>&1 &` -
 then read its link from `npx marver ls`. In a sandbox where it cannot start ("cannot watch
 this folder") or cannot be reached ("cannot be reached from here"), ask the person to run it:
-`npx marver shot`, `marks`, `ls` and `perf --loads` still work there.
+`npx marver check`, `shot`, `marks`, `ls` and `perf --loads` still work there.
 
 ## Before the method: a project with no `context/`
 
@@ -119,7 +119,9 @@ Two channels carry element-precise feedback - honor both:
 - **A pinned comment** on an element: run `npx marver comments list --open --json` - each
   thread carries the anchored element (tag, quoted text, css path, frame for a screen;
   exact element id and file-derived words, or paper coordinates, for a drawing) and each
-  message's files with their `path` (open the owner's; others' are context). Work that
+  message's files with their `path` (open the owner's; others' are context). A thread on the board
+  itself has no frame: its anchor is `at` (a board point) and `near` (the frames it was left near,
+  in the commenter's copy - context). Work that
   queue per instructions/iterate.md; read the anchor before the words. For drawings read
   instructions/draw.md, hold with `work start <drawing>` (in chat), keep ids, and re-pin with
   `comments move <thread> --element <id>` or `--paper x,y`. Polish in place, no scene snapshot.
@@ -161,7 +163,10 @@ planning. The human should see the request land on the canvas within the first m
    status.
 4. Build. Independent frames can go in parallel - one subagent per frame, each marking
    its own; frames that depend on one another go in order.
-5. **Look before you say done**: `npx marver shot --scene <scene>` (or `<scene/frame ...>`,
+5. **Check, then look, before you say done.** After changing frames, run `npx marver check` - as a
+   compiler: it loads each frame you changed (or `<scene/frame ...>`, `--scene <scene>`) fresh and prints
+   `ok`, or `failed` with the first error; exit 1 while one fails. Never say done while one fails: fix it
+   and check again. Read the warnings under a frame (what it wrote with console.error) and fix yours. Then look: `npx marver shot --scene <scene>` (or `<scene/frame ...>`,
    `--all`) renders the frames headless in one go - one PNG path per line - and you READ
    the PNGs. No shell? Write `design/.local/shots/<name>.request.json` holding `{"scene":"..."}`
    (or `{"frame":"<scene/frame>"}`); the canvas writes `<name>.result.json` naming the PNGs.
@@ -223,7 +228,9 @@ The human reviews on the canvas, not in the chat - so the reply puts them there:
   icon). With `marver dev` running the frame is checked: words it does not show are refused with
   what it does show, several matches need `--nth <n>`, and a target only another viewport or
   theme shows needs `--viewport` / `--theme`. Also for a judgment call you took that they should
-  check, or a change they would not spot. A note asks; one that asks nothing says `--fyi`.
+  check, or a change they would not spot. A note asks; one that asks nothing says `--fyi`. A note
+  that belongs on no frame (where a new frame should go) goes on the board itself:
+  `npx marver comments new --board <board> --point x,y --body "..."`.
 - **One thread per topic, each on its element; never a changelog.** A list of decisions is one
   note per decision, each on its own line. A follow-up is a reply (`comments reply`, or `comments
   new --thread <id>` on your own note), never a second note on the same subject. A note in the

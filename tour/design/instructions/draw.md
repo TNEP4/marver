@@ -1,4 +1,4 @@
-<!-- marver:managed 5aeb7b56fa1942f84170a50e83f527dfb5fc6847325912a2cecf6ea29e7e4e09 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
+<!-- marver:managed 88ef732fa31eab8092ddfccd9899be459c25326317befd139083cef126f95252 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
 # Draw together
 
 A drawing frame shows a `.excalidraw` file in `design/scenes/<scene>/`. The person
@@ -18,7 +18,8 @@ edits the file directly, and looks at the result with its look tool.
    to see changes since your last read.
 2. Edit. Prefer `draw add` with elements for new structure; use `set`, `move` and
    `rm` for small, exact changes.
-3. Run `npx marver shot <frame>`, look at the image, and fix what needs work.
+3. Run `npx marver check <frame>` (never done while it fails), then `npx marver shot <frame>`, look at
+   the image, and fix what needs work.
    Repeat until the drawing reads clearly. Never rewrite a drawing from memory.
 
 Create and pin a drawing with `npx marver draw new <board> --scene checkout

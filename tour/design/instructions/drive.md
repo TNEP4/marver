@@ -1,4 +1,4 @@
-<!-- marver:managed 4ecd6b3139995d745125c72f40a400545c87aa25695c5eef4d2c35390a3be558 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
+<!-- marver:managed 17f6da8490de287a8927d34c6d88bcec0babd8451aef2f6eb2282ee344b9cb60 - edit freely: init preserves your edits and stages upstream updates at design/.local/latest/ for you to merge. Delete this line to detach this file from updates entirely. -->
 # Drive - move the canvas the person is looking at
 
 Read this when you are asked to show, present, walk through or demo
@@ -42,6 +42,10 @@ brings the tab forward.
   moves until they are done. Ask, never work around it.
 - After any refusal read `state` before you send another move.
 
+- To speak over a still slide, add `--settle` to `play`, `next`, `back` or
+  `go`: the answer waits until the slide's entrances are over too, and says
+  `still` - or `still moving when it answered` when something kept moving.
+
 Send what belongs together as one command, and a slide and its spotlight
 appear together:
 
@@ -76,8 +80,15 @@ board: the refusal lists their nodes - send one back.
 `play <scene/frame>` (`--device fill` shows it full window; once play is open,
 the device in use stays from frame to frame), then `click "Buy"`, `type "Email" "a@b.co" --enter` and
 `scroll "Pricing"`. `elements` lists what the frame shows, by the names these
-take. The prototype's own code runs, as when a person clicks. `state` then
-says which frame you are on.
+take, and how much of each the person sees (`seen`: full, part or out). The
+prototype's own code runs, as when a person clicks. `state` then says which
+frame you are on, and how far down its page they are.
+
+To show a whole picture or part, `scroll "figure 2" --align nearest`: the least
+move that shows all of it. `--down` and `--up` are in screens, 3 at most:
+`--down 0.25` is a quarter screen down, `--up 1` a whole screen up - never a
+percent. Pictures without words are named
+`figure 1`, `figure 2` ... in page order.
 
 ## Draw while you talk
 
