@@ -149,6 +149,37 @@ describe('comments on the board itself, on a published canvas (spec 48 C)', () =
     expect(made.frame).toBeUndefined()
   }, 60_000)
 
+  it('words written on the board and not sent stay there through a reload: a dashed pin at their point opens them again', async (ctx) => {
+    if (!b) return ctx.skip('no Chrome')
+    await b.go(tab, `${ORIGIN}/#/b/blank`)
+    await until(`window.location.hash.startsWith('#/b/blank') && !!document.querySelector('.sh-canvas')`, 30_000)
+    await sleep(800)
+    if (!(await ev(`document.body.classList.contains('sh-commenting')`))) await key('c', 'KeyC', 67)
+    await until(`document.body.classList.contains('sh-commenting')`)
+    const r = await ev(`(() => { const r = document.querySelector('.sh-canvas').getBoundingClientRect(); return { l: r.left, t: r.top, w: r.width, h: r.height } })()`)
+    const a = { x: Math.round(r.l + r.w * 0.3), y: Math.round(r.t + r.h * 0.3) }, c = { x: Math.round(r.l + r.w * 0.7), y: Math.round(r.t + r.h * 0.7) }
+    await click(a.x, a.y)
+    await until(`!!document.querySelector('.cm-board .cm-draft textarea')`, 5000)
+    await ev(`document.querySelector('.cm-board .cm-draft textarea').focus()`)
+    await b.send('Input.insertText', { text: 'half a thought' }, tab)
+    // another point: the first composer goes, its words kept at its point
+    await click(c.x, c.y)
+    await until(`document.querySelectorAll('.cm-board .cm-pin.kept').length === 1`, 5000)
+    const where = await ev(`document.querySelector('.cm-board .cm-pin.kept').dataset.keptDraft`)
+    await key('Escape', 'Escape', 27)
+    // a reload keeps it: the published account's draft, at its point
+    await b.go(tab, `${ORIGIN}/#/b/blank`)
+    await until(`!!document.querySelector('.cm-board .cm-pin.kept[data-kept-draft="${where}"]')`, 30_000)
+    await ev(`document.querySelector('.cm-board .cm-pin.kept').click()`)
+    await until(`document.querySelector('.cm-board .cm-draft textarea')?.value === 'half a thought'`, 5000)
+    // sent, it is a thread and no longer a draft
+    await ev(`document.querySelector('.cm-board .cm-draft textarea').focus()`)
+    await key('Enter', 'Enter', 13)
+    for (let i = 0; i < 80 && !stored('blank').some((e) => e.type === 'create' && e.body === 'half a thought'); i++) await sleep(150)
+    expect(stored('blank').some((e) => e.type === 'create' && e.body === 'half a thought'), log).toBe(true)
+    await until(`document.querySelectorAll('.cm-board .cm-pin.kept').length === 0`, 5000)
+  }, 120_000)
+
   it('refuses a board comment that names a frame', async (ctx) => {
     if (!b) return ctx.skip('no Chrome')
     const res = await ev(`(async () => {

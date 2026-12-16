@@ -6,14 +6,14 @@
  * Exit 0 all ok, 1 one failed, 2 nothing could be checked (dev not running or not reachable). Warnings change no exit.
  *
  * `--changed`, the default when nothing is named: the frames whose files - or anything they import - changed since the
- * last `--changed` check, with the ones that failed then; before any, the frames the git working tree changes, and those
- * reading an import that resolves nowhere (a file deleted or renamed under it).
+ * last `--changed` check, with the ones that failed then; before any, the frames whose files were written since the dev
+ * server started (the work a check follows - never a whole canvas git has not been told about), and those reading an
+ * import that resolves nowhere (a file deleted or renamed under it). Results print batch by batch, as they come.
  *
  * The frames are read from the files as they are now, never from a manifest the dev server rewrites a moment later, and
  * an answer counts only when it is a check's, whole: an older dev server's shots are no pass (exit 2).
  */
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { compare, frameDeps, observed, type Observed } from '../server/deps.ts'
 import { imports } from '../server/imports.ts'
@@ -41,37 +41,19 @@ function writeRecord(root: string, r: Record_): void {
   try { mkdirSync(join(root, 'design', '.local'), { recursive: true }); writeFileSync(tmp, JSON.stringify(r)); renameSync(tmp, file) } catch { /* the next check compares with the one before */ }
 }
 
-/** The paths the git working tree changes (staged, unstaged, untracked), relative to `root`; null without git. */
-function gitChanged(root: string): Set<string> | null {
-  try {
-    const git = (...a: string[]) => execFileSync('git', a, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-    const prefix = git('rev-parse', '--show-prefix').trim()
-    const out = new Set<string>()
-    const parts = git('status', '--porcelain', '-z', '--untracked-files=all', '--', '.').split('\0')
-    for (let i = 0; i < parts.length; i++) {
-      const p = parts[i]
-      if (p.length < 4) continue
-      if (/[RC]/.test(p.slice(0, 2))) i++   // a rename or copy: its old path follows
-      if (p.slice(3).startsWith(prefix)) out.add(p.slice(3 + prefix.length))
-    }
-    return out
-  } catch { return null }
-}
-
-/** The frames to check under `--changed`, and what to remember after: what changed since the record, or in git. */
-function changedFrames(root: string, frames: FrameEntry[]): { ids: string[]; now: Observed } {
+/** The frames to check under `--changed`, and what to remember after: what changed since the record - before any,
+ *  what was written since the dev server started (`since`). */
+function changedFrames(root: string, frames: FrameEntry[], since: number): { ids: string[]; now: Observed } {
   const deps = frameDeps(root, frames)
   const now = observed(root, frames, deps)
   const ids = frames.map((f) => f.id)
   const last = readRecord(root)
   // a deleted or renamed import changes what a frame reads, so the record sees it
   if (last) return { ids: [...new Set([...compare(last.observed, now, deps, ids, true).doc, ...last.failed.filter((id) => ids.includes(id))])], now }
-  const git = gitChanged(root)
-  // no record and no git: nothing says what changed - every frame, once
-  if (!git) return { ids, now }
-  // git names a deleted or renamed file, never the frame still importing it: that import resolves nowhere now
+  // a file gone since is no longer read; the frame still importing it reads an import that resolves nowhere
   const im = imports(root)
-  return { ids: ids.filter((id) => (deps.get(id) ?? []).some((p) => git.has(p) || im.of(p).unresolved.length > 0)), now }
+  const fresh = (p: string) => { try { return statSync(join(root, p)).mtimeMs >= since } catch { return true } }
+  return { ids: ids.filter((id) => (deps.get(id) ?? []).some((p) => fresh(p) || im.of(p).unresolved.length > 0)), now }
 }
 
 /** The dev server takes in a frame made a moment ago a little later (its manifest is rewritten after a pause): wait for
@@ -127,7 +109,7 @@ export async function checkCommand(root: string, names: (string | number)[], opt
     ids = frames.filter((f) => f.scene === scene).map((f) => f.id).sort()
     if (!ids.length) throw new Error(`no frames in scene "${opts.scene}"`)
   } else {
-    found = opts.changed || !named.length ? changedFrames(root, frames) : null
+    found = opts.changed || !named.length ? changedFrames(root, frames, info.ts ?? 0) : null
     ids = [...new Set([...named, ...(found?.ids ?? [])])]
   }
   if (!ids.length) {
@@ -137,15 +119,17 @@ export async function checkCommand(root: string, names: (string | number)[], opt
   }
   // a name no file has fails on its own (unknown frame); every frame the files have must be the dev server's first
   await registered(root, ids.filter((id) => known.has(id)))
+  if (!opts.json && ids.length > BATCH_MAX) console.error(`checking ${ids.length} frames...`)
   const results: Result[] = []
-  for (let i = 0; i < ids.length; i += BATCH_MAX) results.push(...await ask(root, info, ids.slice(i, i + BATCH_MAX)))
+  for (let i = 0; i < ids.length; i += BATCH_MAX) {
+    const batch = await ask(root, info, ids.slice(i, i + BATCH_MAX))
+    results.push(...batch)
+    for (const r of batch) { say(r.ok ? `ok      ${r.frame}` : `failed  ${r.frame}: ${r.error}`); for (const w of r.warnings) say(`        warning: ${w}`) }
+  }
   // what this check saw, before it ran: an edit made meanwhile is the next check's
   if (found) writeRecord(root, { version: 1, observed: found.now, failed: results.filter((r) => !r.ok).map((r) => r.frame) })
   const failed = results.filter((r) => !r.ok).length
   if (opts.json) console.log(JSON.stringify({ ok: failed === 0, results }, null, 2))
-  else {
-    for (const r of results) { say(r.ok ? `ok      ${r.frame}` : `failed  ${r.frame}: ${r.error}`); for (const w of r.warnings) say(`        warning: ${w}`) }
-    if (results.length > 1) say(`${results.length} frames: ${failed ? `${failed} failed - fix them and check again` : 'all ok'}`)
-  }
+  else if (results.length > 1) say(`${results.length} frames: ${failed ? `${failed} failed - fix them and check again` : 'all ok'}`)
   return failed ? 1 : 0
 }

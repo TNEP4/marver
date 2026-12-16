@@ -261,7 +261,7 @@ obvious one:
   error card, a module it could not import with the dev server's reason, or that it never rendered). What a frame
   writes with console.error is listed under it as a warning (`warnings` in `--json`) and never fails it: fix failures,
   read warnings. Exit 0 all ok, 1 one failed, 2 could not check. No frame named, it checks the frames whose files - or anything they import - changed since the last check,
-  and those that failed then (before any check, the git working tree's).
+  and those that failed then (before any check, the frames written since `marver dev` started).
 
 The rules of every run tell it to CHECK the frames it changed (`npx marver check`, where it can run it) and never hand
 back while one fails, then to LOOK before it hands back - its brief says how.

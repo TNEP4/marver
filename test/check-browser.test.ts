@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { createServer as httpServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -117,7 +117,7 @@ describe('npx marver check (spec 48 H)', () => {
     } finally { writeFileSync(dev, real) }
   }, 120_000)
 
-  it('--changed (the default): the working tree first, then what changed since the last check and what failed then', () => {
+  it('--changed (the default): what was written since dev started first, then what changed since the last check and what failed then', () => {
     if (!chrome) return
     // before any check: git says nothing changed - but an import that resolves nowhere is checked
     let r = check()
@@ -175,17 +175,24 @@ describe('npx marver check (spec 48 H)', () => {
     expect(lines(r.out)).toEqual(['ok      more/fresh'])
   }, 60_000)
 
-  it('--changed before any check: a frame whose import was deleted under it is checked', () => {
+  it('--changed before any check: what was written since the dev server started, and a frame whose import was deleted under it - not the rest', () => {
     if (!chrome) return
     put('src/Old.tsx', 'export function Old() { return <p>old</p> }\n')
     put('design/scenes/more/olds.tsx', frame('return <main><Old /></main>', "import { Old } from '../../../src/Old.tsx'\n"))
-    execFileSync('git', ['add', '-A'], { cwd: root })
-    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'olds'], { cwd: root })
+    put('design/scenes/more/settled.tsx', frame('return <main>long ago</main>'))
+    // written before this dev server started: no git and no record says it changed, so it is not this check's
+    const long = new Date(Date.now() - 86_400_000)
+    utimesSync(join(root, 'design/scenes/more/settled.tsx'), long, long)
+    utimesSync(join(root, 'design/scenes/more/olds.tsx'), long, long)
     rmSync(join(root, 'design', '.local', 'check.json'), { force: true })
     rmSync(join(root, 'src', 'Old.tsx'))
+    put('design/scenes/more/today.tsx', frame('return <main>today</main>'))
     const r = check('--json')
     const data = JSON.parse(r.out)
+    const frames = data.results.map((x: { frame: string }) => x.frame)
     expect(data.results.find((x: { frame: string }) => x.frame === 'more/olds')).toMatchObject({ ok: false, error: expect.stringContaining('Failed to resolve import') })
+    expect(frames).toContain('more/today')
+    expect(frames).not.toContain('more/settled')
   }, 120_000)
 
   it('only a check\'s whole answer counts: an older dev server\'s shots, or an answer that is no check, exit 2', async () => {
