@@ -52,14 +52,23 @@ export default () => <div style={{ fontFamily: 'system-ui' }}>${STILL}<style>{'b
   <div data-part="drawer" style={{ position: 'fixed', inset: 0, visibility: 'hidden', overflowY: 'auto' }}><div style={{ height: 9000 }} /></div>
 </div>
 `
+// an app whose #root overflows by a pixel, beside a narrow transcript panel that scrolls itself (0.48.0 drove it)
+const PANEL = `export const meta = { title: 'Panel', viewport: 'laptop' }
+export default () => <div style={{ display: 'flex', height: 'calc(100% + 1px)', fontFamily: 'system-ui' }}>${STILL}<style>{'body { margin: 0 }'}</style>
+  <main style={{ flex: 1 }}><h1>Room</h1></main>
+  <aside data-part="transcript" style={{ width: 480, overflowY: 'auto' }}>
+    {Array.from({ length: 80 }, (_, i) => <p key={i} data-part={'said ' + i} style={{ margin: 0, padding: 12 }}>Said {i}</p>)}
+  </aside>
+</div>
+`
 let root = '', dev: Dev | null = null, browser: Browser | null = null
 const tabs: string[] = []
 
 beforeAll(async () => {
   root = fixtureRoot('mv-drive-scroll-', {
     'design/config.ts': 'export default { jam: false }\n',
-    'design/scenes/n/notes.tsx': NOTES, 'design/scenes/n/chat.tsx': CHAT, 'design/scenes/n/fits.tsx': FITS, 'design/scenes/n/mixed.tsx': MIXED,
-    'design/boards/notes.json': JSON.stringify({ version: 1, name: 'notes', order: 0, auto: false, nodes: ['notes', 'chat', 'fits', 'mixed'].map((f, i) => ({ key: `n${i}`, frame: `n/${f}`, x: i * 1500, y: 0, w: 1280, h: 800 })) }),
+    'design/scenes/n/notes.tsx': NOTES, 'design/scenes/n/chat.tsx': CHAT, 'design/scenes/n/fits.tsx': FITS, 'design/scenes/n/mixed.tsx': MIXED, 'design/scenes/n/panel.tsx': PANEL,
+    'design/boards/notes.json': JSON.stringify({ version: 1, name: 'notes', order: 0, auto: false, nodes: ['notes', 'chat', 'fits', 'mixed', 'panel'].map((f, i) => ({ key: `n${i}`, frame: `n/${f}`, x: i * 1500, y: 0, w: 1280, h: 800 })) }),
   })
   dev = await startDev(root)
   browser = await Browser.launch()
@@ -81,7 +90,7 @@ async function open() {
   tabs.push(s)
   await browser!.go(s, `${dev!.origin}/#/b/notes`)
   await browser!.send('Page.bringToFront', {}, s)
-  await browser!.until(s, `!!window.__mvDrive && __mvStore.getState().nodes.length === 4 && __mvStore.getState().nodes.every((x) => x.status === 'ready')`, 60_000)
+  await browser!.until(s, `!!window.__mvDrive && __mvStore.getState().nodes.length === 5 && __mvStore.getState().nodes.every((x) => x.status === 'ready')`, 60_000)
   // the board fits itself again as its frames take their measured heights: the camera at rest before anything is driven
   await browser!.eval(s, `(async () => { const at = () => document.querySelector('.sh-content')?.style.transform; let was
     for (let i = 0; i < 40 && at() !== was; i++) { was = at(); await new Promise((r) => setTimeout(r, 300)) } })()`)
@@ -181,6 +190,18 @@ describe('the view stays what holds the page', () => {
     expect(await drive([{ do: 'scroll', to: 'top' }])).toMatchObject({ ok: true, edge: true })
     // a fixed badge with nothing to scroll in it: never the page under it
     expect(await drive([{ do: 'scroll', by: 1, in: 'badge' }])).toMatchObject({ ok: false, error: { code: 'failed', message: 'nothing around “badge” scrolls' } })
+  })
+})
+
+describe('a panel that scrolls itself', () => {
+  test('beside a #root that overflows by a pixel: the panel is the view, as in 0.48.0', async () => {
+    const t = await open()
+    expect(await drive([{ do: 'play', frame: 'n/panel' }])).toMatchObject({ ok: true })
+    const bottom = await drive([{ do: 'scroll', to: 'bottom' }])
+    const panel = await t.ev(`(() => { const p = document.querySelector('.sh-play-stage iframe').contentDocument.querySelector('[data-part="transcript"]'); return [p.scrollTop, p.scrollHeight] })()`)
+    expect(panel[0]).toBeGreaterThan(1000)
+    expect([view(bottom).top, view(bottom).height]).toEqual(panel)
+    expect(await one('said 79')).toMatchObject({ onScreen: true })   // its last pixel under #root's edge
   })
 })
 
