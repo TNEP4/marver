@@ -81,9 +81,10 @@ export const CANDIDATE_WAIVERS = ['memory-no-canvas']
  * 29 Nov, GPU 315.0 MB); 1.3.1 the same, under that decision (Nic, 2 Dec: "Approved - now let's ship both the canvas and
  * the app", asked for the waiver; exact corners and the one full-screen item add no window or view; 450.4 MB measured on 2 Dec,
  * GPU 317.8 MB); 1.4.0 the same (Nic, 6 Dec: "Waive it", under that decision; a shared canvas's downloads add no window
- * or view). Every other version names none (#3).
+ * or view); 1.5.0 the same (Nic, 16 Dec: "Waive it", under that decision; 453.9 MB measured, GPU 318.8 MB; the tab strip
+ * modes add no window or view). Every other version names none (#3).
  */
-export const RELEASE_WAIVERS = { '1.0.0': ['memory-no-canvas'], '1.0.1': ['memory-no-canvas'], '1.1.0': ['memory-no-canvas'], '1.2.0': ['memory-no-canvas'], '1.2.1': ['memory-no-canvas'], '1.3.0': ['memory-no-canvas'], '1.3.1': ['memory-no-canvas'], '1.4.0': ['memory-no-canvas'] }
+export const RELEASE_WAIVERS = { '1.0.0': ['memory-no-canvas'], '1.0.1': ['memory-no-canvas'], '1.1.0': ['memory-no-canvas'], '1.2.0': ['memory-no-canvas'], '1.2.1': ['memory-no-canvas'], '1.3.0': ['memory-no-canvas'], '1.3.1': ['memory-no-canvas'], '1.4.0': ['memory-no-canvas'], '1.5.0': ['memory-no-canvas'] }
 /** The smoke checks a build may pass failing at a measured number: a candidate's, else this version's own */
 export const waiversFor = (version, test) => (test ? [...CANDIDATE_WAIVERS] : [...(RELEASE_WAIVERS[version] ?? [])])
 /** the companion's npm name (#2): the repo's own package, read from its package.json - never a bare `marver`, which is someone else's */
