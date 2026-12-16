@@ -2,6 +2,20 @@
 
 Notable changes to `@marver-design/marver`. Format follows [Keep a Changelog](https://keepachangelog.com); versions follow semver.
 
+## 0.48.1 - 2026-12-16
+
+### Fixed
+
+- Agent drive's `scroll` moves frames in an app whose page stands still (`html, body, #root { overflow: hidden }`): a
+  tall `Doc`, a transcript that grew. Before, it answered ok in a blink and moved nothing, and `state.view` and `seen`
+  could not see below the fold. A scroll that can move nothing now fails and says why; one already at the end it heads
+  to answers `edge` ("nothing further that way").
+- `settle: true` waits for the slide whenever the command moves to one, not only when the move is its last step:
+  `[play, spotlight]` answers `settled`. See [the steps](docs/agent-drive.md#the-steps).
+- The first `npx marver check --changed` after `marver dev` starts checks only the frames written since then. It
+  checked nearly every frame: all of them in a canvas whose git has no commits, and any frame with an import only Vite
+  resolves (a generated type, an alias). Results now print batch by batch.
+
 ## 0.48.0 - 2026-12-16
 
 ### Highlights
