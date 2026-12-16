@@ -35,10 +35,12 @@ export default () => <main style={{ padding: 24 }}><h1>Fits</h1>
   <div style={{ height: 200, overflow: 'clip' }}><div style={{ height: 600 }} /><p data-part="cut">Cut off</p></div></main>
 `
 // #root holds three screens; in it a collapsed panel (with a border) hiding far more, lower down a list holding more than
-// #root with a picture cropped in it that hides more still, a cropped picture of its own, and a closed drawer over it all
+// #root with a picture cropped in it that hides more still, cropped pictures of its own (one in view from the start), a closed drawer over it all, and a badge fixed on top
 const MIXED = `export const meta = { title: 'Mixed', viewport: 'laptop' }
 export default () => <div style={{ fontFamily: 'system-ui' }}>${STILL}<style>{'body { margin: 0 }'}</style>
   <h1>Mixed</h1>
+  <div data-part="thumb" style={{ width: 200, height: 120, overflow: 'hidden' }}><div style={{ height: 9000 }} /></div>
+  <div data-part="badge" style={{ position: 'fixed', top: 10, right: 10, width: 100, height: 40 }}>Badge</div>
   <div data-part="fold" style={{ height: 0, overflow: 'hidden', border: '1px solid #ccc' }}><div style={{ height: 5000 }} /></div>
   <div style={{ height: 1000 }} />
   <div data-part="list" style={{ height: 300, overflowY: 'auto' }}>
@@ -177,6 +179,8 @@ describe('the view stays what holds the page', () => {
     expect((await t.ev(ROOT))[2]).toBe(300)
     expect(view(await drive([{ do: 'scroll', to: 'top' }])).top).toBe(0)
     expect(await drive([{ do: 'scroll', to: 'top' }])).toMatchObject({ ok: true, edge: true })
+    // a fixed badge with nothing to scroll in it: never the page under it
+    expect(await drive([{ do: 'scroll', by: 1, in: 'badge' }])).toMatchObject({ ok: false, error: { code: 'failed', message: 'nothing around “badge” scrolls' } })
   })
 })
 

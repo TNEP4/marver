@@ -372,12 +372,12 @@ function down(el: Element): 'person' | 'held' | null {
  *  view that hold more than they show, in page order: a person's scroller holds whatever is inside it; a box that only
  *  hides gives way to one in it that holds more while it has not moved - once it has, it is the view, a list or a cropped
  *  picture coming into view in it or not - or when it hides next to nothing (the page's 8 px of body margin, to the #root
- *  holding the whole Doc). Of those side by side, the largest. */
+ *  holding the whole Doc) - and only to one showing half as much as it at least. Of those side by side, the largest. */
 function mainScroller(doc: Document): Element {
   const page = pageOf(doc), at = down(page)
   if (at === 'person') return page
   type Box = { el: Element; r: number; size: number; person: boolean }
-  const all: Box[] = at ? [{ el: page, r: room(page), size: Infinity, person: false }] : []
+  const v = pageBox(doc), all: Box[] = at ? [{ el: page, r: room(page), size: (v.right - v.left) * (v.bottom - v.top), person: false }] : []
   // one pass, each measured once
   for (const el of doc.querySelectorAll('body, body *')) {
     const how = el === page ? null : down(el)
@@ -391,7 +391,8 @@ function mainScroller(doc: Document): Element {
     if (all.some((o) => o.person && o !== c && o.el.contains(c.el))) continue
     const i = kept.findIndex((k) => k.el.contains(c.el))
     if (i === -1) kept.push(c)
-    else if (c.r > kept[i]!.r && (kept[i]!.r < kept[i]!.el.clientHeight / 10 || kept[i]!.el.scrollTop <= EDGE)) kept[i] = c
+    // ...and only to one that shows as much as half of it: never a picture cropped in it
+    else if (c.r > kept[i]!.r && c.size >= kept[i]!.size / 2 && (kept[i]!.r < kept[i]!.el.clientHeight / 10 || kept[i]!.el.scrollTop <= EDGE)) kept[i] = c
   }
   return kept.reduce<Box | null>((a, c) => (!a || c.size > a.size ? c : a), null)?.el ?? page
 }
@@ -429,7 +430,7 @@ function movesTo(el: Element, align: Align = 'center'): Move[] {
 
 const KEPT = 'the frame keeps it where it was (a snap point, or its own scrolling): scroll by more, or to a part by its name'
 /** What an animation moves a box by: where it is, not how it looks. */
-const PLACES = /^(transform|translate|scale|rotate|top|left|right|bottom|inset|margin|offset)/i
+const PLACES = /^(transform|translate|scale|rotate|top|left|right|bottom|inset|margin)/i
 /** The last move each scroller was sent on. */
 const sent = new WeakMap<Element, Move>()
 /** Goes there, and is back when everything has come to rest; false when the command ended, stopped where it was. */
@@ -463,9 +464,10 @@ async function scroll(doc: Document, o: Parameters<ElementOps['scroll']>[1], ctx
     const inside = 'by' in o ? o.in : undefined
     // around a part: the nearest a person scrolls (never a picture cropped in it), else the nearest that only hides
     const around = inside ? [inside, ...scrollersOf(inside)].filter((s) => down(s)) : []
-    const of = inside ? around.find((s) => down(s) === 'person') ?? around[0] ?? pageOf(doc) : mainScroller(doc)
+    // (a fixed box with nothing to scroll in it: never the page under it)
+    const of = inside ? around.find((s) => down(s) === 'person') ?? around[0] : mainScroller(doc)
     // nothing holds more than it shows: a plain ok would say it moved
-    if (room(of) <= EDGE) return fail('failed', inside ? `nothing around ${said(inside)} scrolls` : 'nothing in this frame scrolls: all of it is in view')
+    if (!of || room(of) <= EDGE) return fail('failed', inside ? `nothing around ${said(inside)} scrolls` : 'nothing in this frame scrolls: all of it is in view')
     // already at the end it heads to: nowhere to go, as the arrows say it
     const way = 'by' in o ? Math.sign(o.by) : o.to === 'top' ? -1 : 1, from = of.scrollTop
     if (way > 0 ? from >= room(of) - EDGE : way < 0 && from <= EDGE) return { ok: true, edge: true }
@@ -477,17 +479,19 @@ async function scroll(doc: Document, o: Parameters<ElementOps['scroll']>[1], ctx
     return way && (of.scrollTop - from) * way <= EDGE ? fail('failed', KEPT) : OK
   }
   // once more when the page grew on the way (pictures loading as they come into view)
-  let asked: { of: Element; top: number; left: number }[] | null = null
+  let asked: { of: Element; top: number; left: number; to: Move }[] | null = null
   for (let i = 0; i < 3; i++) {
     const moves = movesTo(o.to, o.align).filter((m) => Math.abs(m.top - m.of.scrollTop) > EDGE || Math.abs(m.left - m.of.scrollLeft) > EDGE)
     if (!moves.length) break
-    asked ??= moves.map((m) => ({ of: m.of, top: m.of.scrollTop, left: m.of.scrollLeft }))
+    asked ??= moves.map((m) => ({ of: m.of, top: m.of.scrollTop, left: m.of.scrollLeft, to: m }))
     if (!(await go(moves, ctx))) return ended()
   }
   const el = o.to
   if (!el.isConnected) return fail('missing', 'that element is gone')
-  // sent on, and nothing moved at all: kept where it was (a snap point) - a sliver of it in view is not what was asked
-  if (asked?.every((m) => Math.abs(m.of.scrollTop - m.top) <= EDGE && Math.abs(m.of.scrollLeft - m.left) <= EDGE)) return fail('failed', KEPT)
+  // sent on, and nothing went the way it was sent: kept where it was (a snap point), or taken back - a sliver of it in
+  // view is not what was asked
+  const toward = (now: number, from: number, to: number) => (now - from) * Math.sign(to - from) > EDGE
+  if (asked?.every((m) => !toward(m.of.scrollTop, m.top, m.to.top) && !toward(m.of.scrollLeft, m.left, m.to.left))) return fail('failed', KEPT)
   // still out of view: nothing that holds it can move it there (it fits, and something else cuts it off) - unless an
   // entrance is still moving it in (its own, or one around it: never a fade)
   const moving = entrances(el).some((a) => (a.effect as KeyframeEffect | null)?.target?.contains(el) && (a.effect as KeyframeEffect).getKeyframes().some((k) => Object.keys(k).some((p) => PLACES.test(p))))
