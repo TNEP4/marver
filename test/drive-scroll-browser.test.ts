@@ -34,14 +34,28 @@ const FITS = `export const meta = { title: 'Fits', viewport: 'laptop' }
 export default () => <main style={{ padding: 24 }}><h1>Fits</h1>
   <div style={{ height: 200, overflow: 'clip' }}><div style={{ height: 600 }} /><p data-part="cut">Cut off</p></div></main>
 `
+// #root holds three screens; in it a collapsed panel hiding far more, and lower down a list (less to hold than #root) with
+// a picture cropped in it
+const MIXED = `export const meta = { title: 'Mixed', viewport: 'laptop' }
+export default () => <div style={{ fontFamily: 'system-ui' }}>${STILL}<style>{'body { margin: 0 }'}</style>
+  <h1>Mixed</h1>
+  <div data-part="fold" style={{ height: 0, overflow: 'hidden' }}><div style={{ height: 5000 }} /></div>
+  <div style={{ height: 1000 }} />
+  <div data-part="list" style={{ height: 300, overflowY: 'auto' }}>
+    <div data-part="crop" style={{ height: 60, overflow: 'hidden' }}><div style={{ height: 70 }} /></div>
+    <div style={{ height: 900 }} />
+  </div>
+  <div style={{ height: 1200 }} /><p data-part="end">The end</p>
+</div>
+`
 let root = '', dev: Dev | null = null, browser: Browser | null = null
 const tabs: string[] = []
 
 beforeAll(async () => {
   root = fixtureRoot('mv-drive-scroll-', {
     'design/config.ts': 'export default { jam: false }\n',
-    'design/scenes/n/notes.tsx': NOTES, 'design/scenes/n/chat.tsx': CHAT, 'design/scenes/n/fits.tsx': FITS,
-    'design/boards/notes.json': JSON.stringify({ version: 1, name: 'notes', order: 0, auto: false, nodes: ['notes', 'chat', 'fits'].map((f, i) => ({ key: `n${i}`, frame: `n/${f}`, x: i * 1500, y: 0, w: 1280, h: 800 })) }),
+    'design/scenes/n/notes.tsx': NOTES, 'design/scenes/n/chat.tsx': CHAT, 'design/scenes/n/fits.tsx': FITS, 'design/scenes/n/mixed.tsx': MIXED,
+    'design/boards/notes.json': JSON.stringify({ version: 1, name: 'notes', order: 0, auto: false, nodes: ['notes', 'chat', 'fits', 'mixed'].map((f, i) => ({ key: `n${i}`, frame: `n/${f}`, x: i * 1500, y: 0, w: 1280, h: 800 })) }),
   })
   dev = await startDev(root)
   browser = await Browser.launch()
@@ -63,7 +77,7 @@ async function open() {
   tabs.push(s)
   await browser!.go(s, `${dev!.origin}/#/b/notes`)
   await browser!.send('Page.bringToFront', {}, s)
-  await browser!.until(s, `!!window.__mvDrive && __mvStore.getState().nodes.length === 3 && __mvStore.getState().nodes.every((x) => x.status === 'ready')`, 60_000)
+  await browser!.until(s, `!!window.__mvDrive && __mvStore.getState().nodes.length === 4 && __mvStore.getState().nodes.every((x) => x.status === 'ready')`, 60_000)
   // the board fits itself again as its frames take their measured heights: the camera at rest before anything is driven
   await browser!.eval(s, `(async () => { const at = () => document.querySelector('.sh-content')?.style.transform; let was
     for (let i = 0; i < 40 && at() !== was; i++) { was = at(); await new Promise((r) => setTimeout(r, 300)) } })()`)
@@ -140,6 +154,27 @@ describe('a frame taller than the view, in a page that stands still', () => {
     const at = view(await drive([{ do: 'state' }])).top
     const up = await drive([{ do: 'scroll', by: -0.25 }])
     expect(at - view(up).top).toBe(Math.round(view(up).h * 0.25))
+  })
+})
+
+describe('the view stays what holds the page', () => {
+  test('a list coming into view in it, a collapsed panel hiding more, a picture cropped in the list: none of them is the view', async () => {
+    const t = await open()
+    const p = await drive([{ do: 'play', frame: 'n/mixed' }])
+    const ROOT = `(() => { const d = document.querySelector('.sh-play-stage iframe').contentDocument, r = d.getElementById('root'), l = d.querySelector('[data-part="list"]'); return [r.scrollTop, r.scrollHeight, l.scrollTop] })()`
+    expect(view(p).height).toBe((await t.ev(ROOT))[1])
+    for (let i = 0; i < 3; i++) {
+      const a = await drive([{ do: 'scroll', by: 0.5 }])
+      expect(a).toMatchObject({ ok: true })
+      const [top, height] = await t.ev(ROOT)
+      expect([view(a).top, view(a).height]).toEqual([top, height])
+    }
+    // in the list: the list moves, never the picture cropped in it
+    expect(await drive([{ do: 'scroll', to: 'list', align: 'nearest' }])).toMatchObject({ ok: true })
+    expect(await drive([{ do: 'scroll', by: 1, in: 'crop' }])).toMatchObject({ ok: true })
+    expect((await t.ev(ROOT))[2]).toBe(300)
+    expect(view(await drive([{ do: 'scroll', to: 'top' }])).top).toBe(0)
+    expect(await drive([{ do: 'scroll', to: 'top' }])).toMatchObject({ ok: true, edge: true })
   })
 })
 

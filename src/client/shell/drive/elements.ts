@@ -355,24 +355,36 @@ function scrollersOf(el: Element): Element[] {
   }
   return [...out, page]
 }
-/** The page - or, in an app whose page stands still, the largest scroller in it a person scrolls; else, where none is,
- *  what hides the most of what it holds (`scrolls`, held): the page, or a box in it. */
-function mainScroller(doc: Document): Element {
-  const page = pageOf(doc), win = realm(doc.documentElement)
-  // the page's own overflow is <html>'s, else the body's: hidden, the page moves for a script alone
-  const html = win.getComputedStyle(doc.documentElement).overflowY
-  const way = html !== 'visible' || !doc.body ? html : win.getComputedStyle(doc.body).overflowY
-  if (room(page) > EDGE && way !== 'hidden' && way !== 'clip') return page
-  // one pass, each measured once
-  let best = page, most = 0, held = page, hides = room(page)
-  for (const el of doc.querySelectorAll('body, body *')) {
-    const r = room(el)
-    if (r <= EDGE || !scrolls(el, true)) continue
-    if (!scrolls(el)) { if (r > hides) { held = el; hides = r } continue }
-    const b = visibleBox(el), size = b ? (b.right - b.left) * (b.bottom - b.top) : 0
-    if (size > most) { best = el; most = size }
+/** Down, how it moves what it holds, if it holds more than it shows: as a person scrolls it (`auto`, `scroll`), or for a
+ *  script alone (`hidden`, `scrolls` held). The page's own overflow is <html>'s, else the body's. */
+function down(el: Element): 'person' | 'held' | null {
+  if (room(el) <= EDGE) return null
+  const win = realm(el), doc = el.ownerDocument, html = win.getComputedStyle(doc.documentElement).overflowY
+  if (el === pageOf(doc)) {
+    const way = html !== 'visible' || !doc.body ? html : win.getComputedStyle(doc.body).overflowY
+    return way === 'hidden' || way === 'clip' ? 'held' : 'person'
   }
-  return most ? best : held
+  if (el === doc.body && html === 'visible') return null
+  const y = win.getComputedStyle(el).overflowY
+  return can(y) ? 'person' : y === 'hidden' ? 'held' : null
+}
+/** The view: the page a person scrolls - else, in an app whose page stands still, what holds its content. Of the boxes in
+ *  view that hold more than they show, a person's scroller holds whatever is inside it; a box that only hides gives way to
+ *  one inside it that holds more (the page's 8 px of body margin to the #root holding the whole Doc), and keeps the rest -
+ *  so it stays the view as it scrolls, a list coming into view in it or not. Of those side by side, the largest. */
+function mainScroller(doc: Document): Element {
+  const page = pageOf(doc), at = down(page)
+  if (at === 'person') return page
+  const all: { el: Element; r: number; size: number; person: boolean }[] = at ? [{ el: page, r: room(page), size: Infinity, person: false }] : []
+  // one pass, each measured once
+  for (const el of doc.querySelectorAll('body, body *')) {
+    const how = el === page ? null : down(el)
+    if (!how) continue
+    const b = visibleBox(el), size = b ? (b.right - b.left) * (b.bottom - b.top) : 0
+    if (size) all.push({ el, r: room(el), size, person: how === 'person' })   // a collapsed box, one out of view: none
+  }
+  const kept = all.filter((c) => !all.some((o) => o !== c && (o.el.contains(c.el) ? o.person || o.r >= c.r : !c.person && c.el.contains(o.el) && o.r > c.r)))
+  return kept.reduce<(typeof all)[number] | null>((a, c) => (!a || c.size > a.size ? c : a), null)?.el ?? page
 }
 /** Some of it is in the view and inside every box that clips it - a box with no size, where it sits. */
 function inView(el: Element): boolean {
@@ -406,19 +418,22 @@ function movesTo(el: Element, align: Align = 'center'): Move[] {
   })
 }
 
+/** The last move each scroller was sent on. */
+const sent = new WeakMap<Element, Move>()
 /** Goes there, and is back when everything has come to rest; false when the command ended, stopped where it was. */
 async function go(moves: Move[], ctx: Ctx): Promise<boolean> {
   if (!moves.length) return true
   const win = realm(moves[0]!.of)
   const still = ctx.still || !pageShown() || win.matchMedia('(prefers-reduced-motion: reduce)').matches
-  for (const m of moves) m.of.scrollTo({ top: m.top, left: m.left, behavior: still ? 'instant' : 'smooth' })
+  for (const m of moves) { sent.set(m.of, m); m.of.scrollTo({ top: m.top, left: m.left, behavior: still ? 'instant' : 'smooth' }) }
   const at = () => moves.map((m) => `${m.of.scrollTop},${m.of.scrollLeft}`).join()
   const there = () => moves.every((m) => Math.abs(m.of.scrollTop - m.top) <= 1 && Math.abs(m.of.scrollLeft - m.left) <= 1)
   // at rest: where it was sent - or, where the page would not go there (a snap point, a page that shrank), not moving
   // for longer than a smooth scroll takes to set off
   for (let was = '', same = 0; same < (there() ? 1 : still ? 2 : 20);) {
     if (!ctx.alive() || ctx.signal.aborted) {
-      for (const m of moves) m.of.scrollTo({ top: m.of.scrollTop, left: m.of.scrollLeft, behavior: 'instant' })
+      // stopped where it is - unless a newer command has sent it on since
+      for (const m of moves) if (sent.get(m.of) === m) m.of.scrollTo({ top: m.of.scrollTop, left: m.of.scrollLeft, behavior: 'instant' })
       return false
     }
     await nextFrame()
@@ -433,15 +448,20 @@ async function scroll(doc: Document, o: Parameters<ElementOps['scroll']>[1], ctx
   if (!ctx.alive()) return ended()
   if ('by' in o || o.to === 'top' || o.to === 'bottom') {
     const inside = 'by' in o ? o.in : undefined
-    const of = inside ? (scrolls(inside, true) && room(inside) > EDGE ? inside : scrollersOf(inside).find((s) => room(s) > EDGE) ?? pageOf(doc)) : mainScroller(doc)
+    // around a part: the nearest a person scrolls (never a picture cropped in it), else the nearest that only hides
+    const around = inside ? [inside, ...scrollersOf(inside)].filter((s) => down(s)) : []
+    const of = inside ? around.find((s) => down(s) === 'person') ?? around[0] ?? pageOf(doc) : mainScroller(doc)
     // nothing holds more than it shows: a plain ok would say it moved
     if (room(of) <= EDGE) return fail('failed', inside ? `nothing around ${said(inside)} scrolls` : 'nothing in this frame scrolls: all of it is in view')
+    // already at the end it heads to: nowhere to go, as the arrows say it
+    const way = 'by' in o ? Math.sign(o.by) : o.to === 'top' ? -1 : 1, from = of.scrollTop
+    if (way > 0 ? from >= room(of) - EDGE : way < 0 && from <= EDGE) return { ok: true, edge: true }
     // a screen is what shows of it: a scroller half cut away moves by the half that shows
     const v = viewOf(of), screen = v.bottom - v.top > 0 ? v.bottom - v.top : of.clientHeight
-    const top = 'by' in o ? Math.max(0, Math.min(room(of), of.scrollTop + o.by * screen)) : o.to === 'top' ? 0 : room(of)
-    // already at that end: nowhere to go, as the arrows say it
-    if (Math.abs(top - of.scrollTop) <= EDGE) return { ok: true, edge: true }
-    return (await go([{ of, top, left: of.scrollLeft }], ctx)) ? OK : ended()
+    const top = 'by' in o ? Math.max(0, Math.min(room(of), from + o.by * screen)) : o.to === 'top' ? 0 : room(of)
+    if (!(await go([{ of, top, left: of.scrollLeft }], ctx))) return ended()
+    // the page put it back (a snap point): it did not move
+    return way && Math.abs(of.scrollTop - from) <= EDGE ? fail('failed', 'the frame keeps it where it was (a snap point): scroll by more, or to a part by its name') : OK
   }
   // once more when the page grew on the way (pictures loading as they come into view)
   for (let i = 0; i < 3; i++) {
@@ -449,8 +469,10 @@ async function scroll(doc: Document, o: Parameters<ElementOps['scroll']>[1], ctx
     if (!moves.length) break
     if (!(await go(moves, ctx))) return ended()
   }
-  // still out of view: nothing that holds it can move it there (it fits, and something else cuts it off)
-  return inView(o.to) ? OK : fail('failed', `${said(o.to)} cannot be scrolled into view`)
+  if (!o.to.isConnected) return fail('missing', 'that element is gone')
+  // still out of view: nothing that holds it can move it there (it fits, and something else cuts it off) - unless its own
+  // entrance is still bringing it in
+  return inView(o.to) || entrances(o.to).length ? OK : fail('failed', `${said(o.to)} cannot be scrolled into view`)
 }
 
 // ---- hands
