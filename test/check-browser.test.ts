@@ -55,6 +55,8 @@ beforeAll(async () => {
   put('design/scenes/more/input.tsx', frame('return <main><input value="fixed" /></main>'))
   put('design/scenes/more/twice.tsx', frame("throw new Error('second')", "queueMicrotask(() => { throw new Error('first') })\n"))
   put('design/scenes/2026/plan.tsx', frame('return <main>2026</main>'))
+  // an import only Vite resolves (a generated type), written before the dev server started: never a change by itself
+  put('design/scenes/more/typed.tsx', frame('return <main>typed</main>', "import type { Route } from './+types/typed'\n"))
   put('design/scenes/more/probe.tsx', frame('return <main>probe</main>', "Object.defineProperty(window, '__mvFrameError', { get() { throw new Error('unreadable') } })\n"))
   // a committed canvas: only what changes after this is --changed's first answer
   execFileSync('git', ['init', '-q'], { cwd: root })
@@ -119,10 +121,10 @@ describe('npx marver check (spec 48 H)', () => {
 
   it('--changed (the default): what was written since dev started first, then what changed since the last check and what failed then', () => {
     if (!chrome) return
-    // before any check: git says nothing changed - but an import that resolves nowhere is checked
+    // before any check: nothing written since dev started - kit/missing's import that never resolved, from before, is no change
     let r = check()
-    expect(r.code, r.err).toBe(1)
-    expect(lines(r.out)).toEqual([expect.stringMatching(/^failed {2}kit\/missing: .*Failed to resolve import/)])
+    expect(r.code, r.err).toBe(0)
+    expect(r.out.trim()).toBe('nothing changed since the last check')
     // an edit to a component reaches the frame that imports it; the failing frames are fixed in the working tree
     put('src/Title.tsx', 'export function Title() { return <h1>title 2</h1> }\n')
     put('design/scenes/kit/missing.tsx', frame('return <main>found</main>'))
@@ -195,6 +197,7 @@ describe('npx marver check (spec 48 H)', () => {
     expect(frames).toContain('moved/keys')
     // written before this dev server started, untouched since: no record says it changed, so it is not this check's
     expect(frames).not.toContain('more/input')
+    expect(frames).not.toContain('more/typed')
   }, 120_000)
 
   it('only a check\'s whole answer counts: an older dev server\'s shots, or an answer that is no check, exit 2', async () => {

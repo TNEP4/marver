@@ -14,7 +14,7 @@
  * an answer counts only when it is a check's, whole: an older dev server's shots are no pass (exit 2).
  */
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { compare, frameDeps, observed, type Observed } from '../server/deps.ts'
 import { imports } from '../server/imports.ts'
 import { scanFrames, type FrameEntry } from '../server/manifest.ts'
@@ -50,11 +50,19 @@ function changedFrames(root: string, frames: FrameEntry[], since: number): { ids
   const last = readRecord(root)
   // a deleted or renamed import changes what a frame reads, so the record sees it
   if (last) return { ids: [...new Set([...compare(last.observed, now, deps, ids, true).doc, ...last.failed.filter((id) => ids.includes(id))])], now }
-  // a file gone since is no longer read; the frame still importing it reads an import that resolves nowhere. The
-  // change time, not the modification time: a file moved or copied keeps the one and never the other
-  const im = imports(root)
+  // The change time, not the modification time: a file moved or copied keeps the one and never the other
   const fresh = (p: string) => { try { return statSync(join(root, p)).ctimeMs >= since } catch { return true } }
-  return { ids: ids.filter((id) => (deps.get(id) ?? []).some((p) => fresh(p) || im.of(p).unresolved.length > 0)), now }
+  // a file gone since is no longer read: the frame still importing it reads an import that resolves nowhere, and the
+  // folder it was in changed when it went. An import that never resolved for us (a generated type, an alias Vite alone
+  // knows, a stale snapshot's path) is no change by itself: only its folder, there and written since, says one went
+  const im = imports(root)
+  const went = (from: string, spec: string) => {
+    if (!spec.startsWith('.') && !spec.startsWith('/')) return false
+    const d = dirname(spec.startsWith('/') ? spec.slice(1) : join(dirname(from), spec))
+    if (d.startsWith('..')) return false
+    try { return statSync(join(root, d)).mtimeMs >= since } catch { return false }
+  }
+  return { ids: ids.filter((id) => (deps.get(id) ?? []).some((p) => fresh(p) || im.of(p).unresolved.some((s) => went(p, s)))), now }
 }
 
 /** The dev server takes in a frame made a moment ago a little later (its manifest is rewritten after a pause): wait for
