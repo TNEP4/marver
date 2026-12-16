@@ -1,6 +1,6 @@
 # Changelog - the Marver Mac app
 
-## 1.5.0 - 2026-12-15
+## 1.5.0 - 2026-12-16
 
 ### Highlights
 - Hide the tab strip: always shown, with Hide UI, on hover at the top edge, or never
