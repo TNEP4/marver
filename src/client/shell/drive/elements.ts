@@ -369,22 +369,30 @@ function down(el: Element): 'person' | 'held' | null {
   return can(y) ? 'person' : y === 'hidden' ? 'held' : null
 }
 /** The view: the page a person scrolls - else, in an app whose page stands still, what holds its content. Of the boxes in
- *  view that hold more than they show, a person's scroller holds whatever is inside it; a box that only hides gives way to
- *  one inside it that holds more (the page's 8 px of body margin to the #root holding the whole Doc), and keeps the rest -
- *  so it stays the view as it scrolls, a list coming into view in it or not. Of those side by side, the largest. */
+ *  view that hold more than they show, in page order: a person's scroller holds whatever is inside it; a box that only
+ *  hides gives way to one in it that holds more (the page's 8 px of body margin to the #root holding the whole Doc) - to
+ *  a person's scroller only while it has not moved: once it has, it is the view, a list coming into view in it or not.
+ *  Of those side by side, the largest. */
 function mainScroller(doc: Document): Element {
   const page = pageOf(doc), at = down(page)
   if (at === 'person') return page
-  const all: { el: Element; r: number; size: number; person: boolean }[] = at ? [{ el: page, r: room(page), size: Infinity, person: false }] : []
+  type Box = { el: Element; r: number; size: number; person: boolean }
+  const all: Box[] = at ? [{ el: page, r: room(page), size: Infinity, person: false }] : []
   // one pass, each measured once
   for (const el of doc.querySelectorAll('body, body *')) {
     const how = el === page ? null : down(el)
-    if (!how) continue
+    if (!how || !el.clientHeight) continue   // a collapsed box, its border aside: none
     const b = visibleBox(el), size = b ? (b.right - b.left) * (b.bottom - b.top) : 0
-    if (size) all.push({ el, r: room(el), size, person: how === 'person' })   // a collapsed box, one out of view: none
+    if (size) all.push({ el, r: room(el), size, person: how === 'person' })   // out of view: none
   }
-  const kept = all.filter((c) => !all.some((o) => o !== c && (o.el.contains(c.el) ? o.person || o.r >= c.r : !c.person && c.el.contains(o.el) && o.r > c.r)))
-  return kept.reduce<(typeof all)[number] | null>((a, c) => (!a || c.size > a.size ? c : a), null)?.el ?? page
+  const kept: Box[] = []
+  for (const c of all) {
+    if (all.some((o) => o.person && o !== c && o.el.contains(c.el))) continue
+    const i = kept.findIndex((k) => k.el.contains(c.el))
+    if (i === -1) kept.push(c)
+    else if (c.r > kept[i]!.r && (!c.person || kept[i]!.el.scrollTop <= EDGE)) kept[i] = c
+  }
+  return kept.reduce<Box | null>((a, c) => (!a || c.size > a.size ? c : a), null)?.el ?? page
 }
 /** Some of it is in the view and inside every box that clips it - a box with no size, where it sits. */
 function inView(el: Element): boolean {
@@ -441,7 +449,8 @@ async function go(moves: Move[], ctx: Ctx): Promise<boolean> {
     same = now === was ? same + 1 : 0
     was = now
   }
-  return true
+  // at rest as the command ended: nothing more of it, a retry included
+  return ctx.alive() && !ctx.signal.aborted
 }
 
 async function scroll(doc: Document, o: Parameters<ElementOps['scroll']>[1], ctx: Ctx): Promise<Done<{ edge?: true }>> {
@@ -472,7 +481,8 @@ async function scroll(doc: Document, o: Parameters<ElementOps['scroll']>[1], ctx
   if (!o.to.isConnected) return fail('missing', 'that element is gone')
   // still out of view: nothing that holds it can move it there (it fits, and something else cuts it off) - unless its own
   // entrance is still bringing it in
-  return inView(o.to) || entrances(o.to).length ? OK : fail('failed', `${said(o.to)} cannot be scrolled into view`)
+  const el = o.to
+  return inView(el) || entrances(el).some((a) => (a.effect as KeyframeEffect | null)?.target?.contains(el)) ? OK : fail('failed', `${said(o.to)} cannot be scrolled into view`)
 }
 
 // ---- hands

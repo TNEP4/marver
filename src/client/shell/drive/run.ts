@@ -246,7 +246,8 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     const mine = shell.asAgent(() => !f.why)   // what it brings back of the UI is not the person's
     const off = person.on((kind) => {
       const s = c.steps[f.step]!
-      if (kind === 'wheel' && !WHEEL_STOPS.has(s.do) && !(s.do === 'spotlight' && shell.canvas())) return
+      // waiting for the frame to be still (`settle`), any input of theirs ends it - a wheel too
+      if (kind === 'wheel' && !f.settling && !WHEEL_STOPS.has(s.do) && !(s.do === 'spotlight' && shell.canvas())) return
       f.end({ code: 'interrupted', input: kind, message: 'the person took over - let them, then read "state"' })
     })
     // a wait reads nothing: what ends a command without an event (words typed, a navigation) is looked at here
@@ -305,7 +306,10 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
     const ctx: Ctx = { ...f.ctx, signal: over.signal, alive: () => !over.signal.aborted && f.ctx.alive() }
     let r: boolean
     try {
-      r = await Promise.race([els.untilStill(s.doc, ctx, { by, same: () => shows(playing()) && inSight() }),
+      // a step after the move may still be resizing the stage around the frame (the UI hidden: its 320 ms fit)
+      const stage = s.iframe.closest?.('.sh-play-stage'), resizing = () => !!stage?.getAnimations().some((a) => a.playState === 'running')
+      while (resizing() && Date.now() < by && ctx.alive()) await wait(16)
+      r = resizing() ? false : await Promise.race([els.untilStill(s.doc, ctx, { by, same: () => shows(playing()) && inSight() }),
         new Promise<false>((done) => over.signal.addEventListener('abort', () => done(false), { once: true }))])
     } finally { clearTimeout(timer); f.ctx.signal.removeEventListener('abort', stop) }
     // what it ended on, whatever ended the wait: a navigation or the person meanwhile is theirs (the command's own checks,

@@ -34,15 +34,15 @@ const FITS = `export const meta = { title: 'Fits', viewport: 'laptop' }
 export default () => <main style={{ padding: 24 }}><h1>Fits</h1>
   <div style={{ height: 200, overflow: 'clip' }}><div style={{ height: 600 }} /><p data-part="cut">Cut off</p></div></main>
 `
-// #root holds three screens; in it a collapsed panel hiding far more, and lower down a list (less to hold than #root) with
-// a picture cropped in it
+// #root holds three screens; in it a collapsed panel (with a border) hiding far more, and lower down a list holding more
+// than #root, with a picture cropped in it that hides more still
 const MIXED = `export const meta = { title: 'Mixed', viewport: 'laptop' }
 export default () => <div style={{ fontFamily: 'system-ui' }}>${STILL}<style>{'body { margin: 0 }'}</style>
   <h1>Mixed</h1>
-  <div data-part="fold" style={{ height: 0, overflow: 'hidden' }}><div style={{ height: 5000 }} /></div>
+  <div data-part="fold" style={{ height: 0, overflow: 'hidden', border: '1px solid #ccc' }}><div style={{ height: 5000 }} /></div>
   <div style={{ height: 1000 }} />
   <div data-part="list" style={{ height: 300, overflowY: 'auto' }}>
-    <div data-part="crop" style={{ height: 60, overflow: 'hidden' }}><div style={{ height: 70 }} /></div>
+    <div data-part="crop" style={{ height: 60, overflow: 'hidden' }}><div style={{ height: 6000 }} /></div>
     <div style={{ height: 900 }} />
   </div>
   <div style={{ height: 1200 }} /><p data-part="end">The end</p>
