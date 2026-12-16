@@ -194,6 +194,11 @@ describe('spec 48: settle', () => {
     const still = await drive([{ do: 'next' }], { settle: true, motion: 'none' })
     expect(still).toMatchObject({ ok: true, settled: true, state: { frame: 'deck/04-who' } })
     expect(still.ms).toBeLessThan(settled.ms)
+    // a move with a spotlight after it, as the guide writes it: still too, the price's own entrance over
+    const lit = await drive([{ do: 'go', n: 6 }, { do: 'spotlight', on: 'price' }], { settle: true })
+    expect(lit).toMatchObject({ ok: true, settled: true, state: { frame: 'deck/06-price', spotlight: 'price' } })
+    expect(await t.ev(moving)).toBe(0)
+    expect(await t.ev(`getComputedStyle(${STAGE}.querySelector('[data-part="price"]')).opacity`)).toBe('1')
     // a move on the canvas carries no word of it
     expect(await drive([{ do: 'exit' }], { settle: true })).not.toHaveProperty('settled')
   }, 90_000)

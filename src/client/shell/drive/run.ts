@@ -269,7 +269,9 @@ export function createDrive({ play, els, spot, ui, shell, person, page }: Parts)
         if (r.edge) edge = true
       }
       if (n === c.steps.length && shell.visible() && !PAINTED.has(c.steps[n - 1]!.do)) await Promise.race([shell.painted(), f.ended])
-      if (c.settle && n === c.steps.length && PAINTED.has(c.steps[n - 1]!.do)) settled = await still(f)
+      // a move anywhere in it: the frame it leaves playing, whatever followed the move (a spotlight on it, a click that led
+      // on) - `still` says nothing where none plays or none is in sight
+      if (c.settle && n === c.steps.length && c.steps.some((s) => PAINTED.has(s.do))) settled = await still(f)
     } catch (e) {
       console.error('[marver] drive', e)   // said here alone: its words may be the prototype's
       f.end(error(shell.stopped() ?? fail('failed', 'the canvas could not do that')))

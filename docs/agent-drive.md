@@ -146,16 +146,18 @@ A box inside a scroller the design scales or turns with a CSS transform is appro
   error with a way to try again when there was none. Its own words stay on the
   canvas: they may hold what the person typed.
 - A click that leads to another screen answers once that screen is shown.
-- `settle: true` (0.48): a command whose last step leaves a slide or screen
-  playing - `play`, `next`, `back`, `go` - answers once that frame is still
-  too: its view transition over, then its entrances (`data-animate`, a CSS or
+- `settle: true` (0.48): a command with a move in it - `play`, `next`, `back`,
+  `go`, anywhere among its steps (0.48.1: `[play, spotlight]` too) - answers,
+  once all its steps are done, when the frame it leaves playing is still too:
+  its view transition over, then its entrances (`data-animate`, a CSS or
   Web Animation that ends within 5 s), staggered ones whole. Then `settled:
   true` - speak over a still slide. `settled: false`: something still ran at the
   cap - 4 s, and never past the command's `timeout` (it answers 250 ms before
   it, never `timeout` because of this). A script's own motion (a spring, a
   canvas) and an endless animation are not seen. With `motion: 'none'` or
   reduced motion, entrances are finished at once: `settled: true`. Reads, moves
-  on the canvas and a page nobody sees carry no `settled`; nor does an older
+  on the canvas, a command that ends with nothing playing (`exit` after the
+  move) and a page nobody sees carry no `settled`; nor does an older
   canvas, which drops the field - `ready.settle` says this one reads it. The
   person's input and a newer command still end the wait at once.
 - Your page's rights are read again as a command runs: after a `disallow`, or
@@ -205,7 +207,7 @@ nothing. Either way:
 | `{do:"zoom", to:"all" \| "selection" \| 0.1-4}`, `{do:"zoom", on, frame? \| node?}` | The camera, on a place or on one element |
 | `{do:"pan", x?, y?}` | The camera, in views |
 | `{do:"play", frame?, board?, as?, device?, theme?}` | Plays at a frame, from anywhere; `as` is `slides`, `prototype` or `focus`. A slide (`slide: true`) plays as slides without it. `device: "fill"` is the full window ("show it full window"), else a viewport's name. Without `device`, play already open keeps the device in use; from the canvas, the frame's own |
-| `{do:"next"}`, `{do:"back"}`, `{do:"go", n \| label \| frame}`, `{do:"exit"}` | Moves in what plays, or leaves it. With `settle: true` on the command, `play`, `next`, `back` and `go` answer once the slide is still (`settled`) |
+| `{do:"next"}`, `{do:"back"}`, `{do:"go", n \| label \| frame}`, `{do:"exit"}` | Moves in what plays, or leaves it. With `settle: true` on the command, one with `play`, `next`, `back` or `go` among its steps answers once the slide it leaves playing is still (`settled`) |
 | `{do:"prepare", frame}` | Loads a frame ahead; nothing moves. Alone in its command, it answers once the frame is loaded, with `warm: true` - or at once with `warm: false` when it cannot be (an unknown frame, a canvas not up yet, another frame loading) |
 | `{do:"scroll", to, align?}`, `{do:"scroll", by, in?}` | To an element, `"top"` or `"bottom"`, or by screens. `align` (0.48): `"center"` (the default) puts it in the middle, `"nearest"` makes the smallest move that shows all of it - none when it already shows - and `"top"` puts its top at the top; a part taller than the view always gets its top at the top. `by` is in screens: 0.25 is a quarter screen down, -1 a screen up, from -3 to 3 - never a percent. It moves what holds the content: the page, else the scroller a person would use - or, in an app whose page stands still (`html, body, #root { height: 100%; overflow: hidden }`), the box that hides the rest. A scroll that can move nothing toward what was asked fails, and says why; already at that end, it answers `edge: true` |
 | `{do:"click", on}`, `{do:"type", on, text, enter?}` | Needs `--hands` |

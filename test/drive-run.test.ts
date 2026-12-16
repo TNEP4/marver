@@ -860,6 +860,23 @@ describe('spec 48: settle', () => {
     w.frame = null   // nothing plays any more: no longer what the command left
     expect(same()).toBe(false)
   })
+  it('a move with a step after it - the documented [play, spotlight] - waits too, on the frame left playing; none left playing, no word', async () => {
+    const { w, run } = world(), g = gate()
+    w.still = g.p
+    let answered = false
+    const a = run([{ do: 'play', frame: 'deck/06-price' }, { do: 'spotlight', on: 'price' }], { settle: true }).then((x) => { answered = true; return x })
+    await wait(30)
+    expect(answered).toBe(false)
+    g.open()
+    expect(await a).toMatchObject({ ok: true, done: 2, settled: true, state: { frame: 'deck/06-price', spotlight: 'price' } })
+    expect(w.log.at(-1)).toBe('still? deck/06-price')
+    w.still = Promise.resolve()
+    expect(await run([{ do: 'next' }, { do: 'spotlight', off: true }], { settle: true })).toMatchObject({ ok: true, settled: true })
+    // the move, then out of play: nothing is playing to be still
+    const out = await run([{ do: 'next' }, { do: 'exit' }], { settle: true })
+    expect(out).toMatchObject({ ok: true, done: 2 })
+    expect(out).not.toHaveProperty('settled')
+  })
   it('capped by what is left of its time, less 250 ms, and by 4 s: settled false - never a timeout', async () => {
     const { w, run } = world()
     await run([{ do: 'play' }])
@@ -953,7 +970,7 @@ describe('spec 48: settle', () => {
   it('only a command that leaves something playing, in a page the person sees, carries it; motion none is still at once', async () => {
     const { w, run } = world()
     w.still = new Promise(() => {})
-    for (const steps of [[{ do: 'zoom', to: 'all' }], [{ do: 'state' }], [{ do: 'play' }, { do: 'ui', all: false }]]) expect(await run(steps, { settle: true })).not.toHaveProperty('settled')
+    for (const steps of [[{ do: 'zoom', to: 'all' }], [{ do: 'state' }], [{ do: 'ui', all: false }]]) expect(await run(steps, { settle: true })).not.toHaveProperty('settled')
     // the last step leaves the canvas
     expect(await run([{ do: 'exit' }], { settle: true })).not.toHaveProperty('settled')
     w.visible = false
